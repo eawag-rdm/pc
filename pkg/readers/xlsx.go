@@ -18,9 +18,10 @@ var bufferPool = sync.Pool{
 }
 
 // ReadXLSX extracts per-sheet text from an xlsx container. The declared-size
-// gate runs before any parsing; extraction stops once the accumulated text
-// exceeds limits.MaxMemberSize (truncated = true, the partial content is
-// still returned for scanning).
+// gate runs before any parsing; the text this function returns stops at
+// limits.MaxMemberSize, keeping the byte prefix of the crossing cell that
+// fits (truncated = true, the partial content is still returned for
+// scanning).
 //
 // Residual risk, unfixable from outside the lib: xlsxreader trusts the
 // sharedStrings count attribute when pre-allocating, before any of our
@@ -58,6 +59,15 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 
 			for _, cell := range row.Cells {
 				if cell.Type == "string" && len(cell.Value) > 0 {
+					// +2: this cell's ' ' and the row's '\n'.
+					if room := textCap - total - int64(rowBuffer.Len()) - 2; int64(len(cell.Value)) > room {
+						if room > 0 {
+							rowBuffer.WriteString(cell.Value[:room])
+							rowBuffer.WriteByte(' ')
+						}
+						truncated = true
+						break
+					}
 					rowBuffer.WriteString(cell.Value)
 					rowBuffer.WriteByte(' ')
 				}
@@ -67,9 +77,6 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 				rowBuffer.WriteByte('\n')
 				sheetBuffer.Write(rowBuffer.Bytes())
 				total += int64(rowBuffer.Len())
-				if total > textCap {
-					truncated = true
-				}
 			}
 
 			bufferPool.Put(rowBuffer)
