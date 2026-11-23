@@ -39,7 +39,7 @@ services:
       # host:container - the CONTAINER port must equal the [server] listenAddress
       # port in pc.toml. Bind on host-localhost when nginx terminates in front of
       # it; use "0.0.0.0:8080:8080" (or just "8080:8080") to expose it directly.
-      - "0.0.0.0:8080:8080"
+      - "127.0.0.1:8080:8080"
 
     volumes:
       # 1) pc.toml - READ-ONLY. The server reads ALL configuration from here.
