@@ -90,3 +90,34 @@ func TestReadXLSXCrossingCellPrefix(t *testing.T) {
 	require.Len(t, content, 1)
 	assert.Len(t, content[0], 654)
 }
+
+func TestReadXLSXSharedStringsCount(t *testing.T) {
+	// A 1600-byte memory limit admits this ~640-byte container and bounds
+	// count at 1600/16 = 100, so nothing large is allocated either way.
+	small := ArchiveLimits{MaxMemberSize: 1600, MaxTotalMemory: 1600}
+	rows := []string{`<row r="1"><c t="s"><v>0</v></c></row><row r="2"><c t="s"><v>1</v></c></row>`}
+	read := func(count string, limits ArchiveLimits) ([][]byte, error) {
+		sst := `<sst count="` + count + `" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
+		data := buildXLSX(t, zip.Deflate, sst, rows, 1)
+		content, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), limits)
+		return content, err
+	}
+	want := [][]byte{[]byte("yes \nno \n")}
+
+	_, err := read("-1", small)
+	assert.Error(t, err, "negative count must be rejected")
+	_, err = read("101", small)
+	assert.Error(t, err, "count past MaxTotalMemory/16 must be rejected")
+	content, err := read("100", small)
+	require.NoError(t, err)
+	assert.Equal(t, want, content)
+	content, err = read("notanumber", small)
+	require.NoError(t, err, "unparsable count is tolerated like the library does")
+	assert.Equal(t, want, content)
+
+	// XlsxWriter counts every write: count far above both the items and
+	// what the file's size could reference is ordinary.
+	content, err = read("20001", testOOXMLLimits)
+	require.NoError(t, err)
+	assert.Equal(t, want, content)
+}

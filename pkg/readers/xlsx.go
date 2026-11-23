@@ -1,9 +1,13 @@
 package readers
 
 import (
+	"archive/zip"
 	"bytes"
+	"encoding/xml"
+	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"sync"
 
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -23,12 +27,14 @@ var bufferPool = sync.Pool{
 // fits (truncated = true, the partial content is still returned for
 // scanning).
 //
-// Residual risk, unfixable from outside the lib: xlsxreader trusts the
-// sharedStrings count attribute when pre-allocating, before any of our
-// bounds apply.
+// xlsxreader pre-allocates from the sharedStrings count attribute, so a
+// count past the memory limit is rejected first.
 func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := checkSharedStringsCount(zr, limits.MaxTotalMemory); err != nil {
 		return nil, false, err
 	}
 	xl, err := xlsxreader.NewReaderZip(zr)
@@ -93,6 +99,57 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 	}
 
 	return content, truncated, nil
+}
+
+// checkSharedStringsCount rejects a sharedStrings count attribute that would
+// make xlsxreader pre-allocate past maxMemory: negative, or above
+// maxMemory/16. Part lookup and attribute parsing mirror the library;
+// anything it tolerates (no part, no attribute, unparsable value) passes.
+func checkSharedStringsCount(zr *zip.Reader, maxMemory int64) error {
+	var part *zip.File
+	for _, f := range zr.File {
+		if f.Name == "xl/sharedStrings.xml" || f.Name == "xl/SharedStrings.xml" {
+			part = f
+			break
+		}
+	}
+	if part == nil {
+		return nil
+	}
+	rc, err := part.Open()
+	if err != nil {
+		return nil // the library reports it
+	}
+	defer rc.Close()
+
+	dec := xml.NewDecoder(rc)
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil // the library reports it
+		}
+		root, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		count := 0
+		for _, attr := range root.Attr {
+			if attr.Name.Local != "count" {
+				continue
+			}
+			n, err := strconv.Atoi(attr.Value)
+			if err != nil {
+				return nil // library falls back to an empty slice
+			}
+			count = n
+		}
+		// 16 bytes per pre-allocated element; not tied to the file's size,
+		// because writers such as XlsxWriter count every write.
+		if count < 0 || int64(count) > maxMemory/16 {
+			return fmt.Errorf("xlsx sharedStrings count %d would pre-allocate more than the %d-byte memory limit", count, maxMemory)
+		}
+		return nil
+	}
 }
 
 // ReadXLSXFile is the path-based wrapper around ReadXLSX; the *os.File keeps
