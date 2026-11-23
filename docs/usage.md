@@ -480,31 +480,63 @@ place when a check carries several rules.
 The `CkanCollector` resolves a package via the CKAN API, then reads the
 resource files **locally** from the CKAN FileStore. The binary must therefore
 run on the CKAN server (or a machine with the FileStore mounted) with read
-access to the storage:
+access to the storage. Install it root-owned and run it as the owner of the
+resources through `sudo`:
 
 ```bash
-# copy to the ckan server
-scp pc production-ckan:/home/rdm
-# change owner to the owner of the resources
-sudo chown ckan:ckan pc
-# set the setuid bit so anyone can run the binary as the ckan user
-sudo chmod u+s pc
+# from your machine: stage the binary on the ckan server
+scp pc production-ckan:/home/rdm/pc.new
+# on the ckan server, only if it was set up the old way: remove the setuid binary
+sudo rm /home/rdm/pc
+# on the ckan server: install root-owned, drop the staged copy
+sudo install -o root -g root -m 0755 /home/rdm/pc.new /usr/local/bin/pc
+rm /home/rdm/pc.new
+# on the ckan server: install the config (holds the CKAN token)
+sudo install -d -o root -g ckan -m 0750 /etc/pc
+sudo install -o root -g ckan -m 0640 /home/rdm/pc.toml /etc/pc/pc.toml
+rm /home/rdm/pc.toml
+# on the ckan server: run as the owner of the resources
+sudo -u ckan /usr/local/bin/pc -config /etc/pc/pc.toml -location my-ckan-package
 ```
 
-To run it from another machine:
+`/home/rdm/pc.toml` is the existing config on a server set up the old way;
+otherwise start from the template `pc.toml.example` and copy the resulting
+`pc.toml` over like the binary.
+
+Pass `-config` explicitly: without it the CLI reads `./pc.toml` from the
+caller's working directory, which `sudo` does not change. The config holds the
+CKAN token: keep it `root:ckan` mode `0640`, readable by `ckan` and by no other
+user, writable only by root.
+
+Never make the binary setuid: any local user could then pass flags (`-config`,
+`-location`, `-html`, `-cpuprofile`, `-memprofile`) that read files as `ckan`,
+or create and overwrite any file `ckan` can write. The sudo rule gives the same
+reach to whoever holds it, including anyone with `rdm`'s ssh key, so grant it
+only to users trusted with the `ckan` account.
+
+To run it from another machine, add this sudoers rule for the `rdm` user with
+`sudo visudo -f /etc/sudoers.d/pc` (`NOPASSWD` because ssh allocates no
+terminal for a remote command, so sudo cannot prompt):
+
+```
+rdm ALL=(ckan) NOPASSWD: /usr/local/bin/pc
+```
 
 ```bash
 #!/usr/bin/bash
 echo -e "\e[31m=>This script is running a binary on prod2!\e[0m"
-ssh -i ~/.ssh/id_ed25519_ckool rdm@production-ckan /home/rdm/pc "$@"
+ssh -i ~/.ssh/id_ed25519_ckool rdm@production-ckan sudo -n -u ckan /usr/local/bin/pc -config /etc/pc/pc.toml "$@"
 ```
+
+Without a terminal the TUI fails, so pass `-json` or `-plain` through this
+script (`-no-tui` alone prints nothing).
 
 ### TUI over SSH
 
 Allocate a pseudo-terminal (`-t`) and pick a suitable `TERM`:
 
 ```bash
-ssh -t user@remote-server "export TERM=xterm-256color && cd /path/to/pc && ./pc"
+ssh -t rdm@production-ckan "export TERM=xterm-256color && sudo -u ckan /usr/local/bin/pc -config /etc/pc/pc.toml -location my-ckan-package"
 ```
 
 - **Garbled display:** try `TERM=screen`, `TERM=xterm`, or `TERM=vt100`.
