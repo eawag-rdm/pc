@@ -3,12 +3,15 @@ package readers
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/thedatashed/xlsxreader"
@@ -29,6 +32,10 @@ var bufferPool = sync.Pool{
 //
 // xlsxreader pre-allocates from the sharedStrings count attribute, so a
 // count past the memory limit is rejected first.
+// Decompression stops once the workbook reads more than its parts declare,
+// and at most one sheet per zip entry is opened (truncated = true); these
+// bounds hold up to the declared sizes the gate admits (MaxTotalMemory), not
+// below.
 func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
@@ -37,6 +44,7 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 	if err := checkSharedStringsCount(zr, limits.MaxTotalMemory); err != nil {
 		return nil, false, err
 	}
+	budget := installReadBudget(zr, declaredTotal(zr))
 	xl, err := xlsxreader.NewReaderZip(zr)
 	if err != nil {
 		return nil, false, err
@@ -47,12 +55,18 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 	// sheet (bounded by the per-entry gate), and open no further sheets.
 	textCap := limits.MaxMemberSize
 	var total int64
+	var opened int
 
 	content = make([][]byte, 0, len(xl.Sheets))
 	for _, sheet := range xl.Sheets {
+		// No workbook has more worksheets than zip entries: further ones re-read.
+		if opened == len(zr.File) {
+			truncated = true
+		}
 		if truncated {
 			break // sheet not yet opened: no goroutine to drain
 		}
+		opened++
 		sheetBuffer := bufferPool.Get().(*bytes.Buffer)
 		sheetBuffer.Reset()
 
@@ -86,6 +100,9 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 			}
 
 			bufferPool.Put(rowBuffer)
+		}
+		if budget.exceeded() {
+			truncated = true // library swallowed the read error; sheet ended early
 		}
 
 		if sheetBuffer.Len() > 0 {
@@ -150,6 +167,96 @@ func checkSharedStringsCount(zr *zip.Reader, maxMemory int64) error {
 		}
 		return nil
 	}
+}
+
+// declaredTotal sums the declared uncompressed sizes of all entries; the
+// declared-size gate already bounds the sum by MaxTotalMemory.
+func declaredTotal(zr *zip.Reader) int64 {
+	var sum uint64
+	for _, f := range zr.File {
+		sum += f.UncompressedSize64
+	}
+	return int64(sum)
+}
+
+// errXLSXReadBudget stops decompression once a workbook has read more than
+// its parts declare (a worksheet part re-read through many sheet entries).
+var errXLSXReadBudget = errors.New("xlsx read more decompressed data than its parts declare")
+
+// readBudget charges every decompressed byte of one ReadXLSX call; reads
+// happen on the library's producer goroutines, hence atomic.
+type readBudget struct {
+	used  atomic.Int64
+	limit int64
+}
+
+func (b *readBudget) exceeded() bool { return b.used.Load() > b.limit }
+
+type budgetReader struct {
+	io.ReadCloser
+	b *readBudget
+}
+
+func (r *budgetReader) Read(p []byte) (int, error) {
+	if r.b.exceeded() {
+		return 0, errXLSXReadBudget
+	}
+	n, err := r.ReadCloser.Read(p)
+	r.b.used.Add(int64(n))
+	return n, err
+}
+
+// installReadBudget routes Store and Deflate entries of zr through one
+// shared byte budget of limit decompressed bytes.
+func installReadBudget(zr *zip.Reader, limit int64) *readBudget {
+	b := &readBudget{limit: limit}
+	zr.RegisterDecompressor(zip.Store, func(r io.Reader) io.ReadCloser {
+		return &budgetReader{io.NopCloser(r), b}
+	})
+	zr.RegisterDecompressor(zip.Deflate, func(r io.Reader) io.ReadCloser {
+		return &budgetReader{newFlateReader(r), b}
+	})
+	return b
+}
+
+// xlsxFlatePool mirrors archive/zip's pool, which a per-Reader Deflate
+// registration bypasses.
+var xlsxFlatePool sync.Pool
+
+func newFlateReader(r io.Reader) io.ReadCloser {
+	fr, ok := xlsxFlatePool.Get().(io.ReadCloser)
+	if ok {
+		fr.(flate.Resetter).Reset(r, nil)
+	} else {
+		fr = flate.NewReader(r)
+	}
+	return &pooledFlateReader{fr: fr}
+}
+
+type pooledFlateReader struct {
+	mu sync.Mutex // guards Close and Read
+	fr io.ReadCloser
+}
+
+func (r *pooledFlateReader) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fr == nil {
+		return 0, errors.New("Read after Close")
+	}
+	return r.fr.Read(p)
+}
+
+func (r *pooledFlateReader) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var err error
+	if r.fr != nil {
+		err = r.fr.Close()
+		xlsxFlatePool.Put(r.fr)
+		r.fr = nil
+	}
+	return err
 }
 
 // ReadXLSXFile is the path-based wrapper around ReadXLSX; the *os.File keeps

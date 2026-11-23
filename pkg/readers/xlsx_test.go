@@ -121,3 +121,47 @@ func TestReadXLSXSharedStringsCount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, content)
 }
+
+func TestReadXLSXRepeatedSheetBudget(t *testing.T) {
+	// Stored (uncompressed) entries: three workbook entries re-read one part
+	// of empty rows the library never emits; only the byte budget stops it.
+	data := buildXLSX(t, zip.Store, "", []string{strings.Repeat("<row/>", 2000)}, 3)
+	_, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	require.NoError(t, err)
+	assert.True(t, truncated, "re-reading a stored part past the read budget must truncate")
+}
+
+func TestReadXLSXBudgetAfterText(t *testing.T) {
+	// The first pass reads every part once, within budget, and keeps its
+	// text. The re-read's first Read (<= 4 KB, the decoder's buffer) ends
+	// before the text row at ~6 KB and the next Read is refused, so exactly
+	// one sheet of text comes back.
+	part := strings.Repeat("<row/>", 1000) + `<row r="1"><c t="inlineStr"><is><t>first</t></is></c></row>`
+	data := buildXLSX(t, zip.Deflate, "", []string{part}, 3)
+	content, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	require.NoError(t, err)
+	assert.True(t, truncated)
+	assert.Equal(t, [][]byte{[]byte("first \n")}, content)
+}
+
+func TestReadXLSXSheetCap(t *testing.T) {
+	// 50 entries resolve to one empty part: no bytes to charge, so only the
+	// sheet cap (one sheet per zip entry, 4 here) stops them.
+	data := buildXLSX(t, zip.Deflate, "", []string{""}, 50)
+	_, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	require.NoError(t, err)
+	assert.True(t, truncated, "sheet entries beyond the zip entry count must truncate")
+}
+
+func TestReadXLSXReadBudgetNoFalsePositive(t *testing.T) {
+	// Every part is read once: exactly the declared total.
+	sst := `<sst count="2" uniqueCount="2"><si><t>alpha</t></si><si><t>beta</t></si></sst>`
+	data := buildXLSX(t, zip.Deflate, sst, []string{
+		`<row r="1"><c t="s"><v>0</v></c></row>`,
+		`<row r="1"><c t="s"><v>1</v></c></row>`,
+	}, 2)
+	content, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	require.NoError(t, err)
+	assert.False(t, truncated)
+	assert.Equal(t, [][]byte{[]byte("alpha \n"), []byte("beta \n")}, content)
+}
