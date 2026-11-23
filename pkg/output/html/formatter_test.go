@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -650,5 +651,34 @@ func TestGenerateReport_FilePermissions(t *testing.T) {
 	// Verify it's a regular file
 	if !fileInfo.Mode().IsRegular() {
 		t.Error("Generated file is not a regular file")
+	}
+}
+
+// Pins the report template's script text only; no JavaScript is executed, so
+// browser behaviour (escaping, click handling) is not exercised here.
+func TestTemplateScript_NoInlineHandlerOrSelectorConcat(t *testing.T) {
+	// No inline handler whose value is concatenated with a JS expression.
+	if m := regexp.MustCompile(`\bon[a-z]+="[^"]*'\s*\+`).FindString(htmlTemplate); m != "" {
+		t.Errorf("inline event handler interpolates a value: %q", m)
+	}
+	// No attribute selector concatenated from a data value.
+	if m := regexp.MustCompile(`\[data-[a-z-]+="'\s*\+`).FindString(htmlTemplate); m != "" {
+		t.Errorf("selector is built by concatenating a data value: %q", m)
+	}
+
+	// escapeHtml must escape both quote characters (attribute breakout).
+	start := strings.Index(htmlTemplate, "function escapeHtml(")
+	if start < 0 {
+		t.Fatal("function escapeHtml( not found in htmlTemplate")
+	}
+	end := strings.Index(htmlTemplate[start:], "\n        }")
+	if end < 0 {
+		t.Fatal("end of escapeHtml body not found in htmlTemplate")
+	}
+	body := htmlTemplate[start : start+end]
+	for _, entity := range []string{`&quot;`, `&#39;`} {
+		if !regexp.MustCompile(regexp.QuoteMeta(entity)).MatchString(body) {
+			t.Errorf("escapeHtml body does not mention %s", entity)
+		}
 	}
 }

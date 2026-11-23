@@ -589,7 +589,7 @@ const htmlTemplate = `<!DOCTYPE html>
             document.querySelectorAll('.nav-section-header').forEach(h => h.classList.remove('active'));
             
             // Add active to selected item and its section header
-            const selectedItem = document.querySelector('[data-section="' + sectionName + '"][data-id="' + itemId + '"]');
+            const selectedItem = Array.from(document.querySelectorAll('.nav-item')).find(item => item.dataset.section === sectionName && item.dataset.id === itemId);
             if (selectedItem) {
                 selectedItem.classList.add('active');
                 document.getElementById(sectionName + '-header').classList.add('active');
@@ -766,6 +766,13 @@ const htmlTemplate = `<!DOCTYPE html>
             
             // Setup filter
             document.getElementById('filterBox').addEventListener('input', filterContent);
+
+            // Nav item clicks: delegated so no data value lands in an inline handler
+            document.querySelector('.navigation').addEventListener('click', function(event) {
+                const item = event.target.closest('.nav-item');
+                if (!item || !item.dataset.section) return;
+                selectNavItem(item.dataset.section, item.dataset.id);
+            });
         });
 
         // Populate statistics
@@ -825,7 +832,7 @@ const htmlTemplate = `<!DOCTYPE html>
                 
                 scanData.details_subject_focused.forEach(subject => {
                     const issueCount = subject.issues ? subject.issues.length : 0;
-                    html += '<div class="nav-item" data-section="subjects" data-id="' + escapeHtml(subject.subject) + '" onclick="selectNavItem(\'subjects\', \'' + escapeHtml(subject.subject) + '\')">';
+                    html += '<div class="nav-item" data-section="subjects" data-id="' + escapeHtml(subject.subject) + '">';
                     html += '<div class="nav-item-title">' + escapeHtml(subject.subject) + '</div>';
                     html += '<div class="nav-item-subtitle">' + issueCount + ' issues</div>';
                     html += '</div>';
@@ -849,7 +856,7 @@ const htmlTemplate = `<!DOCTYPE html>
                 
                 scanData.details_check_focused.forEach(check => {
                     const issueCount = check.issues ? check.issues.length : 0;
-                    html += '<div class="nav-item" data-section="checks" data-id="' + escapeHtml(check.checkname) + '" onclick="selectNavItem(\'checks\', \'' + escapeHtml(check.checkname) + '\')">';
+                    html += '<div class="nav-item" data-section="checks" data-id="' + escapeHtml(check.checkname) + '">';
                     html += '<div class="nav-item-title">' + escapeHtml(check.checkname) + '</div>';
                     html += '<div class="nav-item-subtitle">' + issueCount + ' issues</div>';
                     html += '</div>';
@@ -1098,11 +1105,11 @@ const htmlTemplate = `<!DOCTYPE html>
             return html;
         }
 
-        // Utility function to escape HTML
+        // Utility function to escape HTML: safe for element text and quoted attributes; not for inline event handlers or JS strings
         function escapeHtml(text) {
             const div = document.createElement('div');
             div.textContent = text;
-            return div.innerHTML;
+            return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
     </script>
 </body>
