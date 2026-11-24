@@ -265,7 +265,7 @@ func main() {
 
 		// After TUI exits, print HTML generation message if applicable
 		if generateHtml && jsonResultForHtml != "" {
-			fmt.Printf("HTML report generated: %s\n", *htmlOutput)
+			fmt.Fprintf(os.Stderr, "HTML report generated: %s\n", *htmlOutput)
 		}
 	} else {
 		// Non-TUI mode: run regular scan
@@ -289,7 +289,7 @@ func main() {
 				outputError("html_error", fmt.Sprintf("Error generating HTML report: %v", err))
 				os.Exit(1)
 			}
-			fmt.Printf("HTML report generated: %s\n", *htmlOutput)
+			fmt.Fprintf(os.Stderr, "HTML report generated: %s\n", *htmlOutput)
 		}
 
 		// Output to stdout based on flags
@@ -300,7 +300,7 @@ func main() {
 			plainResult := plainFormatter.FormatResults(*folder_or_url, res.Messages, len(files), res.Diagnostics)
 			fmt.Print(plainResult)
 		}
-		// If only --no-tui (with or without --html), no stdout output beyond HTML message
+		// If only --no-tui (with or without --html), no stdout output
 	}
 
 	// Enable memory profiling if requested

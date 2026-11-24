@@ -436,7 +436,9 @@ pc -location my-ckan-package         # scan a CKAN package (CkanCollector config
 | `-cpuprofile` / `-memprofile` | write profiling data |
 
 The TUI is the **default**; `-json` and `-plain` are mutually exclusive; the
-other output flags are stackable (e.g. `-json -html report.html`).
+other output flags are stackable (e.g. `-json -html report.html`). The
+"HTML report generated" notice goes to stderr, so `-json -html` leaves only
+JSON on stdout.
 
 Which collector the CLI uses comes from the config:
 

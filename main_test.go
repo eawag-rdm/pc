@@ -300,6 +300,36 @@ func TestHTMLOutput(t *testing.T) {
 	}
 }
 
+func TestJSONWithHTMLKeepsStdoutJSON(t *testing.T) {
+	tempDir := t.TempDir()
+
+	configPath := createTestConfigFile(t, tempDir)
+	testDir := createTestFiles(t, tempDir)
+	htmlPath := filepath.Join(tempDir, "report.html")
+
+	// -json -html must leave stdout parseable: the notice belongs on stderr.
+	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", testDir, "-json", "-html", htmlPath)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("Scanner failed: %v\nStdout: %s\nStderr: %s", err, stdout.String(), stderr.String())
+	}
+
+	var result map[string]interface{}
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("Stdout is not valid JSON: %v\nStdout: %s", err, stdout.String())
+	}
+
+	if !strings.Contains(stderr.String(), "HTML report generated: "+htmlPath) {
+		t.Errorf("Stderr lacks the HTML notice with the path: %q", stderr.String())
+	}
+
+	if _, err := os.Stat(htmlPath); err != nil {
+		t.Fatalf("HTML report file was not created: %v", err)
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	tempDir := t.TempDir()
 
