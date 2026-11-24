@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -192,8 +193,8 @@ func main() {
 		scanComplete := make(chan *tui.ScanResult)
 		scanErrors := make(chan error)
 
-		// Store JSON result for potential HTML generation
-		var jsonResultForHtml string
+		// How the scan ended, for the exit status once the viewer closes.
+		outcome := make(chan error, 1)
 
 		// Set up startup callback to begin scanning
 		app.SetStartupCallback(func() {
@@ -223,9 +224,6 @@ func main() {
 					return
 				}
 
-				// Store for HTML generation if needed
-				jsonResultForHtml = jsonResult
-
 				// Generate HTML if requested (during TUI scan)
 				if generateHtml {
 					htmlFormatter := htmlformatter.NewHTMLFormatter()
@@ -246,12 +244,15 @@ func main() {
 				scanComplete <- &scanResult
 			}()
 
-			// Handle scan completion
+			// Handle scan completion; the outcome is recorded before the UI
+			// call, which may block once the viewer has closed.
 			go func() {
 				select {
 				case result := <-scanComplete:
+					outcome <- nil
 					app.UpdateData(result)
 				case err := <-scanErrors:
+					outcome <- err
 					app.UpdateProgress(0, 1, fmt.Sprintf("Scan failed: %v", err))
 				}
 			}()
@@ -263,8 +264,13 @@ func main() {
 			os.Exit(1)
 		}
 
-		// After TUI exits, print HTML generation message if applicable
-		if generateHtml && jsonResultForHtml != "" {
+		// After TUI exits: a failed or unfinished scan exits 1; a completed
+		// one has written the HTML report, if requested.
+		if err := scanOutcome(outcome); err != nil {
+			outputError("scan_error", err.Error())
+			os.Exit(1)
+		}
+		if generateHtml {
 			fmt.Fprintf(os.Stderr, "HTML report generated: %s\n", *htmlOutput)
 		}
 	} else {
@@ -313,5 +319,18 @@ func main() {
 		if err := pprof.WriteHeapProfile(f); err != nil {
 			log.Fatal(err)
 		}
+	}
+}
+
+var errScanUnfinished = errors.New("scan did not finish before the viewer was closed")
+
+// scanOutcome reports, without waiting, how the TUI scan ended: nil when it
+// completed, its error when it failed, errScanUnfinished when nothing arrived.
+func scanOutcome(outcome <-chan error) error {
+	select {
+	case err := <-outcome:
+		return err
+	default:
+		return errScanUnfinished
 	}
 }

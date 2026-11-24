@@ -330,6 +330,31 @@ func TestJSONWithHTMLKeepsStdoutJSON(t *testing.T) {
 	}
 }
 
+func TestScanOutcome(t *testing.T) {
+	failed := errors.New("HTML generation error: boom")
+	tests := []struct {
+		name string
+		send bool
+		err  error
+		want error
+	}{
+		{"nothing arrived", false, nil, errScanUnfinished},
+		{"completed", true, nil, nil},
+		{"failed", true, failed, failed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outcome := make(chan error, 1)
+			if tt.send {
+				outcome <- tt.err
+			}
+			if got := scanOutcome(outcome); got != tt.want {
+				t.Errorf("scanOutcome() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	tempDir := t.TempDir()
 

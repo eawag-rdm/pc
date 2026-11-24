@@ -451,7 +451,10 @@ collector = "LocalCollector"   # or "CkanCollector"
 that does not compile, an unknown or missing collector, a location that cannot
 be collected, and equally a result that cannot be rendered afterwards (TUI,
 formatting or HTML); the JSON error envelope on stdout says which. Only a run
-that completed exits **0**, findings or not.
+that completed exits **0**, findings or not. With the TUI, the exit status is
+decided when the viewer closes: a failed scan or report, or closing the viewer
+before the scan has finished, exits **1** with an envelope of type `scan_error`
+whose message gives the cause.
 
 ### Result sections
 
