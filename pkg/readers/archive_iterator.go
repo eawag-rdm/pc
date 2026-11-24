@@ -92,6 +92,9 @@ type UnpackedFileIterator struct {
 	// pass) for the tar family, where counting is only possible inline during
 	// the single pass. zip/7z pre-count over their indexes instead.
 	candidateCount int
+	// tarHeaderSeen: the tar walk read at least one header, so a later
+	// failure is mid-walk damage rather than an unreadable archive.
+	tarHeaderSeen bool
 
 	// skipMessages accumulates skip acknowledgements for archive members that were
 	// not content-scanned (per-member size limit or total-memory limit). Callers
@@ -263,10 +266,14 @@ const archiveUnreadableReason = "Skipped content scan of archive: archive could 
 // archiveCorruptReason acknowledges an archive that failed with any error a retry cannot clear.
 const archiveCorruptReason = "Skipped content scan of archive: archive is corrupt or not a valid archive."
 
-// recordUnreadableArchive acknowledges an archive that could not be opened. A
-// read error a retry may clear is marked Transient so the result is not cached;
-// any error a retry cannot clear is acknowledged as a corrupt archive and
-// cached.
+// archiveDamagedReason acknowledges a tar stream that failed after at least one header was read.
+const archiveDamagedReason = "Stopped content scan of archive: archive is corrupt or truncated; scanned only the members before the damage."
+
+// recordUnreadableArchive acknowledges an archive that could not be opened, a
+// tar whose first header could not be read, or a tar read failure a retry may
+// clear. A read error a retry may clear is marked Transient so the result is
+// not cached; any error a retry cannot clear is acknowledged as a corrupt
+// archive and cached.
 func (u *UnpackedFileIterator) recordUnreadableArchive(err error) {
 	if IsTransientReadError(err) {
 		u.recordArchiveSkip(archiveUnreadableReason, true)
@@ -422,15 +429,20 @@ func (u *UnpackedFileIterator) bufferNextTar() bool {
 	for {
 		header, err := u.tarReader.Next()
 		if err != nil {
-			if errors.Is(err, errWalkCapExceeded) {
+			switch {
+			case errors.Is(err, errWalkCapExceeded):
 				u.recordArchiveSkip(u.walkCapSkipReason(), false)
-			}
-			if errors.Is(err, io.EOF) {
+			case errors.Is(err, io.EOF):
 				u.endMemberNames()
+			case !u.tarHeaderSeen || IsTransientReadError(err):
+				u.recordUnreadableArchive(err)
+			default:
+				u.recordArchiveSkip(archiveDamagedReason, false)
 			}
 			u.iterationEnded = true
 			return false
 		}
+		u.tarHeaderSeen = true
 
 		// Stop before decompressing a member that would bust the walk cap anyway.
 		// This stays FIRST: cap enforcement must not slide into the drains.

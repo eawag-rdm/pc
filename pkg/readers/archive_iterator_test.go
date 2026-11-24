@@ -8,12 +8,16 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -783,9 +787,10 @@ func TestTarGzWalkCapStopsIteration(t *testing.T) {
 
 	foundWalkStop := false
 	for _, m := range nfi.SkipMessages() {
-		if strings.Contains(m.Content, "Stopped content scan") {
+		if m.Content == nfi.walkCapSkipReason() {
 			foundWalkStop = true
 		}
+		assert.NotEqual(t, archiveDamagedReason, m.Content, "the walk cap is not damage")
 	}
 	assert.True(t, foundWalkStop, "expected walk-cap acknowledgement, got %+v", nfi.SkipMessages())
 	assert.LessOrEqual(t, nfi.walkCounter.count, nfi.walkCounter.limit+64*1024, "decompression must stop within one chunk of the cap")
@@ -1284,6 +1289,91 @@ func TestTruncatedTarMemberYieldsTruncatedContent(t *testing.T) {
 		count++
 	}
 	assert.Equal(t, 1, count)
+	msgs := nfi.SkipMessages()
+	if assert.Len(t, msgs, 1) {
+		assert.Equal(t, archiveDamagedReason, msgs[0].Content)
+		assert.False(t, msgs[0].Transient)
+	}
+}
+
+func TestTarNotATarAcknowledgedAsCorrupt(t *testing.T) {
+	// Failing on the very first header means nothing was scanned: worded like
+	// a zip or 7z that cannot be opened, not as mid-walk damage.
+	path := filepath.Join(t.TempDir(), "x.tar")
+	assert.NoError(t, os.WriteFile(path, []byte(strings.Repeat("plain text, not a tar\n", 80)), 0o600))
+
+	nfi := InitArchiveIterator(context.Background(), path, "x.tar",
+		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+	assert.False(t, nfi.HasFilesToUnpack())
+	msgs := nfi.SkipMessages()
+	if assert.Len(t, msgs, 1) {
+		assert.Equal(t, archiveCorruptReason, msgs[0].Content)
+		assert.False(t, msgs[0].Transient)
+	}
+}
+
+func TestTarReadErrorMidWalkIsTransient(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	text := []byte("first member\n")
+	assert.NoError(t, tw.WriteHeader(&tar.Header{Name: "a.txt", Mode: 0o600, Size: int64(len(text)), Typeflag: tar.TypeReg}))
+	_, err := tw.Write(text)
+	assert.NoError(t, err)
+	assert.NoError(t, tw.Flush())
+
+	nfi := InitArchiveIterator(context.Background(), filepath.Join(t.TempDir(), "io.tar"), "io.tar",
+		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+	nfi.tarReader = tar.NewReader(io.MultiReader(&buf, iotest.ErrReader(&fs.PathError{Op: "read", Path: "x", Err: syscall.EIO})))
+	assert.True(t, nfi.HasFilesToUnpack())
+	for nfi.HasNext() {
+		nfi.Next()
+	}
+	msgs := nfi.SkipMessages()
+	if assert.Len(t, msgs, 1) {
+		assert.Equal(t, archiveUnreadableReason, msgs[0].Content)
+		assert.True(t, msgs[0].Transient)
+	}
+}
+
+func TestTarCorruptHeaderAcknowledged(t *testing.T) {
+	// A garbage header block ends the walk; the members behind it go unscanned,
+	// so the archive must be acknowledged rather than read as clean.
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	text := []byte("first member\n")
+	assert.NoError(t, tw.WriteHeader(&tar.Header{Name: "a.txt", Mode: 0o600, Size: int64(len(text)), Typeflag: tar.TypeReg}))
+	_, err := tw.Write(text)
+	assert.NoError(t, err)
+	assert.NoError(t, tw.Flush())
+	buf.Write(bytes.Repeat([]byte("X"), 512))
+	tw = tar.NewWriter(&buf)
+	assert.NoError(t, tw.WriteHeader(&tar.Header{Name: "b.txt", Mode: 0o600, Size: int64(len(text)), Typeflag: tar.TypeReg}))
+	_, err = tw.Write(text)
+	assert.NoError(t, err)
+	assert.NoError(t, tw.Close())
+
+	path := filepath.Join(t.TempDir(), "bad.tar")
+	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+
+	nfi := InitArchiveIterator(context.Background(), path, "bad.tar",
+		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+	assert.True(t, nfi.HasFilesToUnpack())
+	var names []string
+	for nfi.HasNext() {
+		nfi.Next()
+		name, _, _ := nfi.UnpackedFile()
+		names = append(names, name)
+	}
+	assert.Equal(t, []string{"a.txt"}, names)
+	msgs := nfi.SkipMessages()
+	if assert.Len(t, msgs, 1) {
+		assert.Equal(t, archiveDamagedReason, msgs[0].Content)
+		assert.False(t, msgs[0].Transient)
+		src, ok := msgs[0].Source.(structs.File)
+		if assert.True(t, ok) {
+			assert.Equal(t, "", src.ArchiveName, "archive-level ack")
+		}
+	}
 }
 
 func TestIteratorCloseEarly(t *testing.T) {
