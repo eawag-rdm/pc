@@ -4,10 +4,12 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"math"
@@ -862,6 +864,95 @@ func TestTarGzWalkCapBudgetSaturates(t *testing.T) {
 	}
 	assert.Equal(t, 1, count, "a saturated cap must not stop the walk")
 	assert.Empty(t, nfi.SkipMessages())
+}
+
+// TestMemberReadErrorAcknowledged: a member that opens but fails while being
+// read (bad CRC32, corrupt deflate data) must not vanish silently - extractors
+// still hand the recipient the bytes.
+func TestMemberReadErrorAcknowledged(t *testing.T) {
+	text := func(n int) []byte { return bytes.Repeat([]byte("secret keyword\n"), n/15+1)[:n] }
+	// A stored member with a wrong CRC32: archive/zip reports it at EOF.
+	badCRC := func(name string, data []byte) func(*zip.Writer) {
+		return func(zw *zip.Writer) {
+			w, err := zw.CreateRaw(&zip.FileHeader{
+				Name: name, Method: zip.Store, CRC32: crc32.ChecksumIEEE(data) ^ 1,
+				CompressedSize64: uint64(len(data)), UncompressedSize64: uint64(len(data)),
+			})
+			require.NoError(t, err)
+			_, err = w.Write(data)
+			require.NoError(t, err)
+		}
+	}
+	// A deflated member whose stream yields prefix, then turns corrupt.
+	corrupt := func(name string, prefix []byte, declared int) func(*zip.Writer) {
+		return func(zw *zip.Writer) {
+			var raw bytes.Buffer
+			fw, err := flate.NewWriter(&raw, flate.BestSpeed)
+			require.NoError(t, err)
+			_, err = fw.Write(prefix)
+			require.NoError(t, err)
+			require.NoError(t, fw.Flush())
+			raw.WriteByte(0xff) // final block of reserved type 3: corrupt input
+			w, err := zw.CreateRaw(&zip.FileHeader{
+				Name: name, Method: zip.Deflate, CRC32: 1,
+				CompressedSize64: uint64(raw.Len()), UncompressedSize64: uint64(declared),
+			})
+			require.NoError(t, err)
+			_, err = w.Write(raw.Bytes())
+			require.NoError(t, err)
+		}
+	}
+	pdfHead := append([]byte("%PDF-1.4\n"), text(2*PDFMagicWindow)...)
+
+	members := []func(*zip.Writer){
+		func(zw *zip.Writer) {
+			w, err := zw.Create("good.txt")
+			require.NoError(t, err)
+			_, err = w.Write(text(100))
+			require.NoError(t, err)
+		},
+		badCRC("crc-after-sniff.txt", text(2000)),
+		badCRC("crc-in-sniff.txt", text(100)),
+		corrupt("sheet.xlsx", nil, 4096),
+		corrupt("prefix.pdf", nil, 4096),
+		corrupt("rest.pdf", pdfHead, 8192),
+		corrupt("misnamed.pdf", text(2*PDFMagicWindow), 8192),
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, add := range members {
+		add(zw)
+	}
+	require.NoError(t, zw.Close())
+	path := filepath.Join(t.TempDir(), "readerr.zip")
+	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+
+	u := InitArchiveIterator(context.Background(), path, "readerr.zip", testMemberLimits, nil)
+	got := drainMembers(u)
+	assert.Len(t, got, 1)
+	assert.Contains(t, got, "good.txt")
+
+	skipped := map[string]int{}
+	for _, m := range u.SkipMessages() {
+		assert.Equal(t, u.memberOpenSkipReason(), m.Content)
+		assert.False(t, m.Transient, "a corrupt member is permanent")
+		src, ok := m.Source.(structs.File)
+		require.True(t, ok)
+		skipped[src.Name]++
+	}
+	assert.Equal(t, map[string]int{"crc-after-sniff.txt": 1, "crc-in-sniff.txt": 1, "sheet.xlsx": 1, "prefix.pdf": 1, "rest.pdf": 1, "misnamed.pdf": 1}, skipped)
+}
+
+// TestMemberTransientReadErrorNotCached: an I/O error a retry may clear must
+// not become a cacheable "member could not be read".
+func TestMemberTransientReadErrorNotCached(t *testing.T) {
+	u := &UnpackedFileIterator{ArchivePath: "x.zip", ArchiveName: "x.zip"}
+	eio := &fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}
+	assert.False(t, u.tryBufferMember("a.txt", 100, iotest.ErrReader(eio)))
+	if msgs := u.SkipMessages(); assert.Len(t, msgs, 1) {
+		assert.Equal(t, u.memberOpenSkipReason(), msgs[0].Content)
+		assert.True(t, msgs[0].Transient)
+	}
 }
 
 func TestTarGzMemberNamesMatchFileList(t *testing.T) {

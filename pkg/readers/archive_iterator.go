@@ -317,9 +317,16 @@ func (u *UnpackedFileIterator) walkCapSkipReason() string {
 	return fmt.Sprintf("Stopped content scan of archive: decompressed data exceeds %dx the total archive memory limit (%d bytes).", declaredSizeBudgetMultiple, u.maxTotalMemory)
 }
 
-// memberOpenSkipReason: the archive library could not open the member.
+// memberOpenSkipReason: the archive library could not open or read the member.
 func (u *UnpackedFileIterator) memberOpenSkipReason() string {
 	return "Skipped content scan of archive member: member could not be read."
+}
+
+// recordReadSkip acknowledges a member dropped because reading it failed; a
+// read error a retry may clear is marked Transient so the result is not cached.
+func (u *UnpackedFileIterator) recordReadSkip(name string, declared int64, err error) {
+	u.recordSkip(name, u.memberOpenSkipReason(), declared)
+	u.skipMessages[len(u.skipMessages)-1].Transient = IsTransientReadError(err)
 }
 
 // memberCountSkipReason: the archive holds more unpack candidates than the
@@ -498,8 +505,8 @@ func (u *UnpackedFileIterator) bufferNextTar() bool {
 
 // tryBufferMember runs one candidate member through the shared classify ->
 // read -> ack-or-buffer -> charge tail. It fills the look-ahead buffer and
-// returns true when the member qualified. Read errors and non-text members
-// are skipped silently (the caller's loop continues); overruns get an ack.
+// returns true when the member qualified. Non-text members are skipped
+// silently (the caller's loop continues); read errors and overruns get an ack.
 // OOXML and PDF members route by extension BEFORE the sniff (they classify
 // as binary).
 func (u *UnpackedFileIterator) tryBufferMember(name string, declared int64, r io.Reader) bool {
@@ -511,6 +518,7 @@ func (u *UnpackedFileIterator) tryBufferMember(name string, declared int64, r io
 	}
 	isText, content, overrun, err := u.sniffThenRead(r, declared)
 	if err != nil {
+		u.recordReadSkip(name, declared, err)
 		return false
 	}
 	if !isText {
@@ -543,18 +551,18 @@ func (u *UnpackedFileIterator) tryBufferMember(name string, declared int64, r io
 // make the member vanish silently while extractors still hand the recipient
 // the complete file), so short delivery yields the partial content instead
 // of discarding it - the same stance sniffThenRead takes for text members.
-// ok is false only for a hard read error.
-func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, bool) {
+// err is non-nil only for a hard read error.
+func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, error) {
 	data := make([]byte, declared)
 	copy(data, prefix)
 	if int64(len(prefix)) >= declared {
-		return data, true
+		return data, nil
 	}
 	n, err := io.ReadFull(r, data[len(prefix):])
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-		return nil, false
+		return nil, err
 	}
-	return data[:len(prefix)+n], true
+	return data[:len(prefix)+n], nil
 }
 
 // tryBufferOOXMLMember extracts the text of an xlsx/docx archive member and
@@ -563,9 +571,10 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, boo
 // archive memory budget; the extraction cap is the remaining budget, so
 // shared-string amplification cannot blow past it.
 func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64, r io.Reader, kind string) bool {
-	data, ok := readDeclaredMember(r, declared, nil)
-	if !ok {
-		return false // unreadable container member
+	data, err := readDeclaredMember(r, declared, nil)
+	if err != nil {
+		u.recordReadSkip(name, declared, err)
+		return false
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
 
@@ -575,7 +584,6 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 	}
 	var content [][]byte
 	var truncated bool
-	var err error
 	if kind == "xlsx" {
 		content, truncated, err = ReadXLSX(bytes.NewReader(data), declared, limits)
 	} else {
@@ -648,14 +656,17 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	if int64(len(consumed)) < int64(len(prefix)) {
 		pn, err := io.ReadFull(r, prefix[len(consumed):])
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return false // unreadable container member
+			u.recordReadSkip(name, declared, err)
+			return false
 		}
 		// Short delivery still gets scanned (see readDeclaredMember).
 		prefix = prefix[:len(consumed)+pn]
 	}
+	// nil means the read failed; the skip is already recorded.
 	readRest := func() []byte {
-		data, ok := readDeclaredMember(r, declared, prefix)
-		if !ok {
+		data, err := readDeclaredMember(r, declared, prefix)
+		if err != nil {
+			u.recordReadSkip(name, declared, err)
 			return nil
 		}
 		return data
