@@ -167,6 +167,78 @@ func TestReadDOCXLinkTargets(t *testing.T) {
 	assert.Equal(t, [][]byte{[]byte("text")}, content)
 }
 
+// docxPara is a document part holding one paragraph per text.
+func docxPara(texts ...string) []byte {
+	var body strings.Builder
+	for _, text := range texts {
+		body.WriteString(`<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>`)
+	}
+	return []byte(docxBody(body.String()))
+}
+
+func TestReadDOCXOtherTextParts(t *testing.T) {
+	for _, name := range []string{"word/header1.xml", "word/footer2.xml", "word/footnotes.xml", "word/endnotes.xml", "word/comments.xml"} {
+		t.Run(name, func(t *testing.T) {
+			data := buildDOCX(t, zipMember{docxDocPart, docxPara("body")}, zipMember{name, docxPara("marker")})
+			content, _, err := readDOCXBytes(data, testOOXMLLimits)
+			assert.NoError(t, err)
+			assert.Equal(t, [][]byte{[]byte("body"), []byte("marker")}, content)
+		})
+	}
+}
+
+// The document comes first, the other text parts follow in zip order, link
+// targets come last, in the zip order of their relationships parts. A
+// relationships part is read when it is named after a part that would be
+// read, whether or not that part exists.
+func TestReadDOCXPartOrderAndRels(t *testing.T) {
+	link := func(target string) []byte {
+		return []byte(docxRels(`<Relationship Id="rId1" Type="t/hyperlink" Target="` + target + `" TargetMode="External"/>`))
+	}
+	data := buildDOCX(t,
+		zipMember{"word/header1.xml", docxPara("header")},
+		zipMember{"word/_rels/header1.xml.rels", link("https://header.example")},
+		zipMember{"word/_rels/document.xml.rels", link("https://doc.example")},
+		zipMember{docxDocPart, docxPara("document")},
+		zipMember{"word/_rels/styles.xml.rels", link("https://styles.example")},
+		zipMember{"word/footer1.xml", docxPara("footer")},
+	)
+	content, _, err := readDOCXBytes(data, testOOXMLLimits)
+	assert.NoError(t, err)
+	assert.Equal(t, [][]byte{[]byte("document"), []byte("header"), []byte("footer"),
+		[]byte("https://header.example"), []byte("https://doc.example")}, content)
+}
+
+// Entries that are not text parts are never opened: each is malformed XML
+// that would fail the container if it were parsed.
+func TestReadDOCXPartsNotRead(t *testing.T) {
+	members := []zipMember{{docxDocPart, docxPara("document")}}
+	for _, name := range []string{
+		"word/styles.xml", "word/glossary/document.xml", "word/headers/x.xml", "word/Header1.xml",
+		"header1.xml", "word/header1.xml.bak", "word/_rels/header1.xml", "word/_rels/headers/x.xml.rels",
+	} {
+		members = append(members, zipMember{name, []byte(`<w:p><w:r><w:t>marker</w:t></w:r></w:p><`)})
+	}
+	content, _, err := readDOCXBytes(buildDOCX(t, members...), testOOXMLLimits)
+	assert.NoError(t, err)
+	assert.Equal(t, [][]byte{[]byte("document")}, content)
+}
+
+// Once a block of one part is refused, no later part is opened.
+func TestReadDOCXCapAcrossParts(t *testing.T) {
+	data := buildDOCX(t,
+		zipMember{docxDocPart, docxPara("aaaa")},
+		zipMember{"word/header1.xml", docxPara("bbbbbbbb")},
+		zipMember{"word/footer1.xml", []byte(`<`)},
+	)
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	assert.NoError(t, err)
+	content, truncated, err := readDOCXZip(zr, ArchiveLimits{MaxMemberSize: 9})
+	assert.NoError(t, err)
+	assert.True(t, truncated)
+	assert.Equal(t, [][]byte{[]byte("aaaa")}, content)
+}
+
 func TestReadDOCXPartErrors(t *testing.T) {
 	doc := zipMember{docxDocPart, []byte(docxBody(`<w:p><w:r><w:t>text</w:t></w:r></w:p>`))}
 	rels := zipMember{docxRelsPart, []byte(docxRels(""))}
@@ -180,6 +252,9 @@ func TestReadDOCXPartErrors(t *testing.T) {
 		{"missing document", []zipMember{rels, {"Word/document.xml", doc.data}}, errDOCXNoDocument},
 		{"empty document", []zipMember{{docxDocPart, nil}}, io.ErrUnexpectedEOF},
 		{"character data only", []zipMember{{docxDocPart, []byte("password")}}, io.ErrUnexpectedEOF},
+		{"duplicate header", []zipMember{doc, {"word/header1.xml", doc.data}, {"word/header1.xml", doc.data}}, errDOCXDuplicatePart},
+		{"duplicate header rels", []zipMember{doc, {"word/_rels/header1.xml.rels", rels.data}, {"word/_rels/header1.xml.rels", rels.data}}, errDOCXDuplicatePart},
+		{"empty footer", []zipMember{doc, {"word/footer1.xml", nil}}, io.ErrUnexpectedEOF},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -208,7 +283,7 @@ func TestReadDOCXMalformed(t *testing.T) {
 	assert.Nil(t, content)
 }
 
-// The cap counts whole blocks across both parts; once a block is refused,
+// The cap counts whole blocks across all parts; once a block is refused,
 // nothing more is read: each input ends in malformed XML (or a malformed
 // relationships part) that would turn into an error if it were reached. The
 // gate is bypassed, since its member limit is the same number.

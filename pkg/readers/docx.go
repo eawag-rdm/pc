@@ -5,25 +5,29 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 var (
 	errDOCXNoDocument    = errors.New("docx has no word/document.xml part")
-	errDOCXDuplicatePart = errors.New("docx has a duplicate word/document.xml or word/_rels/document.xml.rels part")
+	errDOCXDuplicatePart = errors.New("docx has a duplicate part")
 )
 
-// ReadDOCX extracts the main document text of a docx container, reading only
-// word/document.xml and its relationships part: one block per non-empty
-// paragraph (deleted, moved-from text and field instructions in a separate
-// block after it; a nested paragraph, as in a text box, splits the outer one),
-// then the Target of every relationship with TargetMode="External". No tree is
-// built: parts are streamed one encoding/xml token at a time. That token and
-// the open paragraph's buffers are bounded by the gate's per-entry limit; the
-// returned text stops at MaxMemberSize, in whole blocks.
+// ReadDOCX extracts the text of a docx container: word/document.xml, then
+// the headers, footers, footnotes, endnotes and comments in zip order, one
+// block per non-empty paragraph (deleted, moved-from text and field
+// instructions in a separate block after it; a nested paragraph, as in a text
+// box, splits the outer one), then the Target of every relationship with
+// TargetMode="External" in their relationships parts, in zip order. Nothing
+// else is read.
+// No tree is built: parts are streamed one encoding/xml token at a time. That
+// token and the open paragraph's buffers are bounded by the gate's per-entry
+// limit; the returned text stops at MaxMemberSize, in whole blocks.
 func ReadDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
@@ -35,19 +39,25 @@ func ReadDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 // readDOCXZip is ReadDOCX after the declared-size gate, so the archive
 // iterator can reuse the container it opened for its own budget.
 func readDOCXZip(zr *zip.Reader, limits ArchiveLimits) ([][]byte, bool, error) {
-	var doc, rels *zip.File
+	var doc *zip.File
+	var texts, rels []*zip.File
+	seen := make(map[string]bool)
 	for _, f := range zr.File {
-		switch f.Name {
-		case "word/document.xml":
-			if doc != nil {
-				return nil, false, errDOCXDuplicatePart
-			}
+		isRels, read := docxPart(f.Name)
+		if !read {
+			continue
+		}
+		if seen[f.Name] {
+			return nil, false, fmt.Errorf("%w: %s", errDOCXDuplicatePart, f.Name)
+		}
+		seen[f.Name] = true
+		switch {
+		case isRels:
+			rels = append(rels, f)
+		case f.Name == "word/document.xml":
 			doc = f
-		case "word/_rels/document.xml.rels":
-			if rels != nil {
-				return nil, false, errDOCXDuplicatePart
-			}
-			rels = f
+		default:
+			texts = append(texts, f)
 		}
 	}
 	if doc == nil {
@@ -55,15 +65,47 @@ func readDOCXZip(zr *zip.Reader, limits ArchiveLimits) ([][]byte, bool, error) {
 	}
 
 	t := docxText{textCap: limits.MaxMemberSize}
-	if err := t.readDocument(doc); err != nil {
-		return nil, false, err
+	for _, f := range append([]*zip.File{doc}, texts...) {
+		if t.truncated {
+			break
+		}
+		if err := t.readTextPart(f); err != nil {
+			return nil, false, err
+		}
 	}
-	if rels != nil && !t.truncated {
-		if err := t.readExternalTargets(rels); err != nil {
+	for _, f := range rels {
+		if t.truncated {
+			break
+		}
+		if err := t.readExternalTargets(f); err != nil {
 			return nil, false, err
 		}
 	}
 	return t.content, t.truncated, nil
+}
+
+// docxPart reports whether a zip entry is read: a text part directly in word/
+// (document, headers, footers, footnotes, endnotes, comments) or, with isRels,
+// the word/_rels/<base>.rels relationships part of one.
+func docxPart(name string) (isRels, read bool) {
+	base, ok := strings.CutPrefix(name, "word/")
+	if !ok {
+		return false, false
+	}
+	if r, ok := strings.CutPrefix(base, "_rels/"); ok {
+		if base, ok = strings.CutSuffix(r, ".rels"); !ok {
+			return false, false
+		}
+		isRels = true
+	}
+	if strings.Contains(base, "/") {
+		return false, false
+	}
+	switch base {
+	case "document.xml", "footnotes.xml", "endnotes.xml", "comments.xml":
+		return isRels, true
+	}
+	return isRels, strings.HasSuffix(base, ".xml") && (strings.HasPrefix(base, "header") || strings.HasPrefix(base, "footer"))
 }
 
 // docxText collects extracted blocks under one running text cap.
@@ -87,9 +129,9 @@ func (t *docxText) add(block []byte) bool {
 	return true
 }
 
-// readDocument streams the document part with RawToken, which keeps no
+// readTextPart streams a text part with RawToken, which keeps no
 // element stack, matching local names only so any prefix (w:, a:, m:) counts.
-func (t *docxText) readDocument(f *zip.File) error {
+func (t *docxText) readTextPart(f *zip.File) error {
 	rc, err := f.Open()
 	if err != nil {
 		return err
