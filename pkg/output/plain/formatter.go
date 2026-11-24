@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/pkg/metadata"
+	pcoutput "github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -26,7 +28,7 @@ func (f *PlainFormatter) FormatResults(location string, messages []structs.Messa
 
 	// Header
 	output.WriteString("=== PC Scan Results ===\n")
-	output.WriteString(fmt.Sprintf("Location: %s\n", location))
+	output.WriteString(fmt.Sprintf("Location: %s\n", pcoutput.TermSafe(location)))
 	output.WriteString(fmt.Sprintf("Files scanned: %d\n", totalFiles))
 
 	// Segregate skip acknowledgements from real issues. Skip Messages describe
@@ -88,7 +90,7 @@ func (f *PlainFormatter) FormatResults(location string, messages []structs.Messa
 	if len(metaIssues) > 0 {
 		output.WriteString("🏷  Metadata Issues:\n")
 		for _, msg := range metaIssues {
-			output.WriteString(fmt.Sprintf("  • %s\n", msg.Content))
+			output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(msg.Content)))
 		}
 		output.WriteString("\n")
 	}
@@ -97,14 +99,14 @@ func (f *PlainFormatter) FormatResults(location string, messages []structs.Messa
 	if len(repoIssues) > 0 {
 		output.WriteString("📁 Repository Issues:\n")
 		for _, msg := range repoIssues {
-			output.WriteString(fmt.Sprintf("  • %s\n", msg.Content))
+			output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(msg.Content)))
 		}
 		output.WriteString("\n")
 	}
 
 	// File issues grouped by file
 	for filename, msgs := range fileIssues {
-		output.WriteString(fmt.Sprintf("📄 %s (%d issues):\n", filename, len(msgs)))
+		output.WriteString(fmt.Sprintf("📄 %s (%d issues):\n", pcoutput.TermSafe(filename), len(msgs)))
 
 		// Group by check type for better readability
 		checkGroups := make(map[string][]structs.Message)
@@ -114,14 +116,18 @@ func (f *PlainFormatter) FormatResults(location string, messages []structs.Messa
 
 		for checkName, checkMsgs := range checkGroups {
 			if len(checkMsgs) == 1 {
-				output.WriteString(fmt.Sprintf("  • %s\n", checkMsgs[0].Content))
+				output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(checkMsgs[0].Content)))
 			} else {
-				output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", checkName, len(checkMsgs)))
+				output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", pcoutput.TermSafe(checkName), len(checkMsgs)))
 				for _, msg := range checkMsgs {
 					// Truncate long messages for readability
-					content := msg.Content
+					content := pcoutput.TermSafe(msg.Content)
 					if len(content) > 80 {
-						content = content[:77] + "..."
+						cut := 77
+						for !utf8.RuneStart(content[cut]) {
+							cut--
+						}
+						content = content[:cut] + "..."
 					}
 					output.WriteString(fmt.Sprintf("    - %s\n", content))
 				}
@@ -144,7 +150,7 @@ func (f *PlainFormatter) FormatResults(location string, messages []structs.Messa
 	if len(checkCounts) > 0 {
 		output.WriteString("\nIssue types:\n")
 		for checkName, count := range checkCounts {
-			output.WriteString(fmt.Sprintf("  • %s: %d\n", checkName, count))
+			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(checkName), count))
 		}
 	}
 
@@ -172,7 +178,7 @@ func (f *PlainFormatter) FormatResults(location string, messages []structs.Messa
 
 		output.WriteString("\nRules:\n")
 		for _, ruleName := range ruleNames {
-			output.WriteString(fmt.Sprintf("  • %s: %d\n", ruleName, ruleCounts[ruleName]))
+			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(ruleName), ruleCounts[ruleName]))
 		}
 	}
 
@@ -205,7 +211,7 @@ func writeSkippedSection(output *strings.Builder, skippedFiles []structs.Message
 		if reason == "" {
 			reason = msg.Content
 		}
-		output.WriteString(fmt.Sprintf("  • %s: %s\n", name, reason))
+		output.WriteString(fmt.Sprintf("  • %s: %s\n", pcoutput.TermSafe(name), pcoutput.TermSafe(reason)))
 	}
 }
 
@@ -230,10 +236,10 @@ func writeDiagnosticsSection(output *strings.Builder, diagnostics []structs.Diag
 				rendered = true
 			}
 			if d.Subject != "" {
-				fmt.Fprintf(output, "%s%s: %s\n", prefix, d.Subject, d.Message)
+				fmt.Fprintf(output, "%s%s: %s\n", prefix, pcoutput.TermSafe(d.Subject), pcoutput.TermSafe(d.Message))
 				continue
 			}
-			fmt.Fprintf(output, "%s%s\n", prefix, d.Message)
+			fmt.Fprintf(output, "%s%s\n", prefix, pcoutput.TermSafe(d.Message))
 		}
 	}
 }

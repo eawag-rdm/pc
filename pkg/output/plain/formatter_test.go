@@ -3,7 +3,9 @@ package plain
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -353,5 +355,44 @@ func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
 	}
 	if !strings.Contains(result, "WARNING IsFreeOfKeywords: rule matched no file") {
 		t.Errorf("Expected warning diagnostic on a clean run, got: %s", result)
+	}
+}
+
+func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T) {
+	render := func(name, location string) string {
+		file := structs.File{Name: name, Path: "/p/" + name}
+		messages := []structs.Message{
+			{Content: "metadata " + name, Source: &metadata.Entity{Kind: "package", Name: name}, TestName: "Meta"},
+			{Content: "readme misses " + name, Source: structs.Repository{}, TestName: "ReadMeContainsTOC"},
+			{Content: "single " + name, Source: file, TestName: "HasNoWhiteSpace", Rules: []string{"rule " + name}},
+			{Content: "multi " + name, Source: file, TestName: "check " + name},
+			{Content: "multi again " + name, Source: file, TestName: "check " + name},
+			{Content: strings.Repeat("a", 76) + "é" + strings.Repeat("b", 10), Source: file, TestName: "check " + name},
+			{Content: "skipped", Source: file, TestName: "IsFreeOfKeywords", Skipped: true, Reason: "too big: " + name},
+		}
+		diagnostics := []structs.Diagnostic{
+			{Level: structs.DiagWarning, Subject: name, Message: "unreadable " + name},
+			{Level: structs.DiagError, Message: "failed " + name},
+		}
+		return NewPlainFormatter().FormatResults(location, messages, 1, diagnostics)
+	}
+
+	evil := render("evil\x1b]0;PWNED\x07\x1b[2J\u009b31m\xff\nLocation: forged", "loc\x1b[2J\nLocation: forged")
+	harmless := render("harmless-name.txt", "loc")
+
+	if strings.Contains(evil, "\x1b") {
+		t.Errorf("output contains a raw ESC byte:\n%s", evil)
+	}
+	if strings.Contains(evil, "\u009b") {
+		t.Errorf("output contains a raw C1 control:\n%s", evil)
+	}
+	if !utf8.ValidString(evil) {
+		t.Errorf("output is not valid UTF-8:\n%q", evil)
+	}
+	if !utf8.ValidString(harmless) {
+		t.Errorf("truncated output is not valid UTF-8:\n%q", harmless)
+	}
+	if got, want := strings.Count(evil, "\n"), strings.Count(harmless, "\n"); got != want {
+		t.Errorf("evil names rendered %d lines, harmless names %d:\n%s", got, want, evil)
 	}
 }
