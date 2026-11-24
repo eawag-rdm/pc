@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestSummaryGenerator_Generate_EmptyData(t *testing.T) {
@@ -602,4 +603,55 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 			t.Errorf("Expected '... and 5 more' with maxIssues=3, got:\n%s", result)
 		}
 	})
+}
+
+// summaryFixture builds a summary that writes s into every untrusted field:
+// location, metadata kind, name and message, check name, file and archive
+// names, messages, and a truncated group's parent path.
+func summaryFixture(s string) string {
+	data := &ScanResult{
+		Timestamp: "2024-01-14T10:30:00Z",
+		DetailsMetadata: []MetadataDetails{{Kind: "resource" + s, Name: "res" + s,
+			Issues: []CheckIssue{{Checkname: "M", Message: "meta" + s}}}},
+		DetailsCheckFocused: []CheckDetails{
+			{Checkname: "Check" + s, Issues: []SubjectIssue{
+				{Subject: "dir" + s + "/a.txt", Message: "msg" + s},
+				{Subject: "dir" + s + "/b.txt", Message: "msg" + s},
+			}},
+			{Checkname: "Other", Issues: []SubjectIssue{
+				{Subject: "inner" + s + ".txt", ArchiveName: "arch" + s + ".zip", Message: "found" + s},
+			}},
+		},
+	}
+	return NewSummaryGenerator(data, "loc"+s, "Intro.", 1, 2).Generate()
+}
+
+// TestSummaryNeutralisesControls pins that untrusted values cannot put
+// control bytes on the clipboard or forge summary lines.
+func TestSummaryNeutralisesControls(t *testing.T) {
+	got := summaryFixture("\x1b[31m\xc2\x9b\nNo issues found.")
+	if !utf8.ValidString(got) {
+		t.Errorf("summary is not valid UTF-8: %q", got)
+	}
+	for _, r := range got {
+		if r == 0x1b || (r >= 0x80 && r <= 0x9f) {
+			t.Errorf("summary contains control %U: %q", r, got)
+			break
+		}
+	}
+	if n, want := strings.Count(got, "\n"), strings.Count(summaryFixture("x"), "\n"); n != want {
+		t.Errorf("summary has %d lines, want %d:\n%s", n, want, got)
+	}
+}
+
+// TestSummaryCleanOutputUnchanged pins a full summary of clean values byte
+// for byte.
+func TestSummaryCleanOutputUnchanged(t *testing.T) {
+	const want = "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: locx\nTimestamp: 2024-01-14T10:30:00Z\n\n" +
+		"## Metadata Issues\n\n### resourcex: resx (1 issue)\n  - metax\n\n## Issues by Type\n\n" +
+		"### Checkx (2 issues)\n  - dirx/a.txt: msgx\n  ... and 1 more in \"dirx\" with \"msgx\"\n\n" +
+		"### Other (1 issue)\n  - archx.zip -> innerx.txt: foundx\n\n---\nTotal: 4 issues in 3 files\n"
+	if got := summaryFixture("x"); got != want {
+		t.Errorf("summary changed:\ngot  %q\nwant %q", got, want)
+	}
 }

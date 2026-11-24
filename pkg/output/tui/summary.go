@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/eawag-rdm/pc/pkg/output"
 )
 
 // SummaryGenerator creates plain-text summaries grouped by check type
@@ -68,7 +70,7 @@ func (sg *SummaryGenerator) Generate() string {
 	// Header
 	sb.WriteString("=== Package Checker Scan Summary ===\n")
 	if sg.location != "" {
-		sb.WriteString(fmt.Sprintf("Location: %s\n", sg.location))
+		sb.WriteString(fmt.Sprintf("Location: %s\n", output.TermSafe(sg.location)))
 	}
 	if sg.data.Timestamp != "" {
 		sb.WriteString(fmt.Sprintf("Timestamp: %s\n", sg.data.Timestamp))
@@ -89,13 +91,13 @@ func (sg *SummaryGenerator) Generate() string {
 	if len(sg.data.DetailsMetadata) > 0 {
 		sb.WriteString("## Metadata Issues\n\n")
 		for _, ent := range sg.data.DetailsMetadata {
-			sb.WriteString(fmt.Sprintf("### %s: %s (%d issue", ent.Kind, ent.Name, len(ent.Issues)))
+			sb.WriteString(fmt.Sprintf("### %s: %s (%d issue", output.TermSafe(ent.Kind), output.TermSafe(ent.Name), len(ent.Issues)))
 			if len(ent.Issues) != 1 {
 				sb.WriteString("s")
 			}
 			sb.WriteString(")\n")
 			for _, issue := range ent.Issues {
-				sb.WriteString("  - " + issue.Message + "\n")
+				sb.WriteString("  - " + output.TermSafe(issue.Message) + "\n")
 			}
 			sb.WriteString("\n")
 			totalIssues += len(ent.Issues)
@@ -128,7 +130,7 @@ func (sg *SummaryGenerator) Generate() string {
 			filesWithIssues[issue.Subject] = struct{}{}
 		}
 
-		sb.WriteString(fmt.Sprintf("### %s (%d issue", checkName, len(issues)))
+		sb.WriteString(fmt.Sprintf("### %s (%d issue", output.TermSafe(checkName), len(issues)))
 		if len(issues) != 1 {
 			sb.WriteString("s")
 		}
@@ -303,7 +305,7 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 			}
 
 			remaining := len(group.issues) - maxIssues
-			sb.WriteString(fmt.Sprintf("  ... and %d more in %s\n", remaining, group.displayName))
+			sb.WriteString(fmt.Sprintf("  ... and %d more in %s\n", remaining, output.TermSafe(group.displayName)))
 		}
 	}
 
@@ -333,21 +335,21 @@ func formatIssueItem(item IssueItem) string {
 
 	if item.ArchivePath != "" {
 		// Archive issue: "archive.zip -> inner/file.txt: message"
-		sb.WriteString(item.Subject)
+		sb.WriteString(output.TermSafe(item.Subject))
 		sb.WriteString(" -> ")
-		sb.WriteString(item.ArchivePath)
+		sb.WriteString(output.TermSafe(item.ArchivePath))
 	} else if item.Subject == "Repository" || item.Subject == "" {
 		// Repository-level issue
 		sb.WriteString("Repository")
 	} else {
 		// Regular file issue
-		sb.WriteString(item.Subject)
+		sb.WriteString(output.TermSafe(item.Subject))
 	}
 
 	// Add message if present and different from subject
 	if item.Message != "" && item.Message != item.Subject {
 		sb.WriteString(": ")
-		sb.WriteString(item.Message)
+		sb.WriteString(output.TermSafe(item.Message))
 	}
 
 	sb.WriteString("\n")
