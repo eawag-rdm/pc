@@ -7,6 +7,7 @@ import (
 
 	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/rivo/tview"
 )
 
 // TestRulesPanelRendersRuleAttribution asserts the RENDERED details text after
@@ -398,5 +399,105 @@ func TestValidateTestData(t *testing.T) {
 
 	if len(data.DetailsSubjectFocused) == 0 {
 		t.Error("Should have subject details for test")
+	}
+}
+
+// taggedName is a file name that tview would read as a hyperlink and a colour
+// tag.
+const taggedName = "a[:::https://evil.example/]tag[red]x.txt"
+
+// shown returns s as a dynamic-colour TextView displays it, without tagBreak.
+func shown(s string) string {
+	return unbreak(tview.NewTextView().SetDynamicColors(true).SetText(s).GetText(true))
+}
+
+func unbreak(s string) string { return strings.ReplaceAll(s, tagBreak, "") }
+
+// TestUntrustedTextShownLiterally feeds a tag-shaped value into every details
+// renderer and asserts the screen shows it verbatim, not as styling.
+func TestUntrustedTextShownLiterally(t *testing.T) {
+	log := []output.LogMessage{{Level: "error", Message: taggedName, Timestamp: "2024-01-14T10:30:00Z"}}
+	data := &ScanResult{
+		DetailsSubjectFocused: []SubjectDetails{{Subject: taggedName, Path: taggedName, ArchiveName: taggedName,
+			Issues: []CheckIssue{{Checkname: "IsValidName", Message: taggedName}}}},
+		DetailsCheckFocused: []CheckDetails{{Checkname: "IsValidName",
+			Issues: []SubjectIssue{{Subject: taggedName, Path: taggedName, ArchiveName: taggedName, Message: taggedName}}}},
+		DetailsRuleFocused: []RuleDetails{{Rule: taggedName, Checkname: "IsValidName", IssueCount: 1,
+			Subjects: []RuleSubject{{Subject: taggedName, ArchiveName: taggedName, IssueCount: 1}}}},
+		DetailsMetadata: []MetadataDetails{{Kind: taggedName, Name: taggedName,
+			Issues: []CheckIssue{{Checkname: "IsValidName", Message: taggedName}}}},
+		Skipped:  []SkippedFile{{Filename: taggedName, Path: taggedName, Reason: taggedName}},
+		PDFFiles: []string{taggedName},
+		Errors:   log,
+		Warnings: log,
+	}
+	app := NewApp(data)
+
+	tests := []struct {
+		name   string
+		render func() string
+		want   int // occurrences of taggedName expected on screen
+	}{
+		{"subject", func() string {
+			app.currentSubject = taggedName + " > " + taggedName
+			app.showSubjectDetails()
+			return unbreak(app.detailsContent.GetText(true))
+		}, 4},
+		{"check", func() string {
+			app.currentSubject = "IsValidName"
+			app.showCheckDetails()
+			return unbreak(app.detailsContent.GetText(true))
+		}, 4},
+		{"rules", func() string { return shown(app.getRulesContent()) }, 3},
+		{"metadata", func() string { return shown(app.getMetadataContent()) }, 3},
+		{"skipped", func() string { return shown(app.getSkippedContent()) }, 3},
+		{"pdfs", func() string { return shown(app.getPDFsContent()) }, 1},
+		{"errors", func() string { return shown(app.getErrorsContent()) }, 1},
+		{"warnings", func() string { return shown(app.getWarningsContent()) }, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.render()
+			if n := strings.Count(got, taggedName); n != tt.want {
+				t.Errorf("%q shown %d times, want %d; got:\n%s", taggedName, n, tt.want, got)
+			}
+		})
+	}
+}
+
+// TestTaggedSubjectNameResolves pins that only the displayed list text is
+// escaped: selecting the entry must still find the subject by its raw name.
+func TestTaggedSubjectNameResolves(t *testing.T) {
+	app := NewApp(&ScanResult{
+		Scanned: []ScannedFile{
+			{Filename: "first.txt", Issues: []CheckSummary{{Checkname: "IsValidName", IssueCount: 1}}},
+			{Filename: taggedName, Issues: []CheckSummary{{Checkname: "IsValidName", IssueCount: 1}}},
+		},
+		DetailsSubjectFocused: []SubjectDetails{
+			{Subject: "first.txt", Issues: []CheckIssue{{Checkname: "IsValidName", Message: "first"}}},
+			{Subject: taggedName, Issues: []CheckIssue{{Checkname: "IsValidName", Message: "bad name"}}},
+		},
+	})
+
+	if main, _ := app.subjectsList.GetItemText(1); shown(main) != taggedName+" (1)" {
+		t.Errorf("list entry shown as %q, want %q", shown(main), taggedName+" (1)")
+	}
+
+	app.subjectsList.SetCurrentItem(1)
+	got := unbreak(app.detailsContent.GetText(true))
+	if !strings.Contains(got, "Subject: "+taggedName) || !strings.Contains(got, "bad name") {
+		t.Errorf("selecting %q did not show its details, got:\n%s", taggedName, got)
+	}
+}
+
+// TestTaggedCheckNameListed pins that the checks list shows a tag-like check
+// name literally.
+func TestTaggedCheckNameListed(t *testing.T) {
+	app := NewApp(&ScanResult{
+		DetailsCheckFocused: []CheckDetails{{Checkname: taggedName,
+			Issues: []SubjectIssue{{Subject: "x.txt", Message: "m"}}}},
+	})
+	if main, _ := app.checksList.GetItemText(0); shown(main) != taggedName+" (1)" {
+		t.Errorf("checks list entry shown as %q, want %q", shown(main), taggedName+" (1)")
 	}
 }

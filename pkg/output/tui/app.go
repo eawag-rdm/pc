@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/atotto/clipboard"
 	"github.com/eawag-rdm/pc/pkg/output"
@@ -213,7 +214,7 @@ func (a *App) populateSubjectsList() {
 			issueCount += issue.IssueCount
 		}
 
-		mainText := fmt.Sprintf("%s (%d)", file.Filename, issueCount)
+		mainText := fmt.Sprintf("%s (%d)", safeText(file.Filename), issueCount)
 		a.subjectsList.AddItem(mainText, "", 0, nil)
 		subjectNames = append(subjectNames, file.Filename)
 	}
@@ -249,7 +250,7 @@ func (a *App) populateChecksList() {
 	for _, check := range a.data.DetailsCheckFocused {
 		issueCount := len(check.Issues)
 
-		mainText := fmt.Sprintf("%s (%d)", check.Checkname, issueCount)
+		mainText := fmt.Sprintf("%s (%d)", safeText(check.Checkname), issueCount)
 
 		a.checksList.AddItem(mainText, "", 0, nil)
 		checkNames = append(checkNames, check.Checkname)
@@ -282,7 +283,7 @@ func (a *App) updateInfo() {
 			"Timestamp: %s\n"+
 			"Scanned: %d  |  Skipped: %d\n"+
 			"Issues: %d  |  Errors: %d  |  Warnings: %d",
-		a.data.Timestamp,
+		safeText(a.data.Timestamp),
 		totalScanned,
 		totalSkipped,
 		totalIssues,
@@ -601,26 +602,26 @@ func (a *App) showSubjectDetails() {
 	sb.Grow(256 + len(subject.Issues)*100) // Pre-allocate estimated size
 
 	sb.WriteString("[yellow]Subject: ")
-	sb.WriteString(subject.Subject)
+	sb.WriteString(safeText(subject.Subject))
 	sb.WriteString("[white]\n")
 
 	if subject.ArchiveName != "" {
 		sb.WriteString("Archive: ")
-		sb.WriteString(subject.ArchiveName)
+		sb.WriteString(safeText(subject.ArchiveName))
 		sb.WriteString("\n")
 	}
 	if subject.Path != "" {
 		sb.WriteString("Path: ")
-		sb.WriteString(subject.Path)
+		sb.WriteString(safeText(subject.Path))
 		sb.WriteString("\n")
 	}
 
 	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", len(subject.Issues)))
 
 	for i, issue := range subject.Issues {
-		sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, issue.Checkname))
+		sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, safeText(issue.Checkname)))
 		sb.WriteString("   ")
-		sb.WriteString(issue.Message)
+		sb.WriteString(safeText(issue.Message))
 		sb.WriteString("\n")
 	}
 
@@ -645,23 +646,23 @@ func (a *App) showCheckDetails() {
 	sb.Grow(128 + len(check.Issues)*150)
 
 	sb.WriteString("[yellow]Check: ")
-	sb.WriteString(a.currentSubject)
+	sb.WriteString(safeText(a.currentSubject))
 	sb.WriteString("[white]\n")
 	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", len(check.Issues)))
 
 	for i, issue := range check.Issues {
 		if issue.ArchiveName != "" {
-			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s > %s[white]\n", i+1, issue.ArchiveName, issue.Subject))
+			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s > %s[white]\n", i+1, safeText(issue.ArchiveName), safeText(issue.Subject)))
 		} else {
-			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, issue.Subject))
+			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, safeText(issue.Subject)))
 		}
 		if issue.Path != "" {
 			sb.WriteString("   Path: ")
-			sb.WriteString(issue.Path)
+			sb.WriteString(safeText(issue.Path))
 			sb.WriteString("\n")
 		}
 		sb.WriteString("   ")
-		sb.WriteString(issue.Message)
+		sb.WriteString(safeText(issue.Message))
 		sb.WriteString("\n")
 	}
 
@@ -698,7 +699,7 @@ func (a *App) getPDFsContent() string {
 
 	sb.WriteString(fmt.Sprintf("[yellow]PDF Files (%d):[white]\n\n", len(a.data.PDFFiles)))
 	for i, file := range a.data.PDFFiles {
-		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, file))
+		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(file)))
 	}
 	return sb.String()
 }
@@ -824,19 +825,19 @@ func (a *App) getSkippedContent() string {
 
 	sb.WriteString(fmt.Sprintf("[yellow]Skipped Files (%d):[white]\n\n", len(a.data.Skipped)))
 	for i, file := range a.data.Skipped {
-		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, file.Filename))
+		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(file.Filename)))
 		if file.Checkname != "" {
 			sb.WriteString("   [dim]Check: ")
-			sb.WriteString(tview.Escape(file.Checkname))
+			sb.WriteString(safeText(file.Checkname))
 			sb.WriteString("[white]\n")
 		}
 		if file.Path != "" {
 			sb.WriteString("   [dim]Path: ")
-			sb.WriteString(file.Path)
+			sb.WriteString(safeText(file.Path))
 			sb.WriteString("[white]\n")
 		}
 		sb.WriteString("   [dim]Reason: ")
-		sb.WriteString(file.Reason)
+		sb.WriteString(safeText(file.Reason))
 		sb.WriteString("[white]\n\n")
 	}
 	return sb.String()
@@ -852,7 +853,7 @@ func (a *App) getWarningsContent() string {
 
 	sb.WriteString(fmt.Sprintf("[yellow]Warnings (%d):[white]\n\n", len(a.data.Warnings)))
 	for i, warning := range a.data.Warnings {
-		sb.WriteString(fmt.Sprintf("[yellow]%d.[white] [%s] %s\n", i+1, warning.Timestamp, warning.Message))
+		sb.WriteString(fmt.Sprintf("[yellow]%d.[white] %s %s\n", i+1, safeText("["+warning.Timestamp+"]"), safeText(warning.Message)))
 	}
 	return sb.String()
 }
@@ -867,7 +868,7 @@ func (a *App) getErrorsContent() string {
 
 	sb.WriteString(fmt.Sprintf("[red]Errors (%d):[white]\n\n", len(a.data.Errors)))
 	for i, err := range a.data.Errors {
-		sb.WriteString(fmt.Sprintf("[red]%d.[white] [%s] %s\n", i+1, err.Timestamp, err.Message))
+		sb.WriteString(fmt.Sprintf("[red]%d.[white] %s %s\n", i+1, safeText("["+err.Timestamp+"]"), safeText(err.Message)))
 	}
 	return sb.String()
 }
@@ -891,11 +892,11 @@ func (a *App) getMetadataContent() string {
 	sb.WriteString(fmt.Sprintf("[yellow]Metadata Issues (%d):[white]\n", total))
 
 	for _, ent := range a.data.DetailsMetadata {
-		sb.WriteString(fmt.Sprintf("\n[green]%s: %s[white]\n", ent.Kind, ent.Name))
+		sb.WriteString(fmt.Sprintf("\n[green]%s: %s[white]\n", safeText(ent.Kind), safeText(ent.Name)))
 		for i, issue := range ent.Issues {
-			sb.WriteString(fmt.Sprintf("[cyan]%d. %s[white]\n", i+1, issue.Checkname))
+			sb.WriteString(fmt.Sprintf("[cyan]%d. %s[white]\n", i+1, safeText(issue.Checkname)))
 			sb.WriteString("   ")
-			sb.WriteString(issue.Message)
+			sb.WriteString(safeText(issue.Message))
 			sb.WriteString("\n")
 		}
 	}
@@ -923,16 +924,16 @@ func (a *App) getRulesContent() string {
 	sb.WriteString(fmt.Sprintf("[yellow]Rule Issues (%d):[white]\n", total))
 
 	for _, rule := range a.data.DetailsRuleFocused {
-		sb.WriteString(fmt.Sprintf("\n[green]%s (%d)[white]\n", rule.Rule, rule.IssueCount))
+		sb.WriteString(fmt.Sprintf("\n[green]%s (%d)[white]\n", safeText(rule.Rule), rule.IssueCount))
 		sb.WriteString("[dim]Check: ")
-		sb.WriteString(rule.Checkname)
+		sb.WriteString(safeText(rule.Checkname))
 		sb.WriteString("[white]\n")
 		for i, subject := range rule.Subjects {
 			name := subject.Subject
 			if subject.ArchiveName != "" {
 				name = subject.ArchiveName + " > " + subject.Subject
 			}
-			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [dim](%d)[white]\n", i+1, name, subject.IssueCount))
+			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [dim](%d)[white]\n", i+1, safeText(name), subject.IssueCount))
 		}
 	}
 	return sb.String()
@@ -986,11 +987,11 @@ func (a *App) UpdateProgress(current, total int, message string) {
 	if current == total && current > 0 {
 		// Scan completed - show green
 		progressText = fmt.Sprintf("[yellow]Progress:[white] %d/%d (%.1f%%) [green]%s[white] [green]%s[white]",
-			current, total, percentage, bar, message)
+			current, total, percentage, bar, safeText(message))
 	} else {
 		// Scan in progress - normal colors
 		progressText = fmt.Sprintf("[yellow]Progress:[white] %d/%d (%.1f%%) [green]%s[white] %s",
-			current, total, percentage, bar, message)
+			current, total, percentage, bar, safeText(message))
 	}
 
 	a.progressBar.SetText(progressText)
@@ -1148,7 +1149,7 @@ func (a *App) showSummaryModal() {
 	if err := clipboard.WriteAll(summary); err != nil {
 		// Fallback to OSC 52 for remote/tmux environments
 		if osc52Err := copyToClipboardOSC52(summary); osc52Err != nil {
-			clipboardStatus = "\n\n[red]Note: Could not copy to clipboard: " + err.Error() + "[white]"
+			clipboardStatus = "\n\n[red]Note: Could not copy to clipboard: " + safeText(err.Error()) + "[white]"
 			a.summaryTextView.SetTitle(" Summary (clipboard unavailable) ")
 		} else {
 			clipboardStatus = "\n\n[yellow]Note: Used OSC 52 for clipboard (works if terminal supports it)[white]"
@@ -1159,7 +1160,7 @@ func (a *App) showSummaryModal() {
 	}
 
 	// Set the summary text
-	a.summaryTextView.SetText(summary + clipboardStatus)
+	a.summaryTextView.SetText(summaryDisplayText(summary) + clipboardStatus)
 	a.summaryTextView.ScrollToBeginning()
 
 	// Show the modal by replacing the root
@@ -1188,4 +1189,36 @@ func (a *App) hideSummaryModal() {
 	default:
 		a.app.SetFocus(a.subjectsList)
 	}
+}
+
+// tagBreak follows every '[' of untrusted text: tview opens a tag only when
+// the byte after '[' is a letter, digit, '"', '#', ':' or '-', and U+034F
+// (combining grapheme joiner) is invisible, zero-width and no line break.
+const tagBreak = "\u034f"
+
+// safeText prepares untrusted text for a tview widget. tview.Escape is not
+// enough: it skips tags whose URL field holds other characters, and those
+// reach the terminal as OSC 8 hyperlinks. Text ending in a non-ASCII rune also
+// gets a final tagBreak, so a Prepend rune cannot join a tag written after it.
+func safeText(s string) string {
+	s = output.TermSafe(s)
+	nonASCIIEnd := s != "" && s[len(s)-1] >= utf8.RuneSelf
+	if !nonASCIIEnd && !strings.Contains(s, "[") {
+		return s
+	}
+	s = strings.ReplaceAll(s, "[", "["+tagBreak)
+	if nonASCIIEnd {
+		s += tagBreak
+	}
+	return s
+}
+
+// summaryDisplayText makes the summary safe for display line by line, so it
+// keeps its layout on screen.
+func summaryDisplayText(summary string) string {
+	lines := strings.Split(summary, "\n")
+	for i, line := range lines {
+		lines[i] = safeText(line)
+	}
+	return strings.Join(lines, "\n")
 }
