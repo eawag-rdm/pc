@@ -583,9 +583,9 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		MaxTotalMemory: u.maxTotalMemory,
 	}
 	var content [][]byte
-	var truncated bool
+	var truncated, incomplete bool
 	if kind == "xlsx" {
-		content, truncated, err = ReadXLSX(bytes.NewReader(data), declared, limits)
+		content, truncated, incomplete, err = ReadXLSX(bytes.NewReader(data), declared, limits)
 	} else {
 		content, truncated, err = ReadDOCX(bytes.NewReader(data), declared, limits)
 	}
@@ -611,6 +611,9 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		return false
 	}
 
+	if incomplete {
+		u.recordSkip(name, "Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest.", declared)
+	}
 	text := bytes.Join(content, []byte("\n"))
 	if len(text) == 0 {
 		return false

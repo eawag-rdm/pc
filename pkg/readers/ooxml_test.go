@@ -49,7 +49,7 @@ func TestOOXMLGateRejectsDeclaredBomb(t *testing.T) {
 	assert.NoError(t, zw.Close())
 
 	data := bytes.NewReader(buf.Bytes())
-	_, _, err = ReadXLSX(data, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
+	_, _, _, err = ReadXLSX(data, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
 	assert.True(t, errors.Is(err, ErrOOXMLDeclaredSize), "expected declared-size rejection, got %v", err)
 }
 
@@ -76,7 +76,7 @@ func TestOOXMLGateSumLimit(t *testing.T) {
 
 func TestOOXMLNotZipSentinel(t *testing.T) {
 	data := []byte("just,a,csv\nmisnamed,as,xlsx\n")
-	_, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	_, _, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.True(t, errors.Is(err, ErrOOXMLNotZip))
 	_, _, err = ReadDOCX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.True(t, errors.Is(err, ErrOOXMLNotZip))
@@ -134,7 +134,7 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 	// Every entry passes the 16 KB member gate; extracted text (~400 KB)
 	// busts the cap -> truncation with partial content and NO leaked
 	// producer goroutine (drain pattern, not break).
-	content, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)),
+	content, truncated, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)),
 		ArchiveLimits{MaxMemberSize: 16 * 1024, MaxTotalMemory: 1024 * 1024 * 1024})
 	assert.NoError(t, err)
 	assert.True(t, truncated, "amplified fixture must truncate at the text cap")
@@ -157,13 +157,13 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 
 func TestWrapperMatchesCore(t *testing.T) {
 	file := structs.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}
-	viaWrapper, truncatedW, err := ReadXLSXFile(file, testOOXMLLimits)
+	viaWrapper, truncatedW, _, err := ReadXLSXFile(file, testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.False(t, truncatedW)
 
 	data, err := os.ReadFile(file.Path)
 	assert.NoError(t, err)
-	viaCore, truncatedC, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	viaCore, truncatedC, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.False(t, truncatedC)
 	assert.Equal(t, viaWrapper, viaCore)

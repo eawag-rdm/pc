@@ -36,18 +36,23 @@ var bufferPool = sync.Pool{
 // and at most one sheet per zip entry is opened (truncated = true); these
 // bounds hold up to the declared sizes the gate admits (MaxTotalMemory), not
 // below.
-func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, err error) {
+// A row or sheet the library reports as unparseable yields no cells;
+// incomplete = true reports it and reading continues. Errors the library
+// swallows inside a sheet (malformed XML, a failed read between rows) still
+// end that sheet without a signal. A transient read error (see
+// IsTransientReadError) is returned as err instead.
+func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if err := checkSharedStringsCount(zr, limits.MaxTotalMemory); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	budget := installReadBudget(zr, declaredTotal(zr))
 	xl, err := xlsxreader.NewReaderZip(zr)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	// NOTE: *XlsxFile has no Close; each ReadRows spawns a producer goroutine
 	// whose only exit is draining its channel to EOF. Never break out of the
@@ -73,6 +78,13 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 		for row := range xl.ReadRows(sheet) {
 			if truncated {
 				continue // drain so the producer goroutine exits
+			}
+			if row.Error != nil && !errors.Is(row.Error, errXLSXReadBudget) {
+				if IsTransientReadError(row.Error) {
+					err, truncated = row.Error, true // drain, open no further sheet
+					continue
+				}
+				incomplete = true // a budget stop is reported as truncated
 			}
 			rowBuffer := bufferPool.Get().(*bytes.Buffer)
 			rowBuffer.Reset()
@@ -114,8 +126,11 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 
 		bufferPool.Put(sheetBuffer)
 	}
+	if err != nil {
+		return nil, false, false, err
+	}
 
-	return content, truncated, nil
+	return content, truncated, incomplete, nil
 }
 
 // checkSharedStringsCount rejects a sharedStrings count attribute that would
@@ -260,17 +275,17 @@ func (r *pooledFlateReader) Close() error {
 }
 
 // ReadXLSXFile is the path-based wrapper around ReadXLSX; the *os.File keeps
-// the container streaming from disk exactly as before. The truncated flag is
-// forwarded (the dormant secret-scan consumer will want it on reactivation).
-func ReadXLSXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, error) {
+// the container streaming from disk exactly as before. Both flags are
+// forwarded.
+func ReadXLSXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	return ReadXLSX(f, fi.Size(), limits)
 }

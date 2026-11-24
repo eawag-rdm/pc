@@ -1135,6 +1135,33 @@ func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
 	assert.LessOrEqual(t, nfi.totalMemoryUsed, int64(64*1024), "charge must reflect the capped extraction")
 }
 
+func TestOOXMLMemberRowErrorAck(t *testing.T) {
+	const ack = "Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest."
+	sst := `<sst><si><t>alpha</t></si></sst>`
+	bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
+	path := buildMemberZip(t, map[string][]byte{
+		"mixed.xlsx":   buildXLSX(t, zip.Deflate, sst, []string{`<row r="1"><c r="A1" t="s"><v>0</v></c></row>` + bad}, 1),
+		"onlybad.xlsx": buildXLSX(t, zip.Deflate, sst, []string{bad}, 1),
+	})
+	nfi := InitArchiveIterator(context.Background(), path, "members.zip",
+		ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+	assert.True(t, nfi.HasFilesToUnpack())
+	got := map[string][]byte{}
+	for nfi.HasNext() {
+		nfi.Next()
+		name, content, _ := nfi.UnpackedFile()
+		got[name] = content
+	}
+	assert.Equal(t, map[string][]byte{"mixed.xlsx": []byte("alpha \n")}, got, "the readable rows are still scanned")
+	acked := map[string]int{}
+	for _, m := range nfi.SkipMessages() {
+		if m.Content == ack {
+			acked[m.Source.(structs.File).Name]++
+		}
+	}
+	assert.Equal(t, map[string]int{"mixed.xlsx": 1, "onlybad.xlsx": 1}, acked, "got %+v", nfi.SkipMessages())
+}
+
 func TestOOXMLMemberGateReject(t *testing.T) {
 	// Container member whose inner index declares 1 TB: gate ack, member
 	// skipped, iteration continues to the scannable member behind it.

@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -16,7 +18,7 @@ import (
 
 func TestReadXLSXFile(t *testing.T) {
 	xlsxFile := structs.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx", Size: 0, Suffix: ".xlsx"}
-	content, _, err := ReadXLSXFile(xlsxFile, testOOXMLLimits)
+	content, _, _, err := ReadXLSXFile(xlsxFile, testOOXMLLimits)
 	if err != nil {
 		t.Fatalf("Failed to read XLSX file: %v", err)
 	}
@@ -71,7 +73,7 @@ func TestReadXLSXCrossingCellPrefix(t *testing.T) {
 	sst := `<sst><si><t>` + strings.Repeat("a", 200) + `</t></si><si><t>` + strings.Repeat("B", 250) + `</t></si></sst>`
 	data := buildXLSX(t, zip.Deflate, sst, []string{`<row r="1"><c t="s"><v>0</v></c><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row>`}, 1)
 	read := func(textCap int64) ([][]byte, bool) {
-		content, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)),
+		content, truncated, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)),
 			ArchiveLimits{MaxMemberSize: textCap, MaxTotalMemory: 1 << 20})
 		require.NoError(t, err)
 		return content, truncated
@@ -99,7 +101,7 @@ func TestReadXLSXSharedStringsCount(t *testing.T) {
 	read := func(count string, limits ArchiveLimits) ([][]byte, error) {
 		sst := `<sst count="` + count + `" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
 		data := buildXLSX(t, zip.Deflate, sst, rows, 1)
-		content, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), limits)
+		content, _, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), limits)
 		return content, err
 	}
 	want := [][]byte{[]byte("yes \nno \n")}
@@ -126,7 +128,7 @@ func TestReadXLSXRepeatedSheetBudget(t *testing.T) {
 	// Stored (uncompressed) entries: three workbook entries re-read one part
 	// of empty rows the library never emits; only the byte budget stops it.
 	data := buildXLSX(t, zip.Store, "", []string{strings.Repeat("<row/>", 2000)}, 3)
-	_, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	_, truncated, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	require.NoError(t, err)
 	assert.True(t, truncated, "re-reading a stored part past the read budget must truncate")
 }
@@ -138,17 +140,28 @@ func TestReadXLSXBudgetAfterText(t *testing.T) {
 	// one sheet of text comes back.
 	part := strings.Repeat("<row/>", 1000) + `<row r="1"><c t="inlineStr"><is><t>first</t></is></c></row>`
 	data := buildXLSX(t, zip.Deflate, "", []string{part}, 3)
-	content, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	content, truncated, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	require.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Equal(t, [][]byte{[]byte("first \n")}, content)
+}
+
+func TestReadXLSXBudgetInsideRow(t *testing.T) {
+	// One ~38 KB row: the re-read's refused Read lands inside it, so the
+	// budget stop arrives as that row's error and must not count as incomplete.
+	part := `<row r="1">` + strings.Repeat(`<c t="inlineStr"><is><t>x</t></is></c>`, 1000) + `</row>`
+	data := buildXLSX(t, zip.Deflate, "", []string{part}, 2)
+	_, truncated, incomplete, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	require.NoError(t, err)
+	assert.True(t, truncated)
+	assert.False(t, incomplete, "a budget stop is reported as truncated only")
 }
 
 func TestReadXLSXSheetCap(t *testing.T) {
 	// 50 entries resolve to one empty part: no bytes to charge, so only the
 	// sheet cap (one sheet per zip entry, 4 here) stops them.
 	data := buildXLSX(t, zip.Deflate, "", []string{""}, 50)
-	_, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	_, truncated, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	require.NoError(t, err)
 	assert.True(t, truncated, "sheet entries beyond the zip entry count must truncate")
 }
@@ -160,8 +173,58 @@ func TestReadXLSXReadBudgetNoFalsePositive(t *testing.T) {
 		`<row r="1"><c t="s"><v>0</v></c></row>`,
 		`<row r="1"><c t="s"><v>1</v></c></row>`,
 	}, 2)
-	content, truncated, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	content, truncated, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	require.NoError(t, err)
 	assert.False(t, truncated)
 	assert.Equal(t, [][]byte{[]byte("alpha \n"), []byte("beta \n")}, content)
+}
+
+func TestReadXLSXRowErrorIncomplete(t *testing.T) {
+	sst := `<sst><si><t>alpha</t></si></sst>`
+	good1 := `<row r="1"><c r="A1" t="s"><v>0</v></c></row>`
+	bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
+	good3 := `<row r="3"><c r="A3" t="inlineStr"><is><t>gamma</t></is></c></row>`
+
+	data := buildXLSX(t, zip.Deflate, sst, []string{good1 + bad + good3}, 1)
+	content, truncated, incomplete, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	require.NoError(t, err)
+	assert.True(t, incomplete, "a row the library cannot parse must be reported")
+	assert.False(t, truncated)
+	assert.Equal(t, [][]byte{[]byte("alpha \ngamma \n")}, content)
+
+	data = buildXLSX(t, zip.Deflate, sst, []string{good1 + good3}, 1)
+	_, _, incomplete, err = ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	require.NoError(t, err)
+	assert.False(t, incomplete)
+}
+
+// failAtReader fails the ReadAt that starts at off, as a disk error would.
+type failAtReader struct {
+	*bytes.Reader
+	off int64
+}
+
+func (r failAtReader) ReadAt(p []byte, off int64) (int, error) {
+	if off == r.off {
+		return 0, &fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}
+	}
+	return r.Reader.ReadAt(p, off)
+}
+
+func TestReadXLSXSheetReadErrorIsTransient(t *testing.T) {
+	data := buildXLSX(t, zip.Deflate, "", []string{`<row r="1"><c t="inlineStr"><is><t>alpha</t></is></c></row>`}, 1)
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+	f := zr.File[len(zr.File)-1] // buildXLSX sorts names: the sheet part is last
+	require.Equal(t, "xl/worksheets/sheet0.xml", f.Name)
+	dataOff, err := f.DataOffset()
+	require.NoError(t, err)
+	hdrOff := dataOff - 30 - int64(len(f.Name)) - int64(len(f.Extra)) // local file header
+
+	content, truncated, incomplete, err := ReadXLSX(failAtReader{bytes.NewReader(data), hdrOff}, int64(len(data)), testOOXMLLimits)
+	require.Error(t, err)
+	assert.True(t, IsTransientReadError(err), "got %v", err)
+	assert.Nil(t, content)
+	assert.False(t, truncated)
+	assert.False(t, incomplete)
 }

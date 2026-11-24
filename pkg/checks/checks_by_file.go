@@ -801,10 +801,10 @@ func lowerAll(body [][]byte) [][]byte {
 func scanOOXMLFile(ctx context.Context, file structs.File, batch *Batch, rules []*BoundRule, kind string) ([]structs.Message, bool) {
 	limits := batch.limits
 	var content [][]byte
-	var truncated bool
+	var truncated, incomplete bool
 	var err error
 	if kind == "xlsx" {
-		content, truncated, err = readers.ReadXLSXFile(file, limits)
+		content, truncated, incomplete, err = readers.ReadXLSXFile(file, limits)
 	} else {
 		content, truncated, err = readers.ReadDOCXFile(file, limits)
 	}
@@ -824,6 +824,10 @@ func scanOOXMLFile(ctx context.Context, file structs.File, batch *Batch, rules [
 		}
 		reason := "Skipped content scan of file: container could not be parsed."
 		return append(messages, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason}), true
+	}
+	if incomplete {
+		reason := "Content scan of file incomplete: parts of the workbook could not be read; scanned the rest."
+		messages = append(messages, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason})
 	}
 	if truncated {
 		// Partial content WAS scanned - walk-cap wording, not "Skipped".

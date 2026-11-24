@@ -186,3 +186,51 @@ func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
 		})
 	}
 }
+
+func TestTopLevelXLSXRowErrorAck(t *testing.T) {
+	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+	parts := map[string]string{
+		"xl/workbook.xml":            `<workbook ` + ns + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/styles.xml":              `<styleSheet ` + ns + `/>`,
+		"xl/sharedStrings.xml":       `<sst><si><t>password</t></si></sst>`,
+		// Row 2 indexes past the shared strings, so the library drops it.
+		"xl/worksheets/sheet1.xml": `<worksheet ` + ns + `><sheetData>` +
+			`<row r="1"><c r="A1" t="s"><v>0</v></c></row>` +
+			`<row r="2"><c r="A2" t="s"><v>99</v></c></row>` +
+			`</sheetData></worksheet>`,
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range parts {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "partial.xlsx")
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, structs.File{Path: path, Name: "partial.xlsx"})
+	const ack = "Content scan of file incomplete: parts of the workbook could not be read; scanned the rest."
+	acks, found := 0, false
+	for _, m := range msgs {
+		if m.Skipped && m.Content == ack && m.Reason == ack {
+			acks++
+		}
+		if !m.Skipped && strings.Contains(strings.ToLower(m.Content), "password") {
+			found = true
+		}
+	}
+	if acks != 1 || !found {
+		t.Errorf("want one incomplete ack and the keyword finding, got %+v", msgs)
+	}
+}
