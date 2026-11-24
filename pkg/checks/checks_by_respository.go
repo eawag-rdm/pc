@@ -99,28 +99,34 @@ func isReadMe(file structs.File, names []string) bool {
 	return false
 }
 
+// packageReadme returns the readme file at the top level of the package (no
+// "/" in its RelPath), the last in list order if there are several; a readme
+// in a subfolder or a directory never counts.
+func packageReadme(files []structs.File, names []string) (structs.File, bool) {
+	var readme structs.File
+	found := false
+	for _, file := range files {
+		if file.IsDir || strings.Contains(file.RelPath, "/") || !isReadMe(file, names) {
+			continue
+		}
+		readme, found = file, true
+	}
+	return readme, found
+}
+
 // Readme File is part of the package
 func hasReadme(repository structs.Repository, names []string) []structs.Message {
-	for _, file := range repository.Files {
-		if isReadMe(file, names) {
-			return nil
-		}
+	if _, ok := packageReadme(repository.Files, names); ok {
+		return nil
 	}
-	return []structs.Message{{Content: "No ReadMe file in repository.", Source: repository}}
+	return []structs.Message{{Content: "No ReadMe file at the top level of the repository.", Source: repository}}
 }
 
 // Readme File is part of the package
 func readMeContainsTOC(repository structs.Repository, names []string) []structs.Message {
-	// check if the readme file is part of the repository
-	var readmeFile = structs.File{}
-	for _, file := range repository.Files {
-		if isReadMe(file, names) {
-			readmeFile = file
-		}
-	}
-
 	// if no readme, the check is not applicable
-	if (structs.File{}) == readmeFile {
+	readmeFile, ok := packageReadme(repository.Files, names)
+	if !ok {
 		return nil
 	}
 

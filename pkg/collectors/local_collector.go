@@ -137,6 +137,7 @@ func LocalCollector(path string, config config.Config) ([]structs.File, error) {
 			}
 			dir := structs.ToFile(currentPath, d.Name(), -1, "")
 			dir.RelPath = rel
+			dir.IsDir = true
 			foundFiles = append(foundFiles, dir)
 			if attrs.depth > 0 && strings.Count(rel, "/") >= attrs.depth {
 				// Boundary-depth directory: listed but not descended.

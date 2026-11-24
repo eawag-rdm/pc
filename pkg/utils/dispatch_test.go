@@ -264,7 +264,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := []structs.File{
-		{Path: readme, Name: "readme.md", RelPath: "docs/readme.md"},
+		{Path: readme, Name: "readme.md", RelPath: "readme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "raw/data.csv"},
 	}
 

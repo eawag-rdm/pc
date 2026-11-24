@@ -182,7 +182,7 @@ check = "IsFileNameTooLong"
   maxLength = 64
 
 [[rule]]
-# The repository readme must be present; which filenames count is the check's
+# A top-level readme must be present; which filenames count is the check's
 # built-in default list (readme_names overrides it). ReadMeContainsTOC reads this rule.
 name  = "readme-present"
 check = "HasReadme"

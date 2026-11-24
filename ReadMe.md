@@ -17,7 +17,7 @@ Checks are run by file / repository (data package):
 - IsFileNameTooLong (>maxLength bytes, default 64)
 
 **By repository:**
-- HasReadme (a readme file exists in the repository)
+- HasReadme (a readme file exists at the top level of the repository)
 - ReadMeContainsTOC (readme mentions each file contained in the repository)
 
 Archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.7z`) are also supported: file-name checks

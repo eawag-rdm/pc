@@ -199,6 +199,11 @@ func TestLocalCollectorRelPath(t *testing.T) {
 			"d1/d2":        "d2",
 			"d1/d2/f2.txt": "f2.txt",
 		})
+		for _, f := range files {
+			if wantDir := f.Name == "d1" || f.Name == "d2"; f.IsDir != wantDir {
+				t.Errorf("entry %q: IsDir = %v, want %v", f.RelPath, f.IsDir, wantDir)
+			}
+		}
 	})
 
 	t.Run("depth-limited walk", func(t *testing.T) {

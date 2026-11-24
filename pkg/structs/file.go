@@ -23,6 +23,7 @@ type File struct {
 	Size        int64
 	Suffix      string
 	IsArchive   bool
+	IsDir       bool   // a directory entry (set by the local collector only)
 	ArchiveName string // Name of parent archive if this file is inside an archive
 	// MemberNames is dispatch's hand-off for the single-walk fusion: dispatch
 	// sets it only on the File it passes to the archive-member check and it is

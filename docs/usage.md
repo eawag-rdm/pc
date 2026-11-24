@@ -168,8 +168,10 @@ exception is `IsFreeOfSecrets`, whose synthesized rule is disabled - the secret
 scan is opt-in (see below).
 
 `HasReadme` takes exactly **one** rule: it defines what counts as the repository
-readme, and a second definition is refused. `ReadMeContainsTOC` takes no
-parameters of its own - it reads that rule's `readme_names`.
+readme, and a second definition is refused. Only a readme directly inside the
+scanned location counts, not one in a subfolder (CKAN resources form a flat
+list). `ReadMeContainsTOC` takes no parameters of its own - it reads that rule's
+`readme_names`.
 
 `IsFileNameTooLong` takes one optional parameter, `maxLength`: the most bytes a
 file name's last path component may have (default 64); anything but a positive

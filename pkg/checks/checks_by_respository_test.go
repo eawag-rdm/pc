@@ -3,6 +3,7 @@ package checks
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/eawag-rdm/pc/pkg/config"
@@ -252,4 +253,112 @@ func TestReadMeContainsTOCReadFailureIsTransient(t *testing.T) {
 	if len(result) != 1 || !result[0].Skipped || !result[0].Transient {
 		t.Errorf("want one transient skip ack, got %+v", result)
 	}
+}
+
+// TestPackageReadme: only a top-level readme file is the package readme, the
+// last one in list order among several; a nested readme or a directory never
+// counts.
+func TestPackageReadme(t *testing.T) {
+	dir := t.TempDir()
+	topPath := filepath.Join(dir, "README.md")
+	otherTopPath := filepath.Join(dir, "readme.txt")
+	nestedPath := filepath.Join(dir, "lib", "README.md")
+	if err := os.MkdirAll(filepath.Dir(nestedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		topPath:      "- data.csv\n- lib\n",
+		otherTopPath: "- data.csv\n",
+		nestedPath:   "vendored library\n",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The readmes list different files, so which files ReadMeContainsTOC reports
+	// missing shows which readme was read.
+
+	const noReadme = "No ReadMe file at the top level of the repository."
+
+	t.Run("nested readme only", func(t *testing.T) {
+		repo := structs.Repository{Files: []structs.File{
+			{Name: "data.csv", RelPath: "data.csv"},
+			{Name: "README.md", RelPath: "lib/README.md", Path: nestedPath},
+		}}
+		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); len(msgs) != 1 || msgs[0].Content != noReadme {
+			t.Errorf("a nested readme must not satisfy HasReadme, got %+v", msgs)
+		}
+		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
+			t.Errorf("a nested readme must not be read, got %+v", msgs)
+		}
+	})
+
+	t.Run("top-level readme wins over a later nested one", func(t *testing.T) {
+		repo := structs.Repository{Files: []structs.File{
+			{Name: "README.md", RelPath: "README.md", Path: topPath},
+			{Name: "data.csv", RelPath: "data.csv"},
+			{Name: "lib", RelPath: "lib", IsDir: true},
+			{Name: "README.md", RelPath: "lib/README.md", Path: nestedPath},
+		}}
+		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); msgs != nil {
+			t.Errorf("a top-level readme satisfies HasReadme, got %+v", msgs)
+		}
+		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
+			t.Errorf("expected the top-level readme to be read, got %+v", msgs)
+		}
+	})
+
+	t.Run("last of several top-level readmes wins", func(t *testing.T) {
+		repo := structs.Repository{Files: []structs.File{
+			{Name: "README.md", RelPath: "README.md", Path: topPath},
+			{Name: "readme.txt", RelPath: "readme.txt", Path: otherTopPath},
+			{Name: "lib", RelPath: "lib", IsDir: true},
+			{Name: "data.csv", RelPath: "data.csv"},
+		}}
+		msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo)
+		if len(msgs) != 1 || !strings.Contains(msgs[0].Content, "'lib'") || strings.Contains(msgs[0].Content, "data.csv") {
+			t.Errorf("expected readme.txt to be read (lib missing, data.csv listed), got %+v", msgs)
+		}
+	})
+
+	t.Run("directory named readme", func(t *testing.T) {
+		repo := structs.Repository{Files: []structs.File{
+			{Name: "readme.md", RelPath: "readme.md", Path: dir, IsDir: true},
+			{Name: "data.csv", RelPath: "data.csv"},
+		}}
+		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); len(msgs) != 1 {
+			t.Errorf("expected the missing-readme message, got %+v", msgs)
+		}
+		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
+			t.Errorf("expected no message without a readme file, got %+v", msgs)
+		}
+	})
+
+	t.Run("directory named readme with a readme inside", func(t *testing.T) {
+		repo := structs.Repository{Files: []structs.File{
+			{Name: "readme.md", RelPath: "readme.md", Path: dir, IsDir: true},
+			{Name: "README.md", RelPath: "readme.md/README.md", Path: nestedPath},
+			{Name: "data.csv", RelPath: "data.csv"},
+		}}
+		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); len(msgs) != 1 || msgs[0].Content != noReadme {
+			t.Errorf("expected the missing-readme message, got %+v", msgs)
+		}
+		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
+			t.Errorf("expected no message without a top-level readme, got %+v", msgs)
+		}
+	})
+
+	t.Run("CKAN resource is top level", func(t *testing.T) {
+		// A file built by ToFileWithDisplay, as the CKAN collector does, has the
+		// resource name as RelPath and so counts as top level.
+		readme := structs.ToFileWithDisplay(otherTopPath, "readme.txt", "readme.txt", 0, "", "")
+		data := structs.ToFileWithDisplay(filepath.Join(dir, "data.csv"), "data.csv", "data.csv", 0, "", "")
+		repo := structs.Repository{Files: []structs.File{readme, data}}
+		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); msgs != nil {
+			t.Errorf("a CKAN readme resource satisfies HasReadme, got %+v", msgs)
+		}
+		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
+			t.Errorf("expected the CKAN readme to be read (data.csv listed), got %+v", msgs)
+		}
+	})
 }
