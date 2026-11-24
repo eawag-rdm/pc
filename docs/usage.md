@@ -329,7 +329,11 @@ instead), and only archive members within `maxArchiveFileSize` /
 text-extracted and keyword-scanned both at top level and inside archives;
 their zip index is checked against the same limits before parsing, and
 over-long extractions are truncated with an acknowledgement (the truncated
-part is still scanned). PDFs are text-extracted (sandboxed PDFium) and
+part is still scanned). For `.docx` the main document text is scanned,
+including tables, text boxes, tracked deletions and moved text, field
+instructions, and the targets of external links, so a finding can point at
+text that Word does not display; headers, footers, footnotes, endnotes and
+comments are not scanned. PDFs are text-extracted (sandboxed PDFium) and
 keyword-scanned page by page - findings cite the page.
 
 `maxPDFFileSize` (default 1 MB) and `maxPDFPages` (default 10) are

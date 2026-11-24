@@ -911,6 +911,49 @@ func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 	}
 }
 
+// A docx with two word/document.xml parts is refused as unparsable: no finding
+// from either part. The single-part control shows the keyword is findable.
+func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
+	doc := []byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>password</w:t></w:r></w:p></w:body></w:document>`)
+	for _, parts := range []int{1, 2} {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for range parts {
+			w, err := zw.Create("word/document.xml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write(doc); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "notes.docx")
+		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
+		msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, structs.File{Path: path, Name: "notes.docx"})
+		var acks, findings int
+		for _, m := range msgs {
+			if m.Skipped && m.Reason == "Skipped content scan of file: container could not be parsed." {
+				acks++
+			} else if !m.Skipped {
+				findings++
+			}
+		}
+		if parts == 1 && (acks != 0 || findings != 1) {
+			t.Errorf("single part: want one finding and no ack, got %v", msgs)
+		}
+		if parts == 2 && (acks != 1 || findings != 0) {
+			t.Errorf("duplicate part: want one parse ack and no finding, got %v", msgs)
+		}
+	}
+}
+
 // TestOOXMLUnreadableEmitsReadSkipAck: a container that cannot be opened is a
 // read failure like any file's, not a parse verdict, so it is not cached.
 func TestOOXMLUnreadableEmitsReadSkipAck(t *testing.T) {

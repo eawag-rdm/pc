@@ -627,7 +627,7 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		if kind == "xlsx" {
 			content, truncated, incomplete, err = readXLSXZip(zr, limits)
 		} else {
-			content, truncated, err = readDOCXGated(br, declared, limits)
+			content, truncated, err = readDOCXZip(zr, limits)
 		}
 	}
 	if errors.Is(err, ErrOOXMLNotZip) {

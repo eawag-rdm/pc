@@ -6,7 +6,6 @@ require (
 	github.com/BurntSushi/toml v1.4.0
 	github.com/atotto/clipboard v0.1.4
 	github.com/bodgit/sevenzip v1.6.0
-	github.com/fumiama/go-docx v0.0.0-20240924153044-f7d29bb5c371
 	github.com/gdamore/tcell/v2 v2.8.1
 	github.com/klippa-app/go-pdfium v1.19.6
 	github.com/rivo/tview v0.0.0-20250625164341-a4a78f1e05cb
@@ -20,7 +19,6 @@ require (
 	github.com/bodgit/plumbing v1.3.0 // indirect
 	github.com/bodgit/windows v1.0.1 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
-	github.com/fumiama/imgsz v0.0.2 // indirect
 	github.com/gdamore/encoding v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/errwrap v1.0.0 // indirect
