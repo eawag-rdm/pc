@@ -958,8 +958,7 @@ func (a *App) HideProgressBar() {
 
 func (a *App) UpdateProgress(current, total int, message string) {
 	if total == 0 {
-		a.progressBar.SetText("Initializing scan...")
-		a.app.QueueUpdateDraw(func() {})
+		a.app.QueueUpdateDraw(func() { a.progressBar.SetText("Initializing scan...") })
 		return
 	}
 
@@ -994,8 +993,8 @@ func (a *App) UpdateProgress(current, total int, message string) {
 			current, total, percentage, bar, safeText(message))
 	}
 
-	a.progressBar.SetText(progressText)
-	a.app.QueueUpdateDraw(func() {})
+	// Called from the scan goroutine: widgets are touched only on the event loop.
+	a.app.QueueUpdateDraw(func() { a.progressBar.SetText(progressText) })
 }
 
 // UpdateScanProgress draws one progress report from the scan engine. The engine
@@ -1030,21 +1029,23 @@ func progressLabel(p structs.Progress) string {
 }
 
 func (a *App) UpdateData(newData *ScanResult) {
-	a.data = newData
-	a.data.BuildCache() // Build lookup maps once
+	newData.BuildCache() // Build lookup maps once, before the UI can see newData
 
-	a.populateSubjectsList()
-	a.populateChecksList()
-	a.populateLeftSections() // Update navigation counts
-	a.updateInfo()
+	// Called from the scan goroutine: state and widgets are touched only on the event loop.
+	a.app.QueueUpdateDraw(func() {
+		a.data = newData
 
-	// Auto-select first subject if available
-	a.autoSelectFirstSubject()
+		a.populateSubjectsList()
+		a.populateChecksList()
+		a.populateLeftSections() // Update navigation counts
+		a.updateInfo()
 
-	// Focus the navigation panel so user can immediately start navigating
-	a.focusSubjects()
+		// Auto-select first subject if available
+		a.autoSelectFirstSubject()
 
-	a.app.QueueUpdateDraw(func() {})
+		// Focus the navigation panel so user can immediately start navigating
+		a.focusSubjects()
+	})
 }
 
 func (a *App) autoSelectFirstSubject() {
