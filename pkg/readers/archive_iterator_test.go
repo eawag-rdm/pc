@@ -1122,6 +1122,109 @@ func TestOOXMLMemberCancelledContext(t *testing.T) {
 	assert.Empty(t, nfi.SkipMessages(), "cancellation must not be acknowledged as a member skip")
 }
 
+// OOXML members are charged their inner declared size plus 4 KiB per inner
+// entry whether or not they yield text; past 4x MaxTotalMemory every later
+// OOXML member is dropped under one ack.
+func TestOOXMLMemberDeclaredBudget(t *testing.T) {
+	const reason = "Stopped content scan of OOXML members in archive: they declare more than 4x the total archive memory limit (%d bytes); the remaining OOXML members were not scanned."
+	const entryCharge = 4 << 10
+	charge := func(data []byte) (declared, charged int64) {
+		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		require.NoError(t, err)
+		return declaredTotal(zr), declaredTotal(zr) + int64(len(zr.File))*entryCharge
+	}
+	type member struct {
+		name string
+		data []byte
+	}
+	writeZip := func(members ...member) string {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, m := range members {
+			w, err := zw.Create(m.name)
+			require.NoError(t, err)
+			_, err = w.Write(m.data)
+			require.NoError(t, err)
+		}
+		require.NoError(t, zw.Close())
+		path := filepath.Join(t.TempDir(), "members.zip")
+		require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+		return path
+	}
+	walk := func(path string, maxTotal int64) (map[string]string, []structs.Message, int64) {
+		nfi := InitArchiveIterator(context.Background(), path, "members.zip",
+			ArchiveLimits{MaxMemberSize: maxTotal, MaxTotalMemory: maxTotal, MaxMemberCount: 1000}, nil)
+		got := map[string]string{}
+		if nfi.HasFilesToUnpack() {
+			for nfi.HasNext() {
+				nfi.Next()
+				name, content, _ := nfi.UnpackedFile()
+				got[name] = string(content)
+			}
+		}
+		return got, nfi.SkipMessages(), nfi.ooxmlDeclared
+	}
+	plain := member{"plain.txt", []byte("ordinary text content\n")}
+
+	// Stickiness: a text-less workbook padded with empty rows out-charges the
+	// text one. The budget admits three text-less members with room left for
+	// the text one; the fourth does not fit, so the text one behind it is
+	// dropped although it would fit.
+	empty := buildXLSX(t, zip.Deflate, "", []string{strings.Repeat(`<row/>`, 2000)}, 1)
+	withText := buildXLSX(t, zip.Deflate, `<sst><si><t>SECRETWORD</t></si></sst>`, []string{`<row r="1"><c t="s"><v>0</v></c></row>`}, 1)
+	_, ce := charge(empty)
+	_, ct := charge(withText)
+	limit := (3*ce + ct + 3) / 4
+	remaining := 4*limit - 3*ce
+	require.GreaterOrEqual(t, remaining, ct, "the text workbook must fit what remains")
+	require.Less(t, remaining, ce, "the fourth text-less workbook must not fit")
+	path := writeZip(member{"e1.xlsx", empty}, member{"e2.xlsx", empty}, member{"e3.xlsx", empty},
+		member{"e4.xlsx", empty}, member{"text.xlsx", withText}, plain)
+
+	got, msgs, charged := walk(path, limit)
+	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
+	assert.Equal(t, 3*ce, charged)
+	require.Len(t, msgs, 1, "one archive-level ack however many members were dropped")
+	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Reason)
+	assert.False(t, msgs[0].Transient)
+
+	// Control: room for every member.
+	got, msgs, _ = walk(path, 10*limit)
+	assert.Contains(t, got["text.xlsx"], "SECRETWORD")
+	assert.Contains(t, got, "plain.txt")
+	assert.Empty(t, msgs)
+
+	// Entry floor: 300 one-byte entries make a member that declares little but
+	// is charged by entry count. The budget holds its declared bytes hundreds of
+	// times over, yet admits only two such members.
+	base := buildXLSX(t, zip.Deflate, "", []string{`<row/>`}, 1)
+	zr, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
+	require.NoError(t, err)
+	var fb bytes.Buffer
+	zw := zip.NewWriter(&fb)
+	for _, f := range zr.File {
+		require.NoError(t, zw.Copy(f))
+	}
+	for i := 0; i < 300; i++ {
+		w, err := zw.Create(fmt.Sprintf("xl/media/%d", i))
+		require.NoError(t, err)
+		_, err = w.Write([]byte{'x'})
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	floor := fb.Bytes()
+	df, cf := charge(floor)
+	limit = cf * 5 / 8 // budget 2.5 members
+	require.Greater(t, 4*limit, 100*df)
+	path = writeZip(member{"f1.xlsx", floor}, member{"f2.xlsx", floor}, member{"f3.xlsx", floor}, plain)
+
+	got, msgs, charged = walk(path, limit)
+	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
+	assert.Equal(t, 2*cf, charged)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Reason)
+}
+
 func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
 	// Amplified container: small zip entries, ~400 KB extracted. Member cap
 	// 16 KB -> truncated ack, partial text scanned, charge stays bounded.

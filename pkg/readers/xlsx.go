@@ -46,6 +46,12 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 	if err != nil {
 		return nil, false, false, err
 	}
+	return readXLSXZip(zr, limits)
+}
+
+// readXLSXZip is ReadXLSX after the declared-size gate, so the archive
+// iterator can reuse the container it opened for its own budget.
+func readXLSXZip(zr *zip.Reader, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	if err := checkSharedStringsCount(zr, limits.MaxTotalMemory); err != nil {
 		return nil, false, false, err
 	}
@@ -198,7 +204,7 @@ func declaredTotal(zr *zip.Reader) int64 {
 // its parts declare (a worksheet part re-read through many sheet entries).
 var errXLSXReadBudget = errors.New("xlsx read more decompressed data than its parts declare")
 
-// readBudget charges every decompressed byte of one ReadXLSX call; reads
+// readBudget charges every decompressed byte of one readXLSXZip call; reads
 // happen on the library's producer goroutines, hence atomic.
 type readBudget struct {
 	used  atomic.Int64

@@ -89,6 +89,12 @@ type UnpackedFileIterator struct {
 	pdfWallTime      time.Duration
 	pdfBudgetAckSent bool
 
+	// ooxmlDeclared sums the charges (inner declared sizes plus the per-entry
+	// floor) of OOXML members parsed so far, bounded by walkByteBudget;
+	// ooxmlBudgetAckSent: its one ack is out and later OOXML members are dropped.
+	ooxmlDeclared      int64
+	ooxmlBudgetAckSent bool
+
 	// candidateCount tracks unpack candidates (regular, size > 0, name-filter
 	// pass) for the tar family, where counting is only possible inline during
 	// the single pass. zip/7z pre-count over their indexes instead.
@@ -125,8 +131,13 @@ type UnpackedFileIterator struct {
 }
 
 // declaredSizeBudgetMultiple bounds per-archive decompression work relative to
-// maxTotalMemory: the 7z declared-size gate and the tar.gz walk cap.
+// maxTotalMemory: the 7z declared-size gate, the tar.gz walk cap and the OOXML
+// member budget.
 const declaredSizeBudgetMultiple = 4
+
+// ooxmlEntryCharge is the floor charged per inner OOXML entry: an entry costs
+// work even when it declares almost nothing.
+const ooxmlEntryCharge = 4 << 10
 
 var errWalkCapExceeded = errors.New("archive walk cap exceeded")
 
@@ -242,7 +253,8 @@ func (u *UnpackedFileIterator) recordSkip(memberName, reason string, memberSize 
 }
 
 // recordArchiveSkip appends a skip acknowledgement for the archive as a whole
-// (declared-size gate, walk cap, unreadable archive, PDF engine unavailable).
+// (declared-size gate, walk cap, unreadable archive, PDF engine unavailable,
+// PDF time budget, OOXML member budget).
 // Source is the archive File itself with an empty ArchiveName, matching the
 // existing archive-level message convention. transient marks a skip the server
 // must not cache.
@@ -316,6 +328,11 @@ func (u *UnpackedFileIterator) declaredSizeGateSkipReason() string {
 // walkCapSkipReason: tar.gz walk stopped after decompressing the cap.
 func (u *UnpackedFileIterator) walkCapSkipReason() string {
 	return fmt.Sprintf("Stopped content scan of archive: decompressed data exceeds %dx the total archive memory limit (%d bytes).", declaredSizeBudgetMultiple, u.maxTotalMemory)
+}
+
+// ooxmlBudgetSkipReason: OOXML members past the per-archive declared budget.
+func (u *UnpackedFileIterator) ooxmlBudgetSkipReason() string {
+	return fmt.Sprintf("Stopped content scan of OOXML members in archive: they declare more than %dx the total archive memory limit (%d bytes); the remaining OOXML members were not scanned.", declaredSizeBudgetMultiple, u.maxTotalMemory)
 }
 
 // memberOpenSkipReason: the archive library could not open or read the member.
@@ -570,7 +587,9 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 // buffers it as ONE concatenated block (per-sheet indexing is lost for
 // members - documented trade-off). Extracted text is what gets charged to the
 // archive memory budget; the extraction cap is the remaining budget, so
-// shared-string amplification cannot blow past it.
+// shared-string amplification cannot blow past it. The container's declared
+// inner size plus a floor per inner entry is charged to a separate
+// per-archive OOXML budget, text or not.
 func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64, r io.Reader, kind string) bool {
 	// Text-less members never return to the caller, so a cancelled caller is
 	// only seen here: end the walk silently, as the PDF path does.
@@ -591,10 +610,25 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 	}
 	var content [][]byte
 	var truncated, incomplete bool
-	if kind == "xlsx" {
-		content, truncated, incomplete, err = ReadXLSX(bytes.NewReader(data), declared, limits)
-	} else {
-		content, truncated, err = ReadDOCX(bytes.NewReader(data), declared, limits)
+	br := bytes.NewReader(data)
+	zr, err := ooxmlZipReader(br, declared, limits)
+	if err == nil {
+		charge := declaredTotal(zr) + int64(len(zr.File))*ooxmlEntryCharge
+		// Sticky: once acknowledged, no later OOXML member is parsed. The
+		// charged total never exceeds the budget, so the subtraction cannot wrap.
+		if u.ooxmlBudgetAckSent || charge > walkByteBudget(u.maxTotalMemory)-u.ooxmlDeclared {
+			if !u.ooxmlBudgetAckSent {
+				u.ooxmlBudgetAckSent = true
+				u.recordArchiveSkip(u.ooxmlBudgetSkipReason(), false)
+			}
+			return false
+		}
+		u.ooxmlDeclared += charge
+		if kind == "xlsx" {
+			content, truncated, incomplete, err = readXLSXZip(zr, limits)
+		} else {
+			content, truncated, err = readDOCXGated(br, declared, limits)
+		}
 	}
 	if errors.Is(err, ErrOOXMLNotZip) {
 		// Misnamed member: classify the raw bytes like the sniff path would.

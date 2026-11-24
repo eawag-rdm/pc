@@ -16,6 +16,13 @@ func ReadDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 	if _, err := ooxmlZipReader(r, size, limits); err != nil {
 		return nil, false, err
 	}
+	return readDOCXGated(r, size, limits)
+}
+
+// readDOCXGated is ReadDOCX after the declared-size gate, so the archive
+// iterator, which runs the gate itself, does not repeat it. go-docx still
+// opens the container itself, as before.
+func readDOCXGated(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, err error) {
 	doc, err := docx.Parse(r, size)
 	if err != nil {
 		return nil, false, err
