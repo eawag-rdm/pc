@@ -193,24 +193,58 @@ func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string,
 	return fileList, false, nil
 }
 
-func IsSupportedArchive(filePath string) bool {
-	if strings.HasSuffix(filePath, ".zip") {
-		return true
-	} else if strings.HasSuffix(filePath, ".tar") {
-		return true
-	} else if strings.HasSuffix(filePath, ".7z") {
-		return true
-	} else if strings.HasSuffix(filePath, ".tar.gz") {
-		return true
+// archiveKind is an archive format as told by the file name.
+type archiveKind uint8
+
+const (
+	archiveNone archiveKind = iota
+	archiveZip
+	archiveTar
+	archiveTarGz
+	archive7z
+)
+
+// hasSuffixFold is strings.HasSuffix ignoring ASCII case, without allocating.
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
+}
+
+// archiveKindOf classifies a name by its extension, ignoring case. A bare .gz
+// is not an archive kind.
+func archiveKindOf(name string) archiveKind {
+	if name == "" {
+		return archiveNone
 	}
-	return false
+	// The last byte rules out most non-archives before any suffix comparison.
+	switch name[len(name)-1] | 0x20 {
+	case 'p':
+		if hasSuffixFold(name, ".zip") {
+			return archiveZip
+		}
+	case 'r':
+		if hasSuffixFold(name, ".tar") {
+			return archiveTar
+		}
+	case 'z':
+		switch {
+		case hasSuffixFold(name, ".7z"):
+			return archive7z
+		case hasSuffixFold(name, ".tar.gz"), hasSuffixFold(name, ".tgz"):
+			return archiveTarGz
+		}
+	}
+	return archiveNone
+}
+
+func IsSupportedArchive(filePath string) bool {
+	return archiveKindOf(filePath) != archiveNone
 }
 
 // IsStreamListArchive reports whether listing this archive's members costs a
 // decompression of the stream, which of the supported formats only .tar.gz does
 // (zip and 7z carry an index, tar seeks over member bodies).
 func IsStreamListArchive(filePath string) bool {
-	return strings.HasSuffix(filePath, ".tar.gz")
+	return archiveKindOf(filePath) == archiveTarGz
 }
 
 // ReadArchiveFileList lists an archive's members for the name checks.
@@ -235,15 +269,16 @@ func ReadArchiveFileList(file structs.File, maxMembers int, maxTotalMemory int64
 	// Use DisplayName for archive reference (CKAN resource name or filename)
 	archiveDisplayName := file.GetDisplayName()
 
-	if strings.HasSuffix(file.Name, ".zip") {
+	switch archiveKindOf(file.Name) {
+	case archiveZip:
 		return ReadZipFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
-	} else if strings.HasSuffix(file.Name, ".tar") {
+	case archiveTar:
 		return ReadTarFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
-	} else if strings.HasSuffix(file.Name, ".7z") {
+	case archive7z:
 		return Read7ZipFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
-	} else if strings.HasSuffix(file.Name, ".tar.gz") {
+	case archiveTarGz:
 		return ReadTarGzFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers, maxTotalMemory)
-	} else {
+	default:
 		return []structs.File{}, false, nil
 	}
 }

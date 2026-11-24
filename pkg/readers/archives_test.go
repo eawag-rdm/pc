@@ -164,8 +164,7 @@ func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
 		// A bare .gz matches no branch of the dispatch, so the path behind the
 		// name is never opened.
 		{file: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.gz", DisplayName: "test.gz", Suffix: ".gz"}},
-		// .tgz is deliberately unrecognized: neither the dispatch nor the
-		// predicate claims it.
+		// .tgz is a tar.gz: both the dispatch and the predicate claim it.
 		{file: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tgz", DisplayName: "test.tgz", Suffix: ".tgz"}},
 	}
 	for _, test := range fixtures {
@@ -176,6 +175,36 @@ func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
 				"a one-byte walk budget must stop exactly the listings that decompress")
 			assert.Len(t, list, test.members)
 		})
+	}
+}
+
+func TestArchiveNameClassification(t *testing.T) {
+	tests := []struct {
+		name      string
+		supported bool
+		stream    bool
+	}{
+		{"a.zip", true, false},
+		{"B.ZIP", true, false},
+		{"x.Zip", true, false},
+		{"a.tar", true, false},
+		{"A.7Z", true, false},
+		{"data.TAR.GZ", true, true},
+		{"data.Tar.Gz", true, true},
+		{"data.tgz", true, true},
+		{"DATA.TGZ", true, true},
+		{"data.gz", false, false},
+		{"data.txt", false, false},
+		{"script.R", false, false},
+		{"notes.cpp", false, false},
+		{"data.npz", false, false},
+		{"x.gz", false, false},
+		{"7z", false, false},
+		{"", false, false},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.supported, IsSupportedArchive(tt.name), "IsSupportedArchive(%q)", tt.name)
+		assert.Equal(t, tt.stream, IsStreamListArchive(tt.name), "IsStreamListArchive(%q)", tt.name)
 	}
 }
 

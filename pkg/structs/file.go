@@ -4,6 +4,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 type Repository struct {
@@ -62,8 +63,16 @@ func ToFileWithDisplay(fpath string, name string, displayName string, size int64
 	}
 	isArchive := false
 	ext := path.Ext(name)
-	if ext == ".zip" || ext == ".tar" || ext == ".gz" || ext == ".7z" {
-		isArchive = true
+	if ext != "" {
+		// The last byte rules out most non-archives before any comparison.
+		switch ext[len(ext)-1] | 0x20 {
+		case 'p':
+			isArchive = strings.EqualFold(ext, ".zip")
+		case 'r':
+			isArchive = strings.EqualFold(ext, ".tar")
+		case 'z':
+			isArchive = strings.EqualFold(ext, ".gz") || strings.EqualFold(ext, ".tgz") || strings.EqualFold(ext, ".7z")
+		}
 	}
 	return File{
 		Path:        fpath,

@@ -740,6 +740,33 @@ func TestTarGzNormalScan(t *testing.T) {
 	assert.Equal(t, int64(2*len(text)), nfi.totalMemoryUsed)
 }
 
+// TestArchiveIteratorOpensCaseFoldedAndTgzNames checks that an upper-case
+// extension and .tgz reach their readers instead of the unsupported branch.
+func TestArchiveIteratorOpensCaseFoldedAndTgzNames(t *testing.T) {
+	text := []byte("text line\n")
+	zipPath := buildMemberZip(t, map[string][]byte{"a.txt": text})
+	tgzPath := filepath.Join(t.TempDir(), "data.tgz")
+	writeTarGzFixture(t, tgzPath, []struct {
+		name    string
+		content []byte
+	}{{"a.txt", text}})
+
+	for _, tc := range []struct{ path, name string }{{zipPath, "B.ZIP"}, {tgzPath, "data.tgz"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			nfi := InitArchiveIterator(context.Background(), tc.path, tc.name, ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+			require.True(t, nfi.HasFilesToUnpack())
+			var names []string
+			for nfi.HasNext() {
+				nfi.Next()
+				name, content, _ := nfi.UnpackedFile()
+				assert.Equal(t, text, content)
+				names = append(names, name)
+			}
+			assert.Equal(t, []string{"a.txt"}, names)
+		})
+	}
+}
+
 func TestTarGzWalkCapStopsIteration(t *testing.T) {
 	// Three 2 MB members with a 1 MB budget: every member is memory-skipped,
 	// but the drains still count against the 4 MB walk cap -> iteration stops

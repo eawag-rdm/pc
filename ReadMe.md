@@ -20,7 +20,7 @@ Checks are run by file / repository (data package):
 - HasReadme (a readme file exists in the repository)
 - ReadMeContainsTOC (readme mentions each file contained in the repository)
 
-Archives (`.zip`, `.tar`, `.tar.gz`, `.7z`) are also supported: file-name checks
+Archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.7z`) are also supported: file-name checks
 run on the contained file list, and file contents are scanned (IsFreeOfKeywords,
 IsFreeOfSecrets) within configurable size/memory limits.
 

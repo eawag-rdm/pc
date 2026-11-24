@@ -40,6 +40,20 @@ func TestNewFile(t *testing.T) {
 			suffix: "",
 			want:   File{Path: "/path/to/file.zip", Name: "file.zip", Size: 0, Suffix: ".zip", IsArchive: true},
 		},
+		{
+			fpath:  "/path/to/FILE.ZIP",
+			name:   "FILE.ZIP",
+			size:   0,
+			suffix: "",
+			want:   File{Path: "/path/to/FILE.ZIP", Name: "FILE.ZIP", Size: 0, Suffix: ".ZIP", IsArchive: true},
+		},
+		{
+			fpath:  "/path/to/file.tgz",
+			name:   "file.tgz",
+			size:   0,
+			suffix: "",
+			want:   File{Path: "/path/to/file.tgz", Name: "file.tgz", Size: 0, Suffix: ".tgz", IsArchive: true},
+		},
 	}
 
 	for _, tt := range tests {

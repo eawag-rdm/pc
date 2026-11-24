@@ -1125,21 +1125,18 @@ func (u *UnpackedFileIterator) HasFilesToUnpack() bool {
 	u.hasCheckedFirstFile = true
 
 	var found bool
-	// Handle .tar.gz separately since filepath.Ext only returns .gz
-	if strings.HasSuffix(u.ArchiveName, ".tar.gz") {
+	switch archiveKindOf(u.ArchiveName) {
+	case archiveTarGz:
 		found = u.findFirstTarGz()
-	} else {
-		switch filepath.Ext(u.ArchiveName) {
-		case ".zip":
-			found = u.findFirstZip()
-		case ".tar":
-			found = u.findFirstTar()
-		case ".7z":
-			found = u.findFirst7z()
-		default:
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Unsupported archive type '%s'", u.ArchiveName)
-			u.iterationEnded = true
-		}
+	case archiveZip:
+		found = u.findFirstZip()
+	case archiveTar:
+		found = u.findFirstTar()
+	case archive7z:
+		found = u.findFirst7z()
+	default:
+		output.GlobalLogger.FileWarning(u.ArchiveName, "Unsupported archive type '%s'", u.ArchiveName)
+		u.iterationEnded = true
 	}
 	// Consumers never call HasNext after a false here, so release fds now.
 	if !found {
@@ -1153,16 +1150,14 @@ func (u *UnpackedFileIterator) Next() bool {
 		return false
 	}
 
-	// Handle .tar.gz separately since filepath.Ext only returns .gz
-	if strings.HasSuffix(u.ArchiveName, ".tar.gz") {
+	switch archiveKindOf(u.ArchiveName) {
+	case archiveTarGz:
 		return unpackTar(u) // Reuse TAR unpacking logic for TAR.GZ
-	}
-	switch filepath.Ext(u.ArchiveName) {
-	case ".zip":
+	case archiveZip:
 		return unpackZip(u)
-	case ".tar":
+	case archiveTar:
 		return unpackTar(u)
-	case ".7z":
+	case archive7z:
 		return unpack7z(u)
 	default:
 		u.iterationEnded = true
