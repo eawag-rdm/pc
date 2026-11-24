@@ -47,8 +47,9 @@ type UnpackedFileIterator struct {
 	// collected.
 	MemberNames *structs.ArchiveNameCollector
 
-	// ctx bounds a member's PDF extraction. Stored rather than threaded
-	// because one iterator serves one request, so it outlives nothing.
+	// ctx bounds a member's PDF extraction and is checked before each PDF or
+	// OOXML member is extracted. Stored rather than threaded because one
+	// iterator serves one request, so it outlives nothing.
 	ctx context.Context
 
 	// memberFilter decides which members are content-scanned; nil filters
@@ -154,9 +155,9 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // cannot reject anything. Compile the filter once and share it - it is
 // stateless, and the per-member scratch lives on the iterator.
 //
-// ctx must be non-nil: it bounds PDF member extraction and ends the iteration
-// at the first member it cancels, while the member walk at large is the
-// caller's to stop.
+// ctx must be non-nil: it bounds PDF member extraction and, once cancelled,
+// ends the iteration before the next PDF or OOXML member is extracted, while
+// the member walk at large is the caller's to stop.
 func InitArchiveIterator(ctx context.Context, archivePath string, archiveName string, limits ArchiveLimits, memberFilter *selector.Selector) *UnpackedFileIterator {
 	if memberFilter != nil && memberFilter.Unfiltered() {
 		memberFilter = nil
@@ -571,6 +572,12 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 // archive memory budget; the extraction cap is the remaining budget, so
 // shared-string amplification cannot blow past it.
 func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64, r io.Reader, kind string) bool {
+	// Text-less members never return to the caller, so a cancelled caller is
+	// only seen here: end the walk silently, as the PDF path does.
+	if u.ctx.Err() != nil {
+		u.iterationEnded = true
+		return false
+	}
 	data, err := readDeclaredMember(r, declared, nil)
 	if err != nil {
 		u.recordReadSkip(name, declared, err)

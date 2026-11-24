@@ -1110,6 +1110,18 @@ func TestOOXMLMemberExtraction(t *testing.T) {
 	assert.Equal(t, "ordinary text content\n", string(got["plain.txt"]))
 }
 
+// A cancelled caller ends the walk before an OOXML member is parsed, silently.
+// The live-context control is TestOOXMLMemberExtraction.
+func TestOOXMLMemberCancelledContext(t *testing.T) {
+	path := buildMemberZip(t, map[string][]byte{"report.xlsx": buildAmplifiedXLSX(t)})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	nfi := InitArchiveIterator(ctx, path, "members.zip",
+		ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+	assert.False(t, nfi.HasFilesToUnpack(), "a cancelled walk must not parse or yield the member")
+	assert.Empty(t, nfi.SkipMessages(), "cancellation must not be acknowledged as a member skip")
+}
+
 func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
 	// Amplified container: small zip entries, ~400 KB extracted. Member cap
 	// 16 KB -> truncated ack, partial text scanned, charge stays bounded.
