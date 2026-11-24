@@ -515,30 +515,83 @@ func TestPDFWorkerStartAbandonedByItsCallerIsNotABackoff(t *testing.T) {
 	assert.Len(t, pages, 1)
 }
 
+func TestPDFWorkerCallersQueuedBehindAnAbandonedStartDoNotSpin(t *testing.T) {
+	// The cold start's one permit outlives a start its caller abandoned, and the
+	// callers queued behind it must wait for that permit, not poll for it: three
+	// of them spinning for a handshake timeout cost twice its wall-clock in CPU.
+	t.Setenv(pdfStubEnv, stubNoHello)
+	timings := testPDFPoolTimings()
+	timings.hello = time.Second
+	timings.spawnBackoff = 10 * time.Second
+	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 4, timings))
+
+	cpu := func() time.Duration {
+		var ru syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+			t.Skipf("no getrusage: %v", err)
+		}
+		return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+	}
+
+	data := writeMinimalPDF("never extracted")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const callers = 4
+	done := make(chan error, callers)
+	cpuStart, start := cpu(), time.Now()
+	go func() {
+		_, _, err := ReadPDF(ctx, data, testPDFLimits)
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return len(pool.spawn) == 0 }, time.Second, time.Millisecond,
+		"the first caller must hold the cold-start permit before the others queue")
+	time.AfterFunc(100*time.Millisecond, cancel)
+	for i := 1; i < callers; i++ {
+		go func() {
+			_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+			done <- err
+		}()
+	}
+	for i := 0; i < callers; i++ {
+		select {
+		case err := <-done:
+			assert.Error(t, err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("a caller queued behind an abandoned start never returned")
+		}
+	}
+	wall, used := time.Since(start), cpu()-cpuStart
+	t.Logf("wall %v, cpu %v", wall, used)
+	assert.Less(t, used, wall/2, "queued callers must block, not spin, while the permit is held")
+}
+
 func TestPDFWorkerSpawnRefusalEndsWithItsWindow(t *testing.T) {
 	// The memoized start failure is the answer only while the pool refuses to
-	// try again. Past the window it must not be served to a caller woken by the
-	// cold start, or that caller is refused for a start the pool would now make.
+	// try again. Past the window it must not be served to the next caller, or
+	// that caller is refused for a start the pool would now make.
 	t.Setenv(pdfStubEnv, stubNoHello)
 	timings := testPDFPoolTimings()
 	timings.hello = 100 * time.Millisecond
-	timings.spawnBackoff = 100 * time.Millisecond
+	timings.spawnBackoff = 300 * time.Millisecond
 	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 1, timings))
 
 	data := writeMinimalPDF("never extracted")
 	_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
 	require.ErrorIs(t, err, ErrPDFRuntime)
-	assert.Error(t, pool.lastSpawnError(), "inside the window the failure is what queued callers are told")
+
+	// Inside the window even a worker that would greet is not started: the
+	// caller is refused with the recorded failure.
+	t.Setenv(pdfStubEnv, stubStopMidJob) // greets, answers its first job
+	_, _, again := ReadPDF(context.Background(), data, testPDFLimits)
+	assert.EqualError(t, again, err.Error(), "inside the window the recorded failure is the answer")
 
 	pool.mu.Lock()
 	window := pool.noSpawnBefore
 	pool.mu.Unlock()
 	time.Sleep(time.Until(window) + 10*time.Millisecond)
-	assert.NoError(t, pool.lastSpawnError(), "past the window there is nothing left to refuse with")
 
 	// And a worker that greets now is served, not answered with what the last
 	// one did.
-	t.Setenv(pdfStubEnv, stubStopMidJob) // greets, answers its first job
 	pages, _, err := ReadPDF(context.Background(), data, testPDFLimits)
 	assert.NoError(t, err, "a start refused only by a window that has passed must be retried")
 	assert.Len(t, pages, 1)

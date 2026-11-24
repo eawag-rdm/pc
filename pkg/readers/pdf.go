@@ -266,15 +266,10 @@ type pdfWorkerPool struct {
 	timings pdfPoolTimings
 	idle    chan *pdfWorker
 	spawn   chan struct{}
-	// warmed and coldDone are the cold start: until one worker has greeted the
-	// parent only that one may start, because the first pays for compiling the
-	// wasm module and four processes doing it at once cost four times the
-	// wall-clock. coldDone publishes how that first attempt went, so callers
-	// queued behind it hear a failure instead of each paying a handshake
-	// timeout to rediscover it.
-	warmed   atomic.Bool
-	coldDone chan struct{}
-	coldOnce sync.Once
+	// warmed is the cold start: until one worker has greeted the parent only
+	// that one may start, because the first pays for compiling the wasm module
+	// and four processes doing it at once cost four times the wall-clock.
+	warmed atomic.Bool
 	// done is closed by Close, which is what releases callers already queued.
 	done      chan struct{}
 	closeOnce sync.Once
@@ -289,13 +284,12 @@ type pdfWorkerPool struct {
 
 func newPDFWorkerPool(exe string, size int, timings pdfPoolTimings) *pdfWorkerPool {
 	p := &pdfWorkerPool{
-		exe:      exe,
-		size:     size,
-		timings:  timings,
-		idle:     make(chan *pdfWorker, size),
-		spawn:    make(chan struct{}, size),
-		coldDone: make(chan struct{}),
-		done:     make(chan struct{}),
+		exe:     exe,
+		size:    size,
+		timings: timings,
+		idle:    make(chan *pdfWorker, size),
+		spawn:   make(chan struct{}, size),
+		done:    make(chan struct{}),
 	}
 	p.spawn <- struct{}{} // the cold-start permit; the rest follow the first hello
 	go p.janitor()
@@ -339,14 +333,6 @@ func (p *pdfWorkerPool) acquire(ctx context.Context) (*pdfWorker, error) {
 				return nil, err
 			}
 			return w, nil
-		case <-p.coldStart():
-			// The pool's first worker settled it for everyone queued behind it:
-			// a cold start that failed fails them all, and none of them should
-			// spend another handshake timeout hearing the same thing.
-			if err := p.lastSpawnError(); err != nil {
-				return nil, err
-			}
-			continue
 		case <-p.done:
 			return nil, errPDFPoolClosed
 		case <-ctx.Done():
@@ -355,20 +341,11 @@ func (p *pdfWorkerPool) acquire(ctx context.Context) (*pdfWorker, error) {
 	}
 }
 
-// coldStart is the channel that closes when the pool's first start attempt has
-// finished, or nil once one has succeeded - a nil channel never fires, so the
-// arm above costs nothing for the rest of the pool's life.
-func (p *pdfWorkerPool) coldStart() <-chan struct{} {
-	if p.warmed.Load() {
-		return nil
-	}
-	return p.coldDone
-}
-
 // startWorker starts one worker under the pool's spawn policy: no attempt
-// inside the backoff window, none at all after Close, and the outcome recorded
-// for the callers waiting on the cold start. The caller's context bounds the
-// start itself, so a scan that ends does not wait out a handshake.
+// inside the backoff window, none at all after Close, and a failure recorded
+// before the permit goes back, so the next holder is refused with it. The
+// caller's context bounds the start itself, so a scan that ends does not wait
+// out a handshake.
 func (p *pdfWorkerPool) startWorker(ctx context.Context) (*pdfWorker, error) {
 	p.mu.Lock()
 	switch {
@@ -400,25 +377,9 @@ func (p *pdfWorkerPool) startWorker(ctx context.Context) (*pdfWorker, error) {
 	p.mu.Unlock()
 
 	if err == nil {
-		// Before the publication below: a waiter woken by it must find the pool
-		// already warm, or it would wake on every acquire.
 		p.warm()
 	}
-	p.coldOnce.Do(func() { close(p.coldDone) })
 	return w, err
-}
-
-// lastSpawnError is what a caller woken by the cold start is told: the memoized
-// failure while the pool still refuses to try again, and nothing once that
-// window has passed - serving it afterwards would refuse a caller the pool is
-// free to start a worker for.
-func (p *pdfWorkerPool) lastSpawnError() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if time.Now().Before(p.noSpawnBefore) {
-		return p.spawnErr
-	}
-	return nil
 }
 
 func (p *pdfWorkerPool) isClosed() bool {
