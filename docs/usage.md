@@ -454,7 +454,9 @@ formatting or HTML); the JSON error envelope on stdout says which. Only a run
 that completed exits **0**, findings or not. With the TUI, the exit status is
 decided when the viewer closes: a failed scan or report, or closing the viewer
 before the scan has finished, exits **1** with an envelope of type `scan_error`
-whose message gives the cause.
+whose message gives the cause. Two cases print a message on stderr instead of
+the envelope: a usage error - an unknown flag or an unexpected argument - exits
+**2**, and `-json` combined with `-plain` exits **1**.
 
 ### Result sections
 

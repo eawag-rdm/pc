@@ -916,3 +916,48 @@ func TestJSONAndPlainConflict(t *testing.T) {
 		t.Errorf("Expected conflict error message, got: %s", outputStr)
 	}
 }
+
+func TestUsageErrors(t *testing.T) {
+	// A positional argument would otherwise be dropped silently, together with
+	// every flag after it, and the run would scan "." instead; it is refused
+	// like an unknown flag: exit 2, a message on stderr, nothing on stdout.
+	tempDir := t.TempDir()
+	configPath := createTestConfigFile(t, tempDir)
+	testDir := createTestFiles(t, tempDir)
+	htmlPath := filepath.Join(tempDir, "r.html")
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr []string
+	}{
+		{"positional location", []string{"-plain", testDir}, []string{"unexpected argument", fmt.Sprintf("%q", testDir)}},
+		{"flag after positional", []string{"-plain", testDir, "-html", htmlPath}, []string{"unexpected argument", fmt.Sprintf("%q", testDir)}},
+		{"unknown flag", []string{"-bogus"}, []string{"-bogus"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(testBinaryPath, append([]string{"-config", configPath}, tt.args...)...)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Fatalf("want exit status 2, got %v (stdout %q, stderr %q)", err, stdout.String(), stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("want nothing on stdout, got %q", stdout.String())
+			}
+			for _, want := range tt.wantStderr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr %q does not contain %q", stderr.String(), want)
+				}
+			}
+			if _, err := os.Stat(htmlPath); !os.IsNotExist(err) {
+				t.Errorf("report %s was written (stat: %v)", htmlPath, err)
+			}
+		})
+	}
+}

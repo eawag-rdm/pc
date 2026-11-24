@@ -56,6 +56,14 @@ func main() {
 	memprofile := flag.String("memprofile", "", "write memory profile to file")
 	flag.Parse()
 
+	// Parsing stops at the first positional argument, so it and every flag
+	// after it would be dropped silently; refuse it like an unknown flag.
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "unexpected argument %q: pc takes no positional arguments (the location is set with -location)\n", flag.Arg(0))
+		flag.Usage()
+		os.Exit(2)
+	}
+
 	// Validate mutually exclusive flags
 	if *jsonOutput && *plainOutput {
 		fmt.Fprintln(os.Stderr, "Error: --json and --plain cannot be used together. Please choose one output format.")
