@@ -74,10 +74,12 @@ func TestSevenZipHeaderCounts(t *testing.T) {
 		return bytes.Join([][]byte{unpack, n(2), {0x00}, copyFolder, copyFolder,
 			{0x0c, 0x00, 0x00, 0x00, 0x08, 0x0d}, n(a), n(b), {0x00}}, nil)
 	}
-	// k copy folders and f non-empty files.
+	// k copy folders, a SubStreamsInfo of one stream per folder and no CRCs
+	// (the reader indexes the digests per file), and f non-empty files.
 	work := func(k, f int) []byte {
 		return bytes.Join([][]byte{unpack, n(uint64(k)), {0x00}, rep(copyFolder, k),
-			{0x0c}, make([]byte, k), {0x00, 0x00, 0x05}, n(uint64(f)), {0x00, 0x00}}, nil)
+			{0x0c}, make([]byte, k), {0x00, 0x08, 0x0a, 0x00}, make([]byte, (k+7)/8),
+			{0x00, 0x00, 0x05}, n(uint64(f)), {0x00, 0x00}}, nil)
 	}
 	// Eight files; EmptyStream given once per mask.
 	emptyStreams := func(masks ...byte) []byte {
@@ -138,9 +140,10 @@ func TestSevenZipHeaderCounts(t *testing.T) {
 			{0x0c, 0x00, 0x00, 0x00, 0x08, 0x0d}, n(2), n(math.MaxUint64), {0x09}, n(0), {0x00}}, nil), tooLarge: true},
 		{name: "files over", header: bytes.Join([][]byte{{0x01, 0x05}, n(count + 1), {0x00, 0x00}}, nil), tooLarge: true},
 		{name: "files at", header: bytes.Join([][]byte{{0x01, 0x05}, n(count), {0x0e}, n(count / 8), rep([]byte{0xff}, count/8), {0x00, 0x00}}, nil), want: "ok"},
-		// Non-solid, one folder per file: the lookup of a file's folder must
-		// not cost files × folders.
-		{name: "files times folders", header: work(20000, 20000), want: "ok"},
+		// Non-solid, one folder per file, with SubStreamsInfo so that opening
+		// looks up each file's folder: a walk over the folders per file
+		// (files × folders) misses the deadline.
+		{name: "files times folders", header: work(100000, 100000), want: "ok"},
 		{name: "files property repeated", header: emptyStreams(0x00, 0xff), want: "header property repeated"},
 		{name: "files property once", header: emptyStreams(0xff), want: "ok"},
 		// 7-Zip may pad with Dummy more than once, up to maxDummies (64).
