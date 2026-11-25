@@ -108,8 +108,9 @@ func TestReadXLSXSharedStringsCount(t *testing.T) {
 
 	_, err := read("-1", small)
 	assert.Error(t, err, "negative count must be rejected")
+	assert.NotErrorIs(t, err, ErrOOXMLDeclaredSize, "a negative count is malformed, not too large")
 	_, err = read("101", small)
-	assert.Error(t, err, "count past MaxTotalMemory/16 must be rejected")
+	assert.ErrorIs(t, err, ErrOOXMLDeclaredSize, "count past MaxTotalMemory/16 is refused as declaring too much")
 	content, err := read("100", small)
 	require.NoError(t, err)
 	assert.Equal(t, want, content)

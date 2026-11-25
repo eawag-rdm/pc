@@ -183,8 +183,11 @@ func checkSharedStringsCount(zr *zip.Reader, maxMemory int64) error {
 		}
 		// 16 bytes per pre-allocated element; not tied to the file's size,
 		// because writers such as XlsxWriter count every write.
-		if count < 0 || int64(count) > maxMemory/16 {
-			return fmt.Errorf("xlsx sharedStrings count %d would pre-allocate more than the %d-byte memory limit", count, maxMemory)
+		if count < 0 {
+			return fmt.Errorf("xlsx sharedStrings count %d is negative", count)
+		}
+		if int64(count) > maxMemory/16 {
+			return fmt.Errorf("%w: xlsx sharedStrings count %d would pre-allocate more than the %d-byte memory limit", ErrOOXMLDeclaredSize, count, maxMemory)
 		}
 		return nil
 	}
