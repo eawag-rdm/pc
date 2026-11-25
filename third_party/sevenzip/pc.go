@@ -4,8 +4,9 @@
 //
 // Dictionary: an LZMA or LZMA2 coder allocates the dictionary its properties
 // declare (up to 3 GiB) before reading any data, so a tiny archive could
-// exhaust memory. pc sets a process-wide limit; coderReader refuses a coder
-// above it.
+// exhaust memory. pc sets a process-wide limit; FolderReader refuses a folder
+// whose coders together declare more, before building any of them: a folder
+// may chain up to 64 coders, each allocating its own dictionary.
 //
 // Password: an AES coder derives its key in 1<<cycles SHA-256 rounds, cycles
 // read from the header (up to 62), before reading any data. Without a password
@@ -69,8 +70,8 @@ func checkCount(n, limit uint64) error {
 	return nil
 }
 
-// ErrDictionaryTooLarge is returned when a coder declares a dictionary larger
-// than the limit set with SetMaxDictionarySize.
+// ErrDictionaryTooLarge is returned when the coders of a folder together
+// declare dictionaries larger than the limit set with SetMaxDictionarySize.
 var ErrDictionaryTooLarge = errors.New("sevenzip: dictionary size exceeds limit")
 
 //nolint:gochecknoglobals
@@ -113,13 +114,26 @@ func declaredDictionarySize(id, properties []byte) uint64 {
 	return 0
 }
 
-func checkDictionarySize(id, properties []byte) error {
+// checkDictionarySize checks the dictionary sizes the folder's coders declare,
+// summed and saturating at math.MaxUint64, against the limit.
+func checkDictionarySize(f *folder) error {
 	limit := maxDictionarySize.Load()
 	if limit == 0 {
 		return nil
 	}
 
-	if size := declaredDictionarySize(id, properties); size > limit {
+	var size uint64
+
+	for _, c := range f.coder {
+		d := declaredDictionarySize(c.id, c.properties)
+		if size+d < size {
+			size = math.MaxUint64
+		} else {
+			size += d
+		}
+	}
+
+	if size > limit {
 		return fmt.Errorf("%w: declared %d bytes, limit %d bytes", ErrDictionaryTooLarge, size, limit)
 	}
 

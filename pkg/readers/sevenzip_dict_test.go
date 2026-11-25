@@ -273,3 +273,36 @@ func TestSevenZipDictionaryLimit_LZMAMember(t *testing.T) {
 		})
 	}
 }
+
+// lzma2PairArchive holds "a.txt" in one folder of two chained LZMA2 coders,
+// each an uncompressed chunk: coder 0 reads the pack stream, coder 1 its output.
+func lzma2PairArchive(t *testing.T, prop0, prop1 byte) string {
+	chunk := func(b []byte) []byte {
+		return append(append([]byte{0x01, byte((len(b) - 1) >> 8), byte(len(b) - 1)}, b...), 0x00)
+	}
+	inner := chunk(sevenZipText)
+	body := chunk(inner)
+	n := sevenZipNumber
+	var h bytes.Buffer
+	h.Write([]byte{0x01, 0x04, 0x06}) // Header, MainStreamsInfo, PackInfo
+	h.Write(concat(n(0), n(1), []byte{0x09}, n(uint64(len(body))), []byte{0x00}))
+	h.Write([]byte{0x07, 0x0b, 0x01, 0x00, 0x02})                     // UnpackInfo, Folder, 1 folder, not external, 2 coders
+	h.Write([]byte{0x21, 0x21, 0x01, prop0, 0x21, 0x21, 0x01, prop1}) // LZMA2 coders with one property byte
+	h.Write([]byte{0x01, 0x00})                                       // bind pair: input 1 <- output 0
+	h.Write(concat([]byte{0x0c}, n(uint64(len(inner))), n(uint64(len(sevenZipText))), []byte{0x00, 0x00}))
+	files := sevenZipHeader(0, sevenZipLZMA2, []byte{0}, 0)
+	h.Write(files[bytes.IndexByte(files, 0x05):]) // FilesInfo of the single-coder header
+	return writeSevenZip(t, body, h.Bytes())
+}
+
+// The limit holds for the sum over a folder's coders, each built with its own
+// dictionary.
+func TestSevenZipDictionaryLimit_FolderSum(t *testing.T) {
+	const limit = 4 << 20
+	setDictionaryLimit(t, limit)
+	path := lzma2PairArchive(t, 18, 18) // 2 MiB each
+	assertMemberAccepted(t, path, limit)
+
+	setDictionaryLimit(t, limit-1)
+	assertHeapFlat(t, func() { assertMemberRefused(t, path, limit-1) })
+}

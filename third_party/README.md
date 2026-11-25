@@ -7,15 +7,16 @@ v1.6.0 (non-test Go sources, `go.mod`, `LICENSE`), wired in through a `replace`
 directive in pc's `go.mod`.
 
 It is unmodified except for `pc.go` and `pc_test.go` (ours) and the hooks
-marked `// pc:` in `(*folder).coderReader` and `FileFolderAndSize` in
-`struct.go`, in the header parser in `types.go` and in `(*Reader).init` in
+marked `// pc:` in `(*folder).coderReader`, `FolderReader` and
+`FileFolderAndSize` in `struct.go`, in the header parser in `types.go` and in `(*Reader).init` in
 `reader.go`, backed by `pc.go`:
 
 - dictionary limit: an LZMA or LZMA2 coder allocates the dictionary its
   properties declare (up to 3 GiB) before reading data, so a few hundred bytes
   of untrusted 7z could exhaust memory; upstream offers no limit and does not
   let built-in decoders be replaced. pc sets the limit to the total archive
-  memory limit (`internal/analysis.Run`).
+  memory limit (`internal/analysis.Run`) and checks the sum over a folder's
+  coders, before building any: a folder may chain up to 64 of them.
 - no key derivation without a password: an AES coder runs `1<<cycles` SHA-256
   rounds, cycles from the header (up to 62), before reading data. pc never
   passes a password, so an encrypted folder is refused instead.
