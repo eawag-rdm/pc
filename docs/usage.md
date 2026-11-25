@@ -327,12 +327,12 @@ These limits gate the keyword checks and the secret scan alike: files above
 instead), and only archive members within `maxArchiveFileSize` /
 `maxTotalArchiveMemory` are unpacked. Archive extensions are matched without
 regard to case, and `.tgz` is treated like `.tar.gz`. `maxTotalArchiveMemory`
-also caps the dictionary of each LZMA/LZMA2 decoder in a `.7z`: members behind
-a larger dictionary are not scanned (the whole archive, if its header is the
-one affected), and this is acknowledged. A `.7z` whose header exceeds the
-parser's limits is not scanned and is acknowledged: over 131,072 files,
-folders or streams, or a header over 16 MiB (about 75,000 files with
-100-character paths). Excel/Word files (`.xlsx`/`.docx`) are text-extracted
+also caps the LZMA/LZMA2 dictionaries of a `.7z` folder, summed over its
+chained decoders: members behind larger dictionaries are not scanned (the whole
+archive, if its header is the one affected), and this is acknowledged. A `.7z`
+whose header exceeds the parser's limits is not scanned and is acknowledged:
+over 131,072 files, folders or streams, or a header over 16 MiB (about 75,000
+files with 100-character paths). Excel/Word files (`.xlsx`/`.docx`) are text-extracted
 and keyword-scanned both at top level and inside archives; their zip index is
 checked against the same limits before parsing, and over-long extractions are
 truncated with an acknowledgement (the truncated part is still scanned). An
