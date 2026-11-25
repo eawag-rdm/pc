@@ -325,23 +325,37 @@ resized.
 These limits gate the keyword checks and the secret scan alike: files above
 `maxContentScanFileSize` are never content-scanned (skip acknowledgement
 instead), and only archive members within `maxArchiveFileSize` /
-`maxTotalArchiveMemory` are unpacked. `maxTotalArchiveMemory` also caps the
-dictionary of each LZMA/LZMA2 decoder in a `.7z`: members behind a larger
-dictionary are not scanned (the whole archive, if its header is the one
-affected), and this is acknowledged. A `.7z` whose header exceeds the parser's
-limits is not scanned and is acknowledged: over 131,072 files, folders or
-streams, or a header over 16 MiB (about 75,000 files with 100-character
-paths). Excel/Word files (`.xlsx`/`.docx`) are
-text-extracted and keyword-scanned both at top level and inside archives;
-their zip index is checked against the same limits before parsing, and
-over-long extractions are truncated with an acknowledgement (the truncated
-part is still scanned). For `.docx` the main document text, headers,
-footers, footnotes, endnotes and comments are scanned, including tables, text
-boxes, tracked deletions and moved text, field instructions, and the targets
-of external links, so a finding can point at text that Word does not display;
-diagrams, charts, embedded objects and the glossary are not scanned. PDFs are
-text-extracted (sandboxed PDFium) and keyword-scanned page by page - findings
-cite the page.
+`maxTotalArchiveMemory` are unpacked. Archive extensions are matched without
+regard to case, and `.tgz` is treated like `.tar.gz`. `maxTotalArchiveMemory`
+also caps the dictionary of each LZMA/LZMA2 decoder in a `.7z`: members behind
+a larger dictionary are not scanned (the whole archive, if its header is the
+one affected), and this is acknowledged. A `.7z` whose header exceeds the
+parser's limits is not scanned and is acknowledged: over 131,072 files,
+folders or streams, or a header over 16 MiB (about 75,000 files with
+100-character paths). Excel/Word files (`.xlsx`/`.docx`) are text-extracted
+and keyword-scanned both at top level and inside archives; their zip index is
+checked against the same limits before parsing, and over-long extractions are
+truncated with an acknowledgement (the truncated part is still scanned). An
+`.xlsx` or `.docx` of which some parts could not be read is scanned for the
+rest and acknowledged as incomplete. The `.xlsx`/`.docx` members of one
+archive share a budget of 4x `maxTotalArchiveMemory`: a `.docx` is charged the
+declared size of the parts that are read, an `.xlsx` its whole declared size,
+each plus 4 KiB per inner entry; once the budget is used up the remaining
+`.xlsx`/`.docx` members are not scanned, and this is acknowledged once. For
+`.docx` the main document text, headers, footers, footnotes, endnotes and
+comments are scanned, including tables, text boxes, tracked deletions and
+moved text, field instructions, and the targets of external links, so a
+finding can point at text that Word does not display; diagrams, charts,
+embedded objects and the glossary are not scanned. Findings in a `.docx` cite
+a block number counted from 0, not Word's own paragraph number: each
+non-empty paragraph is one block (each paragraph of a table cell separately),
+followed by one block for its deleted or moved-away text and field
+instructions if it has any; the main document comes first, then the other
+parts in the order they are stored, then the link targets. Text in a text box
+is usually reported twice, because Word stores a text box twice (a current
+and a fallback copy). Text held in attributes, such as image names and
+alternative text, is not scanned. PDFs are text-extracted (sandboxed PDFium)
+and keyword-scanned page by page - findings cite the page.
 
 `maxPDFFileSize` (default 1 MB) and `maxPDFPages` (default 10) are
 **admission gates, not truncation points**: a PDF over either limit is
@@ -378,8 +392,10 @@ alone never stops a gzip bomb. 0 is not unlimited — it means the default of
 
 Files over `maxContentScanFileSize` are reported as *skipped* rather than
 content-scanned. Archive members over the per-file or total-memory budget are
-skipped and acknowledged in the output. An encrypted `.7z` (header or members)
-is not content-scanned and is acknowledged.
+skipped and acknowledged in the output. An archive member whose read fails is
+acknowledged. A `.tar` or `.tar.gz` that is damaged after its first member is
+scanned up to the damage and acknowledged. An encrypted `.7z` (header or
+members) is not content-scanned and is acknowledged.
 
 ### PDF extraction runs in worker processes
 
