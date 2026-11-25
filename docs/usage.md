@@ -375,7 +375,8 @@ alone never stops a gzip bomb. 0 is not unlimited — it means the default of
 
 Files over `maxContentScanFileSize` are reported as *skipped* rather than
 content-scanned. Archive members over the per-file or total-memory budget are
-skipped and acknowledged in the output.
+skipped and acknowledged in the output. An encrypted `.7z` (header or members)
+is not content-scanned and is acknowledged.
 
 ### PDF extraction runs in worker processes
 

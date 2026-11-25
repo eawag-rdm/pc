@@ -96,7 +96,7 @@ func (f *folder) coderReader(readers []io.ReadCloser, coder uint64, password str
 		return nil, false, errAlgorithm
 	}
 
-	// pc: dictionary limit, see maxdict.go.
+	// pc: dictionary limit, see pc.go.
 	if err := checkDictionarySize(f.coder[coder].id, f.coder[coder].properties); err != nil {
 		return nil, false, err
 	}
@@ -108,6 +108,11 @@ func (f *folder) coderReader(readers []io.ReadCloser, coder uint64, password str
 
 	crc, ok := cr.(CryptoReadCloser)
 	if ok {
+		// pc: no key derivation without a password, see pc.go.
+		if password == "" {
+			return nil, true, ErrPasswordRequired
+		}
+
 		if err = crc.Password(password); err != nil {
 			return nil, true, fmt.Errorf("sevenzip: error setting password: %w", err)
 		}

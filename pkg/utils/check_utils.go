@@ -525,8 +525,9 @@ func archiveWalkSkipMessage(archiveFile structs.File, maxMembers int, maxTotalMe
 // archiveReadSkipMessage acknowledges an archive whose member list could not be
 // read, whether opening it or listing it part-way failed, so its member names
 // never read as checked and clean. A read error a retry may clear is marked
-// Transient (uncached); a refused 7z dictionary gets its own reason; any other
-// error a retry cannot clear is acknowledged as a corrupt archive.
+// Transient (uncached); a refused 7z dictionary and an encrypted 7z header get
+// their own reasons; any other error a retry cannot clear is acknowledged as a
+// corrupt archive.
 func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory int64) structs.Message {
 	transient := readers.IsTransientReadError(err)
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
@@ -534,6 +535,8 @@ func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory 
 		reason = "Skipped name checks of archive members: archive could not be read."
 	} else if errors.Is(err, sevenzip.ErrDictionaryTooLarge) {
 		reason = fmt.Sprintf("Skipped name checks of archive members: 7z dictionary exceeds the total archive memory limit (%d bytes).", maxTotalMemory)
+	} else if errors.Is(err, sevenzip.ErrPasswordRequired) {
+		reason = "Skipped name checks of archive members: archive is encrypted."
 	}
 	return structs.Message{
 		Content:   reason,

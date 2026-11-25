@@ -595,3 +595,14 @@ func TestArchiveReadSkipMessage_DictionaryTooLarge(t *testing.T) {
 		t.Fatalf("got %+v, want a non-transient skip with reason %q", m, want)
 	}
 }
+
+// TestArchiveReadSkipMessage_Encrypted pins the file-list acknowledgement of a
+// 7z whose header is encrypted: not "corrupt", and cacheable.
+func TestArchiveReadSkipMessage_Encrypted(t *testing.T) {
+	err := fmt.Errorf("sevenzip: error initialising: %w", sevenzip.ErrPasswordRequired)
+	m := archiveReadSkipMessage(structs.File{Name: "a.7z"}, err, 1<<20)
+	want := "Skipped name checks of archive members: archive is encrypted."
+	if m.Reason != want || m.Content != want || !m.Skipped || m.Transient {
+		t.Fatalf("got %+v, want a non-transient skip with reason %q", m, want)
+	}
+}

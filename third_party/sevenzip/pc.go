@@ -1,7 +1,14 @@
-// Local addition by pc, not part of upstream bodgit/sevenzip: an LZMA or LZMA2
-// coder allocates the dictionary its properties declare (up to 3 GiB) before
-// reading any data, so a tiny untrusted archive could exhaust memory. pc sets a
-// process-wide limit; coderReader in struct.go refuses a coder above it.
+// Local addition by pc, not part of upstream bodgit/sevenzip: limits pc adds for
+// untrusted archives, wired in by the hooks marked "pc:" in struct.go.
+//
+// Dictionary: an LZMA or LZMA2 coder allocates the dictionary its properties
+// declare (up to 3 GiB) before reading any data, so a tiny archive could
+// exhaust memory. pc sets a process-wide limit; coderReader refuses a coder
+// above it.
+//
+// Password: an AES coder derives its key in 1<<cycles SHA-256 rounds, cycles
+// read from the header (up to 62), before reading any data. Without a password
+// the key is useless, so coderReader refuses the coder instead.
 
 package sevenzip
 
@@ -12,6 +19,10 @@ import (
 	"math"
 	"sync/atomic"
 )
+
+// ErrPasswordRequired is returned for an encrypted folder when no password was
+// given.
+var ErrPasswordRequired = errors.New("sevenzip: encrypted, no password given")
 
 // ErrDictionaryTooLarge is returned when a coder declares a dictionary larger
 // than the limit set with SetMaxDictionarySize.
