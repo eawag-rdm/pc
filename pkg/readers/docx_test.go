@@ -16,7 +16,7 @@ import (
 
 func TestReadDOCXFile(t *testing.T) {
 	xlsxFile := structs.File{Path: "../../testdata/test.docx", Name: "test.docx", Size: 0, Suffix: ".docx"}
-	content, _, err := ReadDOCXFile(xlsxFile, testOOXMLLimits)
+	content, _, _, err := ReadDOCXFile(xlsxFile, testOOXMLLimits)
 	if err != nil {
 		t.Fatalf("Failed to read XLSX file: %v", err)
 	}
@@ -66,8 +66,15 @@ func buildDOCX(t testing.TB, members ...zipMember) []byte {
 	return buf.Bytes()
 }
 
-func readDOCXBytes(data []byte, limits ArchiveLimits) ([][]byte, bool, error) {
-	return ReadDOCX(bytes.NewReader(data), int64(len(data)), limits)
+// readDOCXBytes is ReadDOCX on in-memory data, for tests that expect every
+// part to be read: an incomplete result fails the test.
+func readDOCXBytes(t testing.TB, data []byte, limits ArchiveLimits) ([][]byte, bool, error) {
+	t.Helper()
+	content, truncated, incomplete, err := ReadDOCX(bytes.NewReader(data), int64(len(data)), limits)
+	if incomplete {
+		t.Error("unexpected incomplete result")
+	}
+	return content, truncated, err
 }
 
 func TestReadDOCXText(t *testing.T) {
@@ -120,7 +127,7 @@ func TestReadDOCXText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data := buildDOCX(t, zipMember{docxDocPart, []byte(docxBody(tt.body))})
-			content, truncated, err := readDOCXBytes(data, testOOXMLLimits)
+			content, truncated, err := readDOCXBytes(t, data, testOOXMLLimits)
 			assert.NoError(t, err)
 			assert.False(t, truncated)
 			got := make([]string, len(content))
@@ -136,7 +143,7 @@ func TestReadDOCXOtherPrefix(t *testing.T) {
 	doc := `<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><x:body>` +
 		`<x:p><x:r><x:t>word</x:t></x:r></x:p><a:p><a:r><a:t>drawing</a:t></a:r></a:p></x:body></x:document>`
 	data := buildDOCX(t, zipMember{docxDocPart, []byte(doc)})
-	content, _, err := readDOCXBytes(data, testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("word"), []byte("drawing")}, content)
 }
@@ -145,7 +152,7 @@ func TestReadDOCXOtherPrefix(t *testing.T) {
 // the open paragraph is still returned.
 func TestReadDOCXUnclosedParagraph(t *testing.T) {
 	data := buildDOCX(t, zipMember{docxDocPart, []byte(`<w:document><w:body><w:p><w:r><w:t>x</w:t>`)})
-	content, _, err := readDOCXBytes(data, testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("x")}, content)
 }
@@ -158,11 +165,11 @@ func TestReadDOCXLinkTargets(t *testing.T) {
 			`<Relationship Id="rId3" Type="t/hyperlink" Target="" TargetMode="External"/>` +
 			`<Relationship Id="rId4" Type="t/hyperlink" Target="internal.xml" TargetMode="Internal"/>`))}
 
-	content, _, err := readDOCXBytes(buildDOCX(t, doc, rels), testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, buildDOCX(t, doc, rels), testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("text"), []byte("https://example.org/a?b=1&c=2")}, content)
 
-	content, _, err = readDOCXBytes(buildDOCX(t, doc), testOOXMLLimits)
+	content, _, err = readDOCXBytes(t, buildDOCX(t, doc), testOOXMLLimits)
 	assert.NoError(t, err, "a missing relationships part is fine")
 	assert.Equal(t, [][]byte{[]byte("text")}, content)
 }
@@ -180,7 +187,7 @@ func TestReadDOCXOtherTextParts(t *testing.T) {
 	for _, name := range []string{"word/header1.xml", "word/footer2.xml", "word/footnotes.xml", "word/endnotes.xml", "word/comments.xml"} {
 		t.Run(name, func(t *testing.T) {
 			data := buildDOCX(t, zipMember{docxDocPart, docxPara("body")}, zipMember{name, docxPara("marker")})
-			content, _, err := readDOCXBytes(data, testOOXMLLimits)
+			content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
 			assert.NoError(t, err)
 			assert.Equal(t, [][]byte{[]byte("body"), []byte("marker")}, content)
 		})
@@ -203,7 +210,7 @@ func TestReadDOCXPartOrderAndRels(t *testing.T) {
 		zipMember{"word/_rels/styles.xml.rels", link("https://styles.example")},
 		zipMember{"word/footer1.xml", docxPara("footer")},
 	)
-	content, _, err := readDOCXBytes(data, testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("document"), []byte("header"), []byte("footer"),
 		[]byte("https://header.example"), []byte("https://doc.example")}, content)
@@ -219,7 +226,7 @@ func TestReadDOCXPartsNotRead(t *testing.T) {
 	} {
 		members = append(members, zipMember{name, []byte(`<w:p><w:r><w:t>marker</w:t></w:r></w:p><`)})
 	}
-	content, _, err := readDOCXBytes(buildDOCX(t, members...), testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, buildDOCX(t, members...), testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("document")}, content)
 }
@@ -233,7 +240,7 @@ func TestReadDOCXCapAcrossParts(t *testing.T) {
 	)
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	assert.NoError(t, err)
-	content, truncated, err := readDOCXZip(zr, ArchiveLimits{MaxMemberSize: 9})
+	content, truncated, _, err := readDOCXZip(zr, ArchiveLimits{MaxMemberSize: 9})
 	assert.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Equal(t, [][]byte{[]byte("aaaa")}, content)
@@ -254,11 +261,10 @@ func TestReadDOCXPartErrors(t *testing.T) {
 		{"character data only", []zipMember{{docxDocPart, []byte("password")}}, io.ErrUnexpectedEOF},
 		{"duplicate header", []zipMember{doc, {"word/header1.xml", doc.data}, {"word/header1.xml", doc.data}}, errDOCXDuplicatePart},
 		{"duplicate header rels", []zipMember{doc, {"word/_rels/header1.xml.rels", rels.data}, {"word/_rels/header1.xml.rels", rels.data}}, errDOCXDuplicatePart},
-		{"empty footer", []zipMember{doc, {"word/footer1.xml", nil}}, io.ErrUnexpectedEOF},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			content, truncated, err := readDOCXBytes(buildDOCX(t, tt.members...), testOOXMLLimits)
+			content, truncated, err := readDOCXBytes(t, buildDOCX(t, tt.members...), testOOXMLLimits)
 			assert.ErrorIs(t, err, tt.want)
 			assert.Nil(t, content)
 			assert.False(t, truncated)
@@ -271,16 +277,41 @@ func TestReadDOCXMalformed(t *testing.T) {
 		`<w:document><w:body><w:p><w:r><w:t>x</w:t></w:r`, // cut inside a tag
 		docxBody(`<w:p><w:r><w:t>a & b</w:t></w:r></w:p>`),
 	} {
-		content, _, err := readDOCXBytes(buildDOCX(t, zipMember{docxDocPart, []byte(doc)}), testOOXMLLimits)
+		content, _, err := readDOCXBytes(t, buildDOCX(t, zipMember{docxDocPart, []byte(doc)}), testOOXMLLimits)
 		assert.Error(t, err, doc)
 		assert.Nil(t, content, doc)
 	}
-	// A broken relationships part fails the whole container too.
-	data := buildDOCX(t, zipMember{docxDocPart, []byte(docxBody(`<w:p><w:r><w:t>x</w:t></w:r></w:p>`))},
-		zipMember{docxRelsPart, []byte(`<Relationships><`)})
-	content, _, err := readDOCXBytes(data, testOOXMLLimits)
-	assert.Error(t, err)
-	assert.Nil(t, content)
+}
+
+// Only the document part fails the container. Any other part that cannot be
+// read is skipped and reported as incomplete; the rest is returned.
+func TestReadDOCXDamagedParts(t *testing.T) {
+	doc := zipMember{docxDocPart, docxPara("password")}
+	tests := []struct {
+		name       string
+		members    []zipMember
+		want       [][]byte
+		incomplete bool
+		wantErr    bool
+	}{
+		{"empty header", []zipMember{doc, {"word/header1.xml", nil}}, [][]byte{[]byte("password")}, true, false},
+		{"empty footer", []zipMember{doc, {"word/footer1.xml", nil}}, [][]byte{[]byte("password")}, true, false},
+		{"undefined entity in comments", []zipMember{doc, {"word/comments.xml", docxPara("a&nbsp;b")}}, [][]byte{[]byte("password")}, true, false},
+		{"broken relationships part", []zipMember{doc, {docxRelsPart, []byte(`<Relationships><`)}}, [][]byte{[]byte("password")}, true, false},
+		{"later parts still read", []zipMember{doc, {"word/header1.xml", nil}, {"word/footer1.xml", docxPara("footer")}},
+			[][]byte{[]byte("password"), []byte("footer")}, true, false},
+		{"broken document part", []zipMember{{docxDocPart, []byte(`<w:document><w:body><w:p><`)}, {"word/header1.xml", docxPara("header")}}, nil, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := buildDOCX(t, tt.members...)
+			content, truncated, incomplete, err := ReadDOCX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+			assert.Equal(t, tt.wantErr, err != nil, err)
+			assert.Equal(t, tt.want, content)
+			assert.False(t, truncated)
+			assert.Equal(t, tt.incomplete, incomplete)
+		})
+	}
 }
 
 // The cap counts whole blocks across all parts; once a block is refused,
@@ -330,7 +361,7 @@ func TestReadDOCXTextCap(t *testing.T) {
 			zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 			assert.NoError(t, err)
 
-			content, truncated, err := readDOCXZip(zr, ArchiveLimits{MaxMemberSize: tt.textCap})
+			content, truncated, _, err := readDOCXZip(zr, ArchiveLimits{MaxMemberSize: tt.textCap})
 			assert.NoError(t, err)
 			assert.True(t, truncated)
 			got := make([]string, len(content))
@@ -352,7 +383,7 @@ func TestReadDOCXEmptyParagraphsMemory(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	content, truncated, err := readDOCXBytes(data, testOOXMLLimits)
+	content, truncated, err := readDOCXBytes(t, data, testOOXMLLimits)
 	runtime.ReadMemStats(&after)
 
 	assert.NoError(t, err)

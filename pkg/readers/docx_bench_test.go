@@ -66,7 +66,7 @@ func BenchmarkReadDOCX(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		content, _, err := ReadDOCX(bytes.NewReader(data), int64(len(data)), limits)
+		content, _, _, err := ReadDOCX(bytes.NewReader(data), int64(len(data)), limits)
 		if err != nil || len(content) == 0 {
 			b.Fatalf("content %d, err %v", len(content), err)
 		}

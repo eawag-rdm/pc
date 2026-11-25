@@ -24,21 +24,22 @@ var (
 // instructions in a separate block after it; a nested paragraph, as in a text
 // box, splits the outer one), then the Target of every relationship with
 // TargetMode="External" in their relationships parts, in zip order. Nothing
-// else is read.
+// else is read. A part other than the document that cannot be read is
+// skipped and reported as incomplete; a transient read error fails the read.
 // No tree is built: parts are streamed one encoding/xml token at a time. That
 // token and the open paragraph's buffers are bounded by the gate's per-entry
 // limit; the returned text stops at MaxMemberSize, in whole blocks.
-func ReadDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, err error) {
+func ReadDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	return readDOCXZip(zr, limits)
 }
 
 // readDOCXZip is ReadDOCX after the declared-size gate, so the archive
 // iterator can reuse the container it opened for its own budget.
-func readDOCXZip(zr *zip.Reader, limits ArchiveLimits) ([][]byte, bool, error) {
+func readDOCXZip(zr *zip.Reader, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	var doc *zip.File
 	var texts, rels []*zip.File
 	seen := make(map[string]bool)
@@ -48,7 +49,7 @@ func readDOCXZip(zr *zip.Reader, limits ArchiveLimits) ([][]byte, bool, error) {
 			continue
 		}
 		if seen[f.Name] {
-			return nil, false, fmt.Errorf("%w: %s", errDOCXDuplicatePart, f.Name)
+			return nil, false, false, fmt.Errorf("%w: %s", errDOCXDuplicatePart, f.Name)
 		}
 		seen[f.Name] = true
 		switch {
@@ -61,27 +62,29 @@ func readDOCXZip(zr *zip.Reader, limits ArchiveLimits) ([][]byte, bool, error) {
 		}
 	}
 	if doc == nil {
-		return nil, false, errDOCXNoDocument
+		return nil, false, false, errDOCXNoDocument
 	}
 
 	t := docxText{textCap: limits.MaxMemberSize}
-	for _, f := range append([]*zip.File{doc}, texts...) {
+	if err := t.readTextPart(doc); err != nil {
+		return nil, false, false, err
+	}
+	for i, f := range append(texts, rels...) {
 		if t.truncated {
 			break
 		}
-		if err := t.readTextPart(f); err != nil {
-			return nil, false, err
+		read := t.readTextPart
+		if i >= len(texts) {
+			read = t.readExternalTargets
+		}
+		if err := read(f); err != nil {
+			if IsTransientReadError(err) {
+				return nil, false, false, err
+			}
+			incomplete = true // text this part added before the error is kept
 		}
 	}
-	for _, f := range rels {
-		if t.truncated {
-			break
-		}
-		if err := t.readExternalTargets(f); err != nil {
-			return nil, false, err
-		}
-	}
-	return t.content, t.truncated, nil
+	return t.content, t.truncated, incomplete, nil
 }
 
 // docxPart reports whether a zip entry is read: a text part directly in word/
@@ -252,15 +255,15 @@ func (t *docxText) readExternalTargets(f *zip.File) error {
 // ReadDOCXFile is the path-based wrapper around ReadDOCX; the *os.File keeps
 // the container streaming from disk exactly as before. The truncated flag is
 // forwarded (the dormant secret-scan consumer will want it on reactivation).
-func ReadDOCXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, error) {
+func ReadDOCXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	return ReadDOCX(f, fi.Size(), limits)
 }

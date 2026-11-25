@@ -640,7 +640,7 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		if kind == "xlsx" {
 			content, truncated, incomplete, err = readXLSXZip(zr, limits)
 		} else {
-			content, truncated, err = readDOCXZip(zr, limits)
+			content, truncated, incomplete, err = readDOCXZip(zr, limits)
 		}
 	}
 	if errors.Is(err, ErrOOXMLNotZip) {
@@ -666,7 +666,11 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 	}
 
 	if incomplete {
-		u.recordSkip(name, "Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest.", declared)
+		part := "workbook"
+		if kind != "xlsx" {
+			part = "document"
+		}
+		u.recordSkip(name, "Content scan of archive member incomplete: parts of the "+part+" could not be read; scanned the rest.", declared)
 	}
 	text := bytes.Join(content, []byte("\n"))
 	if len(text) == 0 {

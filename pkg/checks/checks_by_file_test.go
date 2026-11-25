@@ -912,19 +912,34 @@ func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 }
 
 // A docx with two word/document.xml parts is refused as unparsable: no finding
-// from either part. The single-part control shows the keyword is findable.
+// from either part. The single-part control shows the keyword is findable. An
+// empty header is skipped: the body's finding stays, beside an incomplete ack.
 func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
 	doc := []byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>password</w:t></w:r></w:p></w:body></w:document>`)
-	for _, parts := range []int{1, 2} {
+	const parseAck = "Skipped content scan of file: container could not be parsed."
+	const incompleteAck = "Content scan of file incomplete: parts of the document could not be read; scanned the rest."
+	tests := []struct {
+		name     string
+		parts    []string // entry names; word/document.xml gets doc, any other is empty
+		ack      string
+		findings int
+	}{
+		{"single part", []string{"word/document.xml"}, "", 1},
+		{"duplicate part", []string{"word/document.xml", "word/document.xml"}, parseAck, 0},
+		{"empty header", []string{"word/document.xml", "word/header1.xml"}, incompleteAck, 1},
+	}
+	for _, tt := range tests {
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
-		for range parts {
-			w, err := zw.Create("word/document.xml")
+		for _, name := range tt.parts {
+			w, err := zw.Create(name)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := w.Write(doc); err != nil {
-				t.Fatal(err)
+			if name == "word/document.xml" {
+				if _, err := w.Write(doc); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		if err := zw.Close(); err != nil {
@@ -937,19 +952,21 @@ func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
 
 		cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
 		msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, structs.File{Path: path, Name: "notes.docx"})
-		var acks, findings int
+		var acks []string
+		var findings int
 		for _, m := range msgs {
-			if m.Skipped && m.Reason == "Skipped content scan of file: container could not be parsed." {
-				acks++
-			} else if !m.Skipped {
+			if m.Skipped {
+				acks = append(acks, m.Reason)
+			} else {
 				findings++
 			}
 		}
-		if parts == 1 && (acks != 0 || findings != 1) {
-			t.Errorf("single part: want one finding and no ack, got %v", msgs)
+		var wantAcks []string
+		if tt.ack != "" {
+			wantAcks = []string{tt.ack}
 		}
-		if parts == 2 && (acks != 1 || findings != 0) {
-			t.Errorf("duplicate part: want one parse ack and no finding, got %v", msgs)
+		if !slices.Equal(acks, wantAcks) || findings != tt.findings {
+			t.Errorf("%s: want acks %q and %d findings, got %v", tt.name, wantAcks, tt.findings, msgs)
 		}
 	}
 }

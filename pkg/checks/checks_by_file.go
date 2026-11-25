@@ -806,7 +806,7 @@ func scanOOXMLFile(ctx context.Context, file structs.File, batch *Batch, rules [
 	if kind == "xlsx" {
 		content, truncated, incomplete, err = readers.ReadXLSXFile(file, limits)
 	} else {
-		content, truncated, err = readers.ReadDOCXFile(file, limits)
+		content, truncated, incomplete, err = readers.ReadDOCXFile(file, limits)
 	}
 	if errors.Is(err, readers.ErrOOXMLNotZip) {
 		return nil, false
@@ -826,7 +826,11 @@ func scanOOXMLFile(ctx context.Context, file structs.File, batch *Batch, rules [
 		return append(messages, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason}), true
 	}
 	if incomplete {
-		reason := "Content scan of file incomplete: parts of the workbook could not be read; scanned the rest."
+		part := "workbook"
+		if kind != "xlsx" {
+			part = "document"
+		}
+		reason := "Content scan of file incomplete: parts of the " + part + " could not be read; scanned the rest."
 		messages = append(messages, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason})
 	}
 	if truncated {

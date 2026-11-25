@@ -78,7 +78,7 @@ func TestOOXMLNotZipSentinel(t *testing.T) {
 	data := []byte("just,a,csv\nmisnamed,as,xlsx\n")
 	_, _, _, err := ReadXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.True(t, errors.Is(err, ErrOOXMLNotZip))
-	_, _, err = ReadDOCX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	_, _, _, err = ReadDOCX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.True(t, errors.Is(err, ErrOOXMLNotZip))
 }
 
@@ -187,6 +187,6 @@ func TestOOXMLGateBombFixtureOnDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bomb.docx")
 	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
-	_, _, err = ReadDOCXFile(structs.File{Path: path, Name: "bomb.docx"}, ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
+	_, _, _, err = ReadDOCXFile(structs.File{Path: path, Name: "bomb.docx"}, ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
 	assert.True(t, errors.Is(err, ErrOOXMLDeclaredSize))
 }
