@@ -676,9 +676,9 @@ func TestTemplateScript_NoInlineHandlerOrSelectorConcat(t *testing.T) {
 		t.Fatal("end of escapeHtml body not found in htmlTemplate")
 	}
 	body := htmlTemplate[start : start+end]
-	for _, entity := range []string{`&quot;`, `&#39;`} {
-		if !regexp.MustCompile(regexp.QuoteMeta(entity)).MatchString(body) {
-			t.Errorf("escapeHtml body does not mention %s", entity)
+	for _, call := range []string{`.replace(/"/g, '&quot;')`, `.replace(/'/g, '&#39;')`} {
+		if !strings.Contains(body, call) {
+			t.Errorf("escapeHtml body lacks %s", call)
 		}
 	}
 }

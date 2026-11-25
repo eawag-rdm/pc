@@ -123,6 +123,13 @@ func TestReadXLSXSharedStringsCount(t *testing.T) {
 	content, err = read("20001", testOOXMLLimits)
 	require.NoError(t, err)
 	assert.Equal(t, want, content)
+
+	// The part is also found under its other accepted spelling; the rename
+	// keeps the name's length, so the zip stays valid.
+	sst := `<sst count="101" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
+	data := bytes.ReplaceAll(buildXLSX(t, zip.Deflate, sst, rows, 1), []byte("xl/sharedStrings.xml"), []byte("xl/SharedStrings.xml"))
+	_, _, _, err = ReadXLSX(bytes.NewReader(data), int64(len(data)), small)
+	assert.ErrorIs(t, err, ErrOOXMLDeclaredSize, "count in xl/SharedStrings.xml is checked too")
 }
 
 func TestReadXLSXRepeatedSheetBudget(t *testing.T) {

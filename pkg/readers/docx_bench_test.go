@@ -1,7 +1,6 @@
 package readers
 
 import (
-	"archive/zip"
 	"bytes"
 	"fmt"
 	"strings"
@@ -33,7 +32,6 @@ func BenchmarkReadDOCX(b *testing.B) {
 		}
 	}
 	var rels strings.Builder
-	rels.WriteString(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`)
 	for i := range 20 {
 		if i%2 == 0 {
 			fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://data.example.org/dataset/%d" TargetMode="External"/>`, i, i)
@@ -41,26 +39,9 @@ func BenchmarkReadDOCX(b *testing.B) {
 			fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image%d.png"/>`, i, i)
 		}
 	}
-	rels.WriteString(`</Relationships>`)
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, part := range []struct{ name, data string }{
-		{"word/document.xml", `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body.String() + `</w:body></w:document>`},
-		{"word/_rels/document.xml.rels", rels.String()},
-	} {
-		w, err := zw.Create(part.name)
-		if err != nil {
-			b.Fatal(err)
-		}
-		if _, err := w.Write([]byte(part.data)); err != nil {
-			b.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		b.Fatal(err)
-	}
-	data := buf.Bytes()
+	data := buildDOCX(b,
+		zipMember{docxDocPart, []byte(docxBody(body.String()))},
+		zipMember{docxRelsPart, []byte(docxRels(rels.String()))})
 	limits := ArchiveLimits{MaxMemberSize: 100 * 1024 * 1024, MaxTotalMemory: 1024 * 1024 * 1024}
 
 	b.ReportAllocs()

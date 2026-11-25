@@ -6,9 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/crc32"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -89,15 +86,7 @@ func sevenZipHeader(packSize uint64, id, props []byte, unpack uint64) []byte {
 // writeSevenZip writes signature header, packed body and next header.
 func writeSevenZip(t *testing.T, body, next []byte) string {
 	t.Helper()
-	start := binary.LittleEndian.AppendUint64(nil, uint64(len(body)))
-	start = binary.LittleEndian.AppendUint64(start, uint64(len(next)))
-	start = binary.LittleEndian.AppendUint32(start, crc32.ChecksumIEEE(next))
-	out := []byte{'7', 'z', 0xbc, 0xaf, 0x27, 0x1c, 0, 4}
-	out = binary.LittleEndian.AppendUint32(out, crc32.ChecksumIEEE(start))
-	out = append(append(append(out, start...), body...), next...)
-	path := filepath.Join(t.TempDir(), "dict.7z")
-	require.NoError(t, os.WriteFile(path, out, 0o600))
-	return path
+	return writeSevenZipSized(t, body, next, uint64(len(next)))
 }
 
 // lzma2Archive holds "a.txt" as one uncompressed LZMA2 chunk under the given
@@ -285,11 +274,11 @@ func lzma2PairArchive(t *testing.T, prop0, prop1 byte) string {
 	n := sevenZipNumber
 	var h bytes.Buffer
 	h.Write([]byte{0x01, 0x04, 0x06}) // Header, MainStreamsInfo, PackInfo
-	h.Write(concat(n(0), n(1), []byte{0x09}, n(uint64(len(body))), []byte{0x00}))
+	h.Write(bytes.Join([][]byte{n(0), n(1), {0x09}, n(uint64(len(body))), {0x00}}, nil))
 	h.Write([]byte{0x07, 0x0b, 0x01, 0x00, 0x02})                     // UnpackInfo, Folder, 1 folder, not external, 2 coders
 	h.Write([]byte{0x21, 0x21, 0x01, prop0, 0x21, 0x21, 0x01, prop1}) // LZMA2 coders with one property byte
 	h.Write([]byte{0x01, 0x00})                                       // bind pair: input 1 <- output 0
-	h.Write(concat([]byte{0x0c}, n(uint64(len(inner))), n(uint64(len(sevenZipText))), []byte{0x00, 0x00}))
+	h.Write(bytes.Join([][]byte{{0x0c}, n(uint64(len(inner))), n(uint64(len(sevenZipText))), {0x00, 0x00}}, nil))
 	files := sevenZipHeader(0, sevenZipLZMA2, []byte{0}, 0)
 	h.Write(files[bytes.IndexByte(files, 0x05):]) // FilesInfo of the single-coder header
 	return writeSevenZip(t, body, h.Bytes())
