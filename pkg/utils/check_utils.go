@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/helpers"
@@ -522,13 +524,16 @@ func archiveWalkSkipMessage(archiveFile structs.File, maxMembers int, maxTotalMe
 
 // archiveReadSkipMessage acknowledges an archive whose member list could not be
 // read, whether opening it or listing it part-way failed, so its member names
-// never read as checked and clean. transient marks a read error a retry may
-// clear (uncached); any error a retry cannot clear is acknowledged as a corrupt
-// archive.
-func archiveReadSkipMessage(archiveFile structs.File, transient bool) structs.Message {
+// never read as checked and clean. A read error a retry may clear is marked
+// Transient (uncached); a refused 7z dictionary gets its own reason; any other
+// error a retry cannot clear is acknowledged as a corrupt archive.
+func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory int64) structs.Message {
+	transient := readers.IsTransientReadError(err)
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
 	if transient {
 		reason = "Skipped name checks of archive members: archive could not be read."
+	} else if errors.Is(err, sevenzip.ErrDictionaryTooLarge) {
+		reason = fmt.Sprintf("Skipped name checks of archive members: 7z dictionary exceeds the total archive memory limit (%d bytes).", maxTotalMemory)
 	}
 	return structs.Message{
 		Content:   reason,
@@ -564,7 +569,7 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Confi
 	fileList, truncated, err := readers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
 	if err != nil {
 		sink.add(structs.DiagWarning, archiveFile.GetDisplayName(), "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
-		return append(messages, archiveReadSkipMessage(archiveFile, readers.IsTransientReadError(err)))
+		return append(messages, archiveReadSkipMessage(archiveFile, err, maxTotalMemory))
 	}
 	if truncated {
 		// The list is partial by construction: run no checks on it.

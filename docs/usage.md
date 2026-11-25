@@ -325,7 +325,10 @@ resized.
 These limits gate the keyword checks and the secret scan alike: files above
 `maxContentScanFileSize` are never content-scanned (skip acknowledgement
 instead), and only archive members within `maxArchiveFileSize` /
-`maxTotalArchiveMemory` are unpacked. Excel/Word files (`.xlsx`/`.docx`) are
+`maxTotalArchiveMemory` are unpacked. `maxTotalArchiveMemory` also caps the
+dictionary of each LZMA/LZMA2 decoder in a `.7z`: members behind a larger
+dictionary are not scanned (the whole archive, if its header is the one
+affected), and this is acknowledged. Excel/Word files (`.xlsx`/`.docx`) are
 text-extracted and keyword-scanned both at top level and inside archives;
 their zip index is checked against the same limits before parsing, and
 over-long extractions are truncated with an acknowledgement (the truncated

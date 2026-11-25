@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -581,5 +582,16 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 				t.Errorf("the finding is sourced at %+v, want member %q", msgs[0].Source, selected)
 			}
 		})
+	}
+}
+
+// TestArchiveReadSkipMessage_DictionaryTooLarge pins the file-list
+// acknowledgement of a 7z refused for its dictionary: specific and cacheable.
+func TestArchiveReadSkipMessage_DictionaryTooLarge(t *testing.T) {
+	err := fmt.Errorf("sevenzip: error initialising: %w", sevenzip.ErrDictionaryTooLarge)
+	m := archiveReadSkipMessage(structs.File{Name: "a.7z"}, err, 1<<20)
+	want := "Skipped name checks of archive members: 7z dictionary exceeds the total archive memory limit (1048576 bytes)."
+	if m.Reason != want || m.Content != want || !m.Skipped || m.Transient {
+		t.Fatalf("got %+v, want a non-transient skip with reason %q", m, want)
 	}
 }

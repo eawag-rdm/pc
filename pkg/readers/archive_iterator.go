@@ -285,9 +285,13 @@ const archiveDamagedReason = "Stopped content scan of archive: archive is corrup
 // recordUnreadableArchive acknowledges an archive that could not be opened, a
 // tar whose first header could not be read, or a tar read failure a retry may
 // clear. A read error a retry may clear is marked Transient so the result is
-// not cached; any error a retry cannot clear is acknowledged as a corrupt
-// archive and cached.
+// not cached; a refused 7z dictionary gets its own reason; any other error a
+// retry cannot clear is acknowledged as a corrupt archive. Both are cached.
 func (u *UnpackedFileIterator) recordUnreadableArchive(err error) {
+	if errors.Is(err, sevenzip.ErrDictionaryTooLarge) {
+		u.recordArchiveSkip(fmt.Sprintf("Skipped content scan of archive: 7z dictionary exceeds the total archive memory limit (%d bytes).", u.maxTotalMemory), false)
+		return
+	}
 	if IsTransientReadError(err) {
 		u.recordArchiveSkip(archiveUnreadableReason, true)
 		return
@@ -1011,7 +1015,11 @@ func (u *UnpackedFileIterator) bufferNext7z() bool {
 		rc, err := f.Open()
 		if err != nil {
 			output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot open archive member '%s' -> %v", f.Name, err)
-			u.recordSkip(f.Name, u.memberOpenSkipReason(), int64(f.UncompressedSize))
+			reason := u.memberOpenSkipReason()
+			if errors.Is(err, sevenzip.ErrDictionaryTooLarge) {
+				reason = fmt.Sprintf("Skipped content scan of archive member: 7z dictionary exceeds the total archive memory limit (%d bytes).", u.maxTotalMemory)
+			}
+			u.recordSkip(f.Name, reason, int64(f.UncompressedSize))
 			continue
 		}
 		ok := u.tryBufferMember(f.Name, int64(f.UncompressedSize), rc)

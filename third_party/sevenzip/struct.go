@@ -96,6 +96,11 @@ func (f *folder) coderReader(readers []io.ReadCloser, coder uint64, password str
 		return nil, false, errAlgorithm
 	}
 
+	// pc: dictionary limit, see maxdict.go.
+	if err := checkDictionarySize(f.coder[coder].id, f.coder[coder].properties); err != nil {
+		return nil, false, err
+	}
+
 	cr, err := dcomp(f.coder[coder].properties, f.size[coder], readers)
 	if err != nil {
 		return nil, false, err
