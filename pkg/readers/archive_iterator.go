@@ -285,9 +285,9 @@ const archiveDamagedReason = "Stopped content scan of archive: archive is corrup
 // recordUnreadableArchive acknowledges an archive that could not be opened, a
 // tar whose first header could not be read, or a tar read failure a retry may
 // clear. A read error a retry may clear is marked Transient so the result is
-// not cached; a refused 7z dictionary and an encrypted 7z header get their own
-// reasons; any other error a retry cannot clear is acknowledged as a corrupt
-// archive. Only the transient one is uncached.
+// not cached; a refused 7z dictionary, an encrypted 7z header and a 7z header
+// over its limits get their own reasons; any other error a retry cannot
+// clear is acknowledged as a corrupt archive. Only the transient one is uncached.
 func (u *UnpackedFileIterator) recordUnreadableArchive(err error) {
 	if errors.Is(err, sevenzip.ErrDictionaryTooLarge) {
 		u.recordArchiveSkip(fmt.Sprintf("Skipped content scan of archive: 7z dictionary exceeds the total archive memory limit (%d bytes).", u.maxTotalMemory), false)
@@ -295,6 +295,10 @@ func (u *UnpackedFileIterator) recordUnreadableArchive(err error) {
 	}
 	if errors.Is(err, sevenzip.ErrPasswordRequired) {
 		u.recordArchiveSkip("Skipped content scan of archive: archive is encrypted.", false)
+		return
+	}
+	if errors.Is(err, sevenzip.ErrHeaderTooLarge) {
+		u.recordArchiveSkip("Skipped content scan of archive: 7z header exceeds the parser's limits.", false)
 		return
 	}
 	if IsTransientReadError(err) {

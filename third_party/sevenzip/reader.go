@@ -391,6 +391,11 @@ func (z *Reader) init(r io.ReaderAt, size int64) (err error) {
 		return err
 	}
 
+	// pc: header size, see pc.go.
+	if err = checkCount(start.Size, maxHeaderSize); err != nil {
+		return err
+	}
+
 	// Work out where we are in the file (32, avoiding magic numbers)
 	if z.start, err = sr.Seek(0, io.SeekCurrent); err != nil {
 		return fmt.Errorf("sevenzip: error seeking current position: %w", err)
@@ -448,6 +453,11 @@ func (z *Reader) init(r io.ReaderAt, size int64) (err error) {
 	if streamsInfo != nil {
 		if streamsInfo.Folders() != 1 {
 			return errOneHeaderStream
+		}
+
+		// pc: header size, see pc.go.
+		if err = checkCount(streamsInfo.unpackInfo.folder[0].unpackSize(), maxHeaderSize); err != nil {
+			return err
 		}
 
 		var (

@@ -1,5 +1,6 @@
 // Local addition by pc, not part of upstream bodgit/sevenzip: limits pc adds for
-// untrusted archives, wired in by the hooks marked "pc:" in struct.go.
+// untrusted archives, wired in by the hooks marked "pc:" in struct.go, types.go
+// and reader.go.
 //
 // Dictionary: an LZMA or LZMA2 coder allocates the dictionary its properties
 // declare (up to 3 GiB) before reading any data, so a tiny archive could
@@ -9,6 +10,16 @@
 // Password: an AES coder derives its key in 1<<cycles SHA-256 rounds, cycles
 // read from the header (up to 62), before reading any data. Without a password
 // the key is useless, so coderReader refuses the coder instead.
+//
+// Header counts: the header parser sizes slices by counts read from the header
+// before reading the entries, so a few bytes could reserve gigabytes. The
+// parser checks each count, and each sum of counts, against the limits below.
+// readNames stops at the first name past the declared count instead of
+// collecting every name the block holds. An encoded header decodes to the size
+// its folder declares, so init refuses a header above maxHeaderSize before
+// reading or decoding it. A FilesInfo property may appear only once, idDummy
+// padding at most maxDummies times: each repeat would redo work proportional to
+// the file count, or cost a loop turn per two header bytes.
 
 package sevenzip
 
@@ -23,6 +34,41 @@ import (
 // ErrPasswordRequired is returned for an encrypted folder when no password was
 // given.
 var ErrPasswordRequired = errors.New("sevenzip: encrypted, no password given")
+
+// ErrHeaderTooLarge is returned when a header count or the header size exceeds
+// pc's limits.
+var ErrHeaderTooLarge = errors.New("sevenzip: header exceeds the parser's limits")
+
+// errHeaderCounts is returned when header counts contradict each other in a
+// way that would wrap a subtraction.
+var errHeaderCounts = errors.New("sevenzip: inconsistent header counts")
+
+// errHeaderRepeated is returned for a FilesInfo property given twice, or Dummy
+// given more than maxDummies times.
+var errHeaderRepeated = errors.New("sevenzip: header property repeated")
+
+// Header limits. pc scans at most 1,000 members per archive by default, so
+// maxHeaderCount sits far above any archive it scans while bounding what a
+// header can make the parser allocate. Above it the name checks, which cover the
+// whole member list, are given up too; that is accepted. 7-Zip itself allows at
+// most 64 coders per folder; real coders have at most a few dozen property
+// bytes.
+const (
+	maxHeaderCount     = 1 << 17  // files, folders, pack streams, unpack streams, and their sums
+	maxCoders          = 64       // coders per folder, in/out streams per coder
+	maxCoderProperties = 1 << 10  // property bytes per coder
+	maxHeaderWork      = 1 << 28  // entries × folders: under 0.5 s of uncancellable work; 16,384 entries of a non-solid archive pass
+	maxDummies         = 64       // Dummy properties per FilesInfo; 7-Zip writes a handful for alignment
+	maxHeaderSize      = 16 << 20 // bytes of header, plain or decoded; 131,072 entries with 40-character names need about 13 MB
+)
+
+func checkCount(n, limit uint64) error {
+	if n > limit {
+		return fmt.Errorf("%w: %d, limit %d", ErrHeaderTooLarge, n, limit)
+	}
+
+	return nil
+}
 
 // ErrDictionaryTooLarge is returned when a coder declares a dictionary larger
 // than the limit set with SetMaxDictionarySize.

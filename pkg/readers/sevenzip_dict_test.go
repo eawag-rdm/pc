@@ -163,7 +163,7 @@ func assertMemberAccepted(t *testing.T, path string, limit uint64) {
 // encodedHeaderArchive has an LZMA-encoded header with the given properties.
 func encodedHeaderArchive(t *testing.T, props []byte) string {
 	packed := []byte("placeholder, never decoded")
-	next := append([]byte{0x17}, sevenZipStreams(0, uint64(len(packed)), sevenZipLZMA, props, 1<<30)...)
+	next := append([]byte{0x17}, sevenZipStreams(0, uint64(len(packed)), sevenZipLZMA, props, 64)...)
 	return writeSevenZip(t, packed, next)
 }
 

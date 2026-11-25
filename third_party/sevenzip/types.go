@@ -168,6 +168,11 @@ func readPackInfo(r util.Reader) (*packInfo, error) {
 		return nil, err
 	}
 
+	// pc: see pc.go.
+	if err = checkCount(p.streams, maxHeaderCount); err != nil {
+		return nil, err
+	}
+
 	id, err := r.ReadByte()
 	if err != nil {
 		return nil, fmt.Errorf("readPackInfo: ReadByte error: %w", err)
@@ -230,6 +235,16 @@ func readCoder(r util.Reader) (*coder, error) {
 		if err != nil {
 			return nil, err
 		}
+
+		// pc: see pc.go.
+		if err = checkCount(c.in, maxCoders); err != nil {
+			return nil, err
+		}
+
+		// pc: see pc.go.
+		if err = checkCount(c.out, maxCoders); err != nil {
+			return nil, err
+		}
 	} else {
 		c.in, c.out = 1, 1
 	}
@@ -237,6 +252,11 @@ func readCoder(r util.Reader) (*coder, error) {
 	if v&0x20 != 0 {
 		size, err := readUint64(r)
 		if err != nil {
+			return nil, err
+		}
+
+		// pc: see pc.go.
+		if err = checkCount(size, maxCoderProperties); err != nil {
 			return nil, err
 		}
 
@@ -262,6 +282,12 @@ func readFolder(r util.Reader) (*folder, error) {
 		return nil, err
 	}
 
+	// pc: see pc.go. With at most 64 coders of at most 64 streams each, f.in
+	// and f.out stay at most 4096 and cannot overflow.
+	if err = checkCount(coders, maxCoders); err != nil {
+		return nil, err
+	}
+
 	f.coder = make([]*coder, coders)
 
 	for i := uint64(0); i < coders; i++ {
@@ -271,6 +297,11 @@ func readFolder(r util.Reader) (*folder, error) {
 
 		f.in += f.coder[i].in
 		f.out += f.coder[i].out
+	}
+
+	// pc: see pc.go.
+	if f.out == 0 {
+		return nil, errHeaderCounts
 	}
 
 	bindPairs := f.out - 1
@@ -292,6 +323,11 @@ func readFolder(r util.Reader) (*folder, error) {
 			in:  in,
 			out: out,
 		}
+	}
+
+	// pc: see pc.go.
+	if f.in < bindPairs {
+		return nil, errHeaderCounts
 	}
 
 	f.packedStreams = f.in - bindPairs
@@ -349,11 +385,29 @@ func readUnpackInfo(r util.Reader) (*unpackInfo, error) {
 		return nil, errors.New("sevenzip: TODO readUnpackInfo external") //nolint:goerr113
 	}
 
+	// pc: see pc.go.
+	if err = checkCount(folders, maxHeaderCount); err != nil {
+		return nil, err
+	}
+
 	u.folder = make([]*folder, folders)
+
+	var coders, ins, outs uint64 // pc: summed over folders, see pc.go.
 
 	for i := uint64(0); i < folders; i++ {
 		if u.folder[i], err = readFolder(r); err != nil {
 			return nil, err
+		}
+
+		// pc: see pc.go.
+		coders += uint64(len(u.folder[i].coder))
+		ins += u.folder[i].in
+		outs += u.folder[i].out
+
+		for _, n := range []uint64{coders, ins, outs} {
+			if err = checkCount(n, maxHeaderCount); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -432,7 +486,18 @@ func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error
 	// Count the files in each stream
 	files := uint64(0)
 	for _, v := range s.streams {
+		// pc: see pc.go. Each term is checked too: a term near 2^64 would
+		// wrap the sum back under the limit.
+		if err = checkCount(v, maxHeaderCount); err != nil {
+			return nil, err
+		}
+
 		files += v
+
+		// pc: see pc.go.
+		if err = checkCount(files, maxHeaderCount); err != nil {
+			return nil, err
+		}
 	}
 
 	if id == idSize {
@@ -613,6 +678,11 @@ func readNames(r util.Reader, count, length uint64) ([]string, error) {
 	for scanner.Scan() {
 		names = append(names, scanner.Text())
 		i++
+
+		// pc: see pc.go.
+		if i > count {
+			return nil, errWrongNumberOfFilenames
+		}
 	}
 
 	if err = scanner.Err(); err != nil {
@@ -671,9 +741,19 @@ func readFilesInfo(r util.Reader) (*filesInfo, error) {
 		return nil, err
 	}
 
+	// pc: see pc.go.
+	if err = checkCount(files, maxHeaderCount); err != nil {
+		return nil, err
+	}
+
 	f.file = make([]FileHeader, files)
 
 	var emptyStreams uint64
+
+	var ( // pc: see pc.go.
+		seen    [256]bool
+		dummies int
+	)
 
 	for {
 		property, err := r.ReadByte()
@@ -683,6 +763,19 @@ func readFilesInfo(r util.Reader) (*filesInfo, error) {
 
 		if property == idEnd {
 			break
+		}
+
+		// pc: see pc.go. 7-Zip pads with idDummy more than once.
+		if property == idDummy {
+			if dummies++; dummies > maxDummies {
+				return nil, errHeaderRepeated
+			}
+		} else {
+			if seen[property] {
+				return nil, errHeaderRepeated
+			}
+
+			seen[property] = true
 		}
 
 		length, err := readUint64(r)
@@ -834,6 +927,11 @@ func readHeader(r util.Reader) (*header, error) {
 
 	if h.streamsInfo == nil || h.filesInfo == nil {
 		return h, nil
+	}
+
+	// pc: see pc.go. Both counts are capped, so the product cannot overflow.
+	if err := checkCount(uint64(len(h.filesInfo.file))*uint64(h.streamsInfo.Folders()), maxHeaderWork); err != nil { //nolint:gosec
+		return nil, err
 	}
 
 	j := 0
