@@ -133,8 +133,6 @@ type docxText struct {
 }
 
 // add takes ownership of block unless it would cross the cap; false means stop.
-// The document part alone never crosses it: the gate limits each part to the
-// same MaxMemberSize, and extracted text is never longer than its XML.
 func (t *docxText) add(block []byte) bool {
 	if t.total+int64(len(block)) > t.textCap {
 		t.truncated = true

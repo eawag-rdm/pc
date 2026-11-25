@@ -33,9 +33,9 @@ var bufferPool = sync.Pool{
 // xlsxreader pre-allocates from the sharedStrings count attribute, so a
 // count past the memory limit is rejected first.
 // Decompression stops once the workbook reads more than its parts declare,
-// and at most one sheet per zip entry is opened (truncated = true); these
-// bounds hold up to the declared sizes the gate admits (MaxTotalMemory), not
-// below.
+// and at most one sheet per zip entry is opened (truncated = true). Memory
+// and time are therefore bounded by the declared sizes the gate admits, that
+// is by MaxTotalMemory, not by the size of the file.
 // A row or sheet the library reports as unparseable yields no cells;
 // incomplete = true reports it and reading continues. Errors the library
 // swallows inside a sheet (malformed XML, a failed read between rows) still
@@ -284,8 +284,7 @@ func (r *pooledFlateReader) Close() error {
 }
 
 // ReadXLSXFile is the path-based wrapper around ReadXLSX; the *os.File keeps
-// the container streaming from disk exactly as before. Both flags are
-// forwarded.
+// the container streaming from disk exactly as before.
 func ReadXLSXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {

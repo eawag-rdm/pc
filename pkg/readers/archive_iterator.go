@@ -286,8 +286,8 @@ const archiveDamagedReason = "Stopped content scan of archive: archive is corrup
 // tar whose first header could not be read, or a tar read failure a retry may
 // clear. A read error a retry may clear is marked Transient so the result is
 // not cached; a refused 7z dictionary, an encrypted 7z header and a 7z header
-// over its limits get their own reasons; any other error a retry cannot
-// clear is acknowledged as a corrupt archive. Only the transient one is uncached.
+// over its limits get their own reasons; any other error is acknowledged as a
+// corrupt archive.
 func (u *UnpackedFileIterator) recordUnreadableArchive(err error) {
 	if tail, ok := SevenZipSkipReason(err, u.maxTotalMemory, false); ok {
 		u.recordArchiveSkip("Skipped content scan of archive: "+tail, false)

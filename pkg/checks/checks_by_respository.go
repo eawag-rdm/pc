@@ -122,7 +122,7 @@ func hasReadme(repository structs.Repository, names []string) []structs.Message 
 	return []structs.Message{{Content: "No ReadMe file at the top level of the repository.", Source: repository}}
 }
 
-// Readme File is part of the package
+// readMeContainsTOC reports the package files whose names the top-level readme does not mention.
 func readMeContainsTOC(repository structs.Repository, names []string) []structs.Message {
 	// if no readme, the check is not applicable
 	readmeFile, ok := packageReadme(repository.Files, names)
