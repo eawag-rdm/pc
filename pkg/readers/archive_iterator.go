@@ -345,7 +345,7 @@ func (u *UnpackedFileIterator) walkCapSkipReason() string {
 
 // ooxmlBudgetSkipReason: OOXML members past the per-archive declared budget.
 func (u *UnpackedFileIterator) ooxmlBudgetSkipReason() string {
-	return fmt.Sprintf("Stopped content scan of OOXML members in archive: they declare more than %dx the total archive memory limit (%d bytes); the remaining OOXML members were not scanned.", declaredSizeBudgetMultiple, u.maxTotalMemory)
+	return fmt.Sprintf("Stopped content scan of OOXML members in archive: they exceed the per-archive budget (%dx the total archive memory limit, %d bytes); the remaining OOXML members were not scanned.", declaredSizeBudgetMultiple, u.maxTotalMemory)
 }
 
 // memberOpenSkipReason: the archive library could not open or read the member.
@@ -601,8 +601,8 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 // members - documented trade-off). Extracted text is what gets charged to the
 // archive memory budget; the extraction cap is the remaining budget, so
 // shared-string amplification cannot blow past it. The container's declared
-// inner size plus a floor per inner entry is charged to a separate
-// per-archive OOXML budget, text or not.
+// inner size (for a docx, of the parts it reads) plus a floor per inner entry
+// is charged to a separate per-archive OOXML budget, text or not.
 func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64, r io.Reader, kind string) bool {
 	// Text-less members never return to the caller, so a cancelled caller is
 	// only seen here: end the walk silently, as the PDF path does.
@@ -626,7 +626,11 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 	br := bytes.NewReader(data)
 	zr, err := ooxmlZipReader(br, declared, limits)
 	if err == nil {
-		charge := declaredTotal(zr) + int64(len(zr.File))*ooxmlEntryCharge
+		declaredPart := declaredTotal(zr)
+		if kind != "xlsx" {
+			declaredPart = docxDeclaredTotal(zr) // the parts the docx reader decompresses
+		}
+		charge := declaredPart + int64(len(zr.File))*ooxmlEntryCharge
 		// Sticky: once acknowledged, no later OOXML member is parsed. The
 		// charged total never exceeds the budget, so the subtraction cannot wrap.
 		if u.ooxmlBudgetAckSent || charge > walkByteBudget(u.maxTotalMemory)-u.ooxmlDeclared {

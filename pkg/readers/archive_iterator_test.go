@@ -1126,7 +1126,7 @@ func TestOOXMLMemberCancelledContext(t *testing.T) {
 // entry whether or not they yield text; past 4x MaxTotalMemory every later
 // OOXML member is dropped under one ack.
 func TestOOXMLMemberDeclaredBudget(t *testing.T) {
-	const reason = "Stopped content scan of OOXML members in archive: they declare more than 4x the total archive memory limit (%d bytes); the remaining OOXML members were not scanned."
+	const reason = "Stopped content scan of OOXML members in archive: they exceed the per-archive budget (4x the total archive memory limit, %d bytes); the remaining OOXML members were not scanned."
 	const entryCharge = 4 << 10
 	charge := func(data []byte) (declared, charged int64) {
 		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -1223,6 +1223,23 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	assert.Equal(t, 2*cf, charged)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Reason)
+
+	// A docx is charged only the parts its reader decompresses: three reports
+	// whose images alone would exceed the budget are all scanned.
+	report := buildDOCX(t, zipMember{docxDocPart, docxPara("password")},
+		zipMember{"word/media/image1.png", bytes.Repeat([]byte{'x'}, 6000)})
+	_, cd := charge(report)
+	limit = 8000
+	require.Greater(t, 3*cd, 4*limit, "charged in full, the images would stop the scan")
+	path = writeZip(member{"r1.docx", report}, member{"r2.docx", report}, member{"r3.docx", report}, plain)
+
+	got, msgs, charged = walk(path, limit)
+	for _, name := range []string{"r1.docx", "r2.docx", "r3.docx"} {
+		assert.Contains(t, got[name], "password", name)
+	}
+	assert.Contains(t, got, "plain.txt")
+	assert.Empty(t, msgs)
+	assert.Equal(t, 3*(int64(len(docxPara("password")))+2*entryCharge), charged)
 }
 
 func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
