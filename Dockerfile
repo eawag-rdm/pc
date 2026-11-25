@@ -11,6 +11,8 @@ WORKDIR /src
 
 # Module download layer (cached unless go.mod/go.sum change).
 COPY go.mod go.sum ./
+# The replaced sevenzip module's go.mod is part of the module graph.
+COPY third_party/sevenzip/go.mod ./third_party/sevenzip/
 RUN go mod download
 
 # Build a static, stripped binary (CGO off -> runs on a minimal base, no libc).
