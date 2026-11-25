@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -191,6 +192,24 @@ func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string,
 	}
 
 	return fileList, false, nil
+}
+
+// SevenZipSkipReason returns the end of an acknowledgement for a 7z refused by
+// one of the library's limits, after the caller's "Skipped ...: " prefix, and
+// false for any other error. limit is the total archive memory limit, which is
+// the dictionary limit; member words an encrypted folder for a member.
+func SevenZipSkipReason(err error, limit int64, member bool) (string, bool) {
+	switch {
+	case errors.Is(err, sevenzip.ErrDictionaryTooLarge):
+		return fmt.Sprintf("7z dictionary exceeds the total archive memory limit (%d bytes).", limit), true
+	case errors.Is(err, sevenzip.ErrPasswordRequired) && member:
+		return "member is encrypted.", true
+	case errors.Is(err, sevenzip.ErrPasswordRequired):
+		return "archive is encrypted.", true
+	case errors.Is(err, sevenzip.ErrHeaderTooLarge):
+		return "7z header exceeds the parser's limits.", true
+	}
+	return "", false
 }
 
 // archiveKind is an archive format as told by the file name.

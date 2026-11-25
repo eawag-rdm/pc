@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -10,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/helpers"
@@ -533,12 +531,8 @@ func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory 
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
 	if transient {
 		reason = "Skipped name checks of archive members: archive could not be read."
-	} else if errors.Is(err, sevenzip.ErrDictionaryTooLarge) {
-		reason = fmt.Sprintf("Skipped name checks of archive members: 7z dictionary exceeds the total archive memory limit (%d bytes).", maxTotalMemory)
-	} else if errors.Is(err, sevenzip.ErrPasswordRequired) {
-		reason = "Skipped name checks of archive members: archive is encrypted."
-	} else if errors.Is(err, sevenzip.ErrHeaderTooLarge) {
-		reason = "Skipped name checks of archive members: 7z header exceeds the parser's limits."
+	} else if tail, ok := readers.SevenZipSkipReason(err, maxTotalMemory, false); ok {
+		reason = "Skipped name checks of archive members: " + tail
 	}
 	return structs.Message{
 		Content:   reason,
