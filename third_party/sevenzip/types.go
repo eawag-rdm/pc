@@ -485,6 +485,7 @@ func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error
 
 	// Count the files in each stream
 	files := uint64(0)
+	s.cumStreams = make([]uint64, 0, len(s.streams)) // pc: see FileFolderAndSize.
 	for _, v := range s.streams {
 		// pc: see pc.go. Each term is checked too: a term near 2^64 would
 		// wrap the sum back under the limit.
@@ -498,6 +499,8 @@ func readSubStreamsInfo(r util.Reader, folder []*folder) (*subStreamsInfo, error
 		if err = checkCount(files, maxHeaderCount); err != nil {
 			return nil, err
 		}
+
+		s.cumStreams = append(s.cumStreams, files) // pc: see FileFolderAndSize.
 	}
 
 	if id == idSize {
@@ -927,11 +930,6 @@ func readHeader(r util.Reader) (*header, error) {
 
 	if h.streamsInfo == nil || h.filesInfo == nil {
 		return h, nil
-	}
-
-	// pc: see pc.go. Both counts are capped, so the product cannot overflow.
-	if err := checkCount(uint64(len(h.filesInfo.file))*uint64(h.streamsInfo.Folders()), maxHeaderWork); err != nil { //nolint:gosec
-		return nil, err
 	}
 
 	j := 0

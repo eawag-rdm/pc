@@ -57,7 +57,6 @@ const (
 	maxHeaderCount     = 1 << 17  // files, folders, pack streams, unpack streams, and their sums
 	maxCoders          = 64       // coders per folder, in/out streams per coder
 	maxCoderProperties = 1 << 10  // property bytes per coder
-	maxHeaderWork      = 1 << 28  // entries × folders: under 0.5 s of uncancellable work; 16,384 entries of a non-solid archive pass
 	maxDummies         = 64       // Dummy properties per FilesInfo; 7-Zip writes a handful for alignment
 	maxHeaderSize      = 16 << 20 // bytes of header, plain or decoded; 131,072 entries with 40-character names need about 13 MB
 )

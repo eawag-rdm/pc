@@ -83,7 +83,7 @@ func TestSevenZipHeaderCounts(t *testing.T) {
 		return concat(unpack, n(2), []byte{0x00}, copyFolder, copyFolder,
 			[]byte{0x0c, 0x00, 0x00, 0x00, 0x08, 0x0d}, n(a), n(b), []byte{0x00})
 	}
-	// k copy folders and f non-empty files: files × folders.
+	// k copy folders and f non-empty files.
 	work := func(k, f int) []byte {
 		return concat(unpack, n(uint64(k)), []byte{0x00}, rep(copyFolder, k),
 			[]byte{0x0c}, make([]byte, k), []byte{0x00, 0x00, 0x05}, n(uint64(f)), []byte{0x00, 0x00})
@@ -147,10 +147,9 @@ func TestSevenZipHeaderCounts(t *testing.T) {
 			[]byte{0x0c, 0x00, 0x00, 0x00, 0x08, 0x0d}, n(2), n(math.MaxUint64), []byte{0x09}, n(0), []byte{0x00}), tooLarge: true},
 		{name: "files over", header: concat([]byte{0x01, 0x05}, n(count+1), []byte{0x00, 0x00}), tooLarge: true},
 		{name: "files at", header: concat([]byte{0x01, 0x05}, n(count), []byte{0x0e}, n(count/8), rep([]byte{0xff}, count/8), []byte{0x00, 0x00}), want: "ok"},
-		// 2^28 + 2, the smallest product over the cap within the count cap
-		// (2^28 + 1 = 17 × 15,790,321).
-		{name: "files times folders over", header: work(3078, 87211), tooLarge: true},
-		{name: "files times folders at", header: work(1<<14, 1<<14), want: "ok"},
+		// Non-solid, one folder per file: the lookup of a file's folder must
+		// not cost files × folders.
+		{name: "files times folders", header: work(20000, 20000), want: "ok"},
 		{name: "files property repeated", header: emptyStreams(0x00, 0xff), want: "header property repeated"},
 		{name: "files property once", header: emptyStreams(0xff), want: "ok"},
 		// 7-Zip may pad with Dummy more than once, up to maxDummies (64).

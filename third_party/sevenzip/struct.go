@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"sort"
 	"time"
 
 	"github.com/bodgit/plumbing"
@@ -201,9 +202,10 @@ type unpackInfo struct {
 }
 
 type subStreamsInfo struct {
-	streams []uint64
-	size    []uint64
-	digest  []uint32
+	streams    []uint64
+	cumStreams []uint64 // pc: running sum of streams, see FileFolderAndSize.
+	size       []uint64
+	digest     []uint32
 }
 
 type streamsInfo struct {
@@ -221,20 +223,22 @@ func (si *streamsInfo) Folders() int {
 }
 
 func (si *streamsInfo) FileFolderAndSize(file int) (int, uint64) {
-	total := uint64(0)
-
 	var (
 		folder  int
 		streams uint64 = 1
 	)
 
-	if si.subStreamsInfo != nil {
-		for folder, streams = range si.subStreamsInfo.streams {
-			total += streams
-			if uint64(file) < total { //nolint:gosec
-				break
-			}
+	// pc: binary search instead of a walk from the first folder, which made
+	// opening an archive cost files × folders. Same result as the walk: the
+	// first folder whose running sum exceeds file, else the last one.
+	if si.subStreamsInfo != nil && len(si.subStreamsInfo.streams) > 0 {
+		cum := si.subStreamsInfo.cumStreams
+		folder = sort.Search(len(cum), func(i int) bool { return uint64(file) < cum[i] }) //nolint:gosec
+		if folder == len(cum) {
+			folder--
 		}
+
+		streams = si.subStreamsInfo.streams[folder]
 	}
 
 	if streams == 1 {
