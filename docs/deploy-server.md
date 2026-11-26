@@ -181,6 +181,12 @@ at least the worst-case extraction (archives per analysis x
 reports one Transient "Secrets scan incomplete: …" message with the count of
 files not scanned.
 
+**Temp copies of the secret scan.** They live in `$TMPDIR/pc-secrets-*` (`/tmp`
+when `TMPDIR` is unset), one directory per analysis, and are removed when the
+analysis ends - also on a timed-out request, a drain that times out and a
+forced exit on a second signal. Only SIGKILL (`kill -9`) or an OOM kill can
+leave one behind; on the tmpfs above, a container restart clears it.
+
 ---
 
 ## 4. Logging & retention (Docker log driver)

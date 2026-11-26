@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/eawag-rdm/pc/internal/cpucap"
+	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/server"
@@ -94,7 +95,7 @@ func main() {
 		go func() {
 			<-quit
 			log.Println("second signal received, forcing exit")
-			os.Exit(1)
+			forceExit(os.Exit)
 		}()
 		log.Println("Server is shutting down... (a second signal forces quit)")
 
@@ -103,6 +104,9 @@ func main() {
 
 		if err := srv.Shutdown(ctx); err != nil {
 			log.Printf("Could not gracefully shutdown the server: %v", err)
+			// The process exits with an analysis still running, whose own
+			// cleanup would never run: remove its temp copies now.
+			checks.RemoveScanTempDirs()
 		} else {
 			// Only on a drain that finished: then no worker is mid-job. This
 			// merely ends idle workers a moment before the process exit that
@@ -127,6 +131,14 @@ func main() {
 	// called. Wait for the drain to finish before exiting.
 	<-shutdownComplete
 	log.Println("Server stopped")
+}
+
+// forceExit ends the process at once, on a second signal: it removes the temp
+// copies of a secrets scan still running - os.Exit runs no deferred cleanup -
+// and calls exit(1). exit is os.Exit outside the tests.
+func forceExit(exit func(int)) {
+	checks.RemoveScanTempDirs()
+	exit(1)
 }
 
 func printUsage() {
