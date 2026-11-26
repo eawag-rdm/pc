@@ -26,10 +26,30 @@ type secretScanner interface {
 	Scan(ctx context.Context, paths []string) ([]secretFinding, error)
 }
 
+// betterleaksDefaultBinary is the scanner run when a rule names no binary,
+// looked up on PATH.
+const betterleaksDefaultBinary = "betterleaks"
+
+// newSecretScanner builds the scanner a rule runs: binary, or the default
+// when binary is "", capped to maxProcs. probe looks the binary up first, so
+// an enabled rule whose scanner is missing fails at load instead of on every
+// request; a disabled rule is built without the lookup.
+func newSecretScanner(binary string, maxProcs int, probe bool) (secretScanner, error) {
+	if binary == "" {
+		binary = betterleaksDefaultBinary
+	}
+	if probe {
+		if _, err := exec.LookPath(binary); err != nil {
+			return nil, fmt.Errorf("scanner not usable: %v", err)
+		}
+	}
+	return betterleaks{binary: binary, maxProcs: maxProcs}, nil
+}
+
 // betterleaks is the secretScanner backed by the external betterleaks binary.
-// This file owns how it is run: its flags, the child process and how its CPU
-// use is capped, its report format and report caps. Which binary and how many
-// procs (the defaults, the PATH probe) are still decided in leakcheck.go.
+// This file owns how it is run: the default binary and the PATH probe, its
+// flags, the child process and how its CPU use is capped, its report format
+// and report caps. How many procs comes from the rule (leakcheck.go).
 type betterleaks struct {
 	binary   string
 	maxProcs int // > 0 caps the child's GOMAXPROCS

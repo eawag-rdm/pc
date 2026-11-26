@@ -765,7 +765,7 @@ func TestFormatLeakLinesCap(t *testing.T) {
 
 func TestLeakAttrsDefaults(t *testing.T) {
 	a := leakAttrsFrom(nil, &config.GeneralConfig{MaxCores: 64})
-	if a.binary != "betterleaks" || a.timeoutSeconds != 120 || a.maxProcs != 4 || a.maxFileSize != 0 {
+	if a.binary != "" || a.timeoutSeconds != 120 || a.maxProcs != 4 || a.maxFileSize != 0 {
 		t.Errorf("unexpected defaults: %+v", a)
 	}
 	a = leakAttrsFrom(map[string]interface{}{
@@ -773,6 +773,19 @@ func TestLeakAttrsDefaults(t *testing.T) {
 	}, &config.GeneralConfig{MaxCores: 64})
 	if a.binary != "/opt/bl" || a.timeoutSeconds != 30 || a.maxProcs != 1 || a.maxFileSize != 4096 {
 		t.Errorf("unexpected parsed attrs: %+v", a)
+	}
+}
+
+// TestNewSecretScannerDefaultBinary pins that a rule naming no binary runs
+// betterleaks, and that the binary and the cap reach the scanner unchanged.
+func TestNewSecretScannerDefaultBinary(t *testing.T) {
+	s, err := newSecretScanner("", 3, false)
+	if err != nil || s != (betterleaks{binary: "betterleaks", maxProcs: 3}) {
+		t.Errorf("default scanner = %#v, %v", s, err)
+	}
+	s, err = newSecretScanner("/opt/bl", 1, false)
+	if err != nil || s != (betterleaks{binary: "/opt/bl", maxProcs: 1}) {
+		t.Errorf("named scanner = %#v, %v", s, err)
 	}
 }
 

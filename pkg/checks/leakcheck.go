@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -19,9 +18,9 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// Defaults for the leak check's parameter set.
+// Defaults for the leak check's parameter set. The scanner's default binary
+// is betterleaks.go's.
 const (
-	defaultLeakBinary   = "betterleaks"
 	defaultLeakMaxProcs = 4
 	// leakMaxLinesShown caps the line numbers listed per rule in one message.
 	leakMaxLinesShown = 5
@@ -30,7 +29,7 @@ const (
 // leakAttrs holds the operational knobs of the leak check, read from its
 // rule's parameter set and type-checked once, at load.
 type leakAttrs struct {
-	binary         string
+	binary         string // "" = the scanner's default binary
 	timeoutSeconds int
 	maxProcs       int
 	maxFileSize    int64 // the rule's own size cap; 0 = none, the [general] limits alone
@@ -47,7 +46,6 @@ type leakAttrs struct {
 // own ceiling bounds only the parent.
 func leakAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig) leakAttrs {
 	a := leakAttrs{
-		binary:         defaultLeakBinary,
 		timeoutSeconds: config.DefaultSecretsTimeoutSeconds,
 		maxProcs:       defaultLeakMaxProcs,
 	}
@@ -94,12 +92,10 @@ func bindSecrets(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRul
 	// The child's cap comes from the CONFIG, never the live runtime - see leakAttrsFrom.
 	bound := leakAttrsFrom(table, general)
 	// An enabled scan without its scanner would skip every request; refuse it at load.
-	if spec.Enabled {
-		if _, err := exec.LookPath(bound.binary); err != nil {
-			return nil, fmt.Errorf("scanner not usable: %v", err)
-		}
+	scanner, err := newSecretScanner(bound.binary, bound.maxProcs, spec.Enabled)
+	if err != nil {
+		return nil, err
 	}
-	var scanner secretScanner = betterleaks{binary: bound.binary, maxProcs: bound.maxProcs}
 	return &BoundRule{
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
