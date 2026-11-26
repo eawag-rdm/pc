@@ -314,6 +314,29 @@ func TestReadDOCXDamagedParts(t *testing.T) {
 	}
 }
 
+// A transient read error in a part other than the document fails the read; it
+// is not reported as incomplete.
+func TestReadDOCXAuxiliaryPartReadErrorIsTransient(t *testing.T) {
+	data := buildDOCX(t, zipMember{docxDocPart, docxPara("password")}, zipMember{"word/header1.xml", docxPara("header")})
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := zr.File[1]
+	assert.Equal(t, "word/header1.xml", f.Name)
+	dataOff, err := f.DataOffset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdrOff := dataOff - 30 - int64(len(f.Name)) - int64(len(f.Extra)) // local file header
+
+	content, truncated, incomplete, err := ReadDOCX(failAtReader{bytes.NewReader(data), hdrOff}, int64(len(data)), testOOXMLLimits)
+	assert.True(t, IsTransientReadError(err), "got %v", err)
+	assert.Nil(t, content)
+	assert.False(t, truncated)
+	assert.False(t, incomplete)
+}
+
 // The cap counts whole blocks across all parts; once a block is refused,
 // nothing more is read: each input ends in malformed XML (or a malformed
 // relationships part) that would turn into an error if it were reached. The
