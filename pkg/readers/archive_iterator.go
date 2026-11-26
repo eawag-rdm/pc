@@ -226,24 +226,19 @@ func (u *UnpackedFileIterator) updateMemoryUsage(fileSize int) {
 	u.processedFileCount++
 }
 
+// container is the archive as the member Files built here point back to it:
+// its path and its Name (not a display name), so a member's ArchiveName is the
+// iterator's ArchiveName.
+func (u *UnpackedFileIterator) container() structs.File {
+	return structs.File{Path: u.ArchivePath, Name: u.ArchiveName}
+}
+
 // recordSkip appends a skip acknowledgement Message for an archive member that
 // was not content-scanned. The member is represented as a structs.File whose
 // ArchiveName points back to the containing archive so every output can attribute
 // the skip correctly. The caller assigns TestName.
 func (u *UnpackedFileIterator) recordSkip(memberName, reason string, memberSize int64) {
-	member := structs.ToFileWithDisplay(
-		u.ArchivePath, // path stays as the archive path (member has no standalone path)
-		memberName,    // name is the path within the archive
-		memberName,    // display name
-		memberSize,    // size
-		"",            // suffix (auto-detected)
-		u.ArchiveName, // archive name reference
-	)
-	// From the constructed Name, not from memberName: a nameless member (a
-	// crafted archive can hold one) has its Name filled with the archive's base
-	// name by ToFileWithDisplay, and RelPath must carry that same string rather
-	// than stay empty.
-	member.RelPath = member.Name
+	member := structs.NewMember(u.container(), memberName, memberSize)
 	u.skipMessages = append(u.skipMessages, structs.Message{
 		Content: reason,
 		Source:  member,
@@ -429,15 +424,13 @@ func (u *UnpackedFileIterator) findFirstTarGz() bool {
 }
 
 // noteMemberName hands one tar header to the claimed MemberNames fill. The File
-// is built exactly as ReadTarGzFileListWithDisplayName builds it, so the fused
-// walk and the standalone file list hand the name checks identical input -
-// except for ArchiveName, which is the archive's Name here and its DISPLAY name
-// there, and which dispatch rewrites on the collected members before running any
-// check over them.
+// is built by structs.NewMember as ReadTarGzFileListWithDisplayName builds it,
+// so the fused walk and the standalone file list hand the name checks identical
+// input - except for ArchiveName, which is the archive's Name here and its
+// DISPLAY name there, and which dispatch rewrites on the collected members
+// before running any check over them.
 func (u *UnpackedFileIterator) noteMemberName(header *tar.Header) {
-	member := structs.ToFileWithDisplay(u.ArchivePath, header.Name, header.Name, header.Size, "", u.ArchiveName)
-	member.RelPath = member.Name
-	u.MemberNames.Note(member)
+	u.MemberNames.Note(structs.NewMember(u.container(), header.Name, header.Size))
 }
 
 // endMemberNames finishes a claimed MemberNames fill, exactly once per walk. It

@@ -508,8 +508,6 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 		return messages
 	}
 
-	// Get the archive's display name for consistent output
-	archiveDisplayName := file.GetDisplayName()
 	// Whether the per-rule member gates still have to run is a property of what
 	// the iterator was given (batch.admit), which Compile decided over the whole
 	// plan - never of how many rules this archive happened to match.
@@ -583,15 +581,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 				continue
 			}
 			if !built {
-				archivedFile = structs.ToFileWithDisplay(
-					file.Path,          // path stays as archive path
-					fileName,           // name is the path within archive
-					fileName,           // display name
-					int64(fileSize),    // size
-					"",                 // suffix (auto-detected)
-					archiveDisplayName, // archive name reference
-				)
-				archivedFile.RelPath = fileName // the member path, verbatim
+				archivedFile = structs.NewMember(file, fileName, int64(fileSize))
 				src = archivedFile
 				built = true
 			}

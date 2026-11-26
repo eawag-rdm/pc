@@ -314,15 +314,7 @@ func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimit
 		for it.HasNext() {
 			it.Next()
 			memberName, content, memberSize := it.UnpackedFile()
-			member := structs.ToFileWithDisplay(
-				archive.Path,             // path stays as archive path
-				memberName,               // name is the path within archive
-				memberName,               // display name
-				int64(memberSize),        // size
-				"",                       // suffix (auto-detected)
-				archive.GetDisplayName(), // archive name reference
-			)
-			member.RelPath = memberName // the member path, verbatim
+			member := structs.NewMember(archive, memberName, int64(memberSize))
 			if err := in.addData(member, memberName, content, isExtractedTextMember(memberName)); err != nil {
 				output.GlobalLogger.FileWarning(archive.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", memberName, err)
 				continue

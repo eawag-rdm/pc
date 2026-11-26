@@ -62,19 +62,6 @@ func ToFileWithDisplay(fpath string, name string, displayName string, size int64
 	if suffix == "" {
 		suffix = filepath.Ext(name)
 	}
-	isArchive := false
-	ext := path.Ext(name)
-	if ext != "" {
-		// The last byte rules out most non-archives before any comparison.
-		switch ext[len(ext)-1] | 0x20 {
-		case 'p':
-			isArchive = strings.EqualFold(ext, ".zip")
-		case 'r':
-			isArchive = strings.EqualFold(ext, ".tar")
-		case 'z':
-			isArchive = strings.EqualFold(ext, ".gz") || strings.EqualFold(ext, ".tgz") || strings.EqualFold(ext, ".7z")
-		}
-	}
 	return File{
 		Path:        fpath,
 		Name:        name,
@@ -82,9 +69,50 @@ func ToFileWithDisplay(fpath string, name string, displayName string, size int64
 		DisplayName: displayName,
 		Size:        size,
 		Suffix:      suffix,
-		IsArchive:   isArchive,
+		IsArchive:   hasArchiveExt(name),
 		ArchiveName: archiveName,
 	}
+}
+
+// NewMember builds the File for the archive member memberPath inside
+// container. Path stays the container's path (a member has no standalone
+// path); Name, DisplayName and RelPath are the member path verbatim, or the
+// container's base name for the nameless member a crafted archive can hold;
+// ArchiveName is the container's display name. It never touches the
+// filesystem: size is taken as given.
+func NewMember(container File, memberPath string, size int64) File {
+	name := memberPath
+	if name == "" {
+		name = path.Base(container.Path)
+	}
+	return File{
+		Path:        container.Path,
+		Name:        name,
+		RelPath:     name,
+		DisplayName: name,
+		Size:        size,
+		Suffix:      filepath.Ext(name),
+		IsArchive:   hasArchiveExt(name),
+		ArchiveName: container.GetDisplayName(),
+	}
+}
+
+// hasArchiveExt reports whether name ends in an archive extension, ignoring case.
+func hasArchiveExt(name string) bool {
+	ext := path.Ext(name)
+	if ext == "" {
+		return false
+	}
+	// The last byte rules out most non-archives before any comparison.
+	switch ext[len(ext)-1] | 0x20 {
+	case 'p':
+		return strings.EqualFold(ext, ".zip")
+	case 'r':
+		return strings.EqualFold(ext, ".tar")
+	case 'z':
+		return strings.EqualFold(ext, ".gz") || strings.EqualFold(ext, ".tgz") || strings.EqualFold(ext, ".7z")
+	}
+	return false
 }
 
 // GetDisplayName returns the display name, falling back to Name if not set
