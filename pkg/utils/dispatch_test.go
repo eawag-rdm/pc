@@ -613,7 +613,7 @@ func writeTarGzFixture(tb testing.TB, path, member string, body []byte) {
 // only when a member-scope rule had admitted the container, the only case where
 // a content scan was ever scheduled. The refusal reaches no further than those
 // two passes: the file and repository passes keep the full file set (the
-// dormant repository-scope secret scan has its own size gate).
+// repository-scope secret scan has its own size gate).
 func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 	cases := []struct {
 		name    string

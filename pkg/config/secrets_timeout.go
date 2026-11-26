@@ -15,8 +15,8 @@ const DefaultSecretsTimeoutSeconds = 120
 // It runs only when an IsFreeOfSecrets rule EXISTS - a config with no secrets
 // configuration declares no timeout to validate - but then covers EVERY
 // declared rule and every parameter set carrying a timeout, disabled rules
-// included: a bad combination fails at load, not on the day the dormant scan
-// is reactivated.
+// included: a bad combination fails at load, not on the day a disabled rule
+// is enabled.
 func secretsTimeoutWithinRequestBudget(c *Config) error {
 	if c.Server == nil || c.Server.RequestTimeoutSeconds <= 0 {
 		return nil

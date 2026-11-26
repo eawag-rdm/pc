@@ -77,8 +77,8 @@ func leakAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig) 
 // Typing is strict: an unknown or wrong-typed knob is a load error, validated
 // for a DISABLED rule too (Compile binds those and then leaves them out of the
 // plan), so a config the scan could not honour fails at load, not on the day
-// the dormant scan is reactivated; only an enabled rule has its scanner binary
-// looked up on PATH. A rule carries the knobs as its ONE parameter set, where
+// the rule is enabled; only an enabled rule has its scanner binary looked up
+// on PATH. A rule carries the knobs as its ONE parameter set, where
 // "enabled" is the rule's own key and refused here.
 func bindSecrets(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
 	if len(spec.Params) > 1 {

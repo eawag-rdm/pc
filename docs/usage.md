@@ -241,19 +241,21 @@ section below), so on the server every diagnostic goes to the log as a
 
 ### Secret scan: `IsFreeOfSecrets`
 
-> **Status (2026-08-04): dormant.** The scan is shipped disabled
-> (`enabled = false` in the example configs) because the current scanner runs
-> are too slow for our latency target. The code stays in place and working —
-> set `enabled = true` to reactivate. Until then, the keyword check is the
-> only content-based credential net.
-
 Secrets (credentials, API tokens, private keys) are found by the external
 [betterleaks](https://github.com/betterleaks/betterleaks) scanner rather than
-keyword matching - real secret formats with far fewer false positives. One
-scanner run covers the whole package: plain files are scanned in place, archive
-members are extracted (size-gated, see `[general]` limits) to a private temp
-directory first. Findings are condensed to one message per file (rule ids +
-line numbers); secret values themselves never appear in any output.
+keyword matching - real secret formats with far fewer false positives. A
+declared `IsFreeOfSecrets` `[[rule]]` runs unless it sets `enabled = false`;
+with no such rule, pc's default rule for it is disabled. The example config
+declares it with `enabled = false`. One scanner run covers the whole package:
+pc extracts archive members (size-gated, see `[general]` limits) and the text
+of top-level `.pdf`, `.xlsx` and `.docx` files into a private temp directory,
+and the scanner scans that. Every other file - also `.pptx`, `.xls`, `.doc`,
+`.odt`, or a `.docx`/`.pdf` that is not really one - is passed to the scanner as
+it is; betterleaks skips most binary formats (see its docs). When an extraction
+fails or is cut short, a skip or incomplete message says so. For text pc
+extracted, line numbers in findings refer to that text, not to a page or cell.
+Findings are condensed to one message per file (rule ids + line numbers); secret
+values themselves never appear in any output.
 
 ```toml
 [[rule]]

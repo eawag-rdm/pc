@@ -265,7 +265,7 @@ func (t *docxText) readExternalTargets(f *zip.File) error {
 
 // ReadDOCXFile is the path-based wrapper around ReadDOCX; the *os.File keeps
 // the container streaming from disk exactly as before. The truncated flag is
-// forwarded (the dormant secret-scan consumer will want it on reactivation).
+// forwarded so a caller can report a cut-short read.
 func ReadDOCXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {

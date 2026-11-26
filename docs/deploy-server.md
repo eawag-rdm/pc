@@ -130,10 +130,7 @@ first analysis or an absent (evicted, wiped at startup) entry has nothing to
 revalidate and makes no probe at all. A probe that fails logs
 `ckan_probe_failed` and costs only that request its `package_show`.
 
-**Secret scanner (betterleaks).** *Dormant since 2026-08-04: the scan ships
-disabled (`enabled = false`) because it is too slow for our latency target;
-the binary stays bundled and the check reactivates by flipping the rule's own
-`enabled` key.* The image bundles the
+**Secret scanner (betterleaks).** The image bundles the
 [betterleaks](https://github.com/betterleaks/betterleaks) binary for the
 `IsFreeOfSecrets` `[[rule]]` - version and SHA-256 are pinned via the
 `BETTERLEAKS_VERSION` / `BETTERLEAKS_SHA256` build args in the `Dockerfile`
@@ -144,7 +141,9 @@ is itself capped by the **configured** `[general] maxCores` (default 4): the
 scanner is a child process and inherits none of the server's CPU budget, so the
 smaller of those two values wins - not the budget the server settled on, which
 may be lower. Note that the scan runs alongside the server's own pools, so a
-host can briefly see up to twice `maxCores` while one is in flight.
+host can briefly see up to twice `maxCores` while one is in flight. A declared
+`IsFreeOfSecrets` rule runs unless it sets `enabled = false`; without one, the
+scan is off.
 
 **PDF engine cache.** The committed compose sets `XDG_CACHE_HOME=/var/lib/pc`
 (the persistent named volume) so the sandboxed PDF engine's one-time wasm

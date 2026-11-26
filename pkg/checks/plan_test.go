@@ -456,7 +456,7 @@ func TestCompileShippedConfigs(t *testing.T) {
 // TestCompileValidatesDisabledRules pins the gate a disabled rule still passes
 // through: Compile binds its parameters and compiles its selectors exactly like
 // a live rule's - a config the scan could not honour must fail at LOAD, not on
-// the day the dormant rule is re-enabled - and only then leaves it out of the
+// the day the disabled rule is enabled - and only then leaves it out of the
 // plan (TestCompileSkipsDisabledSecretScan).
 func TestCompileValidatesDisabledRules(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{

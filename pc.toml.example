@@ -154,7 +154,7 @@ check = "IsFreeOfKeywords"
 
 [[rule]]
 # Secret scan of file contents via the bundled betterleaks binary.
-# Dormant for now: scan too slow; code kept, flip enabled = true to reactivate.
+# Runs unless enabled = false, as set here; without this rule the scan is off.
 name    = "secret-scan"
 check   = "IsFreeOfSecrets"
 enabled = false
