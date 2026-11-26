@@ -140,8 +140,11 @@ func benchPipelineTree(b *testing.B, n int) []structs.File {
 //     plain.
 //   - secrets: plain with the secrets check on, through a stand-in scanner,
 //     over the tree plus the containers both content checks extract (top-level
-//     docx and pdf files, a zip of docx members); the shared extraction is
-//     measured against it.
+//     docx and pdf files, a zip of docx members). Both checks are unfiltered,
+//     so the secrets scan takes every container from the keyword check's
+//     extraction and walks (checks.TestSharedBenchWorkload pins the counts on
+//     this shape: 20 extractions and 1 walk, half what the two checks made
+//     apart).
 func BenchmarkApplyAllChecks(b *testing.B) {
 	const fileCount = 1000
 	files := benchPipelineTree(b, fileCount)
