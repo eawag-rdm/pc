@@ -47,6 +47,13 @@ func extractFileText(ctx context.Context, file structs.File, limits readers.Arch
 	return fileText{}, nil, false
 }
 
+// extractsText reports whether extractFileText tries to extract a file of this
+// name: an xlsx/docx or a pdf. A file so named that is no such container is
+// then scanned where it is.
+func extractsText(name string) bool {
+	return readers.OOXMLKind(name) != "" || strings.EqualFold(filepath.Ext(name), ".pdf")
+}
+
 // extractOOXML reads a top-level xlsx/docx. ok = false means the file did not
 // open as a zip container at all.
 func extractOOXML(file structs.File, limits readers.ArchiveLimits, kind string) (fileText, []readers.Skip, bool) {

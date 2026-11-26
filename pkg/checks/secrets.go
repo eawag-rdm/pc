@@ -159,7 +159,19 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
 // them, as their archive-member twins are. The scanner itself never unpacks
 // anything (--max-archive-depth 0).
+//
+// The temp directory is created up front, for every run, and removed when the
+// run ends.
 func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
+	in := scanInput{sources: make(map[string]structs.File, len(repo.Files))}
+	in.spool.makeDir() // a failure stays in the spool; the run reports it
+	defer in.spool.remove()
+	return runSecretsScan(ctx, &in, repo, scanner, attrs, limits, maxContentScan, memberFilter)
+}
+
+// runSecretsScan is isFreeOfSecrets over the scanner input in, whose spool the
+// caller owns.
+func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
 	var messages []structs.Message
 
 	// Partition the repository: oversized files are acknowledged in one
@@ -200,35 +212,20 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
-	in := scanInput{sources: make(map[string]structs.File, len(plain))}
-	defer in.spool.remove()
-	unstaged := 0 // files left unscanned because the temp dir is unavailable
 	for _, f := range plain {
 		// A caller that has given up must not pay for the rest of the
 		// staging: the messages collected so far stand.
 		if ctx.Err() != nil {
 			return messages
 		}
-		notes, noTempDir := stageFile(ctx, &in, f, limits)
-		messages = append(messages, notes...)
-		if noTempDir {
-			unstaged++
-		}
+		messages = append(messages, stageFile(ctx, in, f, limits)...)
 	}
 
 	// Extract archive members (size-gated, text members only - the same
-	// iterator the keyword checks use) into a temp dir for scanning.
-	if len(archives) > 0 {
-		if in.spool.makeDir() != nil {
-			unstaged += len(archives)
-		} else {
-			messages = append(messages, extractArchivesForSecretsScan(ctx, limits, memberFilter, archives, &in)...)
-		}
-	}
-	if unstaged > 0 {
-		output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", in.spool.err)
-		reason := fmt.Sprintf("Skipped secrets scan of %d file(s): temp dir unavailable.", unstaged)
-		messages = append(messages, structs.Skip(structs.Repository{}, reason))
+	// iterator the keyword checks use) into the temp dir for scanning.
+	messages = append(messages, extractArchivesForSecretsScan(ctx, limits, memberFilter, archives, in)...)
+	if m, ok := in.lostMessage(); ok {
+		messages = append(messages, m)
 	}
 
 	if len(in.paths) == 0 || ctx.Err() != nil {
@@ -254,7 +251,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 		return messages
 	}
 
-	messages = append(messages, condenseSecretFindings(findings, &in)...)
+	messages = append(messages, condenseSecretFindings(findings, in)...)
 	return messages
 }
 
@@ -262,30 +259,33 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 // The scanner is not handed it: betterleaks reports a missing path as clean.
 const fileStatFailedReason = "Skipped secrets scan of file: file could not be read."
 
-// fileTempCopyFailedReason acknowledges a file whose extracted text could not
-// be written for the scanner.
-const fileTempCopyFailedReason = "Skipped secrets scan of file: a temporary copy of its text could not be written."
-
 // stageFile hands one top-level file to the scanner and returns the
 // acknowledgements staging it produced. A pdf/xlsx/docx goes as the text pc
-// extracts from it, with the same acknowledgements the keyword check shows: the
-// scanner cannot read those formats itself. Any other file - and one that is
-// not really a zip or a PDF - is scanned where it is. Only a regular file is
-// handed on: a FIFO would block the read, and a directory would be scanned
-// recursively, past pc's gates. A file that cannot be stat'ed is acknowledged
-// instead, Transient where a retry may clear the error.
-// noTempDir reports extracted text left unscanned because the temp dir could
-// not be created; the caller acknowledges those files in one message.
-func stageFile(ctx context.Context, in *scanInput, f structs.File, limits readers.ArchiveLimits) (notes []structs.Message, noTempDir bool) {
+// extracts from it, with what the extraction could not read worded for the
+// secrets scan: the scanner cannot read those formats itself. Any other file -
+// and one that is not really a zip or a PDF - is scanned where it is. Only a
+// regular file is handed on: a FIFO would block the read, and a directory
+// would be scanned recursively, past pc's gates. A file that cannot be stat'ed
+// is acknowledged instead, Transient where a retry may clear the error.
+//
+// Text whose copy could not be written is counted in in.lost, and its
+// extraction notes are dropped: they speak of a scan that never happened. Once
+// the spool has failed, a file named like a pdf/xlsx/docx is counted without
+// being extracted.
+func stageFile(ctx context.Context, in *scanInput, f structs.File, limits readers.ArchiveLimits) []structs.Message {
 	fi, err := os.Stat(f.Path)
 	if err != nil {
 		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
 		skip := structs.Skip(f, fileStatFailedReason)
 		skip.Transient = readers.IsTransientReadError(err)
-		return []structs.Message{skip}, false
+		return []structs.Message{skip}
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, false
+		return nil
+	}
+	if in.spool.failed() && extractsText(f.Name) {
+		in.lost++
+		return nil
 	}
 	text, skips, ok := extractFileText(ctx, f, limits)
 	if !ok {
@@ -293,30 +293,31 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 			output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
 			skip := structs.Skip(f, fileStatFailedReason)
 			skip.Transient = readers.IsTransientReadError(err)
-			return []structs.Message{skip}, false
+			return []structs.Message{skip}
 		}
-		return nil, false
+		return nil
 	}
-	notes = acks(secretsScan, f, skips)
+	notes := acks(secretsScan, f, skips)
 	if len(text.units) == 0 {
-		return notes, false
+		return notes
 	}
-	if in.spool.makeDir() != nil {
-		return notes, true
+	if in.addCopy(f, scanFileName(f.Name, true), text.units) != nil {
+		in.lost++
+		return nil
 	}
-	if err := in.addCopy(f, scanFileName(f.Name, true), text.units); err != nil {
-		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", f.Name, err)
-		skip := structs.Skip(f, fileTempCopyFailedReason)
-		skip.Transient = true
-		notes = append(notes, skip)
-	}
-	return notes, false
+	return notes
 }
 
-// extractArchivesForSecretsScan hands the size-gated text members of each archive
-// to the scanner input and returns the iterator's skip acknowledgements (member
-// too large / memory budget reached). A member whose temp copy cannot be
-// written is logged and left out; the walk goes on with the next one.
+// extractArchivesForSecretsScan hands the size-gated text members of each
+// archive to the scanner input and returns the iterator's skip
+// acknowledgements (member too large / memory budget reached), worded for the
+// secrets scan. A failed write of a member's copy ends that archive's walk,
+// and the archive counts as one file in in.lost, the failed member and the
+// rest of it together. The member notes from the failed member on are
+// dropped: its own, and those recorded while the walk read ahead past it,
+// which speak of text never scanned or of the rest. Notes about the members
+// met before it are kept. An archive met after the spool has failed is not
+// walked at all and counts as one file.
 //
 // NOTE: the secret scan extracts on its own, apart from the keyword check:
 // with both checks on, every archive and every top-level pdf/xlsx/docx is
@@ -333,27 +334,53 @@ func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLi
 		if ctx.Err() != nil {
 			break
 		}
+		if in.spool.failed() {
+			in.lost++
+			continue
+		}
 		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
 		if !it.HasFilesToUnpack() {
 			messages = append(messages, acks(secretsScan, archive, it.Skips())...)
 			continue
 		}
+		// Set when a copy fails: that member, and the number of skips
+		// recorded before the walk read past it.
+		failed, readAhead := "", -1
 		for it.HasNext() {
 			if ctx.Err() != nil {
 				break
 			}
+			before := len(it.Skips())
 			it.Next()
 			memberName, content, memberSize := it.UnpackedFile()
 			member := structs.NewMember(archive, memberName, int64(memberSize))
-			if err := in.addCopy(member, scanFileName(memberName, it.Extracted()), [][]byte{content}); err != nil {
-				output.GlobalLogger.FileWarning(archive.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", memberName, err)
-				continue
+			if in.addCopy(member, scanFileName(memberName, it.Extracted()), [][]byte{content}) != nil {
+				in.lost++
+				failed, readAhead = memberName, before
+				break
 			}
 		}
 		it.Close()
-		messages = append(messages, acks(secretsScan, archive, it.Skips())...)
+		skips := it.Skips()
+		if readAhead >= 0 {
+			skips = dropUnscanned(skips, failed, readAhead)
+		}
+		messages = append(messages, acks(secretsScan, archive, skips)...)
 	}
 	return messages
+}
+
+// dropUnscanned leaves out the member skips about the member failed and every
+// member skip from index readAhead on, recorded while the walk read past it.
+func dropUnscanned(skips []readers.Skip, failed string, readAhead int) []readers.Skip {
+	kept := make([]readers.Skip, 0, len(skips))
+	for i, s := range skips {
+		if s.Level == readers.SkipMember && (s.Member == failed || i >= readAhead) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept
 }
 
 // condenseSecretFindings folds the scanner's per-secret findings into one

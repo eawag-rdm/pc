@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -45,10 +46,17 @@ func scanFileName(name string, extracted bool) string {
 // spool is the private temp directory the bytes pc hands the scanner are
 // written to: archive members and extracted text.
 type spool struct {
-	dir string        // created by makeDir, 0o700; "" until then
-	err error         // why makeDir failed; it is not retried
-	seq int           // numbers the files, so equal names never collide
-	buf *bufio.Writer // write's buffer, reset for each file
+	dir  string        // created by makeDir, 0o700; "" until then
+	err  error         // why makeDir failed; it is not retried
+	werr error         // the first failed write (a full disk); no write follows it
+	seq  int           // numbers the files, so equal names never collide
+	buf  *bufio.Writer // write's buffer, reset for each file
+}
+
+// failed reports whether the spool takes no more writes: its directory could
+// not be created, or a write failed.
+func (s *spool) failed() bool {
+	return s.err != nil || s.werr != nil
 }
 
 // makeDir creates the directory unless it exists; write calls it too. A
@@ -64,15 +72,21 @@ func (s *spool) makeDir() error {
 // write is THE one writer of a temp file: it writes parts, separated by "\n",
 // to a new file named by the sequence number and name (a scanFileName), and
 // returns its path. The parts are written through the spool's one buffer, never
-// joined into one copy. A file that could not be written in full is removed.
+// joined into one copy. A file that could not be written in full is removed,
+// and the spool then refuses every later write with the same error: the cause
+// - a full disk, most likely - would only fail them one by one.
 func (s *spool) write(name string, parts [][]byte) (string, error) {
 	if err := s.makeDir(); err != nil {
 		return "", err
+	}
+	if s.werr != nil {
+		return "", s.werr
 	}
 	p := filepath.Join(s.dir, fmt.Sprintf("%05d_%s", s.seq, name))
 	s.seq++
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
+		s.werr = err
 		return "", err
 	}
 	if s.buf == nil {
@@ -99,6 +113,7 @@ func (s *spool) write(name string, parts [][]byte) (string, error) {
 	}
 	if err != nil {
 		os.Remove(p)
+		s.werr = err
 		return "", err
 	}
 	return p, nil
@@ -117,6 +132,31 @@ type scanInput struct {
 	spool   spool
 	paths   []string
 	sources map[string]structs.File // scanner path -> the File a finding is reported against
+
+	// lost counts what the spool's failure left unscanned, one per file:
+	// each top-level file whose copy was not written, or that was not
+	// extracted because the spool had failed; each archive whose walk a
+	// failed write ended, the failed member and the rest of it together; and
+	// each archive not walked because the spool had failed before it.
+	lost int
+}
+
+// lostMessage is the ONE acknowledgement of what the spool's failure left
+// unscanned; ok is false when it left nothing. It is about the repository and
+// Transient: a retry may find the disk writable again, so the result must not
+// be cached. Its log line names no file, so the server adds no per-file note.
+func (in *scanInput) lostMessage() (structs.Message, bool) {
+	if in.lost == 0 {
+		return structs.Message{}, false
+	}
+	cause, err := "a temporary copy could not be written", in.spool.werr
+	if in.spool.err != nil {
+		cause, err = "no temporary directory could be created", in.spool.err
+	}
+	output.GlobalLogger.Warning("IsFreeOfSecrets: %d file(s) not scanned: %v", in.lost, err)
+	m := structs.Skip(structs.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %d file(s) were not scanned.", cause, in.lost))
+	m.Transient = true
+	return m, true
 }
 
 // addFile hands a file to the scanner where it is, by its absolute,

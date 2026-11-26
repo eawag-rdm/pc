@@ -177,8 +177,9 @@ replaced under a running server - is in
 (2 GB): the secret scan extracts archive members there before scanning, so
 plaintext copies live only in RAM and vanish on container restart. Size it to
 at least the worst-case extraction (archives per analysis x
-`maxTotalArchiveMemory`); when tmpfs runs full, affected members are skipped
-with a logged warning and the analysis continues.
+`maxTotalArchiveMemory`); when tmpfs runs full, the analysis continues and
+reports one Transient "Secrets scan incomplete: …" message with the count of
+files not scanned.
 
 ---
 

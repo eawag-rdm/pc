@@ -3,6 +3,7 @@ package checks
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -339,8 +341,8 @@ func dirExists(p string) bool {
 }
 
 // TestExtractArchivesWriteFailureKeepsAcks pins a member whose temp copy cannot
-// be written: it is left out, and the acknowledgements recorded before it are
-// kept.
+// be written: it is left out and counted as lost, and the acknowledgements
+// about other members are kept.
 func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	dir := t.TempDir()
 	// Oversized member FIRST so its skip ack is recorded while the iterator
@@ -362,8 +364,8 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	// No lists in this config, so the scan's selector filters nothing.
 	messages := extractArchivesForSecretsScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
 
-	if len(in.paths) != 0 {
-		t.Errorf("no member can be extracted when its write fails, got %v", in.paths)
+	if len(in.paths) != 0 || in.lost != 1 {
+		t.Errorf("the member whose write fails must be left out and counted: paths %v, lost %d", in.paths, in.lost)
 	}
 	foundAck := false
 	for _, m := range messages {
@@ -619,6 +621,7 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 // TestIsFreeOfSecretsTempDirUnavailable pins the one acknowledgement for a temp
 // dir that cannot be created: it counts every file left unscanned for it - the
 // archive and the docx whose text needed a copy - and the rest is still scanned.
+// It is Transient, so a retry is not served the incomplete result from cache.
 func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
@@ -637,8 +640,8 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	}
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
-	const want = "Skipped secrets scan of 2 file(s): temp dir unavailable."
-	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want {
+	const want = "Secrets scan incomplete: no temporary directory could be created; 2 file(s) were not scanned."
+	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want || !msgs[0].Transient {
 		t.Fatalf("want %q only, got %v", want, msgs)
 	}
 	if _, ok := msgs[0].Source.(structs.Repository); !ok {
@@ -650,27 +653,31 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 }
 
 // TestStageFileTempCopyFailure pins that extracted text the scan could not
-// write is acknowledged on its file, not only logged.
+// write is counted as lost, and that its extraction notes are dropped: they
+// would speak of text that was never scanned.
 func TestStageFileTempCopyFailure(t *testing.T) {
 	dir := t.TempDir()
-	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
+	// Each part fits the member limit; their text together does not, so the
+	// extraction notes a truncation.
+	text := docxXML(strings.Repeat("words ", 100))
+	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", text}, {"word/header1.xml", text}, {"word/footer1.xml", text}})
+	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
+	limits := archiveLimits(secretsTestConfig(nil).General)
+	limits.MaxMemberSize = 1000
+
+	var written scanInput
+	defer written.spool.remove()
+	if msgs := stageFile(context.Background(), &written, file, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
+		t.Fatalf("the fixture must note the truncation when the copy is written, got %v", msgs)
+	}
+
 	// A temp dir that does not exist makes the write of the copy fail.
 	in := scanInput{spool: spool{dir: filepath.Join(dir, "missing")}}
-
-	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
-	cfg := secretsTestConfig(nil)
-	msgs, noTempDir := stageFile(context.Background(), &in, file, archiveLimits(cfg.General))
-	if noTempDir {
-		t.Error("the temp dir exists; only the write failed")
+	if msgs := stageFile(context.Background(), &in, file, limits); len(msgs) != 0 {
+		t.Errorf("no note may speak of text never scanned, got %v", msgs)
 	}
-	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != fileTempCopyFailedReason || !msgs[0].Transient {
-		t.Fatalf("want one transient temp-copy acknowledgement, got %v", msgs)
-	}
-	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != "notes.docx" {
-		t.Errorf("acknowledgement not on the docx: %+v", msgs[0].Source)
-	}
-	if len(in.paths) != 0 {
-		t.Errorf("nothing may reach the scanner, got %v", in.paths)
+	if len(in.paths) != 0 || in.lost != 1 {
+		t.Errorf("the file must be left out and counted: paths %v, lost %d", in.paths, in.lost)
 	}
 }
 
@@ -1408,5 +1415,147 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 		default:
 			t.Errorf("unexpected copy name %q", p)
 		}
+	}
+}
+
+// TestIsFreeOfSecretsWriteFailure pins a temp dir that takes no write: what
+// was left unscanned is counted in ONE repository-level, Transient
+// acknowledgement, logged without a file subject (the server would turn a
+// subject into a per-file note), and the scanner still runs over what needs no
+// copy. A failure met in a walk ends it: the archive counts as one, the notes
+// about its failed member and about the member read ahead after it are
+// dropped, and those about members met before it are kept. An archive met
+// after the failure is not walked, and a container not extracted; each counts
+// as one.
+func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	long := docxXML(strings.Repeat("words ", 100)) // three parts of it exceed the 1000-byte text cap
+	docxBytes := zipBytes(t, zipMember{"word/document.xml", long}, zipMember{"word/header1.xml", long}, zipMember{"word/footer1.xml", long})
+	write := func(name string, data []byte) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	docx := write("notes.docx", docxBytes)
+	odd := write("odd.xlsx", zipBytes(t, zipMember{"not-an-xlsx.txt", "hello"})) // extracted, it is unparsable
+	plain := write("plain.txt", []byte("nothing\n"))
+	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
+		{"report.docx", string(docxBytes)},     // its copy fails
+		{"more.docx", string(docxBytes)},       // read ahead, never scanned
+		{"inner.txt", "token = abc\n"},
+	})
+	docxFile := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
+	oddFile := structs.File{Path: odd, Name: "odd.xlsx", Size: structs.GetFileSize(odd)}
+	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	plainFile := structs.File{Path: plain, Name: "plain.txt", Size: 8}
+
+	output.GlobalLogger.SetJSONMode(true)
+	output.GlobalLogger.ClearMessages()
+	defer func() {
+		output.GlobalLogger.ClearMessages()
+		output.GlobalLogger.SetJSONMode(false)
+	}()
+
+	tests := []struct {
+		name     string
+		files    []structs.File
+		lost     int
+		keptAcks int // big.txt's, from a walk
+	}{
+		// report.docx fails: the walk ends, the archive counts as one.
+		{"failure in a walk", []structs.File{zipFile, plainFile}, 1, 1},
+		// notes.docx fails; the archive is then not walked.
+		{"archive after the failure", []structs.File{docxFile, zipFile, plainFile}, 2, 0},
+		// notes.docx fails; odd.xlsx is then not extracted.
+		{"container after the failure", []structs.File{docxFile, oddFile, plainFile}, 2, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := scanInput{spool: spool{dir: filepath.Join(dir, "missing")}}
+			fake := &goScanner{}
+			limits := ackLimits
+			limits.MaxTotalMemory = 1 << 20 // room for the docx members under the OOXML budget
+			msgs := runSecretsScan(context.Background(), &in, structs.Repository{Files: tt.files}, fake, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
+
+			if !slices.Equal(fake.paths, []string{plain}) {
+				t.Errorf("the scanner must still run over the file that needs no copy, got %v", fake.paths)
+			}
+			want := fmt.Sprintf("Secrets scan incomplete: a temporary copy could not be written; %d file(s) were not scanned.", tt.lost)
+			var lost, kept int
+			for _, m := range msgs {
+				switch {
+				case m.Content == want:
+					lost++
+					if _, onRepo := m.Source.(structs.Repository); !onRepo || !m.Transient {
+						t.Errorf("want a Transient acknowledgement on the repository, got %+v", m)
+					}
+				case strings.Contains(m.Content, "exceeds maximum archive member size"):
+					kept++
+				default:
+					t.Errorf("unexpected message %+v", m)
+				}
+			}
+			if lost != 1 || kept != tt.keptAcks {
+				t.Errorf("want %q once and %d member acknowledgement(s), got %v", want, tt.keptAcks, msgs)
+			}
+		})
+	}
+	logged := false
+	for _, d := range output.GlobalLogger.GetMessages() {
+		if strings.Contains(d.Message, "not scanned") {
+			logged = true
+			if d.Subject != "" {
+				t.Errorf("the temp failure is logged with subject %q", d.Subject)
+			}
+		}
+	}
+	if !logged {
+		t.Error("the temp failure is not logged")
+	}
+}
+
+// TestIsFreeOfSecretsTempDirUnusedNoMessage pins that a temp dir no file
+// needed leaves nothing unscanned, so its failure is not reported.
+func TestIsFreeOfSecretsTempDirUnusedNoMessage(t *testing.T) {
+	plain := filepath.Join(t.TempDir(), "plain.txt")
+	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{{Path: plain, Name: "plain.txt", Size: 8}}}, fake)
+	if len(msgs) != 0 || !slices.Equal(fake.paths, []string{plain}) {
+		t.Errorf("want the file scanned and no message, got %v over %v", msgs, fake.paths)
+	}
+}
+
+// TestSpoolStopsAfterFailedWrite pins that a failed write ends the writing:
+// the next write is refused with the same error, even once the disk would take
+// it again.
+func TestSpoolStopsAfterFailedWrite(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	var s spool
+	if err := s.makeDir(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.remove()
+	if err := os.Remove(s.dir); err != nil {
+		t.Fatal(err)
+	}
+	_, first := s.write("a.txt", [][]byte{[]byte("a")})
+	if first == nil || !s.failed() {
+		t.Fatalf("a write into a removed dir must fail, got %v", first)
+	}
+	if err := os.Mkdir(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.write("b.txt", [][]byte{[]byte("b")}); err != first {
+		t.Errorf("the next write must be refused with the first error, got %v", err)
+	}
+	if entries, _ := os.ReadDir(s.dir); len(entries) != 0 {
+		t.Errorf("nothing may be written after a failure, found %v", entries)
 	}
 }

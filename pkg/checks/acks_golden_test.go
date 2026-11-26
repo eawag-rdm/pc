@@ -239,6 +239,16 @@ func secretsAcks(t *testing.T, files []structs.File, maxFileSize, maxContentScan
 	return ackRun{msgs: msgs}
 }
 
+// secretsAcksUnwritable runs the secrets check over files with a temp dir
+// that exists for the run but takes no write.
+func secretsAcksUnwritable(t *testing.T, files []structs.File) ackRun {
+	t.Helper()
+	in := scanInput{spool: spool{dir: filepath.Join(t.TempDir(), "missing")}}
+	attrs := secretAttrs{timeoutSeconds: 5, maxProcs: 1}
+	msgs := runSecretsScan(context.Background(), &in, structs.Repository{Files: files}, failingScanner{}, attrs, ackLimits, 1<<30, nil)
+	return ackRun{msgs: msgs}
+}
+
 // checkAckProducers produce each acknowledgement the checks build, and some of
 // the archive iterator's as the checks hand them on. Every producer yields
 // exactly one acknowledgement.
@@ -384,16 +394,13 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 		return secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
 	},
+	"secrets-temp-write": func(t *testing.T) ackRun {
+		file := writeAckFile(t, "notes.docx", zipBytes(t, zipMember{"word/document.xml", docxXML("token")}))
+		return secretsAcksUnwritable(t, []structs.File{file})
+	},
 	"secrets-did-not-run": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.txt", []byte("text\n"))
 		return secretsAcks(t, []structs.File{file}, 0, 1<<30, errors.New("scanner exited with status 2"))
-	},
-	"secrets-temp-copy": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "notes.docx", zipBytes(t, zipMember{"word/document.xml", docxXML("token")}))
-		// A temp dir that does not exist makes the write of the copy fail.
-		in := scanInput{spool: spool{dir: filepath.Join(t.TempDir(), "missing")}}
-		msgs, _ := stageFile(context.Background(), &in, file, ackLimits)
-		return ackRun{msgs: msgs, file: file}
 	},
 	// What the readers could not read, as the secrets check words it.
 	"secrets-file-ooxml-unparsable": func(t *testing.T) ackRun {
