@@ -42,8 +42,8 @@ type Result struct {
 // done the scan stops at the next cancellation point (between files, or
 // mid-archive), and the messages are then PARTIAL in an unspecified way - no
 // error, no marker, so ctx.Err() is the caller's only signal. It does not bound
-// the metadata checks - metadata.RunChecks takes no ctx. CLI callers pass
-// context.Background().
+// the metadata checks - metadata.RunChecks takes no ctx. The CLI passes a
+// context that SIGINT or SIGTERM cancels.
 //
 // progress may be nil (server, non-TUI CLI); it is handed to
 // utils.ApplyAllChecks, which reports progress only when it is non-nil.

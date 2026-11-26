@@ -901,7 +901,7 @@ func noFilesNotice() structs.Message {
 // bounds the work coarsely: once its deadline fires (the server's whole-analysis
 // timeout) or it is cancelled, the scan stops at the next cancellation point -
 // between files, but also mid-archive, so the file in progress does NOT
-// necessarily finish. CLI callers pass context.Background().
+// necessarily finish. The CLI passes a context that SIGINT or SIGTERM cancels.
 //
 // CONTRACT ON CANCELLATION: the returned set is partial in an UNSPECIFIED way -
 // no error, no marker, and no way to tell it from a clean run that found the

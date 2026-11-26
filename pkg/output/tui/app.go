@@ -1070,6 +1070,11 @@ func (a *App) SetStartupCallback(callback func()) {
 	a.startupCallback = callback
 }
 
+// Stop closes the viewer, from any goroutine; Run then returns.
+func (a *App) Stop() {
+	a.app.Stop()
+}
+
 func (a *App) Run() error {
 	// Start the startup callback after a brief delay to ensure TUI is ready
 	if a.startupCallback != nil {

@@ -11,8 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/eawag-rdm/pc/pkg/checks"
+	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // testBinaryPath holds the path to the `pc` binary built once by TestMain and
@@ -327,6 +331,67 @@ func TestJSONWithHTMLKeepsStdoutJSON(t *testing.T) {
 
 	if _, err := os.Stat(htmlPath); err != nil {
 		t.Fatalf("HTML report file was not created: %v", err)
+	}
+}
+
+// TestScanContextSignals pins the CLI's signal handling: the first SIGINT
+// cancels the scan's context and leaves the run's temp directory to the run;
+// the second removes it and calls exit with 1.
+func TestScanContextSignals(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	scanner := filepath.Join(t.TempDir(), "fake-betterleaks")
+	if err := os.WriteFile(scanner, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rules := []config.RuleSpec{{
+		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
+		Params: []map[string]interface{}{{"binary": scanner}},
+	}}
+	for _, name := range checks.AnchoredChecks() {
+		rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: true})
+	}
+	cfg := config.Config{General: &config.GeneralConfig{MaxContentScanFileSize: 1 << 20}, Rules: rules}
+	plan, err := checks.Compile(&cfg, checks.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := plan.Begin() // a run in flight
+	defer sess.End()
+	live := func() int {
+		dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*"))
+		return len(dirs)
+	}
+
+	exited := make(chan int, 1)
+	ctx, stop := scanContext(func(code int) { exited <- code })
+	defer stop() // gives SIGINT its default handling back
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first signal did not cancel the scan's context")
+	}
+	if live() != 1 {
+		t.Error("the first signal must leave the temp directory to the run")
+	}
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-exited:
+		if code != 1 {
+			t.Errorf("exit code %d, want 1", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second signal did not exit")
+	}
+	if live() != 0 {
+		t.Error("the second signal must remove the temp directory before exit")
 	}
 }
 

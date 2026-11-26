@@ -249,7 +249,9 @@ with no such rule, pc's default rule for it is disabled. The example config
 declares it with `enabled = false`. One scanner run covers the whole package:
 pc extracts archive members (size-gated, see `[general]` limits) and the text
 of top-level `.pdf`, `.xlsx` and `.docx` files into a private temp directory,
-and the scanner scans that. Every other file - also `.pptx`, `.xls`, `.doc`,
+and the scanner scans that. The directory, `$TMPDIR/pc-secrets-*`, is removed
+at the end of every analysis, also when it is cancelled or the process is
+stopped by a signal; only SIGKILL or an OOM kill can leave it behind. Every other file - also `.pptx`, `.xls`, `.doc`,
 `.odt`, or a `.docx`/`.pdf` that is not really one - is passed to the scanner as
 it is; betterleaks skips most binary formats (see its docs). When an extraction
 fails or is cut short, a skip or incomplete message says so. For text pc
