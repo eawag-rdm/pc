@@ -176,10 +176,13 @@ replaced under a running server - is in
 [usage.md](usage.md#pdf-extraction-runs-in-worker-processes).
 
 **RAM-backed `/tmp` (tmpfs).** The committed compose mounts `/tmp` as tmpfs
-(2 GB): the secret scan extracts archive members there before scanning, so
-plaintext copies live only in RAM and vanish on container restart. Size it to
-at least the worst-case extraction (archives per analysis x
-`maxTotalArchiveMemory`); when tmpfs runs full, the analysis continues and
+(2 GB): the secret scan's copies - archive members and the text of top-level
+pdf/xlsx/docx files, written during the file and archive phases - live there,
+so plaintext copies live only in RAM and vanish on container restart. Their
+size peaks at about the extracted text of the largest package; size the tmpfs
+to at least the worst case (archives per analysis x `maxTotalArchiveMemory`,
+plus the text of the top-level containers); when tmpfs runs full, the analysis
+continues and
 reports one Transient "Secrets scan incomplete: …" message with the count of
 files not scanned.
 

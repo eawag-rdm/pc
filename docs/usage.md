@@ -259,6 +259,15 @@ extracted, line numbers in findings refer to that text, not to a page or cell.
 Findings are condensed to one message per file (rule ids + line numbers); secret
 values themselves never appear in any output.
 
+With `IsFreeOfKeywords` on, a file both checks read is extracted once: the
+copies are written while the keyword check reads the files, in the file and
+archive phases. An archive is shared only when neither check filters its
+members; otherwise the secret scan walks it again itself. Temp disk use peaks
+at about the extracted text of the package. `timeoutSeconds` bounds the scanner
+process only; extraction is bounded by the `[general]` limits and the analysis
+deadline. Each check reports its own skips: a file both read but could not read
+in full gets a "content scan" and a "secrets scan" message.
+
 ```toml
 [[rule]]
 name    = "secret-scan"
