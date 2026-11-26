@@ -2,7 +2,6 @@ package checks
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/readers"
@@ -27,20 +26,11 @@ func acks(noun string, src structs.File, skips []readers.Skip) []structs.Message
 	}
 	out := make([]structs.Message, 0, len(skips))
 	for _, s := range skips {
+		// The file and the archive are src itself, and a member points back
+		// to it as a finding's member does: by its display name.
 		subject := src
-		switch s.Level {
-		case readers.SkipArchive:
-			// The archive by its Name, size read from disk, as before; using
-			// src itself would change the output, so that is a later step.
-			var size int64
-			if fi, err := os.Stat(src.Path); err == nil {
-				size = fi.Size()
-			}
-			subject = structs.ToFileWithDisplay(src.Path, src.Name, src.Name, size, "", "")
-		case readers.SkipMember:
-			// A member points back to the archive by its Name, not by a
-			// display name.
-			subject = structs.NewMember(structs.File{Path: src.Path, Name: src.Name}, s.Member, s.Size)
+		if s.Level == readers.SkipMember {
+			subject = structs.NewMember(src, s.Member, s.Size)
 		}
 		m := structs.Skip(subject, ackText(noun, s))
 		m.Transient = s.Transient

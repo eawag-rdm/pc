@@ -461,15 +461,16 @@ func assertAckMatches(t *testing.T, want ackGolden, run ackRun) {
 			t.Errorf("source %#v, want the file itself %#v", m.Source, run.file)
 		}
 	case want.subject == "archive":
-		src, ok := m.Source.(structs.File)
-		if !ok || src.Path != run.file.Path || src.Name != run.file.Name || src.DisplayName != run.file.Name || src.ArchiveName != "" {
-			t.Errorf("source %#v, want the archive %q itself", m.Source, run.file.Name)
+		if src, ok := m.Source.(structs.File); !ok || src != run.file {
+			t.Errorf("source %#v, want the archive itself %#v", m.Source, run.file)
 		}
 	case strings.HasPrefix(want.subject, "member:"):
+		// A member points back to the archive by its display name, as the
+		// member a finding is reported on does.
 		src, ok := m.Source.(structs.File)
 		name := strings.TrimPrefix(want.subject, "member:")
-		if !ok || src.Path != run.file.Path || src.Name != name || src.RelPath != name || src.ArchiveName != run.file.Name {
-			t.Errorf("source %#v, want member %q of %q", m.Source, name, run.file.Name)
+		if !ok || src.Path != run.file.Path || src.Name != name || src.RelPath != name || src.ArchiveName != run.file.GetDisplayName() {
+			t.Errorf("source %#v, want member %q of %q", m.Source, name, run.file.GetDisplayName())
 		}
 	default:
 		t.Fatalf("unknown subject %q", want.subject)
@@ -486,7 +487,8 @@ func TestCheckAcksMatchGolden(t *testing.T) {
 	for id, s := range typed {
 		iterator[id] = func(t *testing.T) ackRun {
 			s.Transient = golden[id].transient
-			return typedAcks(structs.File{Path: "/data/a.zip", Name: "a.zip"}, s)
+			// A display name apart from the Name, as a CKAN resource has.
+			return typedAcks(structs.File{Path: "/data/a.zip", Name: "a.zip", DisplayName: "Survey archive", Size: 42}, s)
 		}
 	}
 	for id := range golden {
@@ -526,5 +528,40 @@ func TestAckTextWordsEveryKind(t *testing.T) {
 				t.Errorf("%v at %v has no sentence of its own", k, l)
 			}
 		}
+	}
+}
+
+// TestAcksNameTheArchiveAsFindingsDo pins, end to end through the keyword
+// check, that an archive's acknowledgements name it as its findings do: the
+// archive-level one on the archive File itself - display name and size as the
+// collector gave them - and a member's under the archive's display name, the
+// one its finding's member carries.
+func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
+	path := writeAckFile(t, "a.zip", zipBytes(t,
+		zipMember{"found.txt", "password = x\n"},
+		zipMember{"dir/big.txt", strings.Repeat("x", 1500)},
+	)).Path
+	// As the CKAN collector lists a resource: a display name apart from the
+	// file name, and the size the portal reports.
+	archive := structs.File{Path: path, Name: "a.zip", RelPath: "a.zip", DisplayName: "Survey archive", Size: 4242, IsArchive: true}
+	cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
+
+	var finding, ack structs.File
+	for _, m := range msgs {
+		src, _ := m.Source.(structs.File)
+		if m.Skipped {
+			ack = src
+		} else {
+			finding = src
+		}
+	}
+	if finding.ArchiveName != "Survey archive" || ack.ArchiveName != finding.ArchiveName || ack.Name != "dir/big.txt" {
+		t.Errorf("the member acknowledgement points back as %q, the finding as %q; want both %q", ack.ArchiveName, finding.ArchiveName, "Survey archive")
+	}
+
+	got := acks(contentScan, archive, []readers.Skip{{Kind: readers.SkipCorrupt, Level: readers.SkipArchive}})
+	if len(got) != 1 || got[0].Source != structs.Source(archive) {
+		t.Errorf("the archive acknowledgement must be on the archive File itself, got %+v", got)
 	}
 }
