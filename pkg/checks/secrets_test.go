@@ -109,9 +109,10 @@ func testRun(t *testing.T, sp *spool) *Session {
 	return s
 }
 
-// testStage is an empty stage with gates.
+// testStage is an empty stage with gates, on a secrets side that wants every
+// member.
 func testStage(gates ...secretGate) *secretStage {
-	return &secretStage{gates: gates, files: map[string]*stagedFile{}}
+	return &secretStage{gates: gates, wantsAllMembers: true, files: map[string]*stagedFile{}, archives: map[string]*stagedFile{}}
 }
 
 // zipMember is one entry of a test zip. makeZip writes the entries IN THE ORDER
@@ -1723,6 +1724,62 @@ func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
 	isFreeOfSecrets(context.Background(), structs.Repository{}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, newBatch(secretsTestConfig(nil).General), nil)
 }
 
+// TestSharedWalkWriteFailure pins a failed write met during the keyword
+// check's walk: the secrets scan then reports what its own walk reports on
+// the same failure - the archive lost once, the note about the member before
+// the failed one kept, those about it and the member read ahead dropped -
+// while the keyword check still scans every member.
+func TestSharedWalkWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	long := docxXML(strings.Repeat("words ", 100))
+	docxBytes := zipBytes(t, zipMember{"word/document.xml", long}, zipMember{"word/header1.xml", long}, zipMember{"word/footer1.xml", long})
+	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
+		{"report.docx", string(docxBytes)},     // its copy fails
+		{"more.docx", string(docxBytes)},       // read ahead, never scanned
+		{"inner.txt", "token = abc\n"},
+	})
+	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	limits := ackLimits
+	limits.MaxTotalMemory = 1 << 20
+
+	run := func(shared bool) (secrets, keywords []structs.Message) {
+		sess := testRun(t, &spool{dir: filepath.Join(dir, "missing")})
+		sess.stage = testStage(secretGate{rule: &BoundRule{unfiltered: true}, limit: 1 << 30})
+		sess.stage.limits = limits
+		if shared {
+			def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"token"}), ScopeArchiveMember)
+			b := *batch
+			b.limits, b.run = limits, sess
+			keywords = def.RunFile(context.Background(), zipFile, ScopeArchiveMember, &b, rules)
+		}
+		in := scanInput{run: sess}
+		secrets = runSecretsScan(context.Background(), &in, structs.Repository{Files: []structs.File{zipFile}}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
+		if walks := sess.walks.Load(); walks != 1 {
+			t.Errorf("shared=%v: want the archive walked once, got %d walks", shared, walks)
+		}
+		return secrets, keywords
+	}
+	shared, keywords := run(true)
+	alone, _ := run(false)
+	if fmt.Sprint(shared) != fmt.Sprint(alone) {
+		t.Errorf("secrets messages differ:\nshared: %v\nalone:  %v", shared, alone)
+	}
+	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file(s) were not scanned."
+	if len(alone) != 2 || !strings.Contains(alone[0].Content, "exceeds maximum archive member size") || alone[1].Content != want {
+		t.Errorf("want big.txt's note and %q, got %v", want, alone)
+	}
+	found := false
+	for _, m := range keywords {
+		if src, ok := m.Source.(structs.File); ok && src.Name == "inner.txt" && !m.Skipped {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the keyword check must still scan the members after the failure, got %v", keywords)
+	}
+}
+
 // keywordsAndSecrets is the keyword check beside one secrets rule.
 func keywordsAndSecrets(maxFileSize int64, exclude ...string) config.Config {
 	cfg := keywordConfig([]string{"token"})
@@ -1809,29 +1866,32 @@ func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 	}
 }
 
-// TestCancelledHandOverIsNotShared pins that an extraction the caller
-// cancelled is never taken for finished: the secrets scan then reads the file
-// itself and reports it in full.
+// TestCancelledHandOverIsNotShared pins that an extraction or a walk the
+// caller cancelled is never taken for finished: the secrets scan then reads
+// the file itself and reports it in full.
 func TestCancelledHandOverIsNotShared(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
 	docx := structs.ToFile(makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token = abc")}}), "", -1, "")
+	archive := structs.ToFile(makeZip(t, dir, "data.zip", []zipMember{{"a.txt", "token = abc\n"}}), "", -1, "")
 	fake := &goScanner{report: echoFinding}
 	sess := beginRun(t, keywordsAndSecrets(0), fake)
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	kw := runEntry(t, sess, ScopeFile, "IsFreeOfKeywords")
 	kw.Def.RunFile(cancelled, docx, ScopeFile, kw.Batch, kw.Rules) // OOXML extraction ignores ctx: the text is offered
-	if sess.stage.staged(sess.stage.files, docx.Path) != nil {
+	member := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
+	member.Def.RunFile(cancelled, archive, ScopeArchiveMember, member.Batch, member.Rules)
+	if sess.stage.staged(sess.stage.files, docx.Path) != nil || sess.stage.staged(sess.stage.archives, archive.Path) != nil {
 		t.Fatal("a cancelled hand-over counts as finished")
 	}
 	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
-	msgs := sec.Def.RunRepository(context.Background(), structs.Repository{Files: []structs.File{docx}}, sec.Batch, sec.Rules)
-	if secretsFound(msgs) != 1 {
-		t.Errorf("want the file scanned, got %v", msgs)
+	msgs := sec.Def.RunRepository(context.Background(), structs.Repository{Files: []structs.File{docx, archive}}, sec.Batch, sec.Rules)
+	if secretsFound(msgs) != 2 {
+		t.Errorf("want both files scanned, got %v", msgs)
 	}
-	if e := sess.extractions.Load(); e != 2 {
-		t.Errorf("want the secrets scan to extract again: %d extractions", e)
+	if e, w := sess.extractions.Load(), sess.walks.Load(); e != 2 || w != 2 {
+		t.Errorf("want the secrets scan to extract and walk again: %d extractions, %d walks", e, w)
 	}
 }
 
@@ -1844,4 +1904,64 @@ func secretsFound(msgs []structs.Message) int {
 		}
 	}
 	return n
+}
+
+// TestSharedWalkPanicFallsBack pins a keyword walk that panics after it has
+// staged some members: its record stays unfinished, and the secrets scan
+// walks the archive itself and reports every member, as it does alone.
+func TestSharedWalkPanicFallsBack(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	archive := structs.ToFile(makeZip(t, t.TempDir(), "data.zip", []zipMember{
+		{"a.txt", "token = abc\n"}, {"b.txt", "token = abc\n"}, {"c.txt", "token = abc\n"}, {"d.txt", "token = abc\n"},
+	}), "", -1, "")
+	repo := structs.Repository{Files: []structs.File{archive}}
+	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
+	members := 0
+	sess.stage.onMember = func() {
+		if members++; members == 3 {
+			panic("walk")
+		}
+	}
+	kw := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
+	func() {
+		defer func() { _ = recover() }()
+		kw.Def.RunFile(context.Background(), archive, ScopeArchiveMember, kw.Batch, kw.Rules)
+	}()
+	sess.stage.onMember = nil
+	if members != 3 {
+		t.Fatalf("the walk must panic at its third member, staged %d", members)
+	}
+	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
+	shared := sec.Def.RunRepository(context.Background(), repo, sec.Batch, sec.Rules)
+	alone := runSecretsRule(t, context.Background(), secretsTestConfig(nil), repo, &goScanner{report: echoFinding})
+	if fmt.Sprint(shared) != fmt.Sprint(alone) || secretsFound(alone) != 4 {
+		t.Errorf("after a panicked walk:\nshared: %v\nalone:  %v", shared, alone)
+	}
+	if w := sess.walks.Load(); w != 2 {
+		t.Errorf("want the secrets scan to walk again, got %d walks", w)
+	}
+}
+
+// TestKeywordWalkUnderOtherLimitsIsNotShared pins the archive half of the
+// hand-over gate: a keyword walk under limits other than the secrets side's
+// stages nothing, and the secrets scan walks the archive itself.
+func TestKeywordWalkUnderOtherLimitsIsNotShared(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	archive := structs.ToFile(makeZip(t, t.TempDir(), "data.zip", []zipMember{{"a.txt", "token = abc\n"}}), "", -1, "")
+	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
+	kw := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
+	batch := *kw.Batch
+	batch.limits.MaxMemberSize--
+	kw.Def.RunFile(context.Background(), archive, ScopeArchiveMember, &batch, kw.Rules)
+	if sess.stage.staged(sess.stage.archives, archive.Path) != nil || copiesWritten(sess) != 0 {
+		t.Fatal("a walk under other limits was shared")
+	}
+	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
+	msgs := sec.Def.RunRepository(context.Background(), structs.Repository{Files: []structs.File{archive}}, sec.Batch, sec.Rules)
+	if secretsFound(msgs) != 1 {
+		t.Errorf("want the member scanned, got %v", msgs)
+	}
+	if w := sess.walks.Load(); w != 2 {
+		t.Errorf("want the secrets scan to walk the archive itself, got %d walks", w)
+	}
 }

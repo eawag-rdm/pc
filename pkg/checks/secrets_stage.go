@@ -286,9 +286,16 @@ type stagedFile struct {
 type secretStage struct {
 	gates  []secretGate          // one per enabled secrets rule
 	limits readers.ArchiveLimits // what the secrets side extracts under: a batch under others shares nothing
+	// wantsAllMembers says every secrets rule's selector - also its member
+	// filter - is unfiltered: only then can a walk that yields every member
+	// stand for its own.
+	wantsAllMembers bool
 
-	mu    sync.Mutex
-	files map[string]*stagedFile // top-level files whose text was staged
+	onMember func() // a test hook: run before each member a shared walk stages
+
+	mu       sync.Mutex
+	files    map[string]*stagedFile // top-level files whose text was staged
+	archives map[string]*stagedFile // archives whose members were staged
 }
 
 // secretGate is what one secrets rule reads of a file: what its repository
@@ -382,6 +389,85 @@ func (st *secretStage) staged(index map[string]*stagedFile, path string) *staged
 		return rec
 	}
 	return nil
+}
+
+// archiveStage is the staging of one archive's members during the keyword
+// check's walk of it. The walk's worker owns it alone. It stages what
+// walkArchive would: every member's copy, and the walk's skips. A failed
+// write stops the staging but not the walk, which the keyword check still
+// needs; the archive is then lost, and of its skips are kept those the
+// secrets walk would have kept, had it stopped there.
+type archiveStage struct {
+	run *Session
+	rec *stagedFile
+
+	before  int  // the walk's skip count before the member in hand was read
+	stopped bool // no member is staged any more
+	whole   bool // the spool had failed before the walk: nothing of it is reported
+
+	// Set by a failed write: the member, the skip count before it was read
+	// and the skip count once it was.
+	failed               string
+	readAhead, failSkips int
+}
+
+// stageArchive is beginArchive for a run with a secrets scan: it counts the
+// walk, and stages the archive when the walk can stand for the secrets
+// scan's own - the same limits, no member filter in front of it, a secrets
+// side that wants every member - and some secrets rule reads f. Once the
+// spool has failed the archive is lost from the start, as the secrets scan
+// would not walk it.
+func (s *Session) stageArchive(batch *Batch, f structs.File, it *readers.UnpackedFileIterator) *archiveStage {
+	s.walks.Add(1)
+	st := s.stage
+	if batch.limits != st.limits || !st.wantsAllMembers || (batch.admit != nil && !batch.admit.Unfiltered()) || !st.admits(f) {
+		return nil
+	}
+	rec := st.reserve(st.archives, f.Path)
+	if rec == nil {
+		return nil
+	}
+	a := &archiveStage{run: s, rec: rec, before: len(it.Skips())}
+	if s.spool.failed() {
+		rec.lost, a.stopped, a.whole = true, true, true
+	}
+	return a
+}
+
+// add writes the member the walk has just read.
+func (a *archiveStage) add(it *readers.UnpackedFileIterator) {
+	if a.stopped {
+		return
+	}
+	if hook := a.run.stage.onMember; hook != nil {
+		hook()
+	}
+	name, content, size := it.UnpackedFile()
+	p, err := a.run.spool.write(scanFileName(name, it.Extracted()), [][]byte{content})
+	if err != nil {
+		a.stopped, a.rec.lost = true, true
+		a.failed, a.readAhead, a.failSkips = name, a.before, len(it.Skips())
+		return
+	}
+	a.rec.items = append(a.rec.items, stagedItem{path: p, member: name, size: int64(size)})
+	a.before = len(it.Skips())
+}
+
+// end records the walk's skips. The record counts as finished only when the
+// walk ran to its end - the iterator's own, a member-count stop included -
+// and the caller had not cancelled: a walk broken off short stays unfinished,
+// and the repository phase walks the archive itself. A walk that panicked
+// never gets here, and stays unfinished too.
+func (a *archiveStage) end(ctx context.Context, it *readers.UnpackedFileIterator) {
+	skips := it.Skips()
+	switch {
+	case a.whole:
+	case a.stopped:
+		a.rec.skips = dropUnscanned(skips[:a.failSkips], a.failed, a.readAhead)
+	default:
+		a.rec.skips = skips
+	}
+	a.rec.done = ctx.Err() == nil && !it.HasNext()
 }
 
 // scanInput is what one scanner run sees: files scanned where they are, and

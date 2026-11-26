@@ -188,6 +188,28 @@ func runShared(t *testing.T, o sharedOpts, files []structs.File) sharedResult {
 	return res
 }
 
+// TestSharedArchiveWalks pins the archive half of the sharing: with the
+// keyword check walking every member, it walks each archive once for both
+// checks, and the secrets scan reports what it reports when it walks them
+// itself - its own skips included.
+func TestSharedArchiveWalks(t *testing.T) {
+	files := sharedFiles(t)
+	shared := runShared(t, sharedOpts{keywords: true, secrets: true}, files)
+	alone := runShared(t, sharedOpts{secrets: true}, files)
+	if !slices.Equal(shared.secrets, alone.secrets) {
+		t.Errorf("secrets messages differ:\nshared: %q\nalone:  %q", shared.secrets, alone.secrets)
+	}
+	// data.zip, tree.tar.gz.
+	if shared.walks != 2 || alone.walks != 2 {
+		t.Errorf("want 2 walks with and without the keyword check, got %d and %d", shared.walks, alone.walks)
+	}
+	// A keyword member filter leaves the secrets scan its own walks.
+	filtered := runShared(t, sharedOpts{keywords: true, keywordMember: []string{"inner"}, secrets: true}, files)
+	if filtered.walks != 4 {
+		t.Errorf("want 4 walks with a keyword member filter, got %d", filtered.walks)
+	}
+}
+
 // TestSharedTopLevelText pins the top-level half of the sharing: with the
 // keyword check on, it extracts each container once for both checks, and
 // the secrets scan reports what it reports when it extracts them itself.

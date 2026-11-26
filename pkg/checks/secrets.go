@@ -232,17 +232,21 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 			return messages
 		}
 		f := repo.Files[i]
+		index := stage.files
 		if f.IsArchive {
-			messages = append(messages, walkArchive(ctx, in, i, limits, memberFilter)...)
-			continue
+			index = stage.archives
 		}
-		if rec := stage.staged(stage.files, f.Path); rec != nil {
+		if rec := stage.staged(index, f.Path); rec != nil {
 			if notes, ok := in.addStaged(i, rec); ok {
 				messages = append(messages, notes...)
 				continue
 			}
 		}
-		messages = append(messages, stageFile(ctx, in, i, limits)...)
+		if f.IsArchive {
+			messages = append(messages, walkArchive(ctx, in, i, limits, memberFilter)...)
+		} else {
+			messages = append(messages, stageFile(ctx, in, i, limits)...)
+		}
 	}
 
 	if in.run.spool.removed() {
@@ -342,18 +346,14 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 // walkArchive hands the size-gated text members of the archive in.files[i]
 // to the scanner input and returns the iterator's skip acknowledgements
 // (member too large / memory budget reached), worded for the secrets scan. It
-// is the scan's own walk. A failed write of a member's copy ends the walk,
-// and the archive counts as one file in in.lost, the failed member and the
-// rest of it together. The member notes from the failed member on are
-// dropped: its own, and those recorded while the walk read ahead past it,
-// which speak of text never scanned or of the rest. Notes about the members
-// met before it are kept. An archive met after the spool has failed is not
-// walked at all and counts as one file.
-//
-// NOTE: the secret scan walks archives on its own, apart from the keyword
-// check: with both checks on, every archive is walked twice, once per check,
-// and the per-archive PDF time budget applies per pass (two passes = two
-// budgets).
+// is the scan's own walk, for an archive the keyword check's walk did not
+// stage. A failed write of a member's copy ends the walk, and the archive
+// counts as one file in in.lost, the failed member and the rest of it
+// together. The member notes from the failed member on are dropped: its own,
+// and those recorded while the walk read ahead past it, which speak of text
+// never scanned or of the rest. Notes about the members met before it are
+// kept. An archive met after the spool has failed is not walked at all and
+// counts as one file.
 //
 // memberFilter is the rule's own selector, matched against the member path by
 // the iterator. nil means "no filter, admit every member" - a convenience for

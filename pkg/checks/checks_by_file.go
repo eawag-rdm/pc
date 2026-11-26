@@ -503,7 +503,12 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	// name checks need no second decompression. Nil for every caller but the one
 	// dispatch routine that fuses the two walks.
 	archiveIterator.MemberNames = file.MemberNames
-	if !archiveIterator.HasFilesToUnpack() {
+	hasMembers := archiveIterator.HasFilesToUnpack()
+	// The run's secrets scan, when it shares this walk, stages every member the
+	// walk yields; nil otherwise.
+	staging := batch.run.beginArchive(batch, file, archiveIterator)
+	if !hasMembers {
+		batch.run.endArchive(ctx, staging, archiveIterator)
 		// Even with no scannable members, the iterator may have skipped members
 		// (too large / over memory budget). Surface those acknowledgements.
 		messages = append(messages, acks(contentScan, file, archiveIterator.Skips())...)
@@ -538,6 +543,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 			break
 		}
 		archiveIterator.Next()
+		batch.run.addMember(staging, archiveIterator) // before any rule's gate: the scan wants every member
 		fileName, fileContent, fileSize := archiveIterator.UnpackedFile()
 
 		// The rules whose own gate admits THIS member: a unit runs when one of
@@ -595,6 +601,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	}
 
 	// Thread out skip acknowledgements collected while iterating archive members.
+	batch.run.endArchive(ctx, staging, archiveIterator)
 	messages = append(messages, acks(contentScan, file, archiveIterator.Skips())...)
 	return messages
 }

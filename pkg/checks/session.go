@@ -70,9 +70,10 @@ func (p *Plan) spools() bool {
 }
 
 // newSecretStage is the run's empty stage, with what the secrets side reads:
-// one gate per enabled secrets rule, and the limits it extracts under.
+// one gate per enabled secrets rule, the limits its walks run under, and
+// whether every rule wants every member of an archive.
 func (p *Plan) newSecretStage() *secretStage {
-	st := &secretStage{files: map[string]*stagedFile{}}
+	st := &secretStage{wantsAllMembers: true, files: map[string]*stagedFile{}, archives: map[string]*stagedFile{}}
 	for _, entry := range p.scopes[ScopeRepository] {
 		if entry.Batch == nil {
 			continue // a hand-built entry: its rules share nothing
@@ -84,6 +85,8 @@ func (p *Plan) newSecretStage() *secretStage {
 			limit, _ := secretSizeLimit(*r.secrets, entry.Batch.maxContentScan)
 			st.gates = append(st.gates, secretGate{rule: r, limit: limit})
 			st.limits = entry.Batch.limits // one entry per check: the same for every rule
+			// The selector is also the rule's member filter.
+			st.wantsAllMembers = st.wantsAllMembers && r.sel.Unfiltered()
 		}
 	}
 	return st
@@ -98,6 +101,34 @@ func (s *Session) offerText(ctx context.Context, batch *Batch, f structs.File, t
 		return
 	}
 	s.stageText(ctx, batch, f, text, skips)
+}
+
+// beginArchive starts staging, for the secrets scan, the members of the
+// archive the keyword check walks with it under batch; it is called once the
+// walk has found its first member, or found none. nil when the run has no
+// secrets scan, the walk cannot serve it, or no secrets rule reads f - and
+// then addMember and endArchive cost a nil check each.
+func (s *Session) beginArchive(batch *Batch, f structs.File, it *readers.UnpackedFileIterator) *archiveStage {
+	if s == nil {
+		return nil
+	}
+	return s.stageArchive(batch, f, it)
+}
+
+// addMember stages the member the walk has just read (it.Next).
+func (s *Session) addMember(a *archiveStage, it *readers.UnpackedFileIterator) {
+	if a == nil {
+		return
+	}
+	a.add(it)
+}
+
+// endArchive ends the staging when the walk stops, for whatever reason.
+func (s *Session) endArchive(ctx context.Context, a *archiveStage, it *readers.UnpackedFileIterator) {
+	if a == nil {
+		return
+	}
+	a.end(ctx, it)
 }
 
 // Scope returns the bound rules of one dispatch scope for this run, grouped

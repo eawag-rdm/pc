@@ -381,7 +381,8 @@ same two gates and are extracted the same way (page attribution is lost -
 the member's text is scanned as one block, like xlsx/docx members);
 extracted text counts against the archive memory budget, and cumulative PDF
 extraction time per archive is capped at 120 s - further PDF members are
-then skipped with one acknowledgement.
+then skipped with one acknowledgement. When the secret scan shares the
+keyword check's walk of an archive, the two share that one 120 s budget.
 
 `maxArchiveMemberCount` bounds both archive walks, each counting what it
 processes: the content scan counts unpack candidates (members past the name

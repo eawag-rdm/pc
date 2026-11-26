@@ -147,7 +147,8 @@ func secretFindings(messages []structs.Message) int {
 
 // TestSessionLifetimeNormalRun pins the normal end: the scanner sees the
 // member's copy in the run's one directory, and the directory is gone when
-// ApplyAllChecks returns. Two secrets rules share that one directory.
+// ApplyAllChecks returns. Two secrets rules share that one directory, and the
+// one copy the keyword check's walk wrote.
 func TestSessionLifetimeNormalRun(t *testing.T) {
 	var copies []int
 	var r lifetimeRun
@@ -155,8 +156,8 @@ func TestSessionLifetimeNormalRun(t *testing.T) {
 		copies = append(copies, copiesIn(t, r.tmp))
 	})
 	messages := r.run(context.Background(), nil)
-	if len(copies) != 2 || copies[0] != 1 || copies[1] != 2 {
-		t.Errorf("want both rules' runs in one directory, holding 1 then 2 copies; got %v", copies)
+	if len(copies) != 2 || copies[0] != 1 || copies[1] != 1 {
+		t.Errorf("want both rules' runs in one directory, holding the one copy; got %v", copies)
 	}
 	if got := secretFindings(messages); got != 4 {
 		t.Errorf("want 2 findings per rule, got %d in %v", got, messages)
@@ -334,10 +335,9 @@ func countedRun(t *testing.T, secretsRules int) (extractions, walks int64) {
 }
 
 // TestSessionCountsExtractions pins what the counters count: the keyword
-// check extracts the docx once for both secrets rules; each secrets rule
-// walks the zip on its own.
+// check extracts the docx and walks the zip once, for both secrets rules.
 func TestSessionCountsExtractions(t *testing.T) {
-	if e, w := countedRun(t, 2); e != 1 || w != 2 {
-		t.Errorf("want 1 extraction and 2 walks, got %d and %d", e, w)
+	if e, w := countedRun(t, 2); e != 1 || w != 1 {
+		t.Errorf("want 1 extraction and 1 walk, got %d and %d", e, w)
 	}
 }
