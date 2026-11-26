@@ -255,12 +255,24 @@ func (s *spool) remove() {
 	})
 }
 
+// stagedItem is one path the scanner is handed: a temp copy the run wrote - a
+// top-level file's extracted text, or one archive member - or a file scanned
+// where it is. It holds no text, only where the bytes are and what they came
+// from; the File a finding names is built from it only for a finding.
+type stagedItem struct {
+	path   string // what the scanner reads
+	file   int32  // the file's position in the scanner input's files; 0 in the stage
+	member string // the member path; "" for the file itself
+	size   int64  // the member's declared size
+}
+
 // scanInput is what one scanner run sees: files scanned where they are, and
-// copies written to the run's spool.
+// copies written to the run's spool, in the order the scan staged them.
 type scanInput struct {
-	run     *Session
-	paths   []string
-	sources map[string]structs.File // scanner path -> the File a finding is reported against
+	run    *Session
+	files  []structs.File // the rule's files, in repository order: stagedItem.file indexes them
+	inputs []stagedItem   // what the scanner is handed, in order
+	index  map[string]int // the path of each input -> its position in inputs
 
 	// lost counts what the spool's failure left unscanned, one per file:
 	// each top-level file whose copy was not written, or that was not
@@ -289,12 +301,13 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 	return m, true
 }
 
-// addFile hands a file to the scanner where it is, by its absolute,
+// addFile hands in.files[i] to the scanner where it is, by its absolute,
 // symlink-resolved path: the scanner refuses a relative path and silently
 // skips a symlink, and it reports findings under the path it was handed,
 // which is the key source looks them up by. It fails when the path cannot be
 // made absolute (the working directory is gone) or resolved.
-func (in *scanInput) addFile(f structs.File) error {
+func (in *scanInput) addFile(i int) error {
+	f := in.files[i]
 	p, err := filepath.Abs(f.Path)
 	if err != nil {
 		// A PathError, so the transient classifier can judge it.
@@ -303,34 +316,49 @@ func (in *scanInput) addFile(f structs.File) error {
 	if p, err = filepath.EvalSymlinks(p); err != nil {
 		return err
 	}
-	if _, seen := in.sources[p]; seen {
+	if _, seen := in.index[p]; seen {
 		return nil // two inputs, one target: the first source wins
 	}
-	in.register(p, f)
+	in.add(stagedItem{path: p, file: int32(i)})
 	return nil
 }
 
 // addCopy writes parts to the spool as name and hands the copy to the
-// scanner; findings in it are reported against src.
-func (in *scanInput) addCopy(src structs.File, name string, parts [][]byte) error {
+// scanner as item, whose path it sets.
+func (in *scanInput) addCopy(item stagedItem, name string, parts [][]byte) error {
 	p, err := in.run.spool.write(name, parts)
 	if err != nil {
 		return err
 	}
-	in.register(p, src)
+	item.path = p
+	in.add(item)
 	return nil
 }
 
-func (in *scanInput) register(p string, f structs.File) {
-	if in.sources == nil {
-		in.sources = make(map[string]structs.File)
+func (in *scanInput) add(item stagedItem) {
+	if in.index == nil {
+		in.index = make(map[string]int, len(in.files))
 	}
-	in.sources[p] = f
-	in.paths = append(in.paths, p)
+	in.index[item.path] = len(in.inputs)
+	in.inputs = append(in.inputs, item)
 }
 
-// source returns the File a finding in path is reported against.
-func (in *scanInput) source(path string) (structs.File, bool) {
-	f, ok := in.sources[path]
-	return f, ok
+// paths is what the scanner is handed, in input order.
+func (in *scanInput) paths() []string {
+	paths := make([]string, len(in.inputs))
+	for i, item := range in.inputs {
+		paths[i] = item.path
+	}
+	return paths
+}
+
+// source returns the File a finding in input pos is reported against: the
+// file itself, or the member it was copied from.
+func (in *scanInput) source(pos int) structs.File {
+	item := in.inputs[pos]
+	f := in.files[item.file]
+	if item.member == "" {
+		return f
+	}
+	return structs.NewMember(f, item.member, item.size)
 }

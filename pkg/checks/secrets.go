@@ -168,7 +168,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
-	in := scanInput{run: batch.run, sources: make(map[string]structs.File, len(repo.Files))}
+	in := scanInput{run: batch.run}
 	return runSecretsScan(ctx, &in, repo, scanner, attrs, batch.limits, batch.maxContentScan, memberFilter)
 }
 
@@ -176,10 +176,9 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
 	var messages []structs.Message
 
-	// Partition the repository: oversized files are acknowledged in one
-	// aggregate skip, archives go through extraction. The excluded paths are
-	// already gone - the rule's selector narrowed the file set before the
-	// check ran.
+	// The files the scan reads: oversized ones are acknowledged in one
+	// aggregate skip. The excluded paths are already gone - the rule's
+	// selector narrowed the file set before the check ran.
 	//
 	// The size limit is measured on the archive CONTAINER as on any other file,
 	// before anything is extracted from it.
@@ -187,9 +186,10 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 	if attrs.maxFileSize > 0 && attrs.maxFileSize < sizeLimit {
 		sizeLimit, limitName = attrs.maxFileSize, "the rule's maxFileSize"
 	}
-	var plain, archives []structs.File
+	in.files = repo.Files
+	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
 	oversized := 0
-	for _, f := range repo.Files {
+	for i, f := range repo.Files {
 		// A directory entry has no content of its own; handed to the scanner,
 		// it would scan the folder recursively, past pc's gates.
 		if f.IsDir {
@@ -203,29 +203,31 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 			oversized++
 			continue
 		}
-		if f.IsArchive {
-			archives = append(archives, f)
-		} else {
-			plain = append(plain, f)
-		}
+		read = append(read, i)
 	}
 	if oversized > 0 {
 		reason := fmt.Sprintf("Skipped secrets scan of %d file(s): file size exceeds %s (%d bytes).", oversized, limitName, sizeLimit)
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
-	for _, f := range plain {
+	// Each file in repository order: top-level files, and the members of
+	// archives through the same size-gated iterator the keyword check walks
+	// them with.
+	in.inputs = make([]stagedItem, 0, len(read)) // archives add their members on top
+	in.index = make(map[string]int, len(read))
+	for _, i := range read {
 		// A caller that has given up must not pay for the rest of the
 		// staging: the messages collected so far stand.
 		if ctx.Err() != nil {
 			return messages
 		}
-		messages = append(messages, stageFile(ctx, in, f, limits)...)
+		if repo.Files[i].IsArchive {
+			messages = append(messages, walkArchive(ctx, in, i, limits, memberFilter)...)
+		} else {
+			messages = append(messages, stageFile(ctx, in, i, limits)...)
+		}
 	}
 
-	// Extract archive members (size-gated, text members only - the same
-	// iterator the keyword checks use) into the temp dir for scanning.
-	messages = append(messages, extractArchivesForSecretsScan(ctx, limits, memberFilter, archives, in)...)
 	if in.run.spool.removed() {
 		// RemoveScanTempDirs took the directory: the process is on its way
 		// out. What was staged is gone, so the scanner is not run, and the
@@ -236,7 +238,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 		messages = append(messages, m)
 	}
 
-	if len(in.paths) == 0 || ctx.Err() != nil {
+	if len(in.inputs) == 0 || ctx.Err() != nil {
 		return messages
 	}
 
@@ -245,7 +247,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 	scanCtx, cancel := context.WithTimeout(ctx, time.Duration(attrs.timeoutSeconds)*time.Second)
 	defer cancel()
 
-	findings, err := scanner.Scan(scanCtx, in.paths)
+	findings, err := scanner.Scan(scanCtx, in.paths())
 	if err != nil {
 		if ctx.Err() != nil {
 			// The CALLER cancelled (not the scan's own timeout, which is still
@@ -269,9 +271,9 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 // The scanner is not handed it: betterleaks reports a missing path as clean.
 const fileStatFailedReason = "Skipped secrets scan of file: file could not be read."
 
-// stageFile hands one top-level file to the scanner and returns the
-// acknowledgements staging it produced. A pdf/xlsx/docx goes as the text pc
-// extracts from it, with what the extraction could not read worded for the
+// stageFile hands the top-level file in.files[i] to the scanner and returns
+// the acknowledgements staging it produced. A pdf/xlsx/docx goes as the text
+// pc extracts from it, with what the extraction could not read worded for the
 // secrets scan: the scanner cannot read those formats itself. Any other file -
 // and one that is not really a zip or a PDF - is scanned where it is. Only a
 // regular file is handed on: a FIFO would block the read, and a directory
@@ -282,7 +284,8 @@ const fileStatFailedReason = "Skipped secrets scan of file: file could not be re
 // extraction notes are dropped: they speak of a scan that never happened. Once
 // the spool has failed, a file named like a pdf/xlsx/docx is counted without
 // being extracted.
-func stageFile(ctx context.Context, in *scanInput, f structs.File, limits readers.ArchiveLimits) []structs.Message {
+func stageFile(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits) []structs.Message {
+	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
 		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
@@ -299,7 +302,7 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 	}
 	text, skips, ok := extractFileText(ctx, f, limits)
 	if !ok {
-		if err := in.addFile(f); err != nil {
+		if err := in.addFile(i); err != nil {
 			output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
 			skip := structs.Skip(f, fileStatFailedReason)
 			skip.Transient = readers.IsTransientReadError(err)
@@ -311,17 +314,17 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 	if len(text.units) == 0 {
 		return notes
 	}
-	if in.addCopy(f, scanFileName(f.Name, true), text.units) != nil {
+	if in.addCopy(stagedItem{file: int32(i)}, scanFileName(f.Name, true), text.units) != nil {
 		in.lost++
 		return nil
 	}
 	return notes
 }
 
-// extractArchivesForSecretsScan hands the size-gated text members of each
-// archive to the scanner input and returns the iterator's skip
-// acknowledgements (member too large / memory budget reached), worded for the
-// secrets scan. A failed write of a member's copy ends that archive's walk,
+// walkArchive hands the size-gated text members of the archive in.files[i]
+// to the scanner input and returns the iterator's skip acknowledgements
+// (member too large / memory budget reached), worded for the secrets scan. It
+// is the scan's own walk. A failed write of a member's copy ends the walk,
 // and the archive counts as one file in in.lost, the failed member and the
 // rest of it together. The member notes from the failed member on are
 // dropped: its own, and those recorded while the walk read ahead past it,
@@ -338,46 +341,39 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 // the iterator. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
-func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLimits, memberFilter *selector.Selector, archives []structs.File, in *scanInput) []structs.Message {
-	var messages []structs.Message
-	for _, archive := range archives {
+func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits, memberFilter *selector.Selector) []structs.Message {
+	archive := in.files[i]
+	if in.run.spool.failed() {
+		in.lost++
+		return nil
+	}
+	it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
+	if !it.HasFilesToUnpack() {
+		return acks(secretsScan, archive, it.Skips())
+	}
+	// Set when a copy fails: that member, and the number of skips
+	// recorded before the walk read past it.
+	failed, readAhead := "", -1
+	for it.HasNext() {
 		if ctx.Err() != nil {
 			break
 		}
-		if in.run.spool.failed() {
+		before := len(it.Skips())
+		it.Next()
+		memberName, content, memberSize := it.UnpackedFile()
+		item := stagedItem{file: int32(i), member: memberName, size: int64(memberSize)}
+		if in.addCopy(item, scanFileName(memberName, it.Extracted()), [][]byte{content}) != nil {
 			in.lost++
-			continue
+			failed, readAhead = memberName, before
+			break
 		}
-		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
-		if !it.HasFilesToUnpack() {
-			messages = append(messages, acks(secretsScan, archive, it.Skips())...)
-			continue
-		}
-		// Set when a copy fails: that member, and the number of skips
-		// recorded before the walk read past it.
-		failed, readAhead := "", -1
-		for it.HasNext() {
-			if ctx.Err() != nil {
-				break
-			}
-			before := len(it.Skips())
-			it.Next()
-			memberName, content, memberSize := it.UnpackedFile()
-			member := structs.NewMember(archive, memberName, int64(memberSize))
-			if in.addCopy(member, scanFileName(memberName, it.Extracted()), [][]byte{content}) != nil {
-				in.lost++
-				failed, readAhead = memberName, before
-				break
-			}
-		}
-		it.Close()
-		skips := it.Skips()
-		if readAhead >= 0 {
-			skips = dropUnscanned(skips, failed, readAhead)
-		}
-		messages = append(messages, acks(secretsScan, archive, skips)...)
 	}
-	return messages
+	it.Close()
+	skips := it.Skips()
+	if readAhead >= 0 {
+		skips = dropUnscanned(skips, failed, readAhead)
+	}
+	return acks(secretsScan, archive, skips)
 }
 
 // dropUnscanned leaves out the member skips about the member failed and every
@@ -396,8 +392,13 @@ func dropUnscanned(skips []readers.Skip, failed string, readAhead int) []readers
 // condenseSecretFindings folds the scanner's per-secret findings into one
 // message per file: every rule listed once with its match lines (capped at
 // secretMaxLinesShown), so a file with many hits stays one readable issue.
+// The messages follow the scanner's input: the files in repository order, an
+// archive's members in walk order - whatever order the copies were written
+// in. A finding for a path the input never held comes last.
 func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.Message {
 	type fileHits struct {
+		pos    int // in in.inputs; len(in.inputs) for a path it never held
+		path   string
 		source structs.Source
 		rules  map[string][]int
 	}
@@ -405,43 +406,46 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.M
 	for _, fd := range findings {
 		hits := perFile[fd.Path]
 		if hits == nil {
-			var src structs.Source
-			if f, ok := in.source(fd.Path); ok {
-				src = f
+			hits = &fileHits{path: fd.Path, rules: map[string][]int{}}
+			if pos, ok := in.index[fd.Path]; ok {
+				hits.pos, hits.source = pos, in.source(pos)
 			} else {
 				// Never name the path: it may be a temp copy, which means
 				// nothing to the reader and is gone once the run ends.
 				output.GlobalLogger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
-				src = structs.Repository{}
+				hits.pos, hits.source = len(in.inputs), structs.Repository{}
 			}
-			hits = &fileHits{source: src, rules: map[string][]int{}}
 			perFile[fd.Path] = hits
 		}
 		hits.rules[fd.Rule] = append(hits.rules[fd.Rule], fd.Line)
 	}
 
-	fileKeys := make([]string, 0, len(perFile))
-	for k := range perFile {
-		fileKeys = append(fileKeys, k)
+	ordered := make([]*fileHits, 0, len(perFile))
+	for _, hits := range perFile {
+		ordered = append(ordered, hits)
 	}
-	sort.Strings(fileKeys)
+	sort.Slice(ordered, func(a, b int) bool {
+		if ordered[a].pos != ordered[b].pos {
+			return ordered[a].pos < ordered[b].pos
+		}
+		return ordered[a].path < ordered[b].path
+	})
 
-	var messages []structs.Message
-	for _, fk := range fileKeys {
-		rules := perFile[fk].rules
-		ruleIDs := make([]string, 0, len(rules))
-		for r := range rules {
+	messages := make([]structs.Message, 0, len(ordered))
+	for _, hits := range ordered {
+		ruleIDs := make([]string, 0, len(hits.rules))
+		for r := range hits.rules {
 			ruleIDs = append(ruleIDs, r)
 		}
 		sort.Strings(ruleIDs)
 
 		parts := make([]string, 0, len(ruleIDs))
 		for _, r := range ruleIDs {
-			parts = append(parts, r+" ("+formatSecretLines(rules[r])+")")
+			parts = append(parts, r+" ("+formatSecretLines(hits.rules[r])+")")
 		}
 		messages = append(messages, structs.Message{
 			Content: "Possible secret(s) detected: " + strings.Join(parts, "; "),
-			Source:  perFile[fk].source,
+			Source:  hits.source,
 		})
 	}
 	return messages

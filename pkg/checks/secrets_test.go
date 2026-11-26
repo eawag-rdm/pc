@@ -371,12 +371,12 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 
 	// A temp dir that does not exist makes every write of a member fail.
-	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")})}
+	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []structs.File{archive}}
 	// No lists in this config, so the scan's selector filters nothing.
-	messages := extractArchivesForSecretsScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
+	messages := walkArchive(context.Background(), &in, 0, archiveLimits(cfg.General), nil)
 
-	if len(in.paths) != 0 || in.lost != 1 {
-		t.Errorf("the member whose write fails must be left out and counted: paths %v, lost %d", in.paths, in.lost)
+	if len(in.inputs) != 0 || in.lost != 1 {
+		t.Errorf("the member whose write fails must be left out and counted: inputs %v, lost %d", in.inputs, in.lost)
 	}
 	foundAck := false
 	for _, m := range messages {
@@ -571,11 +571,11 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 
 	// Cancelled once a member is staged: the walk stops there.
 	t.Run("mid-walk", func(t *testing.T) {
-		in := scanInput{run: testRun(t, newSpool())}
-		ctx := cancelWhen{context.Background(), func() bool { return len(in.paths) > 0 }}
-		extractArchivesForSecretsScan(ctx, archiveLimits(general), nil, []structs.File{archive}, &in)
-		if len(in.paths) != 1 {
-			t.Errorf("want the walk stopped after one member, got %v", in.paths)
+		in := scanInput{run: testRun(t, newSpool()), files: []structs.File{archive}}
+		ctx := cancelWhen{context.Background(), func() bool { return len(in.inputs) > 0 }}
+		walkArchive(ctx, &in, 0, archiveLimits(general), nil)
+		if len(in.inputs) != 1 {
+			t.Errorf("want the walk stopped after one member, got %v", in.inputs)
 		}
 	})
 
@@ -675,18 +675,18 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	limits := archiveLimits(secretsTestConfig(nil).General)
 	limits.MaxMemberSize = 1000
 
-	written := scanInput{run: testRun(t, newSpool())}
-	if msgs := stageFile(context.Background(), &written, file, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
+	written := scanInput{run: testRun(t, newSpool()), files: []structs.File{file}}
+	if msgs := stageFile(context.Background(), &written, 0, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
 		t.Fatalf("the fixture must note the truncation when the copy is written, got %v", msgs)
 	}
 
 	// A temp dir that does not exist makes the write of the copy fail.
-	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")})}
-	if msgs := stageFile(context.Background(), &in, file, limits); len(msgs) != 0 {
+	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []structs.File{file}}
+	if msgs := stageFile(context.Background(), &in, 0, limits); len(msgs) != 0 {
 		t.Errorf("no note may speak of text never scanned, got %v", msgs)
 	}
-	if len(in.paths) != 0 || in.lost != 1 {
-		t.Errorf("the file must be left out and counted: paths %v, lost %d", in.paths, in.lost)
+	if len(in.inputs) != 0 || in.lost != 1 {
+		t.Errorf("the file must be left out and counted: inputs %v, lost %d", in.inputs, in.lost)
 	}
 }
 
@@ -854,8 +854,9 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 }
 
 func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
-	member := structs.ToFileWithDisplay("/data/data.zip", "inner/secret.txt", "inner/secret.txt", 12, "", "data.zip")
-	in := scanInput{sources: map[string]structs.File{"/tmp/pc-secrets-x/a000/0000_secret.txt": member}}
+	archive := structs.ToFile("/data/data.zip", "", 100, "")
+	in := scanInput{files: []structs.File{archive}}
+	in.add(stagedItem{path: "/tmp/pc-secrets-x/a000/0000_secret.txt", member: "inner/secret.txt", size: 12})
 	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-secrets-x/a000/0000_secret.txt"}}
 
 	msgs := condenseSecretFindings(findings, &in)
