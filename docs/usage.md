@@ -267,7 +267,7 @@ check   = "IsFreeOfSecrets"
 enabled = false
   [rule.params]
   # binary: scanner executable (name in PATH or absolute path);
-  # timeoutSeconds: whole-scan cap (must not exceed [server] requestTimeoutSeconds);
+  # timeoutSeconds: scanner-process cap, not extraction (must not exceed [server] requestTimeoutSeconds);
   # maxProcs: CPU cores the scanner may use, capped by the configured [general] maxCores (the lower wins);
   # maxFileSize: max bytes a top-level file or archive container may have to be scanned by this rule (0 = no limit)
   binary         = "betterleaks"

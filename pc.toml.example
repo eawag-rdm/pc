@@ -161,7 +161,7 @@ enabled = false
   [rule.params]
   # scanner executable (name in PATH or absolute path)
   binary = "betterleaks"
-  # whole-scan cap in seconds (must not exceed [server] requestTimeoutSeconds)
+  # cap in seconds on the scanner process, not extraction (must not exceed [server] requestTimeoutSeconds)
   timeoutSeconds = 120
   # CPU cores the scanner may use; capped by [general] maxCores (the lower wins)
   maxProcs = 4
