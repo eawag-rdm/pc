@@ -357,7 +357,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 
 	// A temp dir that does not exist makes every write of a member fail.
-	in := scanInput{dir: filepath.Join(dir, "missing")}
+	in := scanInput{spool: spool{dir: filepath.Join(dir, "missing")}}
 	// No lists in this config, so the scan's selector filters nothing.
 	messages := extractArchivesForSecretsScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
 
@@ -531,7 +531,7 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	dir := t.TempDir()
 	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
 	// A temp dir that does not exist makes the write of the copy fail.
-	in := scanInput{dir: filepath.Join(dir, "missing")}
+	in := scanInput{spool: spool{dir: filepath.Join(dir, "missing")}}
 
 	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
 	cfg := secretsTestConfig(nil)
@@ -715,8 +715,8 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 
 func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
 	member := structs.ToFileWithDisplay("/data/data.zip", "inner/secret.txt", "inner/secret.txt", 12, "", "data.zip")
-	in := scanInput{sources: map[string]structs.File{"/tmp/pc-leakcheck-x/a000/0000_secret.txt": member}}
-	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-leakcheck-x/a000/0000_secret.txt"}}
+	in := scanInput{sources: map[string]structs.File{"/tmp/pc-secrets-x/a000/0000_secret.txt": member}}
+	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-secrets-x/a000/0000_secret.txt"}}
 
 	msgs := condenseSecretFindings(findings, &in)
 	if len(msgs) != 1 {
@@ -1056,5 +1056,65 @@ func TestCheckSecretAttrsMaxFileSizeValues(t *testing.T) {
 	err := checkSecretAttrs(map[string]interface{}{"maxFileSize": int64(-1)})
 	if err == nil || !strings.Contains(err.Error(), "maxFileSize") {
 		t.Errorf("a negative size cap must be refused by name: %v", err)
+	}
+}
+
+// TestScanFileName pins the one temp-file name: the sanitised base, ".txt"
+// after extracted text, and a cap that keeps the tail so that any sequence
+// prefix plus the name stays within NAME_MAX.
+func TestScanFileName(t *testing.T) {
+	long := strings.Repeat("a", 300) + ".env"
+	tests := []struct {
+		name      string
+		extracted bool
+		want      string
+	}{
+		{"dir/notes.docx", true, "notes.docx.txt"},
+		{"inner/run.log", false, "run.log"},
+		{"naïve data.csv", false, "na_ve_data.csv"},
+		{long, false, long[len(long)-(nameMax-scanSeqMax):]},
+		{long, true, (long + ".txt")[len(long)+4-(nameMax-scanSeqMax):]},
+	}
+	for _, tt := range tests {
+		got := scanFileName(tt.name, tt.extracted)
+		if got != tt.want {
+			t.Errorf("scanFileName(%.20q…, %v) = %.40q…, want %.40q…", tt.name, tt.extracted, got, tt.want)
+		}
+		if len(got)+scanSeqMax > nameMax {
+			t.Errorf("scanFileName(%.20q…) is %d bytes: no room for the prefix", tt.name, len(got))
+		}
+	}
+}
+
+// TestSpoolWrite pins the one writer: parts separated by "\n" and nothing
+// after the last, the same bytes a join would give, at a name of the longest
+// length scanFileName returns; a second file gets its own bytes only, though
+// the buffer is shared; the directory goes with remove.
+func TestSpoolWrite(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	var s spool
+	defer s.remove()
+	parts := [][]byte{[]byte("first"), nil, []byte(strings.Repeat("x", 100<<10)), []byte("last")}
+	p, err := s.write(scanFileName(strings.Repeat("n", 400), true), parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join([]string{"first", "", strings.Repeat("x", 100<<10), "last"}, "\n"); string(got) != want {
+		t.Errorf("written %d bytes, want the %d of the joined parts", len(got), len(want))
+	}
+	q, err := s.write("same", [][]byte{[]byte("second")})
+	if err != nil || q == p {
+		t.Fatalf("a second write must get its own file: %q, %v", q, err)
+	}
+	if got, err := os.ReadFile(q); err != nil || string(got) != "second" {
+		t.Errorf("the second file holds %q, %v; want its own part only", got, err)
+	}
+	s.remove()
+	if dirExists(s.dir) {
+		t.Errorf("remove left %s", s.dir)
 	}
 }

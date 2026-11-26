@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -198,7 +197,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	}
 
 	in := scanInput{sources: make(map[string]structs.File, len(plain))}
-	defer in.cleanup()
+	defer in.spool.remove()
 	unstaged := 0 // files left unscanned because the temp dir is unavailable
 	for _, f := range plain {
 		notes, noTempDir := stageFile(ctx, &in, f, limits)
@@ -211,14 +210,14 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	// Extract archive members (size-gated, text members only - the same
 	// iterator the keyword checks use) into a temp dir for scanning.
 	if len(archives) > 0 {
-		if in.makeDir() != nil {
+		if in.spool.makeDir() != nil {
 			unstaged += len(archives)
 		} else {
 			messages = append(messages, extractArchivesForSecretsScan(ctx, limits, memberFilter, archives, &in)...)
 		}
 	}
 	if unstaged > 0 {
-		output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", in.dirErr)
+		output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", in.spool.err)
 		reason := fmt.Sprintf("Skipped leak scan of %d file(s): temp dir unavailable.", unstaged)
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
@@ -285,10 +284,10 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 	if len(text.units) == 0 {
 		return notes, false
 	}
-	if in.makeDir() != nil {
+	if in.spool.makeDir() != nil {
 		return notes, true
 	}
-	if err := in.addData(f, f.Name, bytes.Join(text.units, []byte("\n")), true); err != nil {
+	if err := in.addCopy(f, scanFileName(f.Name, true), text.units); err != nil {
 		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", f.Name, err)
 		skip := structs.Skip(f, fileTempCopyFailedReason)
 		skip.Transient = true
@@ -323,7 +322,7 @@ func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLi
 			it.Next()
 			memberName, content, memberSize := it.UnpackedFile()
 			member := structs.NewMember(archive, memberName, int64(memberSize))
-			if err := in.addData(member, memberName, content, isExtractedTextMember(memberName)); err != nil {
+			if err := in.addCopy(member, scanFileName(memberName, isExtractedTextMember(memberName)), [][]byte{content}); err != nil {
 				output.GlobalLogger.FileWarning(archive.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", memberName, err)
 				continue
 			}

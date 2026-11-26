@@ -391,7 +391,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"leak-temp-copy": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "notes.docx", zipBytes(t, zipMember{"word/document.xml", docxXML("token")}))
 		// A temp dir that does not exist makes the write of the copy fail.
-		in := scanInput{dir: filepath.Join(t.TempDir(), "missing")}
+		in := scanInput{spool: spool{dir: filepath.Join(t.TempDir(), "missing")}}
 		msgs, _ := stageFile(context.Background(), &in, file, ackLimits)
 		return ackRun{msgs: msgs, file: file}
 	},
