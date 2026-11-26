@@ -98,7 +98,7 @@ func runBetterleaks(ctx context.Context, binary string, paths []string, maxProcs
 	}
 
 	report := bytes.TrimSpace(stdout.buf.Bytes())
-	// betterleaks writes the JSON literal `null` when there are no findings.
+	// No findings: betterleaks writes `[]` (v1.9.0+) or `null` (older); both yield none.
 	if len(report) == 0 || string(report) == "null" {
 		return nil, nil
 	}

@@ -23,8 +23,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
 # ---- betterleaks stage ----
 # Secret-scanner binary for the IsFreeOfSecrets check: pinned release, checksum-verified.
 FROM alpine:3.20 AS betterleaks
-ARG BETTERLEAKS_VERSION=1.7.2
-ARG BETTERLEAKS_SHA256=ea9ed6a4aa2845ac2e00c0eafbc841057631321d53c061d5a435cf33e6e9ddaf
+ARG BETTERLEAKS_VERSION=1.10.1
+ARG BETTERLEAKS_SHA256=c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
 RUN apk add --no-cache ca-certificates && \
     wget -qO /tmp/betterleaks.tar.gz "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz" && \
     echo "${BETTERLEAKS_SHA256}  /tmp/betterleaks.tar.gz" | sha256sum -c - && \
