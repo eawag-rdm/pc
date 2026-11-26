@@ -193,7 +193,6 @@ func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
 			Source:   huge,
 			TestName: "IsFreeOfKeywords",
 			Skipped:  true,
-			Reason:   reason,
 		},
 	}
 
@@ -230,7 +229,7 @@ func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
 	huge := structs.File{Name: "huge.bin", Path: "/path/huge.bin"}
 	ok := structs.File{Name: "ok.txt", Path: "/path/ok.txt"}
 	messages := []structs.Message{
-		{Content: "skip reason", Source: huge, TestName: "IsFreeOfKeywords", Skipped: true, Reason: "skip reason"},
+		{Content: "skip reason", Source: huge, TestName: "IsFreeOfKeywords", Skipped: true},
 		{Content: "Found keyword 'secret'", Source: ok, TestName: "IsFreeOfKeywords"},
 	}
 
@@ -258,11 +257,11 @@ func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 
 	file := structs.File{Name: "data.pdf", Path: "/path/data.pdf"}
 	messages := []structs.Message{
-		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Skipped: true, Reason: "too big"},
-		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Skipped: true, Reason: "too big"},
-		{Content: "no files", Source: structs.Repository{}, TestName: "HasReadme", Skipped: true, Reason: "no files"},
-		{Content: "unnamed", Source: file, Skipped: true, Reason: "unnamed"},
-		{Content: "too big", Source: structs.File{Name: "x.csv", ArchiveName: "a.zip"}, TestName: "IsFreeOfKeywords", Skipped: true, Reason: "too big"},
+		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
+		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Skipped: true},
+		{Content: "no files", Source: structs.Repository{}, TestName: "HasReadme", Skipped: true},
+		{Content: "unnamed", Source: file, Skipped: true},
+		{Content: "too big", Source: structs.File{Name: "x.csv", ArchiveName: "a.zip"}, TestName: "IsFreeOfKeywords", Skipped: true},
 	}
 
 	result := formatter.FormatResults("test/path", messages, 1, nil)
@@ -368,7 +367,7 @@ func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T)
 			{Content: "multi " + name, Source: file, TestName: "check " + name},
 			{Content: "multi again " + name, Source: file, TestName: "check " + name},
 			{Content: strings.Repeat("a", 76) + "é" + strings.Repeat("b", 10), Source: file, TestName: "check " + name},
-			{Content: "skipped", Source: file, TestName: "IsFreeOfKeywords", Skipped: true, Reason: "too big: " + name},
+			{Content: "too big: " + name, Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
 		}
 		diagnostics := []structs.Diagnostic{
 			{Level: structs.DiagWarning, Subject: name, Message: "unreadable " + name},

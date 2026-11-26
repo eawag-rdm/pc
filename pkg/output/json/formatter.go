@@ -387,15 +387,10 @@ func (result *ScanResult) processMessages(messages []structs.Message) {
 	})
 }
 
-// appendSkipped converts a skip-flagged Message into a SkippedFile entry. The
-// reason prefers the explicit Reason field, falling back to the Content.
+// appendSkipped converts a skip-flagged Message into a SkippedFile entry; the
+// reason is the message's Content.
 func (result *ScanResult) appendSkipped(msg structs.Message) {
-	reason := msg.Reason
-	if reason == "" {
-		reason = msg.Content
-	}
-
-	skipped := SkippedFile{Reason: reason, Checkname: msg.TestName}
+	skipped := SkippedFile{Reason: msg.Content, Checkname: msg.TestName}
 	switch source := msg.Source.(type) {
 	case structs.File:
 		skipped.Filename = source.QualifiedName()

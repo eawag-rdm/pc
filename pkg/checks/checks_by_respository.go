@@ -136,7 +136,9 @@ func readMeContainsTOC(repository structs.Repository, names []string) []structs.
 	if err != nil {
 		output.GlobalLogger.FileWarning(readmeFile.GetDisplayName(), "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
 		reason := "Skipped table-of-contents check: the ReadMe could not be read."
-		return []structs.Message{{Content: reason, Source: readmeFile, Skipped: true, Transient: readers.IsTransientReadError(err), Reason: reason}}
+		skip := structs.Skip(readmeFile, reason)
+		skip.Transient = readers.IsTransientReadError(err)
+		return []structs.Message{skip}
 	}
 
 	missing_files := []string{}

@@ -99,7 +99,7 @@ func messageKey(m structs.Message) string {
 	default:
 		source = fmt.Sprintf("%T", m.Source)
 	}
-	return strings.Join([]string{m.TestName, m.Content, m.Reason, fmt.Sprint(m.Skipped), source}, "\x1e")
+	return strings.Join([]string{m.TestName, m.Content, fmt.Sprint(m.Skipped), source}, "\x1e")
 }
 
 func messageMultiset(messages []structs.Message) map[string]int {

@@ -207,11 +207,7 @@ func writeSkippedSection(output *strings.Builder, skippedFiles []structs.Message
 		if msg.TestName != "" {
 			name += " [" + msg.TestName + "]"
 		}
-		reason := msg.Reason
-		if reason == "" {
-			reason = msg.Content
-		}
-		output.WriteString(fmt.Sprintf("  • %s: %s\n", pcoutput.TermSafe(name), pcoutput.TermSafe(reason)))
+		output.WriteString(fmt.Sprintf("  • %s: %s\n", pcoutput.TermSafe(name), pcoutput.TermSafe(msg.Content)))
 	}
 }
 

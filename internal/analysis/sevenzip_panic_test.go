@@ -44,7 +44,7 @@ func runOne(t *testing.T, f structs.File) map[string]bool {
 		if !m.Skipped || m.Transient {
 			t.Errorf("want a cached skip, got %+v", m)
 		}
-		reasons[m.Reason] = true
+		reasons[m.Content] = true
 	}
 	return reasons
 }

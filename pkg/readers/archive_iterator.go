@@ -239,12 +239,7 @@ func (u *UnpackedFileIterator) container() structs.File {
 // the skip correctly. The caller assigns TestName.
 func (u *UnpackedFileIterator) recordSkip(memberName, reason string, memberSize int64) {
 	member := structs.NewMember(u.container(), memberName, memberSize)
-	u.skipMessages = append(u.skipMessages, structs.Message{
-		Content: reason,
-		Source:  member,
-		Skipped: true,
-		Reason:  reason,
-	})
+	u.skipMessages = append(u.skipMessages, structs.Skip(member, reason))
 }
 
 // recordArchiveSkip appends a skip acknowledgement for the archive as a whole
@@ -259,13 +254,9 @@ func (u *UnpackedFileIterator) recordArchiveSkip(reason string, transient bool) 
 		size = fi.Size()
 	}
 	archive := structs.ToFileWithDisplay(u.ArchivePath, u.ArchiveName, u.ArchiveName, size, "", "")
-	u.skipMessages = append(u.skipMessages, structs.Message{
-		Content:   reason,
-		Source:    archive,
-		Skipped:   true,
-		Transient: transient,
-		Reason:    reason,
-	})
+	skip := structs.Skip(archive, reason)
+	skip.Transient = transient
+	u.skipMessages = append(u.skipMessages, skip)
 }
 
 // archiveUnreadableReason acknowledges an archive whose file could not be read.

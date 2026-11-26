@@ -28,8 +28,12 @@ type Message struct {
 	// able to (a failed file read, PDF engine unavailable); the server does not
 	// cache a result holding one.
 	Transient bool
-	// Reason carries the human-readable explanation for a skip (only set when Skipped).
-	Reason string
+}
+
+// Skip builds the skip acknowledgement reason about src: Content carries the
+// reason, Skipped is set. The caller sets TestName and Transient where they apply.
+func Skip(src Source, reason string) Message {
+	return Message{Content: reason, Source: src, Skipped: true}
 }
 
 // define a method for displaying the message

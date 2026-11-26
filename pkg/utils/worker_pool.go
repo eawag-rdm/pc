@@ -172,7 +172,9 @@ const (
 // is treated as a verdict, not a read failure, so the skip is not Transient and
 // is cached. Call it only from a panic branch.
 func panicSkip(source structs.Source, name, reason string) structs.Message {
-	return structs.Message{Content: reason, Source: source, TestName: name, Skipped: true, Reason: reason}
+	skip := structs.Skip(source, reason)
+	skip.TestName = name
+	return skip
 }
 
 // safeRunCheck is safeRun specialized for one check over one file: a panic

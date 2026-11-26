@@ -511,13 +511,9 @@ func archiveWalkSkipMessage(archiveFile structs.File, maxMembers int, maxTotalMe
 	if readers.IsStreamListArchive(archiveFile.Name) {
 		reason = fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", maxMembers, maxTotalMemory)
 	}
-	return structs.Message{
-		Content:  reason,
-		Source:   archiveFile,
-		TestName: "ArchiveFileList",
-		Skipped:  true,
-		Reason:   reason,
-	}
+	skip := structs.Skip(archiveFile, reason)
+	skip.TestName = "ArchiveFileList"
+	return skip
 }
 
 // archiveReadSkipMessage acknowledges an archive whose member list could not be
@@ -534,14 +530,10 @@ func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory 
 	} else if tail, ok := readers.SevenZipSkipReason(err, maxTotalMemory, false); ok {
 		reason = "Skipped name checks of archive members: " + tail
 	}
-	return structs.Message{
-		Content:   reason,
-		Source:    archiveFile,
-		TestName:  "ArchiveFileList",
-		Skipped:   true,
-		Transient: transient,
-		Reason:    reason,
-	}
+	skip := structs.Skip(archiveFile, reason)
+	skip.TestName = "ArchiveFileList"
+	skip.Transient = transient
+	return skip
 }
 
 // archiveSizeSkipMessage acknowledges a stream-list archive the file-list and
@@ -552,13 +544,9 @@ func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory 
 // are dispatch's word about one archive's member list, and renderers group by it.
 func archiveSizeSkipMessage(archiveFile structs.File, size, limit int64, skipped string) structs.Message {
 	reason := fmt.Sprintf("Skipped archive checks (%s): file size (%d bytes) exceeds maximum (%d bytes).", skipped, size, limit)
-	return structs.Message{
-		Content:  reason,
-		Source:   archiveFile,
-		TestName: "ArchiveFileList",
-		Skipped:  true,
-		Reason:   reason,
-	}
+	skip := structs.Skip(archiveFile, reason)
+	skip.TestName = "ArchiveFileList"
+	return skip
 }
 
 func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFile structs.File) []structs.Message {
@@ -905,17 +893,12 @@ type ProgressCallback func(structs.Progress)
 // analyse. ApplyAllChecks(WithProgress) appends it whenever the collected file
 // set is empty, so every output (CLI plain/TUI/JSON and the server) surfaces the
 // same clear, non-issue message - rather than the CLI erroring or the server
-// returning a silent empty result. It is modelled on a per-file skip (Skipped =
-// true, with a Reason) but is repository-scoped.
+// returning a silent empty result. It is modelled on a per-file skip but is
+// repository-scoped.
 func noFilesNotice() structs.Message {
-	const reason = "No files were found to analyse."
-	return structs.Message{
-		Content:  reason,
-		Source:   structs.Repository{},
-		TestName: "FilesPresent",
-		Skipped:  true,
-		Reason:   reason,
-	}
+	skip := structs.Skip(structs.Repository{}, "No files were found to analyse.")
+	skip.TestName = "FilesPresent"
+	return skip
 }
 
 // ApplyAllChecks runs every scope of the plan over the collected files. ctx

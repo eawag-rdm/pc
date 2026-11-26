@@ -194,7 +194,6 @@ func TestFormatResults_SkippedMessageRoutedToSkipped(t *testing.T) {
 			Source:   oversizedFile,
 			TestName: "IsFreeOfKeywords",
 			Skipped:  true,
-			Reason:   reason,
 		},
 		{
 			Content:  "Found keyword 'secret'",
@@ -258,7 +257,7 @@ func TestFormatResults_SkippedArchiveMemberFilenameIncludesArchive(t *testing.T)
 	)
 	reason := "Skipped content scan of archive member: would exceed total archive memory limit (100 bytes)."
 	messages := []structs.Message{
-		{Content: reason, Source: member, TestName: "IsFreeOfKeywords", Skipped: true, Reason: reason},
+		{Content: reason, Source: member, TestName: "IsFreeOfKeywords", Skipped: true},
 	}
 
 	result, err := formatter.FormatResults("/loc", "LocalCollector", messages, 1, []string{}, nil)
@@ -287,9 +286,9 @@ func TestFormatResults_SkippedNamesItsCheck(t *testing.T) {
 
 	file := structs.File{Name: "data.pdf", Path: "/path/to/data.pdf"}
 	messages := []structs.Message{
-		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Skipped: true, Reason: "too big"},
-		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Skipped: true, Reason: "too big"},
-		{Content: "no files", Source: structs.Repository{}, TestName: "HasReadme", Skipped: true, Reason: "no files"},
+		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
+		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Skipped: true},
+		{Content: "no files", Source: structs.Repository{}, TestName: "HasReadme", Skipped: true},
 	}
 
 	result, err := formatter.FormatResults("/loc", "LocalCollector", messages, 1, []string{}, nil)
@@ -459,7 +458,7 @@ func TestRuleFocusedExcludesRulelessMessages(t *testing.T) {
 		{Content: "Filename contains a space", Source: plainFile, TestName: "HasNoWhitespace"},
 		// Documents an inherited exclusion: skips are routed out earlier in the
 		// message loop, so this section never sees them.
-		{Content: reason, Source: skippedFile, TestName: "IsFreeOfKeywords", Rules: []string{"secrets"}, Skipped: true, Reason: reason},
+		{Content: reason, Source: skippedFile, TestName: "IsFreeOfKeywords", Rules: []string{"secrets"}, Skipped: true},
 	}
 
 	result.processMessages(messages)
@@ -694,7 +693,6 @@ func TestFormatResultsCompact_SameDocumentWithoutIndentation(t *testing.T) {
 			Source:   oversized,
 			TestName: "IsFreeOfKeywords",
 			Skipped:  true,
-			Reason:   "file too large",
 		},
 	}
 	diagnostics := []structs.Diagnostic{

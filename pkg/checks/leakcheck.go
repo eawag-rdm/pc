@@ -189,7 +189,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	}
 	if oversized > 0 {
 		reason := fmt.Sprintf("Skipped leak scan of %d file(s): file size exceeds %s (%d bytes).", oversized, limitName, sizeLimit)
-		messages = append(messages, structs.Message{Content: reason, Source: structs.Repository{}, Skipped: true, Reason: reason})
+		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
 	in := scanInput{sources: make(map[string]structs.File, len(plain))}
@@ -215,7 +215,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	if unstaged > 0 {
 		output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", in.dirErr)
 		reason := fmt.Sprintf("Skipped leak scan of %d file(s): temp dir unavailable.", unstaged)
-		messages = append(messages, structs.Message{Content: reason, Source: structs.Repository{}, Skipped: true, Reason: reason})
+		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
 	if len(in.paths) == 0 {
@@ -237,7 +237,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 		}
 		output.GlobalLogger.Warning("IsFreeOfSecrets: %v", err)
 		reason := "Leak scan did not run: " + err.Error()
-		messages = append(messages, structs.Message{Content: reason, Source: structs.Repository{}, Skipped: true, Reason: reason})
+		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 		return messages
 	}
 
@@ -284,7 +284,9 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 	}
 	if err := in.addData(f, f.Name, bytes.Join(text.units, []byte("\n")), true); err != nil {
 		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", f.Name, err)
-		notes = append(notes, structs.Message{Content: fileTempCopyFailedReason, Source: f, Skipped: true, Transient: true, Reason: fileTempCopyFailedReason})
+		skip := structs.Skip(f, fileTempCopyFailedReason)
+		skip.Transient = true
+		notes = append(notes, skip)
 	}
 	return notes, false
 }

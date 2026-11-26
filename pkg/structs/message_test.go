@@ -1,6 +1,7 @@
 package structs
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -124,7 +125,7 @@ func TestMessage_SkippedFields(t *testing.T) {
 	file := File{Name: "big.bin", Path: "/path/to/big.bin"}
 	reason := "Skipped content scan of file: file size (5 bytes) exceeds maximum (1 bytes)."
 
-	skipped := Message{Content: reason, Source: file, TestName: "IsFreeOfKeywords", Skipped: true, Reason: reason}
+	skipped := Message{Content: reason, Source: file, TestName: "IsFreeOfKeywords", Skipped: true}
 	plain := Message{Content: reason, Source: file, TestName: "IsFreeOfKeywords"}
 
 	// The skip metadata is carried for downstream routing (the JSON skipped[]),
@@ -139,14 +140,11 @@ func TestMessage_SkippedFields(t *testing.T) {
 }
 
 func TestMessage_NonSkipDefaults(t *testing.T) {
-	// The zero value of Message must be a non-skip message (Skipped false, empty
-	// Reason) so ordinary check output is never mis-routed as a size-skip.
+	// The zero value of Message must be a non-skip message (Skipped false) so
+	// ordinary check output is never mis-routed as a size-skip.
 	var message Message
 	if message.Skipped {
 		t.Error("zero-value Message.Skipped must be false")
-	}
-	if message.Reason != "" {
-		t.Errorf("zero-value Message.Reason must be empty, got %q", message.Reason)
 	}
 }
 
@@ -192,4 +190,13 @@ func contains(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestSkip(t *testing.T) {
+	file := File{Name: "big.bin", Path: "/path/to/big.bin"}
+	got := Skip(file, "too big")
+	want := Message{Content: "too big", Source: file, Skipped: true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Skip = %+v, want %+v", got, want)
+	}
 }

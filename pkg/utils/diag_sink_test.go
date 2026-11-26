@@ -209,7 +209,7 @@ func assertPanicDiagnostic(t *testing.T, diags []structs.Diagnostic) {
 // on source: a non-transient skip, so the result is cached like any verdict.
 func assertPanicSkip(t *testing.T, m structs.Message, check string, source structs.Source, reason string) {
 	t.Helper()
-	if !m.Skipped || m.Transient || m.TestName != check || m.Content != reason || m.Reason != reason || !reflect.DeepEqual(m.Source, source) {
+	if !m.Skipped || m.Transient || m.TestName != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
 		t.Errorf("expected a non-transient skip of %s on %+v, got %+v", check, source, m)
 	}
 }

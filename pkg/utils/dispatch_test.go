@@ -684,7 +684,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 			if got[0].TestName != "ArchiveFileList" {
 				t.Errorf("the acknowledgement is filed under %q, want ArchiveFileList", got[0].TestName)
 			}
-			if !got[0].Skipped || got[0].Reason != got[0].Content {
+			if !got[0].Skipped {
 				t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", got[0])
 			}
 		})
@@ -899,8 +899,8 @@ func TestFusedWalkTruncatedMemberListDropsNameChecks(t *testing.T) {
 	// causes with their configured numbers.
 	_, totalMemory, _ := cfg.General.ArchiveLimits()
 	want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", memberCap, totalMemory)
-	if skips[0].Reason != want {
-		t.Errorf("the acknowledgement is\n %q\nwant %q", skips[0].Reason, want)
+	if skips[0].Content != want {
+		t.Errorf("the acknowledgement is\n %q\nwant %q", skips[0].Content, want)
 	}
 	// The fused walk plus the listing it falls back to: the partial list is
 	// dropped rather than reported on, so the plain walk gets its own attempt.

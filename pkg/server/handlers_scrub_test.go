@@ -46,7 +46,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 		if !m.Skipped {
 			t.Errorf("soft acknowledgement must be a skip entry, got %+v", m)
 		}
-		if m.Reason != unscannedReason || m.Content != unscannedReason {
+		if m.Content != unscannedReason {
 			t.Errorf("soft acknowledgement must use the soft reason, got %+v", m)
 		}
 		f, ok := m.Source.(structs.File)
@@ -56,7 +56,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 		if f.Path != "" {
 			t.Errorf("soft acknowledgement must carry no path, got %q", f.Path)
 		}
-		if strings.Contains(m.Content, "/nfsmount") || strings.Contains(m.Reason, "Error") {
+		if strings.Contains(m.Content, "/nfsmount") || strings.Contains(m.Content, "Error") {
 			t.Errorf("soft acknowledgement leaks raw diagnostic text: %+v", m)
 		}
 		subjects[f.Name] = true

@@ -447,7 +447,7 @@ func runKeywords(ctx context.Context, file structs.File, scope Scope, batch *Bat
 // output surfaces that it was not scanned.
 func oversizeSkip(file structs.File, subject string, size, limit int64) structs.Message {
 	reason := fmt.Sprintf("Skipped content scan of %s: file size (%d bytes) exceeds maximum (%d bytes).", subject, size, limit)
-	return structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason}
+	return structs.Skip(file, reason)
 }
 
 // fileUnreadableReason acknowledges a file whose content could not be read.
@@ -459,7 +459,9 @@ const archiveUnreadableReason = "Skipped content scan of archive: archive could 
 // unreadableSkip acknowledges content that could not be read, so it never reads
 // as scanned and clean; transient keeps it uncached.
 func unreadableSkip(file structs.File, reason string, transient bool) structs.Message {
-	return structs.Message{Content: reason, Source: file, Skipped: true, Transient: transient, Reason: reason}
+	skip := structs.Skip(file, reason)
+	skip.Transient = transient
+	return skip
 }
 
 // fileReadSkip is unreadableSkip at file scope. An archive of a format the
@@ -791,12 +793,7 @@ func lowerAll(body [][]byte) [][]byte {
 // sniff and never reach this point.
 func tryReadBinary(file structs.File) ([][]byte, *structs.Message) {
 	if !readers.IsSupportedArchive(file.Name) {
-		skip := structs.Message{
-			Content: "Binary file detected",
-			Source:  file,
-			Skipped: true,
-			Reason:  "Binary file detected",
-		}
+		skip := structs.Skip(file, "Binary file detected")
 		return [][]byte{}, &skip
 	}
 	return [][]byte{}, nil

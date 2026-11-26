@@ -681,13 +681,9 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 			continue
 		}
 		seen[d.Subject] = struct{}{}
-		soft = append(soft, structs.Message{
-			Content:  unscannedReason,
-			Source:   structs.File{Name: d.Subject},
-			TestName: "Readability",
-			Skipped:  true,
-			Reason:   unscannedReason,
-		})
+		skip := structs.Skip(structs.File{Name: d.Subject}, unscannedReason)
+		skip.TestName = "Readability"
+		soft = append(soft, skip)
 	}
 	return soft
 }

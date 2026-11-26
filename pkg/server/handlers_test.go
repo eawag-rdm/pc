@@ -980,7 +980,7 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 					mu.Lock()
 					runs++
 					mu.Unlock()
-					return []structs.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: tt.transient, Reason: "skipped"}}
+					return []structs.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: tt.transient}}
 				},
 			}
 			plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{

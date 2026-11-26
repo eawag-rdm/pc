@@ -61,7 +61,7 @@ func TestSevenZipEncrypted(t *testing.T) {
 			assert.Len(t, r.files, 1)
 			assert.Empty(t, r.got)
 			if assert.Len(t, r.skips, 1) {
-				assert.Equal(t, "Skipped content scan of archive member: member is encrypted.", r.skips[0].Reason)
+				assert.Equal(t, "Skipped content scan of archive member: member is encrypted.", r.skips[0].Content)
 				assert.False(t, r.skips[0].Transient)
 				assert.Equal(t, "a.txt", r.skips[0].Source.(structs.File).Name)
 			}
@@ -74,7 +74,7 @@ func TestSevenZipEncrypted(t *testing.T) {
 			assert.False(t, IsTransientReadError(r.err))
 			assert.Empty(t, r.got)
 			if assert.Len(t, r.skips, 1) {
-				assert.Equal(t, "Skipped content scan of archive: archive is encrypted.", r.skips[0].Reason)
+				assert.Equal(t, "Skipped content scan of archive: archive is encrypted.", r.skips[0].Content)
 				assert.False(t, r.skips[0].Transient)
 			}
 		})

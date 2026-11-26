@@ -62,7 +62,7 @@ func TestScanResultDecodesRuleSectionFromFormatter(t *testing.T) {
 func TestScanResultDecodesSkippedCheckFromFormatter(t *testing.T) {
 	reason := "Could not read file."
 	messages := []structs.Message{
-		{Content: reason, Source: structs.File{Name: "x.csv", Path: "/tmp/x.csv"}, TestName: "IsFreeOfKeywords", Skipped: true, Reason: reason},
+		{Content: reason, Source: structs.File{Name: "x.csv", Path: "/tmp/x.csv"}, TestName: "IsFreeOfKeywords", Skipped: true},
 	}
 
 	encoded, err := jsonformatter.NewJSONFormatter().FormatResults("test/path", "LocalCollector", messages, 1, nil, nil)

@@ -428,6 +428,6 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	assert.False(t, nfi.HasFilesToUnpack(), "the member must not be yielded")
 	skips := nfi.SkipMessages()
 	if assert.Len(t, skips, 1) {
-		assert.Equal(t, "Skipped content scan of archive member: container could not be parsed.", skips[0].Reason)
+		assert.Equal(t, "Skipped content scan of archive member: container could not be parsed.", skips[0].Content)
 	}
 }

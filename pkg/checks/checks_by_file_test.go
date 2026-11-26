@@ -956,7 +956,7 @@ func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
 		var findings int
 		for _, m := range msgs {
 			if m.Skipped {
-				acks = append(acks, m.Reason)
+				acks = append(acks, m.Content)
 			} else {
 				findings++
 			}
@@ -1032,8 +1032,8 @@ func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
 	if !m.Skipped {
 		t.Errorf("expected Skipped=true")
 	}
-	if m.Reason == "" {
-		t.Errorf("expected non-empty Reason")
+	if m.Content == "" {
+		t.Errorf("expected non-empty Content")
 	}
 	if !strings.Contains(m.Content, "exceeds maximum") {
 		t.Errorf("unexpected skip content: %q", m.Content)
@@ -1755,8 +1755,8 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 	for _, m := range messages {
 		if m.Skipped {
 			skipCount++
-			if m.Reason != "Binary file detected" {
-				t.Errorf("expected reason 'Binary file detected', got %q", m.Reason)
+			if m.Content != "Binary file detected" {
+				t.Errorf("expected reason 'Binary file detected', got %q", m.Content)
 			}
 			if src, ok := m.Source.(structs.File); !ok || src.Path != path {
 				t.Errorf("expected File source with path %q, got %+v", path, m.Source)

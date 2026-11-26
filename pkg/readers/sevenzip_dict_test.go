@@ -137,7 +137,7 @@ func assertMemberRefused(t *testing.T, path string, limit uint64) {
 	got, skips := scan7z(path, limit)
 	assert.Empty(t, got)
 	require.Len(t, skips, 1)
-	assert.Equal(t, fmt.Sprintf("Skipped content scan of archive member: 7z dictionary exceeds the total archive memory limit (%d bytes).", limit), skips[0].Reason)
+	assert.Equal(t, fmt.Sprintf("Skipped content scan of archive member: 7z dictionary exceeds the total archive memory limit (%d bytes).", limit), skips[0].Content)
 	assert.False(t, skips[0].Transient)
 	assert.Equal(t, "a.txt", skips[0].Source.(structs.File).Name)
 }
@@ -237,7 +237,7 @@ func TestSevenZipDictionaryLimit_EncodedHeader(t *testing.T) {
 				got, skips := scan7z(path, limit)
 				assert.Empty(t, got)
 				require.Len(t, skips, 1)
-				assert.Equal(t, fmt.Sprintf("Skipped content scan of archive: 7z dictionary exceeds the total archive memory limit (%d bytes).", limit), skips[0].Reason)
+				assert.Equal(t, fmt.Sprintf("Skipped content scan of archive: 7z dictionary exceeds the total archive memory limit (%d bytes).", limit), skips[0].Content)
 				assert.False(t, skips[0].Transient)
 				assert.Equal(t, "dict.7z", skips[0].Source.(structs.File).Name)
 			})

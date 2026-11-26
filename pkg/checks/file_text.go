@@ -68,7 +68,7 @@ func extractOOXML(file structs.File, limits readers.ArchiveLimits, kind string) 
 	var notes []structs.Message
 	if errors.Is(err, readers.ErrOOXMLDeclaredSize) {
 		reason := fmt.Sprintf("Skipped content scan of file: container declares more data than allowed (member limit %d bytes, total limit %d bytes).", limits.MaxMemberSize, limits.MaxTotalMemory)
-		return fileText{}, append(notes, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason}), true
+		return fileText{}, append(notes, structs.Skip(file, reason)), true
 	}
 	if err != nil {
 		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error reading %s file '%s': %v", kind, file.Path, err)
@@ -76,7 +76,7 @@ func extractOOXML(file structs.File, limits readers.ArchiveLimits, kind string) 
 			return fileText{}, append(notes, unreadableSkip(file, fileUnreadableReason, true)), true
 		}
 		reason := "Skipped content scan of file: container could not be parsed."
-		return fileText{}, append(notes, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason}), true
+		return fileText{}, append(notes, structs.Skip(file, reason)), true
 	}
 	if incomplete {
 		part := "workbook"
@@ -84,12 +84,12 @@ func extractOOXML(file structs.File, limits readers.ArchiveLimits, kind string) 
 			part = "document"
 		}
 		reason := "Content scan of file incomplete: parts of the " + part + " could not be read; scanned the rest."
-		notes = append(notes, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason})
+		notes = append(notes, structs.Skip(file, reason))
 	}
 	if truncated {
 		// Partial content WAS scanned - walk-cap wording, not "Skipped".
 		reason := fmt.Sprintf("Stopped content scan of file: extracted text exceeds %d bytes; scanned the first part only.", limits.MaxMemberSize)
-		notes = append(notes, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason})
+		notes = append(notes, structs.Skip(file, reason))
 	}
 	return fileText{units: content}, notes, true
 }
@@ -129,7 +129,7 @@ func pdfTooLargeReason(limit int64) string {
 // gets discarded.
 func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits) (fileText, []structs.Message, bool) {
 	ack := func(reason string) []structs.Message {
-		return []structs.Message{{Content: reason, Source: file, Skipped: true, Reason: reason}}
+		return []structs.Message{structs.Skip(file, reason)}
 	}
 	readAck := func(err error) []structs.Message {
 		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error reading file '%s': %v", file.Path, err)
@@ -194,8 +194,9 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 		return fileText{}, ack(fmt.Sprintf("Skipped content scan of file: PDF exceeds the maximum page count (%d).", limits.MaxPages)), true
 	case errors.Is(err, readers.ErrPDFRuntime):
 		output.GlobalLogger.FileWarning(file.GetDisplayName(), "PDF engine unavailable: %v", err)
-		reason := "Skipped content scan of file: PDF engine unavailable."
-		return fileText{}, []structs.Message{{Content: reason, Source: file, Skipped: true, Transient: true, Reason: reason}}, true
+		skip := structs.Skip(file, "Skipped content scan of file: PDF engine unavailable.")
+		skip.Transient = true
+		return fileText{}, []structs.Message{skip}, true
 	case errors.Is(err, readers.ErrPDFPassword):
 		return fileText{}, ack("Skipped content scan of file: PDF is password-protected."), true
 	case errors.Is(err, readers.ErrPDFTimeout):
@@ -212,7 +213,7 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 	}
 	if truncated {
 		reason := fmt.Sprintf("Stopped content scan of file: PDF exceeds %d pages or %d extracted bytes; scanned the first part only.", limits.MaxPages, limits.MaxTextBytes)
-		notes = append(notes, structs.Message{Content: reason, Source: file, Skipped: true, Reason: reason})
+		notes = append(notes, structs.Skip(file, reason))
 	}
 	if totalTextLen(pages) == 0 {
 		// Scanned/image-only PDF: the highest-risk shape (secrets live in

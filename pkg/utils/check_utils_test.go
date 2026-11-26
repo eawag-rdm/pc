@@ -70,7 +70,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 			if !notice.Skipped {
 				t.Error("no-files notice must be Skipped (a non-issue acknowledgement)")
 			}
-			if notice.Reason == "" || notice.Content == "" {
+			if notice.Content == "" {
 				t.Error("no-files notice must carry a reason and content")
 			}
 			if _, ok := notice.Source.(structs.Repository); !ok {
@@ -519,14 +519,14 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected exactly the archive skip acknowledgement, got %d: %v", len(msgs), msgs)
 	}
-	if !msgs[0].Skipped || msgs[0].Reason == "" {
+	if !msgs[0].Skipped || msgs[0].Content == "" {
 		t.Errorf("walk-cap message must be a skip acknowledgement with a reason: %+v", msgs[0])
 	}
 	// The full sentence: a zip walk has no byte budget to bust, so its
 	// acknowledgement names the member cap and nothing else - and cannot be
 	// satisfied by the content pass's own member-count message.
-	if want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", memberLimit); msgs[0].Reason != want {
-		t.Errorf("skip reason is\n %q\nwant %q", msgs[0].Reason, want)
+	if want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", memberLimit); msgs[0].Content != want {
+		t.Errorf("skip reason is\n %q\nwant %q", msgs[0].Content, want)
 	}
 	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != archive.Name {
 		t.Errorf("walk-cap message must be attributed to the archive, got %+v", msgs[0].Source)
@@ -591,7 +591,7 @@ func TestArchiveReadSkipMessage_DictionaryTooLarge(t *testing.T) {
 	err := fmt.Errorf("sevenzip: error initialising: %w", sevenzip.ErrDictionaryTooLarge)
 	m := archiveReadSkipMessage(structs.File{Name: "a.7z"}, err, 1<<20)
 	want := "Skipped name checks of archive members: 7z dictionary exceeds the total archive memory limit (1048576 bytes)."
-	if m.Reason != want || m.Content != want || !m.Skipped || m.Transient {
+	if m.Content != want || !m.Skipped || m.Transient {
 		t.Fatalf("got %+v, want a non-transient skip with reason %q", m, want)
 	}
 }
@@ -602,7 +602,7 @@ func TestArchiveReadSkipMessage_Encrypted(t *testing.T) {
 	err := fmt.Errorf("sevenzip: error initialising: %w", sevenzip.ErrPasswordRequired)
 	m := archiveReadSkipMessage(structs.File{Name: "a.7z"}, err, 1<<20)
 	want := "Skipped name checks of archive members: archive is encrypted."
-	if m.Reason != want || m.Content != want || !m.Skipped || m.Transient {
+	if m.Content != want || !m.Skipped || m.Transient {
 		t.Fatalf("got %+v, want a non-transient skip with reason %q", m, want)
 	}
 }

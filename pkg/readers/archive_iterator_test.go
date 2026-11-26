@@ -532,8 +532,8 @@ func TestArchiveIterator_MemberSizeSkipEmitsMessages(t *testing.T) {
 				if !m.Skipped {
 					t.Errorf("expected Skipped=true, got %+v", m)
 				}
-				if m.Reason == "" {
-					t.Errorf("expected non-empty Reason, got %+v", m)
+				if m.Content == "" {
+					t.Errorf("expected non-empty Content, got %+v", m)
 				}
 				src, ok := m.Source.(structs.File)
 				if !ok {
@@ -1185,7 +1185,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
 	assert.Equal(t, 3*ce, charged)
 	require.Len(t, msgs, 1, "one archive-level ack however many members were dropped")
-	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Reason)
+	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Content)
 	assert.False(t, msgs[0].Transient)
 
 	// Control: room for every member.
@@ -1222,7 +1222,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
 	assert.Equal(t, 2*cf, charged)
 	require.Len(t, msgs, 1)
-	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Reason)
+	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Content)
 
 	// A docx is charged only the parts its reader decompresses: three reports
 	// whose images alone would exceed the budget are all scanned.

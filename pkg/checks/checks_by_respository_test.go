@@ -229,14 +229,11 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 	if result[0].Transient {
 		t.Errorf("a directory fails every read alike, so its skip stays cacheable: %+v", result[0])
 	}
-	if result[0].Reason != "Skipped table-of-contents check: the ReadMe could not be read." {
-		t.Errorf("unexpected skip reason: %q", result[0].Reason)
+	if result[0].Content != "Skipped table-of-contents check: the ReadMe could not be read." {
+		t.Errorf("unexpected skip reason: %q", result[0].Content)
 	}
 	if src, ok := result[0].Source.(structs.File); !ok || src.Path != readmePath {
 		t.Errorf("expected File source with path %q, got %+v; a Repository source would leave the skip anonymous downstream", readmePath, result[0].Source)
-	}
-	if result[0].Content != result[0].Reason {
-		t.Errorf("expected Content to repeat the reason %q, got %q", result[0].Reason, result[0].Content)
 	}
 }
 

@@ -223,7 +223,7 @@ func TestTopLevelXLSXRowErrorAck(t *testing.T) {
 	const ack = "Content scan of file incomplete: parts of the workbook could not be read; scanned the rest."
 	acks, found := 0, false
 	for _, m := range msgs {
-		if m.Skipped && m.Content == ack && m.Reason == ack {
+		if m.Skipped && m.Content == ack {
 			acks++
 		}
 		if !m.Skipped && strings.Contains(strings.ToLower(m.Content), "password") {
