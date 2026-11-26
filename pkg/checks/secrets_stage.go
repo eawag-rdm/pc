@@ -391,12 +391,12 @@ func (st *secretStage) staged(index map[string]*stagedFile, path string) *staged
 	return nil
 }
 
-// archiveStage is the staging of one archive's members during the keyword
-// check's walk of it. The walk's worker owns it alone. It stages what
-// walkArchive would: every member's copy, and the walk's skips. A failed
-// write stops the staging but not the walk, which the keyword check still
-// needs; the archive is then lost, and of its skips are kept those the
-// secrets walk would have kept, had it stopped there.
+// archiveStage is the staging of one archive's members during a walk of it:
+// the keyword check's, shared, or the secrets scan's own. The walk's worker
+// owns it alone. It stages every member's copy and the walk's skips. A failed
+// write stops the staging; the archive is then lost, and of its skips are kept
+// those about what came before the failed member. A shared walk goes on, as
+// the keyword check still needs it; the secrets scan's own walk stops there.
 type archiveStage struct {
 	run *Session
 	rec *stagedFile
@@ -409,6 +409,12 @@ type archiveStage struct {
 	// and the skip count once it was.
 	failed               string
 	readAhead, failSkips int
+}
+
+// newArchiveStage stages a walk into rec; it is called once the walk has
+// found its first member, or found none.
+func (s *Session) newArchiveStage(rec *stagedFile, it *readers.UnpackedFileIterator) *archiveStage {
+	return &archiveStage{run: s, rec: rec, before: len(it.Skips())}
 }
 
 // stageArchive is beginArchive for a run with a secrets scan: it counts the
@@ -427,7 +433,7 @@ func (s *Session) stageArchive(batch *Batch, f structs.File, it *readers.Unpacke
 	if rec == nil {
 		return nil
 	}
-	a := &archiveStage{run: s, rec: rec, before: len(it.Skips())}
+	a := s.newArchiveStage(rec, it)
 	if s.spool.failed() {
 		rec.lost, a.stopped, a.whole = true, true, true
 	}
@@ -545,18 +551,6 @@ func (in *scanInput) addFile(i int) error {
 		return nil // two inputs, one target: the first source wins
 	}
 	in.add(stagedItem{path: p, file: int32(i)})
-	return nil
-}
-
-// addCopy writes parts to the spool as name and hands the copy to the
-// scanner as item, whose path it sets.
-func (in *scanInput) addCopy(item stagedItem, name string, parts [][]byte) error {
-	p, err := in.run.spool.write(name, parts)
-	if err != nil {
-		return err
-	}
-	item.path = p
-	in.add(item)
 	return nil
 }
 

@@ -162,9 +162,8 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 //
 // The copies go to the temp directory of the run's Session (batch.run), which
 // removes it when the analysis ends; what the run staged already is reused.
-// The check runs only inside a Session:
-// outside one it has nowhere to write, and it panics - a wiring bug the
-// engine's guard acknowledges.
+// The check runs only inside a Session: outside one it has nowhere to write,
+// and it panics - a wiring bug the engine's guard acknowledges.
 func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs secretAttrs, batch *Batch, memberFilter *selector.Selector) []structs.Message {
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
@@ -332,28 +331,23 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 		return nil
 	}
 	in.run.extractions.Add(1)
-	notes := acks(secretsScan, f, skips)
-	if len(text.units) == 0 {
-		return notes
-	}
-	if in.addCopy(stagedItem{file: int32(i)}, scanFileName(f.Name, true), text.units) != nil {
-		in.lost++
-		return nil
-	}
-	return notes
+	var rec stagedFile
+	in.run.writeText(&rec, f, text, skips)
+	msgs, _ := in.addStaged(i, &rec) // its copy is new: never in the input yet
+	return msgs
 }
 
 // walkArchive hands the size-gated text members of the archive in.files[i]
 // to the scanner input and returns the iterator's skip acknowledgements
 // (member too large / memory budget reached), worded for the secrets scan. It
 // is the scan's own walk, for an archive the keyword check's walk did not
-// stage. A failed write of a member's copy ends the walk, and the archive
-// counts as one file in in.lost, the failed member and the rest of it
-// together. The member notes from the failed member on are dropped: its own,
-// and those recorded while the walk read ahead past it, which speak of text
-// never scanned or of the rest. Notes about the members met before it are
-// kept. An archive met after the spool has failed is not walked at all and
-// counts as one file.
+// stage, and stages through the same archiveStage. A failed write of a
+// member's copy ends the walk, and the archive counts as one file in in.lost,
+// the failed member and the rest of it together. The member notes from the
+// failed member on are dropped: its own, and those recorded while the walk
+// read ahead past it, which speak of text never scanned or of the rest. Notes
+// about the members met before it are kept. An archive met after the spool
+// has failed is not walked at all and counts as one file.
 //
 // memberFilter is the rule's own selector, matched against the member path by
 // the iterator. nil means "no filter, admit every member" - a convenience for
@@ -361,38 +355,23 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 // the top-level files were narrowed with.
 func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits, memberFilter *selector.Selector) []structs.Message {
 	archive := in.files[i]
+	var rec stagedFile
 	if in.run.spool.failed() {
-		in.lost++
-		return nil
-	}
-	in.run.walks.Add(1)
-	it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
-	if !it.HasFilesToUnpack() {
-		return acks(secretsScan, archive, it.Skips())
-	}
-	// Set when a copy fails: that member, and the number of skips
-	// recorded before the walk read past it.
-	failed, readAhead := "", -1
-	for it.HasNext() {
-		if ctx.Err() != nil {
-			break
+		rec.lost = true
+	} else {
+		in.run.walks.Add(1)
+		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
+		hasMembers := it.HasFilesToUnpack()
+		a := in.run.newArchiveStage(&rec, it)
+		for hasMembers && !a.stopped && it.HasNext() && ctx.Err() == nil {
+			it.Next()
+			a.add(it)
 		}
-		before := len(it.Skips())
-		it.Next()
-		memberName, content, memberSize := it.UnpackedFile()
-		item := stagedItem{file: int32(i), member: memberName, size: int64(memberSize)}
-		if in.addCopy(item, scanFileName(memberName, it.Extracted()), [][]byte{content}) != nil {
-			in.lost++
-			failed, readAhead = memberName, before
-			break
-		}
+		it.Close()
+		a.end(ctx, it)
 	}
-	it.Close()
-	skips := it.Skips()
-	if readAhead >= 0 {
-		skips = dropUnscanned(skips, failed, readAhead)
-	}
-	return acks(secretsScan, archive, skips)
+	msgs, _ := in.addStaged(i, &rec) // its copies are new: never in the input yet
+	return msgs
 }
 
 // dropUnscanned leaves out the member skips about the member failed and every

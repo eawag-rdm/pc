@@ -578,7 +578,12 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	// Cancelled once a member is staged: the walk stops there.
 	t.Run("mid-walk", func(t *testing.T) {
 		in := scanInput{run: testRun(t, newSpool()), files: []structs.File{archive}}
-		ctx := cancelWhen{context.Background(), func() bool { return len(in.inputs) > 0 }}
+		copied := func() bool {
+			in.run.spool.mu.Lock()
+			defer in.run.spool.mu.Unlock()
+			return in.run.spool.seq > 0
+		}
+		ctx := cancelWhen{context.Background(), copied}
 		walkArchive(ctx, &in, 0, archiveLimits(general), nil)
 		if len(in.inputs) != 1 {
 			t.Errorf("want the walk stopped after one member, got %v", in.inputs)
