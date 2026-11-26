@@ -12,38 +12,48 @@ type Session struct {
 
 // Begin starts a run. With no enabled secrets rule it serves the plan's own
 // entries: nothing is copied and no directory is created. Otherwise it
-// creates the run's one temp directory and serves a copy of each scope that
-// holds a spooling entry, whose batch - a copy too - points at it. Every
-// secrets rule of the run writes to that one directory. Each Begin must be
-// paired with an End.
+// creates the run's one temp directory and serves a copy of every scope,
+// whose batches - copies too - point at the run, so every check of the run
+// reaches it. Every secrets rule of the run writes to that one directory.
+// Each Begin must be paired with an End.
 func (p *Plan) Begin() *Session {
 	s := &Session{scopes: p.scopes}
+	if !p.spools() {
+		return s
+	}
+	s.spool = newSpool()
 	for sc, entries := range p.scopes {
-		var copied []PlanEntry
-		for i := range entries {
-			if !slices.ContainsFunc(entries[i].Rules, func(r *BoundRule) bool { return r.spools }) {
-				continue
-			}
-			if s.spool == nil {
-				s.spool = newSpool()
-			}
-			if copied == nil {
-				copied = slices.Clone(entries)
-				s.scopes[sc] = copied
-			}
+		if len(entries) == 0 {
+			continue
+		}
+		copied := slices.Clone(entries)
+		for i := range copied {
 			var batch Batch
-			if entries[i].Batch != nil {
-				batch = *entries[i].Batch
+			if copied[i].Batch != nil {
+				batch = *copied[i].Batch
 			}
-			batch.spool = s.spool
+			batch.run = s
 			copied[i].Batch = &batch
 		}
+		s.scopes[sc] = copied
 	}
 	return s
 }
 
+// spools reports whether some rule of the plan writes temp copies.
+func (p *Plan) spools() bool {
+	for _, entries := range p.scopes {
+		for i := range entries {
+			if slices.ContainsFunc(entries[i].Rules, func(r *BoundRule) bool { return r.spools }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Scope returns the bound rules of one dispatch scope for this run, grouped
-// by check: Plan.Scope, with the run's spool on the secrets scan's batch.
+// by check: Plan.Scope, with the run on every batch when it writes temp copies.
 func (s *Session) Scope(sc Scope) []PlanEntry {
 	return s.scopes[sc]
 }

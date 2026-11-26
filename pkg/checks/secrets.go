@@ -107,7 +107,11 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 		Rules:  []string{spec.Name},
 		spools: true,
 		applyRepo: func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message {
-			return isFreeOfSecrets(ctx, repository, scanner, bound, batch.limits, batch.maxContentScan, sel, batch.spool)
+			var sp *spool
+			if batch.run != nil {
+				sp = batch.run.spool
+			}
+			return isFreeOfSecrets(ctx, repository, scanner, bound, batch.limits, batch.maxContentScan, sel, sp)
 		},
 	}, nil
 }
