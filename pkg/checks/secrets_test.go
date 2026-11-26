@@ -101,12 +101,17 @@ func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, reposi
 }
 
 // testRun is a run for the tests that drive the secrets staging below the
-// registry: its spool is sp. The test's cleanup ends it.
+// registry: its spool is sp and its stage empty. The test's cleanup ends it.
 func testRun(t *testing.T, sp *spool) *Session {
 	t.Helper()
-	s := &Session{spool: sp}
+	s := &Session{spool: sp, stage: testStage()}
 	t.Cleanup(s.End)
 	return s
+}
+
+// testStage is an empty stage with gates.
+func testStage(gates ...secretGate) *secretStage {
+	return &secretStage{gates: gates, files: map[string]*stagedFile{}}
 }
 
 // zipMember is one entry of a test zip. makeZip writes the entries IN THE ORDER
@@ -1716,4 +1721,127 @@ func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
 		}
 	}()
 	isFreeOfSecrets(context.Background(), structs.Repository{}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, newBatch(secretsTestConfig(nil).General), nil)
+}
+
+// keywordsAndSecrets is the keyword check beside one secrets rule.
+func keywordsAndSecrets(maxFileSize int64, exclude ...string) config.Config {
+	cfg := keywordConfig([]string{"token"})
+	params := map[string]interface{}{}
+	if maxFileSize > 0 {
+		params["maxFileSize"] = maxFileSize
+	}
+	cfg.Rules = append(cfg.Rules, config.RuleSpec{
+		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true, Exclude: exclude,
+		Params: []map[string]interface{}{params},
+	})
+	return cfg
+}
+
+// beginRun begins a run of cfg with the secrets scanner replaced by fake; the
+// test's cleanup ends it.
+func beginRun(t *testing.T, cfg config.Config, fake *goScanner) *Session {
+	t.Helper()
+	cfg.Rules = rulesWithAnchors(cfg.Rules)
+	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
+	if err != nil {
+		t.Fatalf("compile rules: %v", err)
+	}
+	sess := plan.Begin()
+	t.Cleanup(sess.End)
+	return sess
+}
+
+// runEntry is the run's entry of check at scope.
+func runEntry(t *testing.T, sess *Session, scope Scope, check string) PlanEntry {
+	t.Helper()
+	for _, entry := range sess.Scope(scope) {
+		if entry.Def.Name == check {
+			return entry
+		}
+	}
+	t.Fatalf("no %s entry at scope %s", check, scope)
+	return PlanEntry{}
+}
+
+// copiesWritten is how many writes the run's spool started.
+func copiesWritten(sess *Session) int {
+	sess.spool.mu.Lock()
+	defer sess.spool.mu.Unlock()
+	return sess.spool.seq
+}
+
+// TestKeywordTapWritesOnlyWhatSecretsRead pins the gate of the keyword
+// check's hand-over: it writes a copy of a top-level file's text only when
+// some secrets rule reads the file - not over every rule's maxFileSize, not
+// excluded by every rule's selector - and only when it extracted under the
+// secrets side's limits.
+func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	docx := makeZip(t, t.TempDir(), "notes.docx", []zipMember{{"word/document.xml", docxXML("token = abc")}})
+	file := structs.ToFile(docx, "", -1, "")
+	tests := []struct {
+		name        string
+		cfg         config.Config
+		otherLimits bool
+		want        int
+	}{
+		{"read", keywordsAndSecrets(0), false, 1},
+		{"over every maxFileSize", keywordsAndSecrets(file.Size - 1), false, 0},
+		{"excluded by every selector", keywordsAndSecrets(0, `\.docx$`), false, 0},
+		{"other limits", keywordsAndSecrets(0), true, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sess := beginRun(t, tt.cfg, &goScanner{})
+			kw := runEntry(t, sess, ScopeFile, "IsFreeOfKeywords")
+			batch := *kw.Batch
+			if tt.otherLimits {
+				batch.limits.MaxMemberSize--
+			}
+			kw.Def.RunFile(context.Background(), file, ScopeFile, &batch, kw.Rules)
+			if got := copiesWritten(sess); got != tt.want {
+				t.Errorf("want %d copies written, got %d", tt.want, got)
+			}
+			if staged := sess.stage.staged(sess.stage.files, file.Path) != nil; staged != (tt.want == 1) {
+				t.Errorf("staged = %v, want %v", staged, tt.want == 1)
+			}
+		})
+	}
+}
+
+// TestCancelledHandOverIsNotShared pins that an extraction the caller
+// cancelled is never taken for finished: the secrets scan then reads the file
+// itself and reports it in full.
+func TestCancelledHandOverIsNotShared(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	docx := structs.ToFile(makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token = abc")}}), "", -1, "")
+	fake := &goScanner{report: echoFinding}
+	sess := beginRun(t, keywordsAndSecrets(0), fake)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	kw := runEntry(t, sess, ScopeFile, "IsFreeOfKeywords")
+	kw.Def.RunFile(cancelled, docx, ScopeFile, kw.Batch, kw.Rules) // OOXML extraction ignores ctx: the text is offered
+	if sess.stage.staged(sess.stage.files, docx.Path) != nil {
+		t.Fatal("a cancelled hand-over counts as finished")
+	}
+	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
+	msgs := sec.Def.RunRepository(context.Background(), structs.Repository{Files: []structs.File{docx}}, sec.Batch, sec.Rules)
+	if secretsFound(msgs) != 1 {
+		t.Errorf("want the file scanned, got %v", msgs)
+	}
+	if e := sess.extractions.Load(); e != 2 {
+		t.Errorf("want the secrets scan to extract again: %d extractions", e)
+	}
+}
+
+// secretsFound counts the findings among msgs.
+func secretsFound(msgs []structs.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if strings.HasPrefix(m.Content, "Possible secret(s) detected") {
+			n++
+		}
+	}
+	return n
 }

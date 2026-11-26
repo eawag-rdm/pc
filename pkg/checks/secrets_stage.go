@@ -2,6 +2,7 @@ package checks
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/eawag-rdm/pc/pkg/output"
+	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -266,6 +268,122 @@ type stagedItem struct {
 	size   int64  // the member's declared size
 }
 
+// stagedFile is what the run staged of one top-level file or archive: its
+// copies, and what reading it could not read in full, for the secrets check
+// to word as its own acknowledgements.
+type stagedFile struct {
+	items []stagedItem
+	skips []readers.Skip
+	lost  bool // the spool's failure left it, or part of it, unscanned
+	done  bool // its walk or extraction finished, uncancelled; an unfinished record is not used
+}
+
+// secretStage indexes the copies the run's checks staged for the secrets
+// scan, by the path of the file they were staged from. The repository phase
+// reads it once the phases that write it have joined; mu orders the writers,
+// workers of those phases, among themselves, and is held only to insert a
+// record: each record is then filled by the one worker that inserted it.
+type secretStage struct {
+	gates  []secretGate          // one per enabled secrets rule
+	limits readers.ArchiveLimits // what the secrets side extracts under: a batch under others shares nothing
+
+	mu    sync.Mutex
+	files map[string]*stagedFile // top-level files whose text was staged
+}
+
+// secretGate is what one secrets rule reads of a file: what its repository
+// phase admits, before any reading - its selector and its size limit.
+type secretGate struct {
+	rule  *BoundRule // the repository rule; its selector narrows the scan's files
+	limit int64      // secretSizeLimit of the rule
+}
+
+// admits reports whether some secrets rule reads f, by the predicate its
+// repository phase applies before it stages a file: not a directory, admitted
+// by the rule's selector, and within its size limit - the size the collector
+// recorded, or else the file's own.
+func (st *secretStage) admits(f structs.File) bool {
+	if f.IsDir || len(st.gates) == 0 {
+		return false
+	}
+	size := f.Size
+	if size <= 0 {
+		size = structs.GetFileSize(f.Path)
+	}
+	var subjects Subjects
+	subjects.Set(f)
+	for i := range st.gates {
+		if size <= st.gates[i].limit && st.gates[i].rule.Match(&subjects) {
+			return true
+		}
+	}
+	return false
+}
+
+// reserve inserts an empty record for path in index and returns it, for the
+// caller alone to fill; nil when path has one already: a second file of that
+// path is then staged by the repository phase, on its own.
+func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stagedFile {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if index[path] != nil {
+		return nil
+	}
+	rec := &stagedFile{}
+	index[path] = rec
+	return rec
+}
+
+// stageText records the text the keyword check extracted from f under batch,
+// writing it to the spool when the extraction is the secrets side's - same
+// limits - and some secrets rule reads f. The record counts as finished only
+// when the caller had not cancelled: a cancelled extraction may have stopped
+// short, and the repository phase then extracts the file itself.
+func (s *Session) stageText(ctx context.Context, batch *Batch, f structs.File, text fileText, skips []readers.Skip) {
+	s.extractions.Add(1)
+	st := s.stage
+	if batch.limits != st.limits || !st.admits(f) {
+		return
+	}
+	rec := st.reserve(st.files, f.Path)
+	if rec == nil {
+		return
+	}
+	s.writeText(rec, f, text, skips)
+	rec.done = ctx.Err() == nil
+}
+
+// writeText stages the text extracted from the top-level file f in rec: the
+// copy with the extraction's skips, the skips alone when there is no text,
+// and nothing but the loss when the spool has failed or the write fails - the
+// skips then speak of a scan that never happened.
+func (s *Session) writeText(rec *stagedFile, f structs.File, text fileText, skips []readers.Skip) {
+	switch {
+	case s.spool.failed():
+		rec.lost = true
+	case len(text.units) == 0:
+		rec.skips = skips
+	default:
+		p, err := s.spool.write(scanFileName(f.Name, true), text.units)
+		if err != nil {
+			rec.lost = true
+			return
+		}
+		rec.items = []stagedItem{{path: p}}
+		rec.skips = skips
+	}
+}
+
+// staged returns the finished record of path in index, or nil.
+func (st *secretStage) staged(index map[string]*stagedFile, path string) *stagedFile {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if rec := index[path]; rec != nil && rec.done {
+		return rec
+	}
+	return nil
+}
+
 // scanInput is what one scanner run sees: files scanned where they are, and
 // copies written to the run's spool, in the order the scan staged them.
 type scanInput struct {
@@ -299,6 +417,27 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 	m := structs.Skip(structs.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %d file(s) were not scanned.", cause, in.lost))
 	m.Transient = true
 	return m, true
+}
+
+// addStaged hands the scanner what the stage holds of in.files[i], a
+// top-level file or an archive, and returns its acknowledgements worded for
+// the secrets scan. ok is false when a copy of it is already in this input:
+// the file then shares its path with one staged before it, and is staged on
+// its own.
+func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []structs.Message, ok bool) {
+	for _, item := range rec.items {
+		if _, seen := in.index[item.path]; seen {
+			return nil, false
+		}
+	}
+	if rec.lost {
+		in.lost++
+	}
+	for _, item := range rec.items {
+		item.file = int32(i)
+		in.add(item)
+	}
+	return acks(secretsScan, in.files[i], rec.skips), true
 }
 
 // addFile hands in.files[i] to the scanner where it is, by its absolute,

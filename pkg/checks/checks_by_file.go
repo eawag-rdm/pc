@@ -634,8 +634,10 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 	// Top-level OOXML and PDF containers are scanned through their extracted
 	// text, BEFORE the text sniff. One that is not really a zip or a PDF falls
 	// through (ok = false), so a text file misnamed .xlsx keeps being scanned as
-	// text below.
-	if text, skips, ok := extractFileText(ctx, file, batch.limits); ok {
+	// text below. The run's secrets scan, if any, is handed the same text.
+	text, skips, ok := extractFileText(ctx, file, batch.limits)
+	batch.run.offerText(ctx, batch, file, text, skips, ok)
+	if ok {
 		notes := acks(contentScan, file, skips)
 		if len(text.units) == 0 {
 			return notes

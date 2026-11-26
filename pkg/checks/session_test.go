@@ -333,10 +333,11 @@ func countedRun(t *testing.T, secretsRules int) (extractions, walks int64) {
 	return sess.CountsForTest()
 }
 
-// TestSessionCountsExtractions pins what the counters count: each secrets
-// rule extracts the docx and walks the zip on its own.
+// TestSessionCountsExtractions pins what the counters count: the keyword
+// check extracts the docx once for both secrets rules; each secrets rule
+// walks the zip on its own.
 func TestSessionCountsExtractions(t *testing.T) {
-	if e, w := countedRun(t, 2); e != 2 || w != 2 {
-		t.Errorf("want 2 extractions and 2 walks, got %d and %d", e, w)
+	if e, w := countedRun(t, 2); e != 1 || w != 2 {
+		t.Errorf("want 1 extraction and 2 walks, got %d and %d", e, w)
 	}
 }

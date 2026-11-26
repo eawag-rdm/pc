@@ -320,9 +320,10 @@ type BoundRule struct {
 	units     []unit
 	applyRepo func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message
 
-	// spools says the rule writes temp copies (the secrets scan): Plan.Begin
-	// then hands every entry's batch the run.
-	spools bool
+	// secrets is the secrets scan's knobs, nil for every other check. A rule
+	// that carries them writes temp copies: Plan.Begin then hands every
+	// entry's batch the run, and gates the run's shared extraction by them.
+	secrets *secretAttrs
 }
 
 // setSelectors gives a rule the selectors compileRuleSelectors compiled for

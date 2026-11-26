@@ -103,9 +103,9 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 		return nil, err
 	}
 	return &BoundRule{
-		Rule:   spec.Name,
-		Rules:  []string{spec.Name},
-		spools: true,
+		Rule:    spec.Name,
+		Rules:   []string{spec.Name},
+		secrets: &bound,
 		applyRepo: func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message {
 			return isFreeOfSecrets(ctx, repository, scanner, bound, batch, sel)
 		},
@@ -161,7 +161,8 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // anything (--max-archive-depth 0).
 //
 // The copies go to the temp directory of the run's Session (batch.run), which
-// removes it when the analysis ends. The check runs only inside a Session:
+// removes it when the analysis ends; what the run staged already is reused.
+// The check runs only inside a Session:
 // outside one it has nowhere to write, and it panics - a wiring bug the
 // engine's guard acknowledges.
 func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs secretAttrs, batch *Batch, memberFilter *selector.Selector) []structs.Message {
@@ -170,6 +171,16 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	}
 	in := scanInput{run: batch.run}
 	return runSecretsScan(ctx, &in, repo, scanner, attrs, batch.limits, batch.maxContentScan, memberFilter)
+}
+
+// secretSizeLimit is the size a file the secrets scan reads may have: the
+// lower of the content-scan maximum and the rule's own maxFileSize, and the
+// limit's name for the acknowledgement.
+func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
+	if attrs.maxFileSize > 0 && attrs.maxFileSize < maxContentScan {
+		return attrs.maxFileSize, "the rule's maxFileSize"
+	}
+	return maxContentScan, "maximum"
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in.
@@ -182,10 +193,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 	//
 	// The size limit is measured on the archive CONTAINER as on any other file,
 	// before anything is extracted from it.
-	sizeLimit, limitName := maxContentScan, "maximum"
-	if attrs.maxFileSize > 0 && attrs.maxFileSize < sizeLimit {
-		sizeLimit, limitName = attrs.maxFileSize, "the rule's maxFileSize"
-	}
+	sizeLimit, limitName := secretSizeLimit(attrs, maxContentScan)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
 	oversized := 0
@@ -210,22 +218,31 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
-	// Each file in repository order: top-level files, and the members of
-	// archives through the same size-gated iterator the keyword check walks
-	// them with.
+	// Each file in repository order: what the run's other checks staged of it
+	// already is reused; the rest is staged here - top-level files, and the
+	// members of archives through the same size-gated iterator the keyword
+	// check walks them with.
 	in.inputs = make([]stagedItem, 0, len(read)) // archives add their members on top
 	in.index = make(map[string]int, len(read))
+	stage := in.run.stage
 	for _, i := range read {
 		// A caller that has given up must not pay for the rest of the
 		// staging: the messages collected so far stand.
 		if ctx.Err() != nil {
 			return messages
 		}
-		if repo.Files[i].IsArchive {
+		f := repo.Files[i]
+		if f.IsArchive {
 			messages = append(messages, walkArchive(ctx, in, i, limits, memberFilter)...)
-		} else {
-			messages = append(messages, stageFile(ctx, in, i, limits)...)
+			continue
 		}
+		if rec := stage.staged(stage.files, f.Path); rec != nil {
+			if notes, ok := in.addStaged(i, rec); ok {
+				messages = append(messages, notes...)
+				continue
+			}
+		}
+		messages = append(messages, stageFile(ctx, in, i, limits)...)
 	}
 
 	if in.run.spool.removed() {
@@ -333,10 +350,10 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 // met before it are kept. An archive met after the spool has failed is not
 // walked at all and counts as one file.
 //
-// NOTE: the secret scan extracts on its own, apart from the keyword check:
-// with both checks on, every archive and every top-level pdf/xlsx/docx is
-// extracted twice, once per check, and the per-archive PDF time budget applies
-// per pass (two passes = two budgets).
+// NOTE: the secret scan walks archives on its own, apart from the keyword
+// check: with both checks on, every archive is walked twice, once per check,
+// and the per-archive PDF time budget applies per pass (two passes = two
+// budgets).
 //
 // memberFilter is the rule's own selector, matched against the member path by
 // the iterator. nil means "no filter, admit every member" - a convenience for
