@@ -143,8 +143,32 @@ func runRule(t testing.TB, name string, cfg config.Config, scope Scope, file str
 // the file set before the check sees it.
 func runRepoRule(t testing.TB, name string, cfg config.Config, repository structs.Repository) []structs.Message {
 	t.Helper()
-	def, rules, batch := bindTestRule(t, name, cfg, ScopeRepository)
-	return def.RunRepository(context.Background(), repository, batch, rules)
+	return runRepoRuleIn(t, context.Background(), NewRegistry(), name, cfg, repository)
+}
+
+// runRepoRuleIn is runRepoRule against registry and under ctx, in a run of
+// its own - Begin before, End after - as the engine runs it: the secrets
+// check runs only in one.
+func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository structs.Repository) []structs.Message {
+	t.Helper()
+	bindTestRuleIn(t, registry, name, cfg, ScopeRepository) // fails a fixture that plans no such rule, naming why
+	cfg.Rules = rulesWithAnchors(cfg.Rules)
+	if cfg.General == nil {
+		cfg.General = &config.GeneralConfig{}
+	}
+	plan, err := Compile(&cfg, registry)
+	if err != nil {
+		t.Fatalf("compile rules: %v", err)
+	}
+	sess := plan.Begin()
+	defer sess.End()
+	for _, entry := range sess.Scope(ScopeRepository) {
+		if entry.Def.Name == name {
+			return entry.Def.RunRepository(ctx, repository, entry.Batch, entry.Rules)
+		}
+	}
+	t.Fatalf("no %s entry in the run", name)
+	return nil
 }
 
 // TestRegistryScopesCoverDispatch pins the registry against the dispatch phases

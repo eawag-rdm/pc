@@ -93,11 +93,20 @@ func fakeSecretsRegistry(fake *goScanner) Registry {
 }
 
 // runSecretsRule runs the secrets check over repository through the registry,
-// with its scanner replaced by fake.
+// with its scanner replaced by fake, in a run of its own: Begin before, End
+// after, as the engine runs it.
 func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, repository structs.Repository, fake *goScanner) []structs.Message {
 	t.Helper()
-	def, rules, batch := bindTestRuleIn(t, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, ScopeRepository)
-	return def.RunRepository(ctx, repository, batch, rules)
+	return runRepoRuleIn(t, ctx, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, repository)
+}
+
+// testRun is a run for the tests that drive the secrets staging below the
+// registry: its spool is sp. The test's cleanup ends it.
+func testRun(t *testing.T, sp *spool) *Session {
+	t.Helper()
+	s := &Session{spool: sp}
+	t.Cleanup(s.End)
+	return s
 }
 
 // zipMember is one entry of a test zip. makeZip writes the entries IN THE ORDER
@@ -362,7 +371,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 
 	// A temp dir that does not exist makes every write of a member fail.
-	in := scanInput{spool: &spool{dir: filepath.Join(dir, "missing")}}
+	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")})}
 	// No lists in this config, so the scan's selector filters nothing.
 	messages := extractArchivesForSecretsScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
 
@@ -562,8 +571,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 
 	// Cancelled once a member is staged: the walk stops there.
 	t.Run("mid-walk", func(t *testing.T) {
-		in := scanInput{spool: newSpool()}
-		defer in.spool.remove()
+		in := scanInput{run: testRun(t, newSpool())}
 		ctx := cancelWhen{context.Background(), func() bool { return len(in.paths) > 0 }}
 		extractArchivesForSecretsScan(ctx, archiveLimits(general), nil, []structs.File{archive}, &in)
 		if len(in.paths) != 1 {
@@ -667,14 +675,13 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	limits := archiveLimits(secretsTestConfig(nil).General)
 	limits.MaxMemberSize = 1000
 
-	written := scanInput{spool: newSpool()}
-	defer written.spool.remove()
+	written := scanInput{run: testRun(t, newSpool())}
 	if msgs := stageFile(context.Background(), &written, file, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
 		t.Fatalf("the fixture must note the truncation when the copy is written, got %v", msgs)
 	}
 
 	// A temp dir that does not exist makes the write of the copy fail.
-	in := scanInput{spool: &spool{dir: filepath.Join(dir, "missing")}}
+	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")})}
 	if msgs := stageFile(context.Background(), &in, file, limits); len(msgs) != 0 {
 		t.Errorf("no note may speak of text never scanned, got %v", msgs)
 	}
@@ -1542,7 +1549,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			in := scanInput{spool: &spool{dir: filepath.Join(dir, "missing")}}
+			in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")})}
 			fake := &goScanner{}
 			limits := ackLimits
 			limits.MaxTotalMemory = 1 << 20 // room for the docx members under the OOXML budget
@@ -1696,4 +1703,16 @@ func TestSpoolRemoveWaitsForWriteInFlight(t *testing.T) {
 	if _, err := os.Stat(p); err == nil || dirExists(s.dir) {
 		t.Errorf("remove left %s (write returned %q)", s.dir, p)
 	}
+}
+
+// TestIsFreeOfSecretsOutsideARun pins that the check refuses to run without
+// a Session: it would have nowhere to write its copies, and a scan that
+// silently skipped them would read as clean.
+func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("want a panic outside a run")
+		}
+	}()
+	isFreeOfSecrets(context.Background(), structs.Repository{}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, newBatch(secretsTestConfig(nil).General), nil)
 }

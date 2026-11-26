@@ -93,7 +93,9 @@ func (p *Plan) add(scope Scope, def CheckDef, general *config.GeneralConfig, rul
 	})
 }
 
-// Scope returns the bound rules of one dispatch scope, grouped by check.
+// Scope returns the bound rules of one dispatch scope, grouped by check. It is
+// for inspection - the rule report, tests; a run dispatches Session.Scope,
+// whose batches carry the run.
 func (p *Plan) Scope(s Scope) []PlanEntry {
 	return p.scopes[s]
 }

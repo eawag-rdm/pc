@@ -46,8 +46,7 @@ func scanFileName(name string, extracted bool) string {
 }
 
 // spool is the private temp directory the bytes pc hands the scanner are
-// written to: archive members and extracted text. A run's Session owns one; a
-// secrets check run outside a session makes its own. Either way it is
+// written to: archive members and extracted text. A run's Session owns one,
 // registered in liveSpools from creation to remove, so RemoveScanTempDirs can
 // reach it on a forced exit.
 //
@@ -239,7 +238,7 @@ func (s *spool) fill(f *os.File, parts [][]byte) error {
 
 // remove removes the directory, if one was created, and unregisters it. It
 // waits for the writes in progress and is idempotent: the Session's End, the
-// private spool's defer and RemoveScanTempDirs may all reach one spool, and
+// tests' cleanups and RemoveScanTempDirs may all reach one spool, and
 // each returns once the directory is gone.
 func (s *spool) remove() {
 	s.removeOnce.Do(func() {
@@ -257,9 +256,9 @@ func (s *spool) remove() {
 }
 
 // scanInput is what one scanner run sees: files scanned where they are, and
-// copies written to the spool.
+// copies written to the run's spool.
 type scanInput struct {
-	spool   *spool
+	run     *Session
 	paths   []string
 	sources map[string]structs.File // scanner path -> the File a finding is reported against
 
@@ -279,9 +278,10 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 	if in.lost == 0 {
 		return structs.Message{}, false
 	}
-	cause, err := "a temporary copy could not be written", in.spool.writeErr()
-	if in.spool.err != nil {
-		cause, err = "no temporary directory could be created", in.spool.err
+	sp := in.run.spool
+	cause, err := "a temporary copy could not be written", sp.writeErr()
+	if sp.err != nil {
+		cause, err = "no temporary directory could be created", sp.err
 	}
 	output.GlobalLogger.Warning("IsFreeOfSecrets: %d file(s) not scanned: %v", in.lost, err)
 	m := structs.Skip(structs.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %d file(s) were not scanned.", cause, in.lost))
@@ -313,7 +313,7 @@ func (in *scanInput) addFile(f structs.File) error {
 // addCopy writes parts to the spool as name and hands the copy to the
 // scanner; findings in it are reported against src.
 func (in *scanInput) addCopy(src structs.File, name string, parts [][]byte) error {
-	p, err := in.spool.write(name, parts)
+	p, err := in.run.spool.write(name, parts)
 	if err != nil {
 		return err
 	}

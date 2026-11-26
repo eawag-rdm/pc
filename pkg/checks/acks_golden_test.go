@@ -235,7 +235,8 @@ func (s failingScanner) Scan(context.Context, []string) ([]secretFinding, error)
 func secretsAcks(t *testing.T, files []structs.File, maxFileSize, maxContentScan int64, scanErr error) ackRun {
 	t.Helper()
 	attrs := secretAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: maxFileSize}
-	msgs := isFreeOfSecrets(context.Background(), structs.Repository{Files: files}, failingScanner{scanErr}, attrs, ackLimits, maxContentScan, nil, nil)
+	batch := &Batch{limits: ackLimits, maxContentScan: maxContentScan, run: testRun(t, newSpool())}
+	msgs := isFreeOfSecrets(context.Background(), structs.Repository{Files: files}, failingScanner{scanErr}, attrs, batch, nil)
 	return ackRun{msgs: msgs}
 }
 
@@ -243,7 +244,7 @@ func secretsAcks(t *testing.T, files []structs.File, maxFileSize, maxContentScan
 // that exists for the run but takes no write.
 func secretsAcksUnwritable(t *testing.T, files []structs.File) ackRun {
 	t.Helper()
-	in := scanInput{spool: &spool{dir: filepath.Join(t.TempDir(), "missing")}}
+	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(t.TempDir(), "missing")})}
 	attrs := secretAttrs{timeoutSeconds: 5, maxProcs: 1}
 	msgs := runSecretsScan(context.Background(), &in, structs.Repository{Files: files}, failingScanner{}, attrs, ackLimits, 1<<30, nil)
 	return ackRun{msgs: msgs}
