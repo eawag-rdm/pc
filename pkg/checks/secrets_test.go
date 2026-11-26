@@ -1559,3 +1559,16 @@ func TestSpoolStopsAfterFailedWrite(t *testing.T) {
 		t.Errorf("nothing may be written after a failure, found %v", entries)
 	}
 }
+
+// TestCondenseSecretFindingsUnknownPath pins that a finding for a path the
+// run never staged is reported on the repository, never on that path: it
+// may be a temp copy, gone once the run ends.
+func TestCondenseSecretFindingsUnknownPath(t *testing.T) {
+	msgs := condenseSecretFindings([]secretFinding{{Path: "/tmp/pc-secrets-x/00000_a.txt", Rule: "r", Line: 1}}, &scanInput{})
+	if len(msgs) != 1 {
+		t.Fatalf("want one finding, got %+v", msgs)
+	}
+	if _, ok := msgs[0].Source.(structs.Repository); !ok {
+		t.Errorf("want the finding on the repository, got %+v", msgs[0].Source)
+	}
+}

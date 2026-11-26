@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -388,17 +387,21 @@ func dropUnscanned(skips []readers.Skip, failed string, readAhead int) []readers
 // secretMaxLinesShown), so a file with many hits stays one readable issue.
 func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.Message {
 	type fileHits struct {
-		source structs.File
+		source structs.Source
 		rules  map[string][]int
 	}
 	perFile := map[string]*fileHits{}
 	for _, fd := range findings {
 		hits := perFile[fd.Path]
 		if hits == nil {
-			src, ok := in.source(fd.Path)
-			if !ok {
+			var src structs.Source
+			if f, ok := in.source(fd.Path); ok {
+				src = f
+			} else {
+				// Never name the path: it may be a temp copy, which means
+				// nothing to the reader and is gone once the run ends.
 				output.GlobalLogger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
-				src = structs.File{Path: fd.Path, Name: path.Base(fd.Path)}
+				src = structs.Repository{}
 			}
 			hits = &fileHits{source: src, rules: map[string][]int{}}
 			perFile[fd.Path] = hits
