@@ -5,7 +5,6 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"os"
@@ -19,17 +18,17 @@ import (
 )
 
 // walkByteBudget is the decompressed-byte budget of a tar.gz file-list walk.
-// It saturates: declaredSizeBudgetMultiple * maxTotalMemory wraps negative for
+// It saturates: DeclaredSizeBudgetMultiple * maxTotalMemory wraps negative for
 // a huge configured budget, which would truncate every archive. Non-positive
 // input stays fail-closed.
 func walkByteBudget(maxTotalMemory int64) int64 {
 	if maxTotalMemory <= 0 {
 		return 0
 	}
-	if maxTotalMemory > math.MaxInt64/declaredSizeBudgetMultiple {
+	if maxTotalMemory > math.MaxInt64/DeclaredSizeBudgetMultiple {
 		return math.MaxInt64
 	}
-	return declaredSizeBudgetMultiple * maxTotalMemory
+	return DeclaredSizeBudgetMultiple * maxTotalMemory
 }
 
 // tarGzStreamOpens counts how often a gzip reader was built over a tar.gz
@@ -116,7 +115,7 @@ func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, 
 
 // ReadTarGzFileListWithDisplayName reads the file list with archive display
 // name, bounded by maxMembers and by the same countingReader budget the content
-// walk uses (declaredSizeBudgetMultiple x maxTotalMemory).
+// walk uses (DeclaredSizeBudgetMultiple x maxTotalMemory).
 func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int, maxTotalMemory int64) ([]structs.File, bool, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -190,22 +189,18 @@ func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string,
 	return fileList, false, nil
 }
 
-// SevenZipSkipReason returns the end of an acknowledgement for a 7z refused by
-// one of the library's limits, after the caller's "Skipped ...: " prefix, and
-// false for any other error. limit is the total archive memory limit, which is
-// the dictionary limit; member words an encrypted folder for a member.
-func SevenZipSkipReason(err error, limit int64, member bool) (string, bool) {
+// SevenZipSkipKind maps the error of a 7z refused by one of the library's
+// limits to its kind, and false for any other error.
+func SevenZipSkipKind(err error) (SkipKind, bool) {
 	switch {
 	case errors.Is(err, sevenzip.ErrDictionaryTooLarge):
-		return fmt.Sprintf("7z dictionary exceeds the total archive memory limit (%d bytes).", limit), true
-	case errors.Is(err, sevenzip.ErrPasswordRequired) && member:
-		return "member is encrypted.", true
+		return Skip7zDictionary, true
 	case errors.Is(err, sevenzip.ErrPasswordRequired):
-		return "archive is encrypted.", true
+		return Skip7zEncrypted, true
 	case errors.Is(err, sevenzip.ErrHeaderTooLarge):
-		return "7z header exceeds the parser's limits.", true
+		return Skip7zHeader, true
 	}
-	return "", false
+	return 0, false
 }
 
 // archiveKind is an archive format as told by the file name.

@@ -33,7 +33,7 @@ type encryptedScan struct {
 	files []structs.File
 	err   error
 	got   map[string][]byte
-	skips []structs.Message
+	skips []Skip
 }
 
 func scanEncrypted(path string) encryptedScan {
@@ -61,9 +61,9 @@ func TestSevenZipEncrypted(t *testing.T) {
 			assert.Len(t, r.files, 1)
 			assert.Empty(t, r.got)
 			if assert.Len(t, r.skips, 1) {
-				assert.Equal(t, "Skipped content scan of archive member: member is encrypted.", r.skips[0].Content)
+				assert.Equal(t, Skip7zEncrypted, r.skips[0].Kind)
 				assert.False(t, r.skips[0].Transient)
-				assert.Equal(t, "a.txt", r.skips[0].Source.(structs.File).Name)
+				assert.Equal(t, "a.txt", r.skips[0].Member)
 			}
 		})
 		t.Run(fmt.Sprintf("header cycles %d", cycles), func(t *testing.T) {
@@ -74,7 +74,7 @@ func TestSevenZipEncrypted(t *testing.T) {
 			assert.False(t, IsTransientReadError(r.err))
 			assert.Empty(t, r.got)
 			if assert.Len(t, r.skips, 1) {
-				assert.Equal(t, "Skipped content scan of archive: archive is encrypted.", r.skips[0].Content)
+				assert.Equal(t, Skip7zEncrypted, r.skips[0].Kind)
 				assert.False(t, r.skips[0].Transient)
 			}
 		})

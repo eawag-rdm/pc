@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,15 +19,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
 // by the readers and the checks tests. Each line is: id, subject, transient,
 // content (tab-separated). subject is "archive" (the archive itself), "member:"
 // plus the member path, "file" (the top-level file) or "repository".
-const ackGoldenPath = "../../testdata/acks.golden"
+//
+// The readers record skips and do not word them, so this test checks each
+// produced skip against ackSkipsPath, which holds the typed skip of every id
+// the iterator produces; the checks tests word those same skips and check the
+// sentences against ackGoldenPath.
+const (
+	ackGoldenPath = "../../testdata/acks.golden"
+	ackSkipsPath  = "../../testdata/acks_skips.golden"
+)
 
 type ackGolden struct {
 	subject   string
@@ -56,21 +64,54 @@ func loadAckGolden(t *testing.T) map[string]ackGolden {
 	return out
 }
 
-// ackRun is what one producer hands back: the acknowledgements of one walk and
-// the archive the walk was over.
+// loadAckSkips reads ackSkipsPath: id, then the Skip's kind and level by
+// name, member, size, limit and limit2, tab-separated, one line per id. A size
+// of "fixture" is the length of a fixture built with a compressor, which the
+// producer computes.
+func loadAckSkips(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(ackSkipsPath)
+	require.NoError(t, err)
+	out := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		id, rest, _ := strings.Cut(line, "\t")
+		out[id] = rest
+	}
+	return out
+}
+
+// formatAckSkip is a skip as ackSkipsPath holds it, after the id, with size
+// in its column. Transient is left out: the golden table holds it.
+func formatAckSkip(s Skip, size string) string {
+	return strings.Join([]string{s.Kind.String(), s.Level.String(), s.Member, size,
+		strconv.FormatInt(s.Limit, 10), strconv.FormatInt(s.Limit2, 10)}, "\t")
+}
+
+// ackRun is what one producer hands back: the skips of one walk, and the
+// member's size where it is the length of a compressed fixture.
 type ackRun struct {
-	msgs        []structs.Message
-	archivePath string
-	archiveName string
+	skips       []Skip
+	fixtureSize int64
 }
 
 // walkAcks drains an iterator over path with the given limits and returns its
-// acknowledgements.
+// skips.
 func walkAcks(path, name string, limits ArchiveLimits) ackRun {
 	u := InitArchiveIterator(context.Background(), path, name, limits, nil)
 	defer u.Close()
 	drainMembers(u)
-	return ackRun{msgs: u.SkipMessages(), archivePath: path, archiveName: name}
+	return ackRun{skips: u.Skips()}
+}
+
+// walkMember is walkAcks over a zip holding the one member, whose bytes come
+// from a compressor: their length is the member size the skip carries.
+func walkMember(t *testing.T, name string, data []byte, limits ArchiveLimits) ackRun {
+	run := walkAcks(zipOf(t, zipMember{name, data}), "a.zip", limits)
+	run.fixtureSize = int64(len(data))
+	return run
 }
 
 // smallLimits are distinct small numbers, so every limit a sentence names
@@ -170,9 +211,9 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		path := zipOf(t, zipMember{"a.pdf", writeMinimalPDF("text")})
 		u := InitArchiveIterator(context.Background(), path, "pdfs.zip", testMemberLimits, nil)
 		defer u.Close()
-		u.pdfWallTime = maxArchivePDFTime
+		u.pdfWallTime = MaxArchivePDFTime
 		drainMembers(u)
-		return ackRun{msgs: u.SkipMessages(), archivePath: path, archiveName: "pdfs.zip"}
+		return ackRun{skips: u.Skips()}
 	},
 	"archive-pdf-engine": func(t *testing.T) ackRun {
 		savePDFRuntime(t)
@@ -197,8 +238,8 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		// Defense in depth against library bugs: no archive reaches it, so the
 		// recording path is driven directly.
 		u := InitArchiveIterator(context.Background(), "/data/a.zip", "a.zip", smallLimits, nil)
-		u.recordSkip("m.txt", u.memberOverrunSkipReason(77), 77)
-		return ackRun{msgs: u.SkipMessages(), archivePath: "/data/a.zip", archiveName: "a.zip"}
+		u.skipMember(SkipOverrun, "m.txt", 77, 0)
+		return ackRun{skips: u.Skips()}
 	},
 	"member-unreadable": func(t *testing.T) ackRun {
 		// A stored member with one data byte flipped fails its checksum.
@@ -221,7 +262,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		// A failed read a retry may clear: no fixture fails that way on demand.
 		u := InitArchiveIterator(context.Background(), "/data/a.tar", "a.tar", smallLimits, nil)
 		u.recordReadSkip("m.txt", 5, &fs.PathError{Op: "read", Path: "/data/a.tar", Err: syscall.EIO})
-		return ackRun{msgs: u.SkipMessages(), archivePath: "/data/a.tar", archiveName: "a.tar"}
+		return ackRun{skips: u.Skips()}
 	},
 	"member-7z-dictionary": func(t *testing.T) ackRun {
 		const limit = 100 << 20
@@ -247,21 +288,21 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-ooxml-unparsable": func(t *testing.T) ackRun {
 		doc := zipMember{docxDocPart, []byte(docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`))}
-		return walkAcks(zipOf(t, zipMember{"dup.docx", buildDOCX(t, doc, doc)}), "a.zip", testMemberLimits)
+		return walkMember(t, "dup.docx", buildDOCX(t, doc, doc), testMemberLimits)
 	},
 	"member-ooxml-incomplete-workbook": func(t *testing.T) ackRun {
 		bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
 		xlsx := buildXLSX(t, zip.Deflate, `<sst><si><t>alpha</t></si></sst>`, []string{bad}, 1)
-		return walkAcks(zipOf(t, zipMember{"bad.xlsx", xlsx}), "a.zip", testMemberLimits)
+		return walkMember(t, "bad.xlsx", xlsx, testMemberLimits)
 	},
 	"member-ooxml-incomplete-document": func(t *testing.T) ackRun {
 		docx := buildDOCX(t, zipMember{docxDocPart, docxPara("password")}, zipMember{"word/header1.xml", nil})
-		return walkAcks(zipOf(t, zipMember{"report.docx", docx}), "a.zip", testMemberLimits)
+		return walkMember(t, "report.docx", docx, testMemberLimits)
 	},
 	"member-ooxml-truncated": func(t *testing.T) ackRun {
 		limits := testMemberLimits
 		limits.MaxMemberSize = 16 * 1024
-		return walkAcks(zipOf(t, zipMember{"big.xlsx", buildAmplifiedXLSX(t)}), "a.zip", limits)
+		return walkMember(t, "big.xlsx", buildAmplifiedXLSX(t), limits)
 	},
 	"member-pdf-too-large": func(t *testing.T) ackRun {
 		limits := testMemberLimits
@@ -277,9 +318,9 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		require.Contains(t, drainMembers(warm), "slow.pdf")
 		u := InitArchiveIterator(context.Background(), path, "a.zip", testMemberLimits, nil)
 		defer u.Close()
-		u.pdfWallTime = maxArchivePDFTime - time.Nanosecond
+		u.pdfWallTime = MaxArchivePDFTime - time.Nanosecond
 		drainMembers(u)
-		return ackRun{msgs: u.SkipMessages(), archivePath: path, archiveName: "a.zip"}
+		return ackRun{skips: u.Skips()}
 	},
 	"member-pdf-crashed": func(t *testing.T) ackRun {
 		stubWorkerPool(t, stubDieMidJob)
@@ -300,40 +341,58 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		pdf := writeFlatePDF(t, strings.Repeat("secret filler words ", 5000))
 		limits := testMemberLimits
 		limits.MaxMemberSize = 4096
-		return walkAcks(zipOf(t, zipMember{"dense.pdf", pdf}), "a.zip", limits)
+		return walkMember(t, "dense.pdf", pdf, limits)
 	},
 }
 
-// TestReaderAcksMatchGolden pins every acknowledgement the archive iterator
-// builds, sentence by sentence, to the shared golden table.
+// TestReaderAcksMatchGolden pins every skip the archive iterator records to
+// the typed table the checks tests word into the golden sentences, and its
+// subject and Transient flag to the golden table itself.
 func TestReaderAcksMatchGolden(t *testing.T) {
 	golden := loadAckGolden(t)
+	typed := loadAckSkips(t)
+	for id := range typed {
+		if readerAckProducers[id] == nil {
+			t.Errorf("typed skip %q has no producer", id)
+		}
+	}
 	for id, produce := range readerAckProducers {
 		t.Run(id, func(t *testing.T) {
 			want, ok := golden[id]
 			require.True(t, ok, "no golden line for %q", id)
 			run := produce(t)
-			require.Len(t, run.msgs, 1, "%+v", run.msgs)
-			m := run.msgs[0]
-			assert.True(t, m.Skipped)
-			assert.Equal(t, want.content, m.Content)
-			assert.Equal(t, want.transient, m.Transient)
-			assert.Empty(t, m.TestName, "the caller stamps the check name")
-			src, ok := m.Source.(structs.File)
-			require.True(t, ok, "source %T", m.Source)
-			assert.Equal(t, run.archivePath, src.Path)
+			require.Len(t, run.skips, 1, "%+v", run.skips)
+			s := run.skips[0]
+			size := strconv.FormatInt(s.Size, 10)
+			if run.fixtureSize != 0 {
+				assert.Equal(t, run.fixtureSize, s.Size, "the member size is the fixture's length")
+				size = "fixture"
+			}
+			assert.Equal(t, typed[id], formatAckSkip(s, size), "typed skip of %q", id)
+			assert.Equal(t, want.transient, s.Transient)
 			switch {
 			case want.subject == "archive":
-				assert.Equal(t, run.archiveName, src.Name)
-				assert.Equal(t, run.archiveName, src.DisplayName)
-				assert.Empty(t, src.ArchiveName)
+				assert.Equal(t, SkipArchive, s.Level)
+				assert.Empty(t, s.Member)
 			case strings.HasPrefix(want.subject, "member:"):
-				assert.Equal(t, strings.TrimPrefix(want.subject, "member:"), src.Name)
-				assert.Equal(t, src.Name, src.RelPath)
-				assert.Equal(t, run.archiveName, src.ArchiveName)
+				assert.Equal(t, SkipMember, s.Level)
+				assert.Equal(t, strings.TrimPrefix(want.subject, "member:"), s.Member)
 			default:
-				t.Fatalf("subject %q is not one the iterator builds", want.subject)
+				t.Fatalf("subject %q is not one the iterator records", want.subject)
 			}
 		})
 	}
+}
+
+// TestSkipKindNames: every kind has a name of its own, so a kind added
+// without one fails here rather than print as a number.
+func TestSkipKindNames(t *testing.T) {
+	seen := map[string]bool{}
+	for k := SkipKind(1); k < skipKindEnd; k++ {
+		name := k.String()
+		assert.True(t, strings.HasPrefix(name, "Skip") && !strings.HasPrefix(name, "SkipKind("), "kind %d has no name", k)
+		assert.False(t, seen[name], "name %q used twice", name)
+		seen[name] = true
+	}
+	assert.Equal(t, fmt.Sprintf("SkipKind(%d)", skipKindEnd), skipKindEnd.String(), "no name past the last kind")
 }

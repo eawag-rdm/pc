@@ -502,15 +502,15 @@ func TestALotOfBinaryFiles(t *testing.T) {
 	}
 }
 
-// drainIterator fully iterates an archive and returns the skip acknowledgements
-// emitted for members that were not content-scanned.
-func drainIterator(nfi *UnpackedFileIterator) []structs.Message {
+// drainIterator fully iterates an archive and returns the skips recorded for
+// members that were not content-scanned.
+func drainIterator(nfi *UnpackedFileIterator) []Skip {
 	if nfi.HasFilesToUnpack() {
 		for nfi.HasNext() {
 			nfi.Next()
 		}
 	}
-	return nfi.SkipMessages()
+	return nfi.Skips()
 }
 
 func TestArchiveIterator_MemberSizeSkipEmitsMessages(t *testing.T) {
@@ -529,21 +529,14 @@ func TestArchiveIterator_MemberSizeSkipEmitsMessages(t *testing.T) {
 				t.Fatalf("expected at least one member size-skip message for %s", ext)
 			}
 			for _, m := range skips {
-				if !m.Skipped {
-					t.Errorf("expected Skipped=true, got %+v", m)
+				if m.Kind != SkipSize {
+					t.Errorf("expected a member size skip, got %+v", m)
 				}
-				if m.Content == "" {
-					t.Errorf("expected non-empty Content, got %+v", m)
+				if m.Member == "" {
+					t.Errorf("expected the member named, got %+v", m)
 				}
-				src, ok := m.Source.(structs.File)
-				if !ok {
-					t.Fatalf("expected File source, got %T", m.Source)
-				}
-				if src.ArchiveName != filename {
-					t.Errorf("expected ArchiveName=%q, got %q", filename, src.ArchiveName)
-				}
-				if !strings.Contains(m.Content, "exceeds maximum archive member size") {
-					t.Errorf("unexpected size-skip content: %q", m.Content)
+				if m.Size <= m.Limit || m.Limit != int64(0.5*1024*1024) {
+					t.Errorf("expected the size over the member limit, got %+v", m)
 				}
 			}
 		})
@@ -673,7 +666,7 @@ func TestZipBinaryBombAbortedAfterSniff(t *testing.T) {
 	}
 	assert.Equal(t, []string{"readme.txt"}, names)
 	assert.Equal(t, int64(len(text)), nfi.totalMemoryUsed, "bomb must not be charged")
-	assert.Empty(t, nfi.SkipMessages())
+	assert.Empty(t, nfi.Skips())
 }
 
 func TestArchiveIterator_7zDeclaredSizeGate(t *testing.T) {
@@ -683,15 +676,10 @@ func TestArchiveIterator_7zDeclaredSizeGate(t *testing.T) {
 	// any decompression.
 	nfi := InitArchiveIterator(context.Background(), path, "one_of_each.7z", ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}, nil)
 	assert.False(t, nfi.HasFilesToUnpack())
-	skips := nfi.SkipMessages()
+	skips := nfi.Skips()
 	if assert.Len(t, skips, 1) {
-		m := skips[0]
-		assert.True(t, m.Skipped)
-		assert.Contains(t, m.Content, "declared uncompressed size")
-		src, ok := m.Source.(structs.File)
-		if assert.True(t, ok) {
-			assert.Equal(t, "", src.ArchiveName, "archive-level ack must not nest the archive in itself")
-		}
+		assert.Equal(t, SkipDeclaredSize, skips[0].Kind)
+		assert.Empty(t, skips[0].Member, "an archive-level skip names no member")
 	}
 	assert.Equal(t, int64(0), nfi.totalMemoryUsed)
 	assert.Equal(t, 0, nfi.processedFileCount)
@@ -788,13 +776,13 @@ func TestTarGzWalkCapStopsIteration(t *testing.T) {
 	assert.False(t, nfi.HasFilesToUnpack())
 
 	foundWalkStop := false
-	for _, m := range nfi.SkipMessages() {
-		if m.Content == nfi.walkCapSkipReason() {
+	for _, m := range nfi.Skips() {
+		if m.Kind == SkipWalkCap {
 			foundWalkStop = true
 		}
-		assert.NotEqual(t, archiveDamagedReason, m.Content, "the walk cap is not damage")
+		assert.NotEqual(t, SkipDamaged, m.Kind, "the walk cap is not damage")
 	}
-	assert.True(t, foundWalkStop, "expected walk-cap acknowledgement, got %+v", nfi.SkipMessages())
+	assert.True(t, foundWalkStop, "expected walk-cap acknowledgement, got %+v", nfi.Skips())
 	assert.LessOrEqual(t, nfi.walkCounter.count, nfi.walkCounter.limit+64*1024, "decompression must stop within one chunk of the cap")
 }
 
@@ -811,8 +799,8 @@ func TestTarGzWalkCapSingleHugeMember(t *testing.T) {
 	assert.False(t, nfi.HasFilesToUnpack())
 
 	foundWalkStop := false
-	for _, m := range nfi.SkipMessages() {
-		if strings.Contains(m.Content, "Stopped content scan") {
+	for _, m := range nfi.Skips() {
+		if m.Kind == SkipWalkCap {
 			foundWalkStop = true
 		}
 	}
@@ -835,9 +823,9 @@ func TestTarGzWalkCapOverflowingDeclaredSize(t *testing.T) {
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 64 * 1024, MaxMemberCount: 1000}, nil)
 	assert.False(t, nfi.HasFilesToUnpack())
 
-	msgs := nfi.SkipMessages()
+	msgs := nfi.Skips()
 	if assert.Len(t, msgs, 1, "one archive-level stop, no member-level ack") {
-		assert.Contains(t, msgs[0].Content, "Stopped content scan of archive:")
+		assert.Equal(t, SkipWalkCap, msgs[0].Kind)
 	}
 }
 
@@ -863,7 +851,7 @@ func TestTarGzWalkCapBudgetSaturates(t *testing.T) {
 		count++
 	}
 	assert.Equal(t, 1, count, "a saturated cap must not stop the walk")
-	assert.Empty(t, nfi.SkipMessages())
+	assert.Empty(t, nfi.Skips())
 }
 
 // TestMemberReadErrorAcknowledged: a member that opens but fails while being
@@ -933,12 +921,10 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 	assert.Contains(t, got, "good.txt")
 
 	skipped := map[string]int{}
-	for _, m := range u.SkipMessages() {
-		assert.Equal(t, u.memberOpenSkipReason(), m.Content)
+	for _, m := range u.Skips() {
+		assert.Equal(t, SkipUnreadable, m.Kind)
 		assert.False(t, m.Transient, "a corrupt member is permanent")
-		src, ok := m.Source.(structs.File)
-		require.True(t, ok)
-		skipped[src.Name]++
+		skipped[m.Member]++
 	}
 	assert.Equal(t, map[string]int{"crc-after-sniff.txt": 1, "crc-in-sniff.txt": 1, "sheet.xlsx": 1, "prefix.pdf": 1, "rest.pdf": 1, "misnamed.pdf": 1}, skipped)
 }
@@ -949,8 +935,8 @@ func TestMemberTransientReadErrorNotCached(t *testing.T) {
 	u := &UnpackedFileIterator{ArchivePath: "x.zip", ArchiveName: "x.zip"}
 	eio := &fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}
 	assert.False(t, u.tryBufferMember("a.txt", 100, iotest.ErrReader(eio)))
-	if msgs := u.SkipMessages(); assert.Len(t, msgs, 1) {
-		assert.Equal(t, u.memberOpenSkipReason(), msgs[0].Content)
+	if msgs := u.Skips(); assert.Len(t, msgs, 1) {
+		assert.Equal(t, SkipUnreadable, msgs[0].Kind)
 		assert.True(t, msgs[0].Transient)
 	}
 }
@@ -1061,7 +1047,7 @@ func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 200 * 1024 * 1024, MaxMemberCount: 1000}, nil)
 	nfi.MemberNames = collector
 	assert.False(t, nfi.HasFilesToUnpack(), "zero-size members are never content-scan candidates")
-	assert.Empty(t, nfi.SkipMessages(), "the walk must end on the archive, not on a budget")
+	assert.Empty(t, nfi.Skips(), "the walk must end on the archive, not on a budget")
 
 	names, ok := collector.Result()
 	assert.False(t, ok, "a header flood past the cap must not yield a member list")
@@ -1119,14 +1105,16 @@ func TestOOXMLMemberCancelledContext(t *testing.T) {
 	nfi := InitArchiveIterator(ctx, path, "members.zip",
 		ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
 	assert.False(t, nfi.HasFilesToUnpack(), "a cancelled walk must not parse or yield the member")
-	assert.Empty(t, nfi.SkipMessages(), "cancellation must not be acknowledged as a member skip")
+	assert.Empty(t, nfi.Skips(), "cancellation must not be acknowledged as a member skip")
 }
 
 // OOXML members are charged their inner declared size plus 4 KiB per inner
 // entry whether or not they yield text; past 4x MaxTotalMemory every later
 // OOXML member is dropped under one ack.
 func TestOOXMLMemberDeclaredBudget(t *testing.T) {
-	const reason = "Stopped content scan of OOXML members in archive: they exceed the per-archive budget (4x the total archive memory limit, %d bytes); the remaining OOXML members were not scanned."
+	budgetSkip := func(limit int64) Skip {
+		return Skip{Kind: SkipOOXMLBudget, Level: SkipArchive, Limit: limit}
+	}
 	const entryCharge = 4 << 10
 	charge := func(data []byte) (declared, charged int64) {
 		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -1151,7 +1139,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 		return path
 	}
-	walk := func(path string, maxTotal int64) (map[string]string, []structs.Message, int64) {
+	walk := func(path string, maxTotal int64) (map[string]string, []Skip, int64) {
 		nfi := InitArchiveIterator(context.Background(), path, "members.zip",
 			ArchiveLimits{MaxMemberSize: maxTotal, MaxTotalMemory: maxTotal, MaxMemberCount: 1000}, nil)
 		got := map[string]string{}
@@ -1162,7 +1150,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 				got[name] = string(content)
 			}
 		}
-		return got, nfi.SkipMessages(), nfi.ooxmlDeclared
+		return got, nfi.Skips(), nfi.ooxmlDeclared
 	}
 	plain := member{"plain.txt", []byte("ordinary text content\n")}
 
@@ -1185,7 +1173,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
 	assert.Equal(t, 3*ce, charged)
 	require.Len(t, msgs, 1, "one archive-level ack however many members were dropped")
-	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Content)
+	assert.Equal(t, budgetSkip(limit), msgs[0])
 	assert.False(t, msgs[0].Transient)
 
 	// Control: room for every member.
@@ -1222,7 +1210,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
 	assert.Equal(t, 2*cf, charged)
 	require.Len(t, msgs, 1)
-	assert.Equal(t, fmt.Sprintf(reason, limit), msgs[0].Content)
+	assert.Equal(t, budgetSkip(limit), msgs[0])
 
 	// A docx is charged only the parts its reader decompresses: three reports
 	// whose images alone would exceed the budget are all scanned.
@@ -1258,17 +1246,16 @@ func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
 	}
 	assert.Equal(t, 1, count)
 	foundStop := false
-	for _, m := range nfi.SkipMessages() {
-		if strings.Contains(m.Content, "Stopped content scan of archive member") {
+	for _, m := range nfi.Skips() {
+		if m.Kind == SkipTextTruncated {
 			foundStop = true
 		}
 	}
-	assert.True(t, foundStop, "expected truncation ack, got %+v", nfi.SkipMessages())
+	assert.True(t, foundStop, "expected truncation ack, got %+v", nfi.Skips())
 	assert.LessOrEqual(t, nfi.totalMemoryUsed, int64(64*1024), "charge must reflect the capped extraction")
 }
 
 func TestOOXMLMemberRowErrorAck(t *testing.T) {
-	const ack = "Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest."
 	sst := `<sst><si><t>alpha</t></si></sst>`
 	bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
 	path := buildMemberZip(t, map[string][]byte{
@@ -1286,18 +1273,17 @@ func TestOOXMLMemberRowErrorAck(t *testing.T) {
 	}
 	assert.Equal(t, map[string][]byte{"mixed.xlsx": []byte("alpha \n")}, got, "the readable rows are still scanned")
 	acked := map[string]int{}
-	for _, m := range nfi.SkipMessages() {
-		if m.Content == ack {
-			acked[m.Source.(structs.File).Name]++
+	for _, m := range nfi.Skips() {
+		if m.Kind == SkipWorkbookIncomplete {
+			acked[m.Member]++
 		}
 	}
-	assert.Equal(t, map[string]int{"mixed.xlsx": 1, "onlybad.xlsx": 1}, acked, "got %+v", nfi.SkipMessages())
+	assert.Equal(t, map[string]int{"mixed.xlsx": 1, "onlybad.xlsx": 1}, acked, "got %+v", nfi.Skips())
 }
 
 // A docx member with a damaged header is acknowledged as incomplete; the rest
 // of the document and the later members are still scanned.
 func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
-	const ack = "Content scan of archive member incomplete: parts of the document could not be read; scanned the rest."
 	path := buildMemberZip(t, map[string][]byte{
 		"report.docx": buildDOCX(t, zipMember{docxDocPart, docxPara("password")}, zipMember{"word/header1.xml", nil},
 			zipMember{"word/footer1.xml", docxPara("footer")}),
@@ -1314,12 +1300,12 @@ func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
 	}
 	assert.Equal(t, map[string][]byte{"report.docx": []byte("password\nfooter"), "plain.txt": []byte("ordinary text content\n")}, got)
 	acked := map[string]int{}
-	for _, m := range nfi.SkipMessages() {
-		if m.Content == ack {
-			acked[m.Source.(structs.File).Name]++
+	for _, m := range nfi.Skips() {
+		if m.Kind == SkipDocumentIncomplete {
+			acked[m.Member]++
 		}
 	}
-	assert.Equal(t, map[string]int{"report.docx": 1}, acked, "got %+v", nfi.SkipMessages())
+	assert.Equal(t, map[string]int{"report.docx": 1}, acked, "got %+v", nfi.Skips())
 }
 
 func TestOOXMLMemberGateReject(t *testing.T) {
@@ -1353,12 +1339,12 @@ func TestOOXMLMemberGateReject(t *testing.T) {
 	}
 	assert.Equal(t, []string{"safe.txt"}, names)
 	foundGate := false
-	for _, m := range nfi.SkipMessages() {
-		if strings.Contains(m.Content, "container declares more data") {
+	for _, m := range nfi.Skips() {
+		if m.Kind == SkipOOXMLDeclared {
 			foundGate = true
 		}
 	}
-	assert.True(t, foundGate, "expected gate ack, got %+v", nfi.SkipMessages())
+	assert.True(t, foundGate, "expected gate ack, got %+v", nfi.Skips())
 }
 
 func TestOOXMLMemberMisnamedTextFallback(t *testing.T) {
@@ -1372,10 +1358,10 @@ func TestOOXMLMemberMisnamedTextFallback(t *testing.T) {
 	assert.Equal(t, "csv,misnamed,as,xlsx\nplain,text\n", string(content), "misnamed text member must be scanned raw")
 }
 
-func countMemberCountAcks(msgs []structs.Message) int {
+func countMemberCountAcks(skips []Skip) int {
 	n := 0
-	for _, m := range msgs {
-		if strings.Contains(m.Content, "scannable member count exceeds maximum") {
+	for _, m := range skips {
+		if m.Kind == SkipMemberCount {
 			n++
 		}
 	}
@@ -1390,7 +1376,7 @@ func TestMemberCountLimitZip7z(t *testing.T) {
 			nfi := InitArchiveIterator(context.Background(), "../../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext,
 				ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}, nil)
 			assert.False(t, nfi.HasFilesToUnpack())
-			assert.Equal(t, 1, countMemberCountAcks(nfi.SkipMessages()))
+			assert.Equal(t, 1, countMemberCountAcks(nfi.Skips()))
 			assert.Equal(t, int64(0), nfi.totalMemoryUsed, "over-limit archive must have zero member reads")
 			assert.Equal(t, 0, nfi.processedFileCount)
 		})
@@ -1404,7 +1390,7 @@ func TestMemberCountLimitZip7z(t *testing.T) {
 				count++
 			}
 			assert.Equal(t, 10, count)
-			assert.Equal(t, 0, countMemberCountAcks(nfi.SkipMessages()))
+			assert.Equal(t, 0, countMemberCountAcks(nfi.Skips()))
 		})
 	}
 }
@@ -1437,7 +1423,7 @@ func TestMemberCountLimitFilteredMembersDoNotCount(t *testing.T) {
 		count++
 	}
 	assert.Equal(t, 4, count)
-	assert.Equal(t, 0, countMemberCountAcks(nfi.SkipMessages()))
+	assert.Equal(t, 0, countMemberCountAcks(nfi.Skips()))
 }
 
 func TestMemberCountLimitTarInline(t *testing.T) {
@@ -1452,7 +1438,7 @@ func TestMemberCountLimitTarInline(t *testing.T) {
 		count++
 	}
 	assert.Equal(t, 5, count, "members before the limit stay scanned")
-	assert.Equal(t, 1, countMemberCountAcks(nfi.SkipMessages()))
+	assert.Equal(t, 1, countMemberCountAcks(nfi.Skips()))
 }
 
 func TestMemberCountLimitTarGz(t *testing.T) {
@@ -1479,7 +1465,7 @@ func TestMemberCountLimitTarGz(t *testing.T) {
 		count++
 	}
 	assert.Equal(t, 3, count)
-	assert.Equal(t, 1, countMemberCountAcks(nfi.SkipMessages()))
+	assert.Equal(t, 1, countMemberCountAcks(nfi.Skips()))
 }
 
 func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
@@ -1487,7 +1473,7 @@ func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
 	nfi := InitArchiveIterator(context.Background(), "../../testdata/archives/only_folders.zip", "only_folders.zip",
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1}, nil)
 	assert.False(t, nfi.HasFilesToUnpack())
-	assert.Equal(t, 0, countMemberCountAcks(nfi.SkipMessages()), "folder-only archives must not trip the member count")
+	assert.Equal(t, 0, countMemberCountAcks(nfi.Skips()), "folder-only archives must not trip the member count")
 }
 
 func TestSkipAckPrecedence(t *testing.T) {
@@ -1526,16 +1512,14 @@ func TestSkipAckPrecedence(t *testing.T) {
 	}
 	assert.Equal(t, []string{"a.txt"}, yielded)
 
-	skips := nfi.SkipMessages()
+	skips := nfi.Skips()
 	assert.Len(t, skips, 2)
-	byName := map[string]string{}
+	byName := map[string]SkipKind{}
 	for _, m := range skips {
-		src, ok := m.Source.(structs.File)
-		assert.True(t, ok)
-		byName[src.Name] = m.Content
+		byName[m.Member] = m.Kind
 	}
-	assert.Contains(t, byName["big.txt"], "maximum archive member size", "oversized member must be size-labeled even with budget consumed")
-	assert.Contains(t, byName["c.txt"], "total archive memory limit")
+	assert.Equal(t, SkipSize, byName["big.txt"], "oversized member must be size-labeled even with budget consumed")
+	assert.Equal(t, SkipMemory, byName["c.txt"])
 	assert.NotContains(t, byName, "skip.blst", "name-filtered members must not be acknowledged")
 }
 
@@ -1567,9 +1551,9 @@ func TestTruncatedTarMemberYieldsTruncatedContent(t *testing.T) {
 		count++
 	}
 	assert.Equal(t, 1, count)
-	msgs := nfi.SkipMessages()
+	msgs := nfi.Skips()
 	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, archiveDamagedReason, msgs[0].Content)
+		assert.Equal(t, SkipDamaged, msgs[0].Kind)
 		assert.False(t, msgs[0].Transient)
 	}
 }
@@ -1583,9 +1567,9 @@ func TestTarNotATarAcknowledgedAsCorrupt(t *testing.T) {
 	nfi := InitArchiveIterator(context.Background(), path, "x.tar",
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
 	assert.False(t, nfi.HasFilesToUnpack())
-	msgs := nfi.SkipMessages()
+	msgs := nfi.Skips()
 	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, archiveCorruptReason, msgs[0].Content)
+		assert.Equal(t, SkipCorrupt, msgs[0].Kind)
 		assert.False(t, msgs[0].Transient)
 	}
 }
@@ -1606,9 +1590,9 @@ func TestTarReadErrorMidWalkIsTransient(t *testing.T) {
 	for nfi.HasNext() {
 		nfi.Next()
 	}
-	msgs := nfi.SkipMessages()
+	msgs := nfi.Skips()
 	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, archiveUnreadableReason, msgs[0].Content)
+		assert.Equal(t, SkipUnreadable, msgs[0].Kind)
 		assert.True(t, msgs[0].Transient)
 	}
 }
@@ -1643,14 +1627,11 @@ func TestTarCorruptHeaderAcknowledged(t *testing.T) {
 		names = append(names, name)
 	}
 	assert.Equal(t, []string{"a.txt"}, names)
-	msgs := nfi.SkipMessages()
+	msgs := nfi.Skips()
 	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, archiveDamagedReason, msgs[0].Content)
+		assert.Equal(t, SkipDamaged, msgs[0].Kind)
 		assert.False(t, msgs[0].Transient)
-		src, ok := msgs[0].Source.(structs.File)
-		if assert.True(t, ok) {
-			assert.Equal(t, "", src.ArchiveName, "archive-level ack")
-		}
+		assert.Empty(t, msgs[0].Member, "archive-level skip")
 	}
 }
 
@@ -1699,7 +1680,7 @@ func TestArchiveIterator_MembersDecompressedAndChargedOnce(t *testing.T) {
 				tightCount++
 			}
 			assert.Equal(t, 10, tightCount, "exact-fit budget must not skip members")
-			assert.Empty(t, tight.SkipMessages())
+			assert.Empty(t, tight.Skips())
 		})
 	}
 }
@@ -1713,7 +1694,7 @@ func TestArchiveIterator_TotalMemorySkipEmitsMessages(t *testing.T) {
 
 			// Large per-member size limit but a small total-memory budget: members
 			// are rejected by the memory budget rather than their individual size.
-			// The budget is chosen above declaredSum/declaredSizeBudgetMultiple so
+			// The budget is chosen above declaredSum/DeclaredSizeBudgetMultiple so
 			// the 7z declared-size gate does NOT trip (that path has its own test)
 			// while the 2.3 MB member still exceeds the remaining budget.
 			nfi := InitArchiveIterator(context.Background(), path, filename, ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 1536 * 1024, MaxMemberCount: 1000}, nil)
@@ -1721,13 +1702,10 @@ func TestArchiveIterator_TotalMemorySkipEmitsMessages(t *testing.T) {
 
 			foundMemorySkip := false
 			for _, m := range skips {
-				if !m.Skipped {
-					t.Errorf("expected Skipped=true, got %+v", m)
+				if m.Kind == SkipDeclaredSize {
+					t.Errorf("declared-size gate must not trip in this test, got %+v", m)
 				}
-				if strings.Contains(m.Content, "declared uncompressed size") {
-					t.Errorf("declared-size gate must not trip in this test, got %q", m.Content)
-				}
-				if strings.Contains(m.Content, "total archive memory limit") {
+				if m.Kind == SkipMemory {
 					foundMemorySkip = true
 				}
 			}

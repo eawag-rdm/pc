@@ -7,7 +7,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -103,10 +102,9 @@ type UnpackedFileIterator struct {
 	// failure is mid-walk damage rather than an unreadable archive.
 	tarHeaderSeen bool
 
-	// skipMessages accumulates skip acknowledgements for archive members that were
-	// not content-scanned (per-member size limit or total-memory limit). Callers
-	// drain these via SkipMessages() and thread them into their returned []Message.
-	skipMessages []structs.Message
+	// skips accumulates what was not content-scanned in full (members skipped
+	// or read in part, the archive stopped). Callers drain them via Skips().
+	skips []Skip
 
 	// sniffBuf is per-member scratch for content-type detection (iterator is
 	// single-goroutine); avoids one allocation per member. sniffLen is how
@@ -130,10 +128,10 @@ type UnpackedFileIterator struct {
 	sevenZipReader *sevenzip.ReadCloser
 }
 
-// declaredSizeBudgetMultiple bounds per-archive decompression work relative to
+// DeclaredSizeBudgetMultiple bounds per-archive decompression work relative to
 // maxTotalMemory: the 7z declared-size gate, the tar.gz walk cap and the OOXML
 // member budget.
-const declaredSizeBudgetMultiple = 4
+const DeclaredSizeBudgetMultiple = 4
 
 // ooxmlEntryCharge is the floor charged per inner OOXML entry: an entry costs
 // work even when it declares almost nothing.
@@ -233,117 +231,47 @@ func (u *UnpackedFileIterator) container() structs.File {
 	return structs.File{Path: u.ArchivePath, Name: u.ArchiveName}
 }
 
-// recordSkip appends a skip acknowledgement Message for an archive member that
-// was not content-scanned. The member is represented as a structs.File whose
-// ArchiveName points back to the containing archive so every output can attribute
-// the skip correctly. The caller assigns TestName.
-func (u *UnpackedFileIterator) recordSkip(memberName, reason string, memberSize int64) {
-	member := structs.NewMember(u.container(), memberName, memberSize)
-	u.skipMessages = append(u.skipMessages, structs.Skip(member, reason))
+// skipArchive records that the archive as a whole was not content-scanned in
+// full; the caller sets any further field on the Skip it returns.
+func (u *UnpackedFileIterator) skipArchive(kind SkipKind, limit int64) *Skip {
+	u.skips = append(u.skips, Skip{Kind: kind, Level: SkipArchive, Limit: limit})
+	return &u.skips[len(u.skips)-1]
 }
 
-// recordArchiveSkip appends a skip acknowledgement for the archive as a whole
-// (declared-size gate, walk cap, unreadable archive, PDF engine unavailable,
-// PDF time budget, OOXML member budget).
-// Source is the archive File itself with an empty ArchiveName, matching the
-// existing archive-level message convention. transient marks a skip the server
-// must not cache.
-func (u *UnpackedFileIterator) recordArchiveSkip(reason string, transient bool) {
-	var size int64
-	if fi, err := os.Stat(u.ArchivePath); err == nil {
-		size = fi.Size()
-	}
-	archive := structs.ToFileWithDisplay(u.ArchivePath, u.ArchiveName, u.ArchiveName, size, "", "")
-	skip := structs.Skip(archive, reason)
-	skip.Transient = transient
-	u.skipMessages = append(u.skipMessages, skip)
+// skipMember records that one member was not content-scanned in full; the
+// caller sets any further field on the Skip it returns.
+func (u *UnpackedFileIterator) skipMember(kind SkipKind, name string, size, limit int64) *Skip {
+	u.skips = append(u.skips, Skip{Kind: kind, Level: SkipMember, Member: name, Size: size, Limit: limit})
+	return &u.skips[len(u.skips)-1]
 }
 
-// archiveUnreadableReason acknowledges an archive whose file could not be read.
-const archiveUnreadableReason = "Skipped content scan of archive: archive could not be read."
-
-// archiveCorruptReason acknowledges an archive that failed with any error a retry cannot clear.
-const archiveCorruptReason = "Skipped content scan of archive: archive is corrupt or not a valid archive."
-
-// archiveDamagedReason acknowledges a tar stream that failed after at least one header was read.
-const archiveDamagedReason = "Stopped content scan of archive: archive is corrupt or truncated; scanned only the members before the damage."
-
-// recordUnreadableArchive acknowledges an archive that could not be opened, a
-// tar whose first header could not be read, or a tar read failure a retry may
+// recordUnreadableArchive records an archive that could not be opened, a tar
+// whose first header could not be read, or a tar read failure a retry may
 // clear. A read error a retry may clear is marked Transient so the result is
 // not cached; a refused 7z dictionary, an encrypted 7z header and a 7z header
-// over its limits get their own reasons; any other error is acknowledged as a
-// corrupt archive.
+// over its limits get their own kinds; any other error is a corrupt archive.
 func (u *UnpackedFileIterator) recordUnreadableArchive(err error) {
-	if tail, ok := SevenZipSkipReason(err, u.maxTotalMemory, false); ok {
-		u.recordArchiveSkip("Skipped content scan of archive: "+tail, false)
+	if kind, ok := SevenZipSkipKind(err); ok {
+		u.skipArchive(kind, u.maxTotalMemory)
 		return
 	}
 	if IsTransientReadError(err) {
-		u.recordArchiveSkip(archiveUnreadableReason, true)
+		u.skipArchive(SkipUnreadable, 0).Transient = true
 		return
 	}
-	u.recordArchiveSkip(archiveCorruptReason, false)
+	u.skipArchive(SkipCorrupt, 0)
 }
 
-// SkipMessages returns the skip acknowledgements collected so far for archive
-// members that were not content-scanned (per-member size or total-memory limit).
-func (u *UnpackedFileIterator) SkipMessages() []structs.Message {
-	return u.skipMessages
+// Skips returns what this walk could not content-scan in full: members it
+// skipped or read only in part, and why the archive as a whole stopped.
+func (u *UnpackedFileIterator) Skips() []Skip {
+	return u.skips
 }
 
-// memberSizeSkipReason builds the reason string for an archive member skipped
-// because it exceeds the per-member size limit.
-func (u *UnpackedFileIterator) memberSizeSkipReason(size int64) string {
-	return fmt.Sprintf("Skipped content scan of archive member: size (%d bytes) exceeds maximum archive member size (%d bytes).", size, u.MaxMemberSize)
-}
-
-// memberMemorySkipReason builds the reason string for an archive member skipped
-// because scanning it would exceed the total archive memory budget.
-func (u *UnpackedFileIterator) memberMemorySkipReason() string {
-	return fmt.Sprintf("Skipped content scan of archive member: would exceed total archive memory limit (%d bytes).", u.maxTotalMemory)
-}
-
-// memberOverrunSkipReason: member stream produced more data than its header
-// declared (defense in depth against archive-library bugs).
-func (u *UnpackedFileIterator) memberOverrunSkipReason(declared int64) string {
-	return fmt.Sprintf("Skipped content scan of archive member: content exceeds declared size (%d bytes).", declared)
-}
-
-// declaredSizeGateSkipReason: whole archive rejected because the summed
-// declared uncompressed sizes exceed the decompression-work bound.
-func (u *UnpackedFileIterator) declaredSizeGateSkipReason() string {
-	return fmt.Sprintf("Skipped content scan of archive: total declared uncompressed size exceeds %dx the total archive memory limit (%d bytes).", declaredSizeBudgetMultiple, u.maxTotalMemory)
-}
-
-// walkCapSkipReason: tar.gz walk stopped after decompressing the cap.
-func (u *UnpackedFileIterator) walkCapSkipReason() string {
-	return fmt.Sprintf("Stopped content scan of archive: decompressed data exceeds %dx the total archive memory limit (%d bytes).", declaredSizeBudgetMultiple, u.maxTotalMemory)
-}
-
-// ooxmlBudgetSkipReason: OOXML members past the per-archive declared budget.
-func (u *UnpackedFileIterator) ooxmlBudgetSkipReason() string {
-	return fmt.Sprintf("Stopped content scan of OOXML members in archive: they exceed the per-archive budget (%dx the total archive memory limit, %d bytes); the remaining OOXML members were not scanned.", declaredSizeBudgetMultiple, u.maxTotalMemory)
-}
-
-// memberOpenSkipReason: the archive library could not open or read the member.
-func (u *UnpackedFileIterator) memberOpenSkipReason() string {
-	return "Skipped content scan of archive member: member could not be read."
-}
-
-// recordReadSkip acknowledges a member dropped because reading it failed; a
-// read error a retry may clear is marked Transient so the result is not cached.
+// recordReadSkip records a member dropped because reading it failed; a read
+// error a retry may clear is marked Transient so the result is not cached.
 func (u *UnpackedFileIterator) recordReadSkip(name string, declared int64, err error) {
-	u.recordSkip(name, u.memberOpenSkipReason(), declared)
-	u.skipMessages[len(u.skipMessages)-1].Transient = IsTransientReadError(err)
-}
-
-// memberCountSkipReason: the archive holds more unpack candidates than the
-// configured limit - "scannable", because filtered-out entries never count. The
-// message names the maximum and not the actual count: for the tar family the
-// exact total is unknowable without decompressing the whole stream.
-func (u *UnpackedFileIterator) memberCountSkipReason() string {
-	return fmt.Sprintf("Skipped content scan of archive: scannable member count exceeds maximum (%d).", u.maxMemberCount)
+	u.skipMember(SkipUnreadable, name, declared, 0).Transient = IsTransientReadError(err)
 }
 
 // admitMember reports whether a member survives the name filter, the first and
@@ -445,13 +373,13 @@ func (u *UnpackedFileIterator) bufferNextTar() bool {
 		if err != nil {
 			switch {
 			case errors.Is(err, errWalkCapExceeded):
-				u.recordArchiveSkip(u.walkCapSkipReason(), false)
+				u.skipArchive(SkipWalkCap, u.maxTotalMemory)
 			case errors.Is(err, io.EOF):
 				u.endMemberNames()
 			case !u.tarHeaderSeen || IsTransientReadError(err):
 				u.recordUnreadableArchive(err)
 			default:
-				u.recordArchiveSkip(archiveDamagedReason, false)
+				u.skipArchive(SkipDamaged, 0)
 			}
 			u.iterationEnded = true
 			return false
@@ -463,7 +391,7 @@ func (u *UnpackedFileIterator) bufferNextTar() bool {
 		// Subtraction, not addition: a PAX header size of MaxInt64 wraps the sum
 		// negative and would slip past the stop.
 		if u.walkCounter != nil && header.Size > u.walkCounter.limit-u.walkCounter.count {
-			u.recordArchiveSkip(u.walkCapSkipReason(), false)
+			u.skipArchive(SkipWalkCap, u.maxTotalMemory)
 			u.iterationEnded = true
 			return false
 		}
@@ -484,16 +412,16 @@ func (u *UnpackedFileIterator) bufferNextTar() bool {
 		// size- or memory-skipped; members already yielded stay scanned.
 		u.candidateCount++
 		if u.candidateCount > u.maxMemberCount {
-			u.recordArchiveSkip(u.memberCountSkipReason(), false)
+			u.skipArchive(SkipMemberCount, int64(u.maxMemberCount))
 			u.iterationEnded = true
 			return false
 		}
 		if header.Size > u.MaxMemberSize {
-			u.recordSkip(header.Name, u.memberSizeSkipReason(header.Size), header.Size)
+			u.skipMember(SkipSize, header.Name, header.Size, u.MaxMemberSize)
 			continue
 		}
 		if !u.checkMemoryLimit(header.Size) {
-			u.recordSkip(header.Name, u.memberMemorySkipReason(), header.Size)
+			u.skipMember(SkipMemory, header.Name, header.Size, u.maxTotalMemory)
 			continue
 		}
 
@@ -541,7 +469,7 @@ func (u *UnpackedFileIterator) tryBufferMember(name string, declared int64, r io
 		return false
 	}
 	if overrun {
-		u.recordSkip(name, u.memberOverrunSkipReason(declared), declared)
+		u.skipMember(SkipOverrun, name, declared, 0)
 		return false
 	}
 	u.bufferedFilename = name
@@ -612,7 +540,7 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		if u.ooxmlBudgetAckSent || charge > walkByteBudget(u.maxTotalMemory)-u.ooxmlDeclared {
 			if !u.ooxmlBudgetAckSent {
 				u.ooxmlBudgetAckSent = true
-				u.recordArchiveSkip(u.ooxmlBudgetSkipReason(), false)
+				u.skipArchive(SkipOOXMLBudget, u.maxTotalMemory)
 			}
 			return false
 		}
@@ -636,28 +564,28 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		return true
 	}
 	if errors.Is(err, ErrOOXMLDeclaredSize) {
-		u.recordSkip(name, fmt.Sprintf("Skipped content scan of archive member: container declares more data than allowed (member limit %d bytes, total limit %d bytes).", limits.MaxMemberSize, limits.MaxTotalMemory), declared)
+		u.skipMember(SkipOOXMLDeclared, name, declared, limits.MaxMemberSize).Limit2 = limits.MaxTotalMemory
 		return false
 	}
 	if err != nil {
 		output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot parse %s member '%s' -> %v", kind, name, err)
-		u.recordSkip(name, "Skipped content scan of archive member: container could not be parsed.", declared)
+		u.skipMember(SkipOOXMLUnparsable, name, declared, 0)
 		return false
 	}
 
 	if incomplete {
-		part := "workbook"
+		incomplete := SkipWorkbookIncomplete
 		if kind != "xlsx" {
-			part = "document"
+			incomplete = SkipDocumentIncomplete
 		}
-		u.recordSkip(name, "Content scan of archive member incomplete: parts of the "+part+" could not be read; scanned the rest.", declared)
+		u.skipMember(incomplete, name, declared, 0)
 	}
 	text := bytes.Join(content, []byte("\n"))
 	if len(text) == 0 {
 		return false
 	}
 	if truncated {
-		u.recordSkip(name, fmt.Sprintf("Stopped content scan of archive member: extracted text exceeds %d bytes; scanned the first part only.", limits.MaxMemberSize), declared)
+		u.skipMember(SkipTextTruncated, name, declared, limits.MaxMemberSize)
 	}
 	u.bufferedFilename = name
 	u.bufferedFileContent = text
@@ -673,7 +601,7 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 // merely named .pdf costs at most PDFMagicWindow decompressed bytes, like the
 // generic sniff path. Extracted text is charged to the archive budget and the
 // extraction cap is the remaining budget; a per-archive wall-clock budget
-// (maxArchivePDFTime) bounds crafted many-PDF archives.
+// (MaxArchivePDFTime) bounds crafted many-PDF archives.
 //
 // consumed carries bytes already read from r (the caller's sniff). byName is
 // true when the .pdf extension routed the member here: content-routed members
@@ -687,7 +615,7 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	// turned away before any of it is decompressed.
 	if declared > u.maxPDFFileSize {
 		if byName {
-			u.recordSkip(name, fmt.Sprintf("Skipped content scan of archive member: PDF exceeds the maximum PDF size (%d bytes).", u.maxPDFFileSize), declared)
+			u.skipMember(SkipPDFTooLarge, name, declared, u.maxPDFFileSize)
 		}
 		return false
 	}
@@ -732,11 +660,11 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 
 	// Genuine PDF: the wall-clock budget only gates extraction, never the
 	// misnamed-text fallback above. One archive-level ack, then silence.
-	remainingBudget := maxArchivePDFTime - u.pdfWallTime
+	remainingBudget := MaxArchivePDFTime - u.pdfWallTime
 	if remainingBudget <= 0 {
 		if !u.pdfBudgetAckSent {
 			u.pdfBudgetAckSent = true
-			u.recordArchiveSkip(fmt.Sprintf("Stopped PDF extraction for archive: cumulative PDF extraction time exceeds %s; remaining PDF members not scanned.", maxArchivePDFTime), false)
+			u.skipArchive(SkipPDFTime, 0)
 		}
 		return false
 	}
@@ -757,7 +685,7 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 		MaxFileBytes: u.maxPDFFileSize,
 		MaxPages:     u.maxPDFPages,
 		MaxTextBytes: min(u.MaxMemberSize, u.maxTotalMemory-u.totalMemoryUsed),
-		// Clamped to what is left, so maxArchivePDFTime is a real ceiling
+		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
 		// DefaultPDFTimeout.
 		Timeout: min(DefaultPDFTimeout, remainingBudget),
@@ -771,26 +699,26 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 
 	switch {
 	case errors.Is(err, ErrPDFPassword):
-		u.recordSkip(name, "Skipped content scan of archive member: PDF is password-protected.", declared)
+		u.skipMember(SkipPDFPassword, name, declared, 0)
 		return false
 	case errors.Is(err, ErrPDFTimeout):
-		u.recordSkip(name, "Skipped content scan of archive member: PDF extraction timed out.", declared)
+		u.skipMember(SkipPDFTimeout, name, declared, 0)
 		return false
 	case errors.Is(err, ErrPDFWorkerCrashed):
-		u.recordSkip(name, "Skipped content scan of archive member: PDF worker crashed on the document.", declared)
+		u.skipMember(SkipPDFCrashed, name, declared, 0)
 		return false
 	case errors.Is(err, ErrPDFTooLarge):
-		u.recordSkip(name, fmt.Sprintf("Skipped content scan of archive member: PDF exceeds the maximum PDF size (%d bytes).", u.maxPDFFileSize), declared)
+		u.skipMember(SkipPDFTooLarge, name, declared, u.maxPDFFileSize)
 		return false
 	case errors.Is(err, ErrPDFTooManyPages):
-		u.recordSkip(name, fmt.Sprintf("Skipped content scan of archive member: PDF exceeds the maximum page count (%d).", u.maxPDFPages), declared)
+		u.skipMember(SkipPDFPages, name, declared, int64(u.maxPDFPages))
 		return false
 	case errors.Is(err, ErrPDFRuntime):
 		// One honest archive-level cause beats one bogus per-member parse
 		// failure for every PDF in the archive.
 		if !u.pdfBudgetAckSent {
 			u.pdfBudgetAckSent = true
-			u.recordArchiveSkip("Stopped PDF extraction for archive: PDF engine unavailable; PDF members not scanned.", true)
+			u.skipArchive(SkipPDFEngine, 0).Transient = true
 		}
 		return false
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
@@ -802,7 +730,7 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 			return false // content-routed non-PDF: silent, like any binary member
 		}
 		output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot parse PDF member '%s' -> %v", name, err)
-		u.recordSkip(name, "Skipped content scan of archive member: PDF could not be parsed.", declared)
+		u.skipMember(SkipPDFUnparsable, name, declared, 0)
 		return false
 	}
 
@@ -825,11 +753,11 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	if len(text) == 0 {
 		// Scanned/image-only PDF: the highest-risk shape (secrets live in the
 		// image), so it must not read as "scanned and clean".
-		u.recordSkip(name, "Skipped content scan of archive member: PDF contains no extractable text.", declared)
+		u.skipMember(SkipPDFNoText, name, declared, 0)
 		return false
 	}
 	if truncated {
-		u.recordSkip(name, fmt.Sprintf("Stopped content scan of archive member: PDF exceeds %d pages or %d extracted bytes; scanned the first part only.", limits.MaxPages, limits.MaxTextBytes), declared)
+		u.skipMember(SkipPDFTruncated, name, declared, int64(limits.MaxPages)).Limit2 = limits.MaxTextBytes
 	}
 	u.bufferedFilename = name
 	u.bufferedFileContent = text
@@ -929,18 +857,18 @@ func (u *UnpackedFileIterator) bufferNextZip() bool {
 			continue
 		}
 		if !(sizeOK && f.UncompressedSize64 <= maxSize) {
-			u.recordSkip(f.Name, u.memberSizeSkipReason(int64(f.UncompressedSize64)), int64(f.UncompressedSize64))
+			u.skipMember(SkipSize, f.Name, int64(f.UncompressedSize64), u.MaxMemberSize)
 			continue
 		}
 		if !u.checkMemoryLimit(int64(f.UncompressedSize64)) {
-			u.recordSkip(f.Name, u.memberMemorySkipReason(), int64(f.UncompressedSize64))
+			u.skipMember(SkipMemory, f.Name, int64(f.UncompressedSize64), u.maxTotalMemory)
 			continue
 		}
 
 		rc, err := f.Open()
 		if err != nil {
 			output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot open archive member '%s' -> %v", f.Name, err)
-			u.recordSkip(f.Name, u.memberOpenSkipReason(), int64(f.UncompressedSize64))
+			u.skipMember(SkipUnreadable, f.Name, int64(f.UncompressedSize64), 0)
 			continue
 		}
 		ok := u.tryBufferMember(f.Name, int64(f.UncompressedSize64), rc)
@@ -997,22 +925,22 @@ func (u *UnpackedFileIterator) bufferNext7z() bool {
 			continue
 		}
 		if !(sizeOK && f.UncompressedSize <= maxSize) {
-			u.recordSkip(f.Name, u.memberSizeSkipReason(int64(f.UncompressedSize)), int64(f.UncompressedSize))
+			u.skipMember(SkipSize, f.Name, int64(f.UncompressedSize), u.MaxMemberSize)
 			continue
 		}
 		if !u.checkMemoryLimit(int64(f.UncompressedSize)) {
-			u.recordSkip(f.Name, u.memberMemorySkipReason(), int64(f.UncompressedSize))
+			u.skipMember(SkipMemory, f.Name, int64(f.UncompressedSize), u.maxTotalMemory)
 			continue
 		}
 
 		rc, err := f.Open()
 		if err != nil {
 			output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot open archive member '%s' -> %v", f.Name, err)
-			reason := u.memberOpenSkipReason()
-			if tail, ok := SevenZipSkipReason(err, u.maxTotalMemory, true); ok {
-				reason = "Skipped content scan of archive member: " + tail
+			kind, limit := SkipUnreadable, int64(0)
+			if k, ok := SevenZipSkipKind(err); ok {
+				kind, limit = k, u.maxTotalMemory
 			}
-			u.recordSkip(f.Name, reason, int64(f.UncompressedSize))
+			u.skipMember(kind, f.Name, int64(f.UncompressedSize), limit)
 			continue
 		}
 		ok := u.tryBufferMember(f.Name, int64(f.UncompressedSize), rc)
@@ -1044,12 +972,12 @@ func (u *UnpackedFileIterator) findFirst7z() bool {
 		u.sevenZipReader = reader
 	}
 	if !u.passes7zDeclaredSizeGate() {
-		u.recordArchiveSkip(u.declaredSizeGateSkipReason(), false)
+		u.skipArchive(SkipDeclaredSize, u.maxTotalMemory)
 		u.iterationEnded = true
 		return false
 	}
 	if u.sevenZipCandidateCountExceeded() {
-		u.recordArchiveSkip(u.memberCountSkipReason(), false)
+		u.skipArchive(SkipMemberCount, int64(u.maxMemberCount))
 		u.iterationEnded = true
 		return false
 	}
@@ -1079,7 +1007,7 @@ func (u *UnpackedFileIterator) sevenZipCandidateCountExceeded() bool {
 // O(entries) field reads, zero decompression; the running sum rejects early
 // and saturates so crafted huge headers cannot wrap it.
 func (u *UnpackedFileIterator) passes7zDeclaredSizeGate() bool {
-	limit := uint64(declaredSizeBudgetMultiple) * uint64(u.maxTotalMemory)
+	limit := uint64(DeclaredSizeBudgetMultiple) * uint64(u.maxTotalMemory)
 	var sum uint64
 	for i := range u.sevenZipReader.File {
 		s := u.sevenZipReader.File[i].UncompressedSize
@@ -1125,7 +1053,7 @@ func (u *UnpackedFileIterator) findFirstZip() bool {
 		u.zipReader = reader
 	}
 	if u.zipCandidateCountExceeded() {
-		u.recordArchiveSkip(u.memberCountSkipReason(), false)
+		u.skipArchive(SkipMemberCount, int64(u.maxMemberCount))
 		u.iterationEnded = true
 		return false
 	}

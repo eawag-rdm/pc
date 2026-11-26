@@ -17,8 +17,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 type zipMember struct {
@@ -115,7 +113,7 @@ func TestPDFMemberExtractedInZip(t *testing.T) {
 	assert.Contains(t, got, "docs/report.pdf")
 	assert.Contains(t, string(got["docs/report.pdf"]), "archived secret token")
 	assert.Contains(t, got, "readme.txt")
-	assert.Empty(t, u.SkipMessages())
+	assert.Empty(t, u.Skips())
 	// Extracted text is what gets charged, alongside the text member.
 	expected := int64(len(got["docs/report.pdf"]) + len(got["readme.txt"]))
 	assert.Equal(t, expected, u.totalMemoryUsed)
@@ -132,7 +130,7 @@ func TestPDFMemberZeroPageLimitFailsClosed(t *testing.T) {
 	got := drainMembers(u)
 	assert.NotContains(t, got, "doc.pdf", "PDF member must fail closed without a page limit")
 	assert.Contains(t, got, "readme.txt")
-	assert.Empty(t, u.SkipMessages(), "fail-closed skip is silent")
+	assert.Empty(t, u.Skips(), "fail-closed skip is silent")
 }
 
 func TestPDFMemberCancelledScanStaysSilent(t *testing.T) {
@@ -151,7 +149,7 @@ func TestPDFMemberCancelledScanStaysSilent(t *testing.T) {
 	})
 	u := InitArchiveIterator(ctx, path, "fixture.zip", testMemberLimits, nil)
 	assert.Empty(t, drainMembers(u), "a cancelled scan must yield nothing from the PDF member on")
-	assert.Empty(t, u.SkipMessages(), "an extractable PDF member skipped for cancellation adds no ack")
+	assert.Empty(t, u.Skips(), "an extractable PDF member skipped for cancellation adds no ack")
 }
 
 func TestPDFMemberCancelledZipWalkStops(t *testing.T) {
@@ -199,12 +197,12 @@ func TestPDFMemberCancelledTarGzWalkStops(t *testing.T) {
 	assert.Equal(t, 1, u.processedFileCount, "the member behind it must not be buffered")
 	assert.Less(t, u.walkCounter.count, int64(64*1024), "nor decompressed")
 	// documents, does not pin
-	assert.Empty(t, u.SkipMessages(), "an extractable PDF member skipped for cancellation adds no ack")
+	assert.Empty(t, u.Skips(), "an extractable PDF member skipped for cancellation adds no ack")
 }
 
 func TestPDFMemberTimeoutClampedToRemainingBudget(t *testing.T) {
 	// With almost no budget left the member's own timeout must shrink to
-	// what remains, so maxArchivePDFTime is a ceiling and not a floor that
+	// what remains, so MaxArchivePDFTime is a ceiling and not a floor that
 	// the last member overshoots by a full DefaultPDFTimeout. One nanosecond is
 	// spent before the worker reaches its first deadline check, so the clamp
 	// shows up as a timed-out member however fast the machine is - where a
@@ -216,12 +214,12 @@ func TestPDFMemberTimeoutClampedToRemainingBudget(t *testing.T) {
 	assert.Contains(t, drainMembers(warm), "slow.pdf")
 
 	u := InitArchiveIterator(context.Background(), path, "fixture.zip", testMemberLimits, nil)
-	u.pdfWallTime = maxArchivePDFTime - time.Nanosecond
+	u.pdfWallTime = MaxArchivePDFTime - time.Nanosecond
 	assert.NotContains(t, drainMembers(u), "slow.pdf", "a member clamped to a nanosecond cannot extract")
 
-	msgs := u.SkipMessages()
+	msgs := u.Skips()
 	require.Len(t, msgs, 1, "the clamped member is acknowledged, not silently dropped")
-	assert.Contains(t, msgs[0].Content, "PDF extraction timed out")
+	assert.Equal(t, SkipPDFTimeout, msgs[0].Kind)
 	assert.False(t, msgs[0].Transient, "a timeout is deterministic enough to cache")
 }
 
@@ -235,9 +233,9 @@ func TestPDFMemberEngineUnavailableTransient(t *testing.T) {
 	u := InitArchiveIterator(context.Background(), path, "fixture.zip", testMemberLimits, nil)
 	assert.NotContains(t, drainMembers(u), "doc.pdf")
 
-	msgs := u.SkipMessages()
+	msgs := u.Skips()
 	require.Len(t, msgs, 1)
-	assert.Contains(t, msgs[0].Content, "PDF engine unavailable")
+	assert.Equal(t, SkipPDFEngine, msgs[0].Kind)
 	assert.True(t, msgs[0].Transient, "an engine that failed to start may start on retry")
 }
 
@@ -255,14 +253,12 @@ func TestPDFMemberWorkerCrashIsMemberLevel(t *testing.T) {
 	assert.NotContains(t, got, "a.pdf")
 	assert.NotContains(t, got, "b.pdf")
 
-	msgs := u.SkipMessages()
+	msgs := u.Skips()
 	require.Len(t, msgs, 2, "one member-level ack per crashed member, extraction not stopped")
 	for i, name := range []string{"a.pdf", "b.pdf"} {
-		assert.Contains(t, msgs[i].Content, "PDF worker crashed")
+		assert.Equal(t, SkipPDFCrashed, msgs[i].Kind)
 		assert.False(t, msgs[i].Transient, "a crash is deterministic enough to cache")
-		src, ok := msgs[i].Source.(structs.File)
-		require.True(t, ok)
-		assert.Equal(t, name, src.Name, "the crash ack names the member")
+		assert.Equal(t, name, msgs[i].Member, "the crash ack names the member")
 	}
 }
 
@@ -273,20 +269,16 @@ func TestPDFMemberWallClockBudgetBreaker(t *testing.T) {
 		{"b.pdf", writeMinimalPDF("second pdf")},
 	})
 	u := InitArchiveIterator(context.Background(), path, "fixture.zip", testMemberLimits, nil)
-	u.pdfWallTime = maxArchivePDFTime // budget already exhausted
+	u.pdfWallTime = MaxArchivePDFTime // budget already exhausted
 	got := drainMembers(u)
 	assert.NotContains(t, got, "a.pdf")
 	assert.NotContains(t, got, "b.pdf")
 	assert.Contains(t, got, "keep.txt", "non-PDF members must keep scanning")
 
-	msgs := u.SkipMessages()
+	msgs := u.Skips()
 	require.Len(t, msgs, 1, "exactly one archive-level ack, then silence")
-	assert.Contains(t, msgs[0].Content, "Stopped PDF extraction for archive")
+	assert.Equal(t, SkipPDFTime, msgs[0].Kind, "budget ack is archive-level")
 	assert.False(t, msgs[0].Transient, "an exhausted PDF time budget is cached like any other cap")
-	src, ok := msgs[0].Source.(structs.File)
-	assert.True(t, ok)
-	assert.Equal(t, "fixture.zip", src.Name, "budget ack is archive-level")
-	assert.Empty(t, src.ArchiveName, "archive-level source carries no parent archive")
 }
 
 func TestPDFMemberImageOnlyNotYielded(t *testing.T) {
@@ -304,9 +296,9 @@ func TestPDFMemberImageOnlyNotYielded(t *testing.T) {
 
 	// Must be acknowledged, not silently dropped: an unscanned scan is not
 	// the same report as a scanned-and-clean document.
-	msgs := u.SkipMessages()
+	msgs := u.Skips()
 	assert.Len(t, msgs, 1)
-	assert.Contains(t, msgs[0].Content, "no extractable text")
+	assert.Equal(t, SkipPDFNoText, msgs[0].Kind)
 }
 
 func TestContentRoutedPDFMemberScanned(t *testing.T) {
@@ -332,7 +324,7 @@ func TestContentRoutedNonPDFStaysSilent(t *testing.T) {
 	u := InitArchiveIterator(context.Background(), path, "fixture.zip", testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.NotContains(t, got, "blob.bin")
-	assert.Empty(t, u.SkipMessages(), "content-routed non-PDF must not add ack noise")
+	assert.Empty(t, u.Skips(), "content-routed non-PDF must not add ack noise")
 }
 
 func TestPDFMemberMisnamedBinarySilent(t *testing.T) {
@@ -345,7 +337,7 @@ func TestPDFMemberMisnamedBinarySilent(t *testing.T) {
 	got := drainMembers(u)
 	assert.NotContains(t, got, "fake.pdf")
 	assert.Contains(t, got, "readme.txt")
-	assert.Empty(t, u.SkipMessages())
+	assert.Empty(t, u.Skips())
 }
 
 func TestPDFMemberMisnamedTextBuffered(t *testing.T) {
@@ -370,9 +362,9 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 	assert.Contains(t, got, "dense.pdf")
 	assert.LessOrEqual(t, len(got["dense.pdf"]), 4096+4, "member text must stop at the cap (UTF-8 slack)")
 
-	msgs := u.SkipMessages()
+	msgs := u.Skips()
 	assert.Len(t, msgs, 1)
-	assert.Contains(t, msgs[0].Content, "Stopped content scan of archive member: PDF exceeds")
+	assert.Equal(t, SkipPDFTruncated, msgs[0].Kind)
 }
 
 func TestPDFMemberChargeAffectsNextMember(t *testing.T) {
@@ -389,9 +381,9 @@ func TestPDFMemberChargeAffectsNextMember(t *testing.T) {
 	assert.Contains(t, got, "doc.pdf")
 	assert.NotContains(t, got, "big.txt", "charged PDF text must shrink the remaining budget")
 
-	msgs := u.SkipMessages()
+	msgs := u.Skips()
 	assert.Len(t, msgs, 1)
-	assert.Contains(t, msgs[0].Content, "would exceed total archive memory limit")
+	assert.Equal(t, SkipMemory, msgs[0].Kind)
 }
 
 // writeLyingZip stores members whose header over-declares the uncompressed

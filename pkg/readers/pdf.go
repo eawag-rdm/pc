@@ -41,12 +41,12 @@ type PDFLimits struct {
 // constant, not config - a knob would tune nondeterminism into the scan.
 const DefaultPDFTimeout = 30 * time.Second
 
-// maxArchivePDFTime bounds cumulative PDF extraction wall-time per archive
+// MaxArchivePDFTime bounds cumulative PDF extraction wall-time per archive
 // iterator: without it a crafted archive of many pathological members
 // amplifies the per-member timeout to hours inside one check item. Constant,
 // not config, same determinism stance as DefaultPDFTimeout. Covers ~6000
 // median-cost or ~50 heavy legitimate PDFs per archive (benchmarked).
-const maxArchivePDFTime = 4 * DefaultPDFTimeout
+const MaxArchivePDFTime = 4 * DefaultPDFTimeout
 
 // pdfWorkerGrace is the slack the parent gives a worker on both ends of a job:
 // past the job's own timeout before it is killed (the worker ends an

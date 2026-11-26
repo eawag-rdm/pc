@@ -506,7 +506,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	if !archiveIterator.HasFilesToUnpack() {
 		// Even with no scannable members, the iterator may have skipped members
 		// (too large / over memory budget). Surface those acknowledgements.
-		messages = append(messages, archiveIterator.SkipMessages()...)
+		messages = append(messages, acks(contentScan, file, archiveIterator.Skips())...)
 		return messages
 	}
 
@@ -595,7 +595,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	}
 
 	// Thread out skip acknowledgements collected while iterating archive members.
-	messages = append(messages, archiveIterator.SkipMessages()...)
+	messages = append(messages, acks(contentScan, file, archiveIterator.Skips())...)
 	return messages
 }
 
@@ -635,7 +635,8 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 	// text, BEFORE the text sniff. One that is not really a zip or a PDF falls
 	// through (ok = false), so a text file misnamed .xlsx keeps being scanned as
 	// text below.
-	if text, notes, ok := extractFileText(ctx, file, batch.limits); ok {
+	if text, skips, ok := extractFileText(ctx, file, batch.limits); ok {
+		notes := acks(contentScan, file, skips)
 		if len(text.units) == 0 {
 			return notes
 		}

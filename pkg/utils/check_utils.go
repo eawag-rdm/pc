@@ -527,8 +527,8 @@ func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory 
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
 	if transient {
 		reason = "Skipped name checks of archive members: archive could not be read."
-	} else if tail, ok := readers.SevenZipSkipReason(err, maxTotalMemory, false); ok {
-		reason = "Skipped name checks of archive members: " + tail
+	} else if kind, ok := readers.SevenZipSkipKind(err); ok {
+		reason = "Skipped name checks of archive members: " + checks.SevenZipSkipText(kind, readers.SkipArchive, maxTotalMemory)
 	}
 	skip := structs.Skip(archiveFile, reason)
 	skip.TestName = "ArchiveFileList"

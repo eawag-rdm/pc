@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -18,10 +19,14 @@ import (
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
 // with the readers tests (pkg/readers/acks_golden_test.go, which documents the
-// format). Ids starting "archive-" or "member-" are the archive iterator's;
-// the readers tests produce every one of them, and the ones produced here too
-// show the checks hand them on unchanged.
-const ackGoldenPath = "../../testdata/acks.golden"
+// format). Ids starting "archive-" or "member-" are the archive iterator's:
+// the readers tests check the skip it records for each against ackSkipsPath,
+// and this test words every skip there and checks the sentence here. Some are
+// also produced end to end, through the checks that hand them on.
+const (
+	ackGoldenPath = "../../testdata/acks.golden"
+	ackSkipsPath  = "../../testdata/acks_skips.golden"
+)
 
 type ackGolden struct {
 	subject   string
@@ -128,14 +133,75 @@ func zipBytes(t *testing.T, members ...zipMember) []byte {
 	return buf.Bytes()
 }
 
-// extractAcks runs the top-level extraction both content checks share.
+// loadAckSkips reads ackSkipsPath into the skips it holds, by id.
+func loadAckSkips(t *testing.T) map[string]readers.Skip {
+	t.Helper()
+	raw, err := os.ReadFile(ackSkipsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]readers.SkipKind{}
+	for _, k := range allSkipKinds() {
+		kinds[k.String()] = k
+	}
+	levels := map[string]readers.SkipLevel{}
+	for _, l := range skipLevels {
+		levels[l.String()] = l
+	}
+	out := map[string]readers.Skip{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		cols := strings.Split(line, "\t")
+		if len(cols) != 7 {
+			t.Fatalf("malformed typed skip %q", line)
+		}
+		kind, kok := kinds[cols[1]]
+		level, lok := levels[cols[2]]
+		if !kok || !lok {
+			t.Fatalf("unknown kind or level in typed skip %q", line)
+		}
+		if cols[4] == "fixture" {
+			cols[4] = "0" // worded by no member kind; the readers tests check it
+		}
+		var n [3]int64
+		for i, c := range cols[4:] {
+			if n[i], err = strconv.ParseInt(c, 10, 64); err != nil {
+				t.Fatalf("typed skip %q: %v", line, err)
+			}
+		}
+		out[cols[0]] = readers.Skip{Kind: kind, Level: level, Member: cols[3], Size: n[0], Limit: n[1], Limit2: n[2]}
+	}
+	return out
+}
+
+var skipLevels = []readers.SkipLevel{readers.SkipFile, readers.SkipArchive, readers.SkipMember}
+
+// allSkipKinds is every named kind, up to the first number without a name:
+// the readers tests make sure no kind lacks one.
+func allSkipKinds() []readers.SkipKind {
+	var out []readers.SkipKind
+	for k := readers.SkipKind(1); !strings.HasPrefix(k.String(), "SkipKind("); k++ {
+		out = append(out, k)
+	}
+	return out
+}
+
+// extractAcks runs the top-level extraction both content checks share and
+// words what it could not read.
 func extractAcks(t *testing.T, file structs.File, limits readers.ArchiveLimits) ackRun {
 	t.Helper()
-	_, notes, ok := extractFileText(context.Background(), file, limits)
+	_, skips, ok := extractFileText(context.Background(), file, limits)
 	if !ok {
 		t.Fatalf("%s was not taken as a container", file.Name)
 	}
-	return ackRun{msgs: notes, file: file}
+	return ackRun{msgs: acks(contentScan, file, skips), file: file}
+}
+
+// typedAcks words one skip no fixture here reaches, about file.
+func typedAcks(file structs.File, s readers.Skip) ackRun {
+	return ackRun{msgs: acks(contentScan, file, []readers.Skip{s}), file: file}
 }
 
 // encryptedTestPDF is a minimal PDF under the standard security handler whose
@@ -238,6 +304,22 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"file-pdf-no-text": func(t *testing.T) ackRun {
 		return extractAcks(t, writeAckFile(t, "scan.pdf", buildTestPDF("", "")), ackLimits)
+	},
+	// No fixture fails the PDF engine, times out or crashes a worker from
+	// this package: the skips the extraction records for them are worded here.
+	"file-pdf-engine": func(t *testing.T) ackRun {
+		return typedAcks(structs.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFEngine, Transient: true})
+	},
+	"file-pdf-timeout": func(t *testing.T) ackRun {
+		return typedAcks(structs.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFTimeout})
+	},
+	"file-pdf-crashed": func(t *testing.T) ackRun {
+		return typedAcks(structs.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFCrashed})
+	},
+	// The library refuses a 7z header when the archive is opened, so no member
+	// open reaches this kind; it is worded all the same.
+	"member-7z-header": func(t *testing.T) ackRun {
+		return typedAcks(structs.File{Path: "/data/a.7z", Name: "a.7z"}, readers.Skip{Kind: readers.Skip7zHeader, Level: readers.SkipMember, Member: "a.txt", Size: 10})
 	},
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
@@ -378,28 +460,21 @@ func assertAckMatches(t *testing.T, want ackGolden, run ackRun) {
 	}
 }
 
-// ackUnpinned are golden sentences no test reaches yet: no fixture fails the
-// PDF engine, times out or crashes a worker from this package, and the 7z
-// library refuses a header too large when the archive is opened, before any
-// member is (member-7z-header). The lines hold the sentences as the code
-// builds them today.
-var ackUnpinned = map[string]bool{
-	"file-pdf-crashed": true,
-	"file-pdf-engine":  true,
-	"file-pdf-timeout": true,
-	"member-7z-header": true,
-}
-
 // TestCheckAcksMatchGolden pins every acknowledgement the checks build, and
 // some of the iterator's as the checks hand them on, sentence by sentence, to
 // the shared golden table.
 func TestCheckAcksMatchGolden(t *testing.T) {
 	golden := loadAckGolden(t)
-	for id := range golden {
-		if strings.HasPrefix(id, "archive-") || strings.HasPrefix(id, "member-") {
-			continue // the readers tests produce these
+	typed := loadAckSkips(t)
+	iterator := map[string]func(t *testing.T) ackRun{}
+	for id, s := range typed {
+		iterator[id] = func(t *testing.T) ackRun {
+			s.Transient = golden[id].transient
+			return typedAcks(structs.File{Path: "/data/a.zip", Name: "a.zip"}, s)
 		}
-		if checkAckProducers[id] == nil && !ackUnpinned[id] {
+	}
+	for id := range golden {
+		if checkAckProducers[id] == nil && iterator[id] == nil {
 			t.Errorf("golden id %q has no producer", id)
 		}
 	}
@@ -419,4 +494,22 @@ func TestCheckAcksMatchGolden(t *testing.T) {
 	}
 	run("checks", checkAckProducers)
 	run("secrets", secretsHandOn)
+	run("iterator", iterator)
+}
+
+// TestAckTextWordsEveryKind: every kind has a sentence of its own at every
+// level, so a kind added without one does not fall through to the generic one.
+func TestAckTextWordsEveryKind(t *testing.T) {
+	kinds := allSkipKinds()
+	if len(kinds) == 0 {
+		t.Fatal("no kinds")
+	}
+	for _, l := range skipLevels {
+		fallback := ackText(contentScan, readers.Skip{Level: l})
+		for _, k := range kinds {
+			if got := ackText(contentScan, readers.Skip{Kind: k, Level: l}); got == fallback {
+				t.Errorf("%v at %v has no sentence of its own", k, l)
+			}
+		}
+	}
 }

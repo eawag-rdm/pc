@@ -271,11 +271,12 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 		in.addFile(f)
 		return nil, false
 	}
-	text, notes, ok := extractFileText(ctx, f, limits)
+	text, skips, ok := extractFileText(ctx, f, limits)
 	if !ok {
 		in.addFile(f)
 		return nil, false
 	}
+	notes = acks(contentScan, f, skips)
 	if len(text.units) == 0 {
 		return notes, false
 	}
@@ -310,7 +311,7 @@ func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimit
 	for _, archive := range archives {
 		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
 		if !it.HasFilesToUnpack() {
-			messages = append(messages, it.SkipMessages()...)
+			messages = append(messages, acks(contentScan, archive, it.Skips())...)
 			continue
 		}
 		for it.HasNext() {
@@ -322,7 +323,7 @@ func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimit
 				continue
 			}
 		}
-		messages = append(messages, it.SkipMessages()...)
+		messages = append(messages, acks(contentScan, archive, it.Skips())...)
 	}
 	return messages
 }

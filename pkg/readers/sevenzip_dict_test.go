@@ -5,13 +5,11 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/bodgit/sevenzip"
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -122,14 +120,14 @@ func assertHeapFlat(t *testing.T, fn func()) {
 // scan7z drains a 7z through the content iterator, with the iterator's total
 // archive memory limit equal to the dictionary limit (as analysis.Run sets it);
 // 0 keeps the default test limits.
-func scan7z(path string, limit uint64) (map[string][]byte, []structs.Message) {
+func scan7z(path string, limit uint64) (map[string][]byte, []Skip) {
 	limits := testMemberLimits
 	if limit != 0 {
 		limits.MaxTotalMemory = int64(limit)
 	}
 	u := InitArchiveIterator(context.Background(), path, "dict.7z", limits, nil)
 	defer u.Close()
-	return drainMembers(u), u.SkipMessages()
+	return drainMembers(u), u.Skips()
 }
 
 func assertMemberRefused(t *testing.T, path string, limit uint64) {
@@ -137,9 +135,7 @@ func assertMemberRefused(t *testing.T, path string, limit uint64) {
 	got, skips := scan7z(path, limit)
 	assert.Empty(t, got)
 	require.Len(t, skips, 1)
-	assert.Equal(t, fmt.Sprintf("Skipped content scan of archive member: 7z dictionary exceeds the total archive memory limit (%d bytes).", limit), skips[0].Content)
-	assert.False(t, skips[0].Transient)
-	assert.Equal(t, "a.txt", skips[0].Source.(structs.File).Name)
+	assert.Equal(t, Skip{Kind: Skip7zDictionary, Level: SkipMember, Member: "a.txt", Size: int64(len(sevenZipText)), Limit: int64(limit)}, skips[0])
 }
 
 func assertMemberAccepted(t *testing.T, path string, limit uint64) {
@@ -237,9 +233,7 @@ func TestSevenZipDictionaryLimit_EncodedHeader(t *testing.T) {
 				got, skips := scan7z(path, limit)
 				assert.Empty(t, got)
 				require.Len(t, skips, 1)
-				assert.Equal(t, fmt.Sprintf("Skipped content scan of archive: 7z dictionary exceeds the total archive memory limit (%d bytes).", limit), skips[0].Content)
-				assert.False(t, skips[0].Transient)
-				assert.Equal(t, "dict.7z", skips[0].Source.(structs.File).Name)
+				assert.Equal(t, Skip{Kind: Skip7zDictionary, Level: SkipArchive, Limit: limit}, skips[0])
 			})
 		})
 	}
