@@ -12,6 +12,29 @@ import (
 	"strings"
 )
 
+// secretFinding is one scanner hit, independent of the scanner used.
+type secretFinding struct {
+	Path string // path the scanner was given
+	Rule string
+	Line int
+}
+
+// secretScanner scans files on disk; findings name the path they were found in.
+// It must not unpack archives: pc hands it archive members already extracted,
+// within the configured size limits.
+type secretScanner interface {
+	Scan(ctx context.Context, paths []string) ([]secretFinding, error)
+}
+
+// betterleaks is the secretScanner backed by the external betterleaks binary.
+// This file owns how it is run: its flags, the child process and how its CPU
+// use is capped, its report format and report caps. Which binary and how many
+// procs (the defaults, the PATH probe) are still decided in leakcheck.go.
+type betterleaks struct {
+	binary   string
+	maxProcs int // > 0 caps the child's GOMAXPROCS
+}
+
 // blFinding is the subset of a betterleaks JSON report entry the leak check
 // consumes. The Secret/Match report fields are deliberately not decoded: the
 // scanner runs with --redact=100 and secret values must never reach analysis
@@ -52,13 +75,12 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// runBetterleaks scans the given absolute paths with one betterleaks
-// invocation and returns the parsed findings. All unpacking and size gating
-// happens in pc before this call, so the scanner itself never opens archives
-// (--max-archive-depth 0). maxProcs > 0 caps the scanner's CPU use via
-// GOMAXPROCS. The caller bounds the run through ctx; on cancellation the child
-// process is killed.
-func runBetterleaks(ctx context.Context, binary string, paths []string, maxProcs int) ([]blFinding, error) {
+// Scan scans the given absolute paths with one betterleaks invocation and
+// returns the parsed findings. All unpacking and size gating happens in pc
+// before this call, so the scanner itself never opens archives
+// (--max-archive-depth 0). The caller bounds the run through ctx; on
+// cancellation the child process is killed.
+func (b betterleaks) Scan(ctx context.Context, paths []string) ([]secretFinding, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -81,13 +103,13 @@ func runBetterleaks(ctx context.Context, binary string, paths []string, maxProcs
 	}
 	args = append(args, paths...)
 
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(ctx, b.binary, args...)
 	stdout := &limitedBuffer{max: betterleaksMaxReportBytes}
 	stderr := &limitedBuffer{max: betterleaksMaxStderrBytes}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	if maxProcs > 0 {
-		cmd.Env = append(os.Environ(), "GOMAXPROCS="+strconv.Itoa(maxProcs))
+	if b.maxProcs > 0 {
+		cmd.Env = append(os.Environ(), "GOMAXPROCS="+strconv.Itoa(b.maxProcs))
 	}
 
 	if err := cmd.Run(); err != nil {
@@ -109,5 +131,9 @@ func runBetterleaks(ctx context.Context, binary string, paths []string, maxProcs
 		}
 		return nil, fmt.Errorf("betterleaks: unparsable report: %v", err)
 	}
-	return findings, nil
+	out := make([]secretFinding, len(findings))
+	for i, fd := range findings {
+		out[i] = secretFinding{Path: fd.File, Rule: fd.RuleID, Line: fd.StartLine}
+	}
+	return out, nil
 }

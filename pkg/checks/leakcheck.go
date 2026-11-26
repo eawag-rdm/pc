@@ -3,11 +3,9 @@ package checks
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -99,11 +97,12 @@ func bindSecrets(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRul
 			return nil, fmt.Errorf("scanner not usable: %v", err)
 		}
 	}
+	var scanner secretScanner = betterleaks{binary: bound.binary, maxProcs: bound.maxProcs}
 	return &BoundRule{
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		applyRepo: func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message {
-			return isFreeOfSecrets(ctx, repository, bound, batch.limits, batch.maxContentScan, sel)
+			return isFreeOfSecrets(ctx, repository, scanner, bound, batch.limits, batch.maxContentScan, sel)
 		},
 	}, nil
 }
@@ -142,12 +141,9 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 	return nil
 }
 
-// leakTempName strips characters that are unsafe in a temp file name.
-var leakTempName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
-
-// isFreeOfSecrets scans file contents for secrets with the external betterleaks
-// binary. It is repository-scoped so the whole file set goes to one scanner
-// invocation (the scanner's startup cost is paid once, not per file).
+// isFreeOfSecrets scans file contents for secrets with the given scanner. It is
+// repository-scoped so the whole file set goes to one scanner invocation (the
+// scanner's startup cost is paid once, not per file).
 //
 // Size gating follows pc.toml exactly, enforced by pc rather than scanner
 // flags: top-level files larger than general.maxContentScanFileSize - or than
@@ -156,7 +152,7 @@ var leakTempName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 // iterator as the keyword checks (general.maxArchiveFileSize per member,
 // general.maxTotalArchiveMemory per archive) into a private temp directory.
 // The scanner itself never unpacks anything (--max-archive-depth 0).
-func isFreeOfSecrets(ctx context.Context, repo structs.Repository, attrs leakAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
+func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs leakAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
 	var messages []structs.Message
 
 	// Partition the repository: oversized files are acknowledged in one
@@ -192,31 +188,25 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, attrs leakAtt
 		messages = append(messages, structs.Message{Content: reason, Source: structs.Repository{}, Skipped: true, Reason: reason})
 	}
 
-	// sources maps every path handed to the scanner back to the File the
-	// finding should be reported against.
-	sources := make(map[string]structs.File, len(plain))
-	var scanPaths []string
+	in := scanInput{sources: make(map[string]structs.File, len(plain))}
+	defer in.cleanup()
 	for _, f := range plain {
-		sources[f.Path] = f
-		scanPaths = append(scanPaths, f.Path)
+		in.addFile(f)
 	}
 
 	// Extract archive members (size-gated, text members only - the same
 	// iterator the keyword checks use) into a temp dir for scanning.
 	if len(archives) > 0 {
-		tmpDir, err := os.MkdirTemp("", "pc-leakcheck-")
-		if err != nil {
+		if err := in.makeDir(); err != nil {
 			output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", err)
 			reason := fmt.Sprintf("Skipped leak scan of %d archive(s): temp dir unavailable.", len(archives))
 			messages = append(messages, structs.Message{Content: reason, Source: structs.Repository{}, Skipped: true, Reason: reason})
 		} else {
-			defer os.RemoveAll(tmpDir)
-			memberPaths := extractArchivesForLeakScan(ctx, limits, memberFilter, archives, tmpDir, sources, &messages)
-			scanPaths = append(scanPaths, memberPaths...)
+			messages = append(messages, extractArchivesForLeakScan(ctx, limits, memberFilter, archives, &in)...)
 		}
 	}
 
-	if len(scanPaths) == 0 {
+	if len(in.paths) == 0 {
 		return messages
 	}
 
@@ -225,7 +215,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, attrs leakAtt
 	scanCtx, cancel := context.WithTimeout(ctx, time.Duration(attrs.timeoutSeconds)*time.Second)
 	defer cancel()
 
-	findings, err := runBetterleaks(scanCtx, attrs.binary, scanPaths, attrs.maxProcs)
+	findings, err := scanner.Scan(scanCtx, in.paths)
 	if err != nil {
 		if ctx.Err() != nil {
 			// The CALLER cancelled (not the scan's own timeout, which is still
@@ -239,7 +229,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, attrs leakAtt
 		return messages
 	}
 
-	messages = append(messages, condenseLeakFindings(findings, sources)...)
+	messages = append(messages, condenseLeakFindings(findings, &in)...)
 	return messages
 }
 
@@ -252,10 +242,10 @@ func isExtractedTextMember(memberName string) bool {
 	return strings.EqualFold(filepath.Ext(memberName), ".pdf")
 }
 
-// extractArchivesForLeakScan writes the size-gated text members of each
-// archive to tmpDir, registers them in sources, and returns their paths.
-// Iterator skip acknowledgements (member too large / memory budget reached)
-// are appended to messages.
+// extractArchivesForLeakScan hands the size-gated text members of each archive
+// to the scanner input and returns the iterator's skip acknowledgements (member
+// too large / memory budget reached). A member whose temp copy cannot be
+// written is logged and left out; the walk goes on with the next one.
 //
 // NOTE: this iterator is independent of the keyword check's, so container
 // members (pdf/xlsx/docx) are extracted a second time when both checks run,
@@ -267,41 +257,17 @@ func isExtractedTextMember(memberName string) bool {
 // the iterator. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
-func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimits, memberFilter *selector.Selector, archives []structs.File, tmpDir string, sources map[string]structs.File, messages *[]structs.Message) []string {
-	var memberPaths []string
-	for ai, archive := range archives {
+func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimits, memberFilter *selector.Selector, archives []structs.File, in *scanInput) []structs.Message {
+	var messages []structs.Message
+	for _, archive := range archives {
 		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
 		if !it.HasFilesToUnpack() {
-			*messages = append(*messages, it.SkipMessages()...)
+			messages = append(messages, it.SkipMessages()...)
 			continue
 		}
-		archDir := filepath.Join(tmpDir, fmt.Sprintf("a%03d", ai))
-		if err := os.Mkdir(archDir, 0o700); err != nil {
-			output.GlobalLogger.FileWarning(archive.GetDisplayName(), "IsFreeOfSecrets: cannot create temp dir for archive '%s': %v", archive.Name, err)
-			// Keep the acknowledgements recorded so far and release the archive
-			// handles now (iteration will not continue for this archive).
-			*messages = append(*messages, it.SkipMessages()...)
-			it.Close()
-			continue
-		}
-		idx := 0
 		for it.HasNext() {
 			it.Next()
 			memberName, content, memberSize := it.UnpackedFile()
-			base := leakTempName.ReplaceAllString(path.Base(memberName), "_")
-			// Container members (pdf/xlsx/docx) arrive as EXTRACTED TEXT, so
-			// the temp copy must not keep an extension claiming otherwise -
-			// a scanner that skips binary formats by extension would skip
-			// the very text we extracted for it.
-			if isExtractedTextMember(memberName) {
-				base += ".txt"
-			}
-			tmpPath := filepath.Join(archDir, fmt.Sprintf("%04d_%s", idx, base))
-			idx++
-			if err := os.WriteFile(tmpPath, content, 0o600); err != nil {
-				output.GlobalLogger.FileWarning(archive.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", memberName, err)
-				continue
-			}
 			member := structs.ToFileWithDisplay(
 				archive.Path,             // path stays as archive path
 				memberName,               // name is the path within archive
@@ -311,30 +277,37 @@ func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimit
 				archive.GetDisplayName(), // archive name reference
 			)
 			member.RelPath = memberName // the member path, verbatim
-			sources[tmpPath] = member
-			memberPaths = append(memberPaths, tmpPath)
+			if err := in.addData(member, memberName, content, isExtractedTextMember(memberName)); err != nil {
+				output.GlobalLogger.FileWarning(archive.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", memberName, err)
+				continue
+			}
 		}
-		*messages = append(*messages, it.SkipMessages()...)
+		messages = append(messages, it.SkipMessages()...)
 	}
-	return memberPaths
+	return messages
 }
 
 // condenseLeakFindings folds the scanner's per-secret findings into one
 // message per file: every rule listed once with its match lines (capped at
 // leakMaxLinesShown), so a file with many hits stays one readable issue.
-func condenseLeakFindings(findings []blFinding, sources map[string]structs.File) []structs.Message {
-	perFile := map[string]map[string][]int{}
+func condenseLeakFindings(findings []secretFinding, in *scanInput) []structs.Message {
+	type fileHits struct {
+		source structs.File
+		rules  map[string][]int
+	}
+	perFile := map[string]*fileHits{}
 	for _, fd := range findings {
-		if _, ok := sources[fd.File]; !ok {
-			output.GlobalLogger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.File)
-			sources[fd.File] = structs.File{Path: fd.File, Name: path.Base(fd.File)}
+		hits := perFile[fd.Path]
+		if hits == nil {
+			src, ok := in.source(fd.Path)
+			if !ok {
+				output.GlobalLogger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
+				src = structs.File{Path: fd.Path, Name: path.Base(fd.Path)}
+			}
+			hits = &fileHits{source: src, rules: map[string][]int{}}
+			perFile[fd.Path] = hits
 		}
-		rules := perFile[fd.File]
-		if rules == nil {
-			rules = map[string][]int{}
-			perFile[fd.File] = rules
-		}
-		rules[fd.RuleID] = append(rules[fd.RuleID], fd.StartLine)
+		hits.rules[fd.Rule] = append(hits.rules[fd.Rule], fd.Line)
 	}
 
 	fileKeys := make([]string, 0, len(perFile))
@@ -345,7 +318,7 @@ func condenseLeakFindings(findings []blFinding, sources map[string]structs.File)
 
 	var messages []structs.Message
 	for _, fk := range fileKeys {
-		rules := perFile[fk]
+		rules := perFile[fk].rules
 		ruleIDs := make([]string, 0, len(rules))
 		for r := range rules {
 			ruleIDs = append(ruleIDs, r)
@@ -358,7 +331,7 @@ func condenseLeakFindings(findings []blFinding, sources map[string]structs.File)
 		}
 		messages = append(messages, structs.Message{
 			Content: "Possible secret(s) detected: " + strings.Join(parts, "; "),
-			Source:  sources[fk],
+			Source:  perFile[fk].source,
 		})
 	}
 	return messages

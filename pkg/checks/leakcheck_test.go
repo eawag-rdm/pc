@@ -295,20 +295,17 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 	}
 }
 
-func TestExtractArchivesMkdirFailureKeepsAcks(t *testing.T) {
+// TestExtractArchivesWriteFailureKeepsAcks pins a member whose temp copy cannot
+// be written: it is left out, and the acknowledgements recorded before it are
+// kept.
+func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	dir := t.TempDir()
 	// Oversized member FIRST so its skip ack is recorded while the iterator
-	// buffers the first scannable member (i.e. before the Mkdir failure).
+	// buffers the first scannable member (i.e. before the write failure).
 	zipPath := makeZip(t, dir, "data.zip", []zipMember{
 		{"big.txt", strings.Repeat("y", 4096)},
 		{"small.txt", "token = abc\n"},
 	})
-
-	tmpDir := t.TempDir()
-	// A FILE where the archive's extraction dir would go makes Mkdir fail.
-	if err := os.WriteFile(filepath.Join(tmpDir, "a000"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	cfg := leakTestConfig("unused", &config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big.txt exceeds this -> ack recorded
@@ -317,13 +314,13 @@ func TestExtractArchivesMkdirFailureKeepsAcks(t *testing.T) {
 	})
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 
-	var messages []structs.Message
-	sources := map[string]structs.File{}
+	// A temp dir that does not exist makes every write of a member fail.
+	in := scanInput{dir: filepath.Join(dir, "missing")}
 	// No lists in this config, so the scan's selector filters nothing.
-	paths := extractArchivesForLeakScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, tmpDir, sources, &messages)
+	messages := extractArchivesForLeakScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
 
-	if len(paths) != 0 {
-		t.Errorf("no members can be extracted when the temp dir cannot be created, got %v", paths)
+	if len(in.paths) != 0 {
+		t.Errorf("no member can be extracted when its write fails, got %v", in.paths)
 	}
 	foundAck := false
 	for _, m := range messages {
@@ -333,7 +330,7 @@ func TestExtractArchivesMkdirFailureKeepsAcks(t *testing.T) {
 		}
 	}
 	if !foundAck {
-		t.Errorf("Mkdir failure must not drop already-recorded skip acknowledgements, got %v", messages)
+		t.Errorf("a write failure must not drop already-recorded skip acknowledgements, got %v", messages)
 	}
 }
 
@@ -520,10 +517,10 @@ func TestLeakFilterGatesFilesAndMembers(t *testing.T) {
 
 func TestCondenseLeakFindingsMemberMapping(t *testing.T) {
 	member := structs.ToFileWithDisplay("/data/data.zip", "inner/secret.txt", "inner/secret.txt", 12, "", "data.zip")
-	sources := map[string]structs.File{"/tmp/pc-leakcheck-x/a000/0000_secret.txt": member}
-	findings := []blFinding{{RuleID: "generic-api-key", StartLine: 2, File: "/tmp/pc-leakcheck-x/a000/0000_secret.txt"}}
+	in := scanInput{sources: map[string]structs.File{"/tmp/pc-leakcheck-x/a000/0000_secret.txt": member}}
+	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-leakcheck-x/a000/0000_secret.txt"}}
 
-	msgs := condenseLeakFindings(findings, sources)
+	msgs := condenseLeakFindings(findings, &in)
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(msgs))
 	}
@@ -678,13 +675,16 @@ func TestSecretScannerProbedAtLoad(t *testing.T) {
 	}
 }
 
-func TestRunBetterleaksEdgeCases(t *testing.T) {
+func TestBetterleaksScanEdgeCases(t *testing.T) {
+	scan := func(binary string, paths []string) ([]secretFinding, error) {
+		return betterleaks{binary: binary, maxProcs: 1}.Scan(context.Background(), paths)
+	}
 	// Relative paths are refused.
-	if _, err := runBetterleaks(context.Background(), "true", []string{"relative.txt"}, 1); err == nil {
+	if _, err := scan("true", []string{"relative.txt"}); err == nil {
 		t.Error("expected error for relative path")
 	}
 	// Empty path list is a no-op.
-	if fs, err := runBetterleaks(context.Background(), "/nonexistent-binary", nil, 1); err != nil || fs != nil {
+	if fs, err := scan("/nonexistent-binary", nil); err != nil || fs != nil {
 		t.Errorf("empty path list should be a no-op, got %v, %v", fs, err)
 	}
 	// A failing binary surfaces stderr.
@@ -693,7 +693,7 @@ func TestRunBetterleaksEdgeCases(t *testing.T) {
 	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runBetterleaks(context.Background(), failing, []string{dir}, 1); err == nil || !strings.Contains(err.Error(), "boom") {
+	if _, err := scan(failing, []string{dir}); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected stderr in error, got %v", err)
 	}
 	// Junk stdout is a parse error, valid JSON parses.
@@ -701,7 +701,7 @@ func TestRunBetterleaksEdgeCases(t *testing.T) {
 	if err := os.WriteFile(junk, []byte("#!/bin/sh\necho 'not json'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runBetterleaks(context.Background(), junk, []string{dir}, 1); err == nil {
+	if _, err := scan(junk, []string{dir}); err == nil {
 		t.Error("expected parse error for junk output")
 	}
 	good := filepath.Join(dir, "good")
@@ -709,8 +709,8 @@ func TestRunBetterleaksEdgeCases(t *testing.T) {
 	if err := os.WriteFile(good, []byte("#!/bin/sh\ncat <<'EOF'\n"+report+"\nEOF\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fs, err := runBetterleaks(context.Background(), good, []string{dir}, 1)
-	if err != nil || len(fs) != 1 || fs[0].RuleID != "r" {
+	fs, err := scan(good, []string{dir})
+	if err != nil || len(fs) != 1 || fs[0].Rule != "r" || fs[0].Path != "/f" || fs[0].Line != 1 {
 		t.Errorf("expected one finding, got %v, %v", fs, err)
 	}
 	// JSON `null` means no findings.
@@ -718,7 +718,7 @@ func TestRunBetterleaksEdgeCases(t *testing.T) {
 	if err := os.WriteFile(null, []byte("#!/bin/sh\necho null\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if fs, err := runBetterleaks(context.Background(), null, []string{dir}, 1); err != nil || fs != nil {
+	if fs, err := scan(null, []string{dir}); err != nil || fs != nil {
 		t.Errorf("null report should be no findings, got %v, %v", fs, err)
 	}
 }
