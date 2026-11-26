@@ -509,6 +509,80 @@ func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
 	}
 }
 
+// cancelWhen is a context that reports itself cancelled once done holds, so a
+// test can cancel a run at a chosen point of its staging.
+type cancelWhen struct {
+	context.Context
+	done func() bool
+}
+
+func (c cancelWhen) Err() error {
+	if c.done() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestIsFreeOfSecretsCancelledStaging pins that a cancelled caller stops the
+// staging - before each top-level file, each archive and each member - and
+// that the scanner is not started.
+func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+		{"a.txt", "token = abc\n"},
+		{"b.txt", "token = abc\n"},
+		{"c.txt", "token = abc\n"},
+	})
+	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	missing := structs.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 5}
+	broken := filepath.Join(dir, "broken.zip")
+	if err := os.WriteFile(broken, []byte("not a zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	brokenArchive := structs.File{Path: broken, Name: "broken.zip", Size: 9, IsArchive: true}
+	general := &config.GeneralConfig{MaxArchiveFileSize: 1024, MaxTotalArchiveMemory: 1 << 20, MaxContentScanFileSize: 1 << 20}
+
+	// Cancelled up front: the missing file is not stat'ed and the broken
+	// archive not opened, so neither is acknowledged, and nothing is scanned.
+	// The archive goes alone: the files are staged first, and a stop there
+	// ends the run.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, f := range []structs.File{missing, brokenArchive} {
+		fake := &goScanner{}
+		if msgs := runSecretsRule(t, ctx, secretsTestConfig(general), structs.Repository{Files: []structs.File{f}}, fake); len(msgs) != 0 || fake.runs != 0 {
+			t.Errorf("a cancelled run over %s staged or scanned: %d run(s), messages %v", f.Name, fake.runs, msgs)
+		}
+	}
+
+	// Cancelled once a member is staged: the walk stops there.
+	t.Run("mid-walk", func(t *testing.T) {
+		var in scanInput
+		defer in.spool.remove()
+		ctx := cancelWhen{context.Background(), func() bool { return len(in.paths) > 0 }}
+		extractArchivesForSecretsScan(ctx, archiveLimits(general), nil, []structs.File{archive}, &in)
+		if len(in.paths) != 1 {
+			t.Errorf("want the walk stopped after one member, got %v", in.paths)
+		}
+	})
+
+	// Cancelled once the last copy is written: the scanner is not started.
+	t.Run("before the scanner", func(t *testing.T) {
+		docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
+		file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
+		copied := func() bool {
+			copies, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "pc-secrets-*", "*"))
+			return len(copies) > 0
+		}
+		fake := &goScanner{}
+		runSecretsRule(t, cancelWhen{context.Background(), copied}, secretsTestConfig(general), structs.Repository{Files: []structs.File{file}}, fake)
+		if fake.runs != 0 {
+			t.Errorf("the scanner ran for a cancelled caller")
+		}
+	})
+}
+
 // TestIsFreeOfSecretsDamagedContainer pins the acknowledgement: a docx pc cannot
 // parse gives the keyword check's skip reason and is not passed raw, where the
 // scanner would read nothing of it and say nothing.

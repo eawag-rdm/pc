@@ -204,6 +204,11 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	defer in.spool.remove()
 	unstaged := 0 // files left unscanned because the temp dir is unavailable
 	for _, f := range plain {
+		// A caller that has given up must not pay for the rest of the
+		// staging: the messages collected so far stand.
+		if ctx.Err() != nil {
+			return messages
+		}
 		notes, noTempDir := stageFile(ctx, &in, f, limits)
 		messages = append(messages, notes...)
 		if noTempDir {
@@ -226,7 +231,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
-	if len(in.paths) == 0 {
+	if len(in.paths) == 0 || ctx.Err() != nil {
 		return messages
 	}
 
@@ -325,12 +330,18 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLimits, memberFilter *selector.Selector, archives []structs.File, in *scanInput) []structs.Message {
 	var messages []structs.Message
 	for _, archive := range archives {
+		if ctx.Err() != nil {
+			break
+		}
 		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
 		if !it.HasFilesToUnpack() {
 			messages = append(messages, acks(contentScan, archive, it.Skips())...)
 			continue
 		}
 		for it.HasNext() {
+			if ctx.Err() != nil {
+				break
+			}
 			it.Next()
 			memberName, content, memberSize := it.UnpackedFile()
 			member := structs.NewMember(archive, memberName, int64(memberSize))
