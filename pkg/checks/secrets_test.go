@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/eawag-rdm/pc/pkg/config"
@@ -429,33 +430,82 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 }
 
 // TestIsFreeOfSecretsTopLevelNonContainers pins the fall-through: a file named
-// like a container that is not one (no zip, no %PDF magic), and a directory so
-// named, reach the scanner as themselves, with no acknowledgement.
+// like a container that is not one (no zip, no %PDF magic) reaches the scanner
+// as itself, with no acknowledgement.
 func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	dir := t.TempDir()
 	fakeDOCX := filepath.Join(dir, "fake.docx")
 	fakePDF := filepath.Join(dir, "fake.pdf")
-	folder := filepath.Join(dir, "folder.pdf")
 	for _, p := range []string{fakeDOCX, fakePDF} {
 		if err := os.WriteFile(p, []byte("token = abc\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(folder, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	files := []structs.File{
 		{Path: fakeDOCX, Name: "fake.docx", Size: 12},
 		{Path: fakePDF, Name: "fake.pdf", Size: 12},
-		{Path: folder, Name: "folder.pdf", Size: 1},
 	}
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
 	if len(msgs) != 0 {
 		t.Errorf("want no message, got %v", msgs)
 	}
-	if want := []string{fakeDOCX, fakePDF, folder}; !slices.Equal(fake.paths, want) {
+	if want := []string{fakeDOCX, fakePDF}; !slices.Equal(fake.paths, want) {
 		t.Errorf("each must reach the scanner as itself: got %v, want %v", fake.paths, want)
+	}
+}
+
+// TestIsFreeOfSecretsHandsOnlyRegularFiles pins what never reaches the
+// scanner: a directory - listed as one, or only found to be one - which it
+// would scan recursively past pc's gates, a FIFO, which would block it, and a
+// path that cannot be stat'ed, which betterleaks reports as clean. Only the
+// last is acknowledged: Transient where a retry may clear the error.
+func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	// A folder named like an archive is listed as one too (IsArchive by name);
+	// only IsDir keeps it from the archive walk.
+	listedDir := filepath.Join(dir, "old.zip")
+	foundDir := filepath.Join(dir, "folder.pdf")
+	for _, d := range []string{listedDir, foundDir} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain := filepath.Join(dir, "plain.txt")
+	if err := os.WriteFile(plain, []byte("token = abc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := []structs.File{
+		{Path: listedDir, Name: "old.zip", IsDir: true, IsArchive: true},
+		{Path: foundDir, Name: "folder.pdf", Size: 1},
+		{Path: plain, Name: "plain.txt", Size: 12},
+	}
+	fifo := filepath.Join(dir, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o600); err == nil {
+		files = append(files, structs.File{Path: fifo, Name: "pipe", Size: 1})
+	} else {
+		t.Logf("no FIFO on this system: %v", err)
+	}
+	missing := structs.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 12}
+	notDir := structs.File{Path: filepath.Join(plain, "inner.txt"), Name: "inner.txt", Size: 12}
+	files = append(files, missing, notDir)
+
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+	if !slices.Equal(fake.paths, []string{plain}) {
+		t.Errorf("only the regular file may reach the scanner, got %v", fake.paths)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("want one acknowledgement per path that could not be stat'ed, got %v", msgs)
+	}
+	for i, want := range []struct {
+		file      structs.File
+		transient bool
+	}{{missing, true}, {notDir, false}} {
+		m := msgs[i]
+		if !m.Skipped || m.Content != fileStatFailedReason || m.Transient != want.transient || m.Source != structs.Source(want.file) {
+			t.Errorf("acknowledgement %d = %+v, want %q on %s, Transient %v", i, m, fileStatFailedReason, want.file.Name, want.transient)
+		}
 	}
 }
 

@@ -176,6 +176,11 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	var plain, archives []structs.File
 	oversized := 0
 	for _, f := range repo.Files {
+		// A directory entry has no content of its own; handed to the scanner,
+		// it would scan the folder recursively, past pc's gates.
+		if f.IsDir {
+			continue
+		}
 		size := f.Size
 		if size <= 0 {
 			size = structs.GetFileSize(f.Path)
@@ -248,6 +253,10 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	return messages
 }
 
+// fileStatFailedReason acknowledges a file the secrets scan could not stat.
+// The scanner is not handed it: betterleaks reports a missing path as clean.
+const fileStatFailedReason = "Skipped secrets scan of file: file could not be read."
+
 // fileTempCopyFailedReason acknowledges a file whose extracted text could not
 // be written for the scanner.
 const fileTempCopyFailedReason = "Skipped leak scan of file: a temporary copy of its text could not be written."
@@ -257,12 +266,20 @@ const fileTempCopyFailedReason = "Skipped leak scan of file: a temporary copy of
 // extracts from it, with the same acknowledgements the keyword check shows: the
 // scanner cannot read those formats itself. Any other file - and one that is
 // not really a zip or a PDF - is scanned where it is. Only a regular file is
-// opened here: a FIFO would block the read, and a directory is the scanner's.
+// handed on: a FIFO would block the read, and a directory would be scanned
+// recursively, past pc's gates. A file that cannot be stat'ed is acknowledged
+// instead, Transient where a retry may clear the error.
 // noTempDir reports extracted text left unscanned because the temp dir could
 // not be created; the caller acknowledges those files in one message.
 func stageFile(ctx context.Context, in *scanInput, f structs.File, limits readers.ArchiveLimits) (notes []structs.Message, noTempDir bool) {
-	if fi, err := os.Stat(f.Path); err != nil || !fi.Mode().IsRegular() {
-		in.addFile(f)
+	fi, err := os.Stat(f.Path)
+	if err != nil {
+		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
+		skip := structs.Skip(f, fileStatFailedReason)
+		skip.Transient = readers.IsTransientReadError(err)
+		return []structs.Message{skip}, false
+	}
+	if !fi.Mode().IsRegular() {
 		return nil, false
 	}
 	text, skips, ok := extractFileText(ctx, f, limits)
@@ -317,6 +334,7 @@ func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLi
 				continue
 			}
 		}
+		it.Close()
 		messages = append(messages, acks(contentScan, archive, it.Skips())...)
 	}
 	return messages

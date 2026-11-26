@@ -395,6 +395,20 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		msgs, _ := stageFile(context.Background(), &in, file, ackLimits)
 		return ackRun{msgs: msgs, file: file}
 	},
+	"secrets-file-unreadable": func(t *testing.T) ackRun {
+		file := structs.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt", Size: 5}
+		run := secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
+		run.file = file
+		return run
+	},
+	"secrets-file-unreadable-cached": func(t *testing.T) ackRun {
+		// A path through a regular file fails the same way on every retry.
+		parent := writeAckFile(t, "a.txt", []byte("text\n"))
+		file := structs.File{Path: filepath.Join(parent.Path, "inner.txt"), Name: "inner.txt", Size: 5}
+		run := secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
+		run.file = file
+		return run
+	},
 	"readme-unreadable": func(t *testing.T) ackRun {
 		readmePath := filepath.Join(t.TempDir(), "readme.md")
 		if err := os.Mkdir(readmePath, 0o755); err != nil {

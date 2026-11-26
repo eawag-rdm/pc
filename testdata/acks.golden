@@ -72,6 +72,8 @@ leak-oversize	repository	cached	Skipped leak scan of 1 file(s): file size exceed
 leak-oversize-rule	repository	cached	Skipped leak scan of 1 file(s): file size exceeds the rule's maxFileSize (500 bytes).
 leak-temp-copy	file	transient	Skipped leak scan of file: a temporary copy of its text could not be written.
 leak-temp-dir	repository	cached	Skipped leak scan of 1 file(s): temp dir unavailable.
+secrets-file-unreadable	file	transient	Skipped secrets scan of file: file could not be read.
+secrets-file-unreadable-cached	file	cached	Skipped secrets scan of file: file could not be read.
 
 # The table-of-contents check.
 readme-unreadable	file	cached	Skipped table-of-contents check: the ReadMe could not be read.
