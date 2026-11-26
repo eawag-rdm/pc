@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
@@ -1387,6 +1389,72 @@ func TestSpoolWrite(t *testing.T) {
 	}
 }
 
+// TestSpoolConcurrentWriters pins write under many workers at once: every
+// write gets its own file holding its own bytes, and a remove that comes
+// while writes are in flight leaves no file behind - the writes it waited for
+// are removed with the directory, and those after it are refused.
+func TestSpoolConcurrentWriters(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	s := newSpool()
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	const workers, each = 8, 50
+	var wg sync.WaitGroup
+	paths := make([][]string, workers)
+	for w := range workers {
+		wg.Go(func() {
+			for i := range each {
+				body := fmt.Sprintf("worker %d write %d", w, i)
+				p, err := s.write("same.txt", [][]byte{[]byte(body), []byte("end")})
+				if err != nil {
+					t.Errorf("write: %v", err)
+					return
+				}
+				if got, err := os.ReadFile(p); err != nil || string(got) != body+"\nend" {
+					t.Errorf("%s holds %q, %v; want its own bytes", p, got, err)
+				}
+				paths[w] = append(paths[w], p)
+			}
+		})
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	for _, ps := range paths {
+		for _, p := range ps {
+			if seen[p] {
+				t.Errorf("two writes got %s", p)
+			}
+			seen[p] = true
+		}
+	}
+	if len(seen) != workers*each {
+		t.Errorf("want %d files, got %d", workers*each, len(seen))
+	}
+
+	// A remove in the middle of the writes.
+	start := make(chan struct{})
+	for range workers {
+		wg.Go(func() {
+			<-start
+			for {
+				if _, err := s.write("late.txt", [][]byte{[]byte("x")}); err != nil {
+					if err != errSpoolRemoved {
+						t.Errorf("want errSpoolRemoved after remove, got %v", err)
+					}
+					return
+				}
+			}
+		})
+	}
+	close(start)
+	s.remove()
+	wg.Wait()
+	if dirExists(s.dir) {
+		t.Errorf("remove left %s", s.dir)
+	}
+}
+
 // TestIsFreeOfSecretsExtractedMemberNames pins which member copies end in
 // .txt: the text extracted from a PDF - one found by its content under
 // another name included, which a scanner skipping images by extension would
@@ -1595,5 +1663,37 @@ func TestCondenseSecretFindingsUnknownPath(t *testing.T) {
 	}
 	if _, ok := msgs[0].Source.(structs.Repository); !ok {
 		t.Errorf("want the finding on the repository, got %+v", msgs[0].Source)
+	}
+}
+
+// TestSpoolRemoveWaitsForWriteInFlight pins that remove waits for a write
+// that has its file open: once remove returns, neither the file nor the
+// directory is left.
+func TestSpoolRemoveWaitsForWriteInFlight(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	s := newSpool()
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	opened, release := make(chan struct{}), make(chan struct{})
+	s.opened = func() { close(opened); <-release }
+	written := make(chan string)
+	go func() {
+		p, _ := s.write("a.txt", [][]byte{[]byte("a")})
+		written <- p
+	}()
+	<-opened
+	removed := make(chan struct{})
+	go func() { s.remove(); close(removed) }()
+	select {
+	case <-removed:
+		t.Fatal("remove returned while a write had its file open")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	p := <-written
+	<-removed
+	if _, err := os.Stat(p); err == nil || dirExists(s.dir) {
+		t.Errorf("remove left %s (write returned %q)", s.dir, p)
 	}
 }

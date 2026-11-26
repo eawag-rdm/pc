@@ -51,18 +51,27 @@ func scanFileName(name string, extracted bool) string {
 // registered in liveSpools from creation to remove, so RemoveScanTempDirs can
 // reach it on a forced exit.
 //
-// write is called from one goroutine at a time (the repository phase is
-// serial); mu orders the writes against remove, which may come from another
-// goroutine - a signal handler - at any time.
+// write is called from many workers at once. mu guards the bookkeeping only -
+// closed, werr, seq - and is never held across file I/O, so the workers do not
+// queue on one another's disk writes: a write takes its number and joins
+// writing under mu, then creates, fills and closes its own file outside it.
+// remove sets closed under mu, so no write starts after it, and waits for the
+// writes already started before it removes the directory: no file can appear
+// in it afterwards.
 type spool struct {
-	mu     sync.Mutex // held by write, remove, failed and removed
-	closed bool       // set by remove: no file is written after it
+	mu     sync.Mutex // held for the bookkeeping of write, remove, failed and removed
+	closed bool       // set by remove: no write starts after it
+	werr   error      // the first failed write (a full disk); no write starts after it
+	seq    int        // numbers the files, so equal names never collide
 
-	dir  string        // created by newSpool, 0o700; "" when it was not
-	err  error         // why the directory could not be created
-	werr error         // the first failed write (a full disk); no write follows it
-	seq  int           // numbers the files, so equal names never collide
-	buf  *bufio.Writer // write's buffer, reset for each file
+	dir string // created by newSpool, 0o700; "" when it was not. Fixed after newSpool
+	err error  // why the directory could not be created. Fixed after newSpool
+
+	writing    sync.WaitGroup // the writes started and not yet ended; remove waits for them
+	removeOnce sync.Once      // remove's work, once; a concurrent second remove waits for it
+	bufs       sync.Pool      // *bufio.Writer: one per write in flight, reused across writes
+
+	opened func() // a test hook: run by each write once its file is open
 }
 
 // errSpoolRemoved refuses a write after remove.
@@ -132,6 +141,13 @@ func (s *spool) failed() bool {
 	return s.err != nil || s.werr != nil || s.closed
 }
 
+// writeErr returns the first failed write, or nil.
+func (s *spool) writeErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.werr
+}
+
 // removed reports whether remove has run.
 func (s *spool) removed() bool {
 	s.mu.Lock()
@@ -141,81 +157,103 @@ func (s *spool) removed() bool {
 
 // write is THE one writer of a temp file: it writes parts, separated by "\n",
 // to a new file named by the sequence number and name (a scanFileName), and
-// returns its path. The parts are written through the spool's one buffer, never
+// returns its path. The parts are written through a pooled buffer, never
 // joined into one copy. A file that could not be written in full is removed,
-// and the spool then refuses every later write with the same error: the cause
-// - a full disk, most likely - would only fail them one by one. After remove it
-// writes nothing and returns errSpoolRemoved.
+// and the spool then refuses every later write with the first such error: the
+// cause - a full disk, most likely - would only fail them one by one. After
+// remove it writes nothing and returns errSpoolRemoved. Safe for concurrent
+// use; see spool.
 func (s *spool) write(name string, parts [][]byte) (string, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
+	switch {
+	case s.closed:
+		s.mu.Unlock()
 		return "", errSpoolRemoved
-	}
-	if s.err != nil {
+	case s.err != nil:
+		s.mu.Unlock()
 		return "", s.err
-	}
-	if s.werr != nil {
-		return "", s.werr
-	}
-	if s.dir == "" {
+	case s.werr != nil:
+		err := s.werr
+		s.mu.Unlock()
+		return "", err
+	case s.dir == "":
 		// Never a path relative to the working directory.
+		s.mu.Unlock()
 		return "", errors.New("no temporary directory")
 	}
-	p := filepath.Join(s.dir, fmt.Sprintf("%05d_%s", s.seq, name))
+	n := s.seq
 	s.seq++
+	s.writing.Add(1)
+	s.mu.Unlock()
+	defer s.writing.Done()
+
+	p := filepath.Join(s.dir, fmt.Sprintf("%05d_%s", n, name))
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		s.werr = err
-		return "", err
-	}
-	if s.buf == nil {
-		s.buf = bufio.NewWriterSize(f, 32<<10)
-	} else {
-		s.buf.Reset(f)
-	}
-	w := s.buf
-	for i, part := range parts {
-		if i > 0 {
-			if err = w.WriteByte('\n'); err != nil {
-				break
-			}
-		}
-		if _, err = w.Write(part); err != nil {
-			break
-		}
-	}
 	if err == nil {
-		err = w.Flush()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
+		if s.opened != nil {
+			s.opened()
+		}
+		err = s.fill(f, parts)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(p)
+		}
 	}
 	if err != nil {
-		os.Remove(p)
-		s.werr = err
+		s.mu.Lock()
+		if s.werr == nil {
+			s.werr = err
+		}
+		s.mu.Unlock()
 		return "", err
 	}
 	return p, nil
 }
 
+// fill writes parts to f through a buffer from the pool.
+func (s *spool) fill(f *os.File, parts [][]byte) error {
+	w, _ := s.bufs.Get().(*bufio.Writer)
+	if w == nil {
+		w = bufio.NewWriterSize(f, 32<<10)
+	} else {
+		w.Reset(f)
+	}
+	defer func() {
+		w.Reset(nil) // the pool must not keep the file
+		s.bufs.Put(w)
+	}()
+	for i, part := range parts {
+		if i > 0 {
+			if err := w.WriteByte('\n'); err != nil {
+				return err
+			}
+		}
+		if _, err := w.Write(part); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
+}
+
 // remove removes the directory, if one was created, and unregisters it. It
-// waits for a write in progress and is idempotent: the Session's End, the
-// private spool's defer and RemoveScanTempDirs may all reach one spool.
+// waits for the writes in progress and is idempotent: the Session's End, the
+// private spool's defer and RemoveScanTempDirs may all reach one spool, and
+// each returns once the directory is gone.
 func (s *spool) remove() {
-	s.mu.Lock()
-	if s.closed {
+	s.removeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
 		s.mu.Unlock()
-		return
-	}
-	s.closed = true
-	if s.dir != "" {
-		os.RemoveAll(s.dir)
-	}
-	s.mu.Unlock()
-	liveSpools.mu.Lock()
-	delete(liveSpools.all, s)
-	liveSpools.mu.Unlock()
+		s.writing.Wait()
+		if s.dir != "" {
+			os.RemoveAll(s.dir)
+		}
+		liveSpools.mu.Lock()
+		delete(liveSpools.all, s)
+		liveSpools.mu.Unlock()
+	})
 }
 
 // scanInput is what one scanner run sees: files scanned where they are, and
@@ -241,7 +279,7 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 	if in.lost == 0 {
 		return structs.Message{}, false
 	}
-	cause, err := "a temporary copy could not be written", in.spool.werr
+	cause, err := "a temporary copy could not be written", in.spool.writeErr()
 	if in.spool.err != nil {
 		cause, err = "no temporary directory could be created", in.spool.err
 	}
