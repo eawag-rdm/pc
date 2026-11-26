@@ -940,6 +940,14 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 	if fs, err := scan(null, []string{dir}); err != nil || fs != nil {
 		t.Errorf("null report should be no findings, got %v, %v", fs, err)
 	}
+	// JSON `[]` (betterleaks v1.9.0+) also means no findings.
+	empty := filepath.Join(dir, "empty")
+	if err := os.WriteFile(empty, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if fs, err := scan(empty, []string{dir}); err != nil || len(fs) != 0 {
+		t.Errorf("[] report should be no findings, got %v, %v", fs, err)
+	}
 }
 
 // TestIsFreeOfSecretsRealBinary exercises the full path against a real
