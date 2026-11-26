@@ -18,24 +18,24 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// Defaults for the leak check's parameter set. The scanner's default binary
+// Defaults for the secrets check's parameter set. The scanner's default binary
 // is betterleaks.go's.
 const (
-	defaultLeakMaxProcs = 4
-	// leakMaxLinesShown caps the line numbers listed per rule in one message.
-	leakMaxLinesShown = 5
+	defaultSecretMaxProcs = 4
+	// secretMaxLinesShown caps the line numbers listed per rule in one message.
+	secretMaxLinesShown = 5
 )
 
-// leakAttrs holds the operational knobs of the leak check, read from its
+// secretAttrs holds the operational knobs of the secrets check, read from its
 // rule's parameter set and type-checked once, at load.
-type leakAttrs struct {
+type secretAttrs struct {
 	binary         string // "" = the scanner's default binary
 	timeoutSeconds int
 	maxProcs       int
 	maxFileSize    int64 // the rule's own size cap; 0 = none, the [general] limits alone
 }
 
-// leakAttrsFrom reads the knobs and clamps maxProcs to general's maxCores: the
+// secretAttrsFrom reads the knobs and clamps maxProcs to general's maxCores: the
 // scanner is a CHILD PROCESS, so it does not inherit this process's GOMAXPROCS
 // and would otherwise be the one place that ignores [general] maxCores. The
 // number is the CONFIGURED maxCores, never this process's settled runtime
@@ -44,10 +44,10 @@ type leakAttrs struct {
 // ordering no signature states. On a machine smaller than the configured cap
 // the child is granted the configured number regardless, because the parent's
 // own ceiling bounds only the parent.
-func leakAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig) leakAttrs {
-	a := leakAttrs{
+func secretAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig) secretAttrs {
+	a := secretAttrs{
 		timeoutSeconds: config.DefaultSecretsTimeoutSeconds,
-		maxProcs:       defaultLeakMaxProcs,
+		maxProcs:       defaultSecretMaxProcs,
 	}
 	if v, ok := attrs["binary"].(string); ok && v != "" {
 		a.binary = v
@@ -65,7 +65,7 @@ func leakAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig) 
 	return a
 }
 
-// bindSecrets binds the leak scan: its attrs, and nothing else. The ONE
+// bindSecrets binds the secrets scan: its attrs, and nothing else. The ONE
 // selector matched at both of the scan's gates - the repository narrowing that
 // picks the files, and the archive iterator that picks the members - and the
 // scan bounds are HANDED IN by the dispatch, which holds the rule and its
@@ -98,8 +98,8 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 	if err := checkSecretAttrs(table); err != nil {
 		return nil, err
 	}
-	// The child's cap comes from the CONFIG, never the live runtime - see leakAttrsFrom.
-	bound := leakAttrsFrom(table, general)
+	// The child's cap comes from the CONFIG, never the live runtime - see secretAttrsFrom.
+	bound := secretAttrsFrom(table, general)
 	// An enabled scan without its scanner would skip every request; refuse it at load.
 	scanner, err := newScanner(bound.binary, bound.maxProcs, spec.Enabled)
 	if err != nil {
@@ -161,7 +161,7 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
 // them, as their archive-member twins are. The scanner itself never unpacks
 // anything (--max-archive-depth 0).
-func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs leakAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
+func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
 	var messages []structs.Message
 
 	// Partition the repository: oversized files are acknowledged in one
@@ -214,7 +214,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 		if in.makeDir() != nil {
 			unstaged += len(archives)
 		} else {
-			messages = append(messages, extractArchivesForLeakScan(ctx, limits, memberFilter, archives, &in)...)
+			messages = append(messages, extractArchivesForSecretsScan(ctx, limits, memberFilter, archives, &in)...)
 		}
 	}
 	if unstaged > 0 {
@@ -246,7 +246,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 		return messages
 	}
 
-	messages = append(messages, condenseLeakFindings(findings, &in)...)
+	messages = append(messages, condenseSecretFindings(findings, &in)...)
 	return messages
 }
 
@@ -297,7 +297,7 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 	return notes, false
 }
 
-// extractArchivesForLeakScan hands the size-gated text members of each archive
+// extractArchivesForSecretsScan hands the size-gated text members of each archive
 // to the scanner input and returns the iterator's skip acknowledgements (member
 // too large / memory budget reached). A member whose temp copy cannot be
 // written is logged and left out; the walk goes on with the next one.
@@ -311,7 +311,7 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 // the iterator. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
-func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimits, memberFilter *selector.Selector, archives []structs.File, in *scanInput) []structs.Message {
+func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLimits, memberFilter *selector.Selector, archives []structs.File, in *scanInput) []structs.Message {
 	var messages []structs.Message
 	for _, archive := range archives {
 		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
@@ -333,10 +333,10 @@ func extractArchivesForLeakScan(ctx context.Context, limits readers.ArchiveLimit
 	return messages
 }
 
-// condenseLeakFindings folds the scanner's per-secret findings into one
+// condenseSecretFindings folds the scanner's per-secret findings into one
 // message per file: every rule listed once with its match lines (capped at
-// leakMaxLinesShown), so a file with many hits stays one readable issue.
-func condenseLeakFindings(findings []secretFinding, in *scanInput) []structs.Message {
+// secretMaxLinesShown), so a file with many hits stays one readable issue.
+func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.Message {
 	type fileHits struct {
 		source structs.File
 		rules  map[string][]int
@@ -373,7 +373,7 @@ func condenseLeakFindings(findings []secretFinding, in *scanInput) []structs.Mes
 
 		parts := make([]string, 0, len(ruleIDs))
 		for _, r := range ruleIDs {
-			parts = append(parts, r+" ("+formatLeakLines(rules[r])+")")
+			parts = append(parts, r+" ("+formatSecretLines(rules[r])+")")
 		}
 		messages = append(messages, structs.Message{
 			Content: "Possible secret(s) detected: " + strings.Join(parts, "; "),
@@ -383,7 +383,7 @@ func condenseLeakFindings(findings []secretFinding, in *scanInput) []structs.Mes
 	return messages
 }
 
-func formatLeakLines(lines []int) string {
+func formatSecretLines(lines []int) string {
 	sort.Ints(lines)
 	label := "lines "
 	if len(lines) == 1 {
@@ -391,9 +391,9 @@ func formatLeakLines(lines []int) string {
 	}
 	shown := lines
 	extra := 0
-	if len(lines) > leakMaxLinesShown {
-		shown = lines[:leakMaxLinesShown]
-		extra = len(lines) - leakMaxLinesShown
+	if len(lines) > secretMaxLinesShown {
+		shown = lines[:secretMaxLinesShown]
+		extra = len(lines) - secretMaxLinesShown
 	}
 	strs := make([]string, len(shown))
 	for i, l := range shown {

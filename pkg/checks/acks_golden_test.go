@@ -234,7 +234,7 @@ func (s failingScanner) Scan(context.Context, []string) ([]secretFinding, error)
 // scanErr, or finds nothing when scanErr is nil.
 func secretsAcks(t *testing.T, files []structs.File, maxFileSize, maxContentScan int64, scanErr error) ackRun {
 	t.Helper()
-	attrs := leakAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: maxFileSize}
+	attrs := secretAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: maxFileSize}
 	msgs := isFreeOfSecrets(context.Background(), structs.Repository{Files: files}, failingScanner{scanErr}, attrs, ackLimits, maxContentScan, nil)
 	return ackRun{msgs: msgs}
 }

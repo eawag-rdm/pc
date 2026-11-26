@@ -206,7 +206,7 @@ func TestRegistryScopesCoverDispatch(t *testing.T) {
 // in, which is the order a file's checks run in and therefore the order
 // findings are rendered in. It is the order of the five dispatch tables this
 // registry replaced (file scope, then the archive file list and archive member
-// subsets of it, then the repository phase with the leak scan first), so a
+// subsets of it, then the repository phase with the secrets scan first), so a
 // report of one file with several findings reads exactly as before.
 func TestRegistryDeclaredOrder(t *testing.T) {
 	want := []string{

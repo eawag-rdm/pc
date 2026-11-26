@@ -129,9 +129,9 @@ func makeZip(t *testing.T, dir, name string, members []zipMember) string {
 	return zipPath
 }
 
-// leakTestConfig declares one enabled secrets rule with an empty parameter set
+// secretsTestConfig declares one enabled secrets rule with an empty parameter set
 // (the default scanner) for the fixtures to amend.
-func leakTestConfig(generalOverride *config.GeneralConfig) config.Config {
+func secretsTestConfig(generalOverride *config.GeneralConfig) config.Config {
 	general := &config.GeneralConfig{
 		MaxArchiveFileSize:     10 * 1024 * 1024,
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
@@ -149,10 +149,10 @@ func leakTestConfig(generalOverride *config.GeneralConfig) config.Config {
 	}
 }
 
-// leakRule returns the leak scan's rule in cfg, the spec the fixtures amend.
+// secretsRuleSpec returns the secrets scan's rule in cfg, the spec the fixtures amend.
 // Looked up by check, and refused where the fixture declares two, so an
 // amendment can never land on a rule it was not written for.
-func leakRule(t *testing.T, cfg *config.Config) *config.RuleSpec {
+func secretsRuleSpec(t *testing.T, cfg *config.Config) *config.RuleSpec {
 	t.Helper()
 	var found *config.RuleSpec
 	for i := range cfg.Rules {
@@ -185,7 +185,7 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 		}
 	}}
 	file := structs.File{Path: content, Name: "data.txt", Size: 10}
-	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
 
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 condensed message, got %d: %v", len(msgs), msgs)
@@ -224,13 +224,13 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := leakTestConfig(&config.GeneralConfig{
+			cfg := secretsTestConfig(&config.GeneralConfig{
 				MaxArchiveFileSize:     10 * 1024 * 1024,
 				MaxTotalArchiveMemory:  100 * 1024 * 1024,
 				MaxContentScanFileSize: tt.maxContentScan,
 			})
 			if tt.maxFileSize > 0 {
-				leakRule(t, &cfg).Params[0]["maxFileSize"] = tt.maxFileSize
+				secretsRuleSpec(t, &cfg).Params[0]["maxFileSize"] = tt.maxFileSize
 			}
 
 			files := []structs.File{
@@ -264,11 +264,11 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := leakTestConfig(nil)
+	cfg := secretsTestConfig(nil)
 	zipSize := structs.GetFileSize(zipPath)
 	// One byte under the container's size: the member would pass every member
 	// limit, so only a gate on the container itself can keep it out.
-	leakRule(t, &cfg).Params[0]["maxFileSize"] = zipSize - 1
+	secretsRuleSpec(t, &cfg).Params[0]["maxFileSize"] = zipSize - 1
 
 	files := []structs.File{
 		{Path: plain, Name: "notes.txt", Size: structs.GetFileSize(plain)},
@@ -299,7 +299,7 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 	}
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsRule(t, context.Background(), leakTestConfig(general), structs.Repository{Files: []structs.File{archive}}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(general), structs.Repository{Files: []structs.File{archive}}, fake)
 
 	if len(fake.paths) != 1 || !strings.HasSuffix(fake.paths[0], "_secret.txt") || fake.contents[fake.paths[0]] != "token = abc\n" {
 		t.Fatalf("want the small member, and only it, extracted and scanned, got %v %v", fake.paths, fake.contents)
@@ -349,7 +349,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 		{"small.txt", "token = abc\n"},
 	})
 
-	cfg := leakTestConfig(&config.GeneralConfig{
+	cfg := secretsTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big.txt exceeds this -> ack recorded
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
@@ -359,7 +359,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	// A temp dir that does not exist makes every write of a member fail.
 	in := scanInput{dir: filepath.Join(dir, "missing")}
 	// No lists in this config, so the scan's selector filters nothing.
-	messages := extractArchivesForLeakScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
+	messages := extractArchivesForSecretsScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
 
 	if len(in.paths) != 0 {
 		t.Errorf("no member can be extracted when its write fails, got %v", in.paths)
@@ -405,7 +405,7 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 		t.Run(tt.file.Name, func(t *testing.T) {
 			tt.file.Size = structs.GetFileSize(tt.file.Path)
 			fake := &goScanner{report: echoFinding}
-			msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: []structs.File{tt.file}}, fake)
+			msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{tt.file}}, fake)
 
 			if len(fake.contents) != 1 || len(fake.paths) != 1 {
 				t.Fatalf("want exactly the extracted text scanned, got %v", fake.paths)
@@ -450,7 +450,7 @@ func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 		{Path: folder, Name: "folder.pdf", Size: 1},
 	}
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
 	if len(msgs) != 0 {
 		t.Errorf("want no message, got %v", msgs)
 	}
@@ -478,7 +478,7 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
 
 	const parseAck = "Skipped content scan of file: container could not be parsed."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != parseAck {
@@ -512,7 +512,7 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
 	const want = "Skipped leak scan of 2 file(s): temp dir unavailable."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want {
 		t.Fatalf("want %q only, got %v", want, msgs)
@@ -534,7 +534,7 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	in := scanInput{dir: filepath.Join(dir, "missing")}
 
 	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
-	cfg := leakTestConfig(nil)
+	cfg := secretsTestConfig(nil)
 	msgs, noTempDir := stageFile(context.Background(), &in, file, archiveLimits(cfg.General))
 	if noTempDir {
 		t.Error("the temp dir exists; only the write failed")
@@ -550,11 +550,11 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	}
 }
 
-// TestLeakSelectorAdmission pins what a leak [[rule]]'s include/exclude lists
-// mean now that one compiled selector serves both leak-scan gates. Rows marked
+// TestSecretSelectorAdmission pins what a secrets [[rule]]'s include/exclude lists
+// mean now that one compiled selector serves both secrets-scan gates. Rows marked
 // "preserved" admit the subject the old per-check filter admitted; rows that
 // moved name their declared change.
-func TestLeakSelectorAdmission(t *testing.T) {
+func TestSecretSelectorAdmission(t *testing.T) {
 	tests := []struct {
 		name    string
 		include []string
@@ -598,16 +598,16 @@ func TestLeakSelectorAdmission(t *testing.T) {
 	}
 }
 
-// TestLeakSelectorRejectedAtLoad pins change (c) in its new home: the lists that
+// TestSecretSelectorRejectedAtLoad pins change (c) in its new home: the lists that
 // cannot be honoured are refused at LOAD instead of skipping an already-started
 // scan. The scan itself no longer compiles anything, so there is no runtime
 // fail-closed branch left to test.
 //
-// The gate is Compile, which validates DISABLED rules too - the leak rule
+// The gate is Compile, which validates DISABLED rules too - the secrets rule
 // ships disabled, and its lists are compiled through exactly the constructor
 // exercised here (ruleSpecs + compileRuleSelectors). That Compile validates a
 // disabled rule at all is pinned by TestCompileValidatesDisabledRules.
-func TestLeakSelectorRejectedAtLoad(t *testing.T) {
+func TestSecretSelectorRejectedAtLoad(t *testing.T) {
 	tests := []struct {
 		name    string
 		include []string
@@ -627,15 +627,15 @@ func TestLeakSelectorRejectedAtLoad(t *testing.T) {
 				Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false,
 				Include: tt.include, Exclude: tt.exclude,
 			}})}
-			assertLeakListsRefused(t, cfg)
+			assertSecretListsRefused(t, cfg)
 		})
 	}
 }
 
-// assertLeakListsRefused compiles the leak rule cfg declares and demands that
+// assertSecretListsRefused compiles the secrets rule cfg declares and demands that
 // its lists are refused, with the scan DISABLED - the shipped state, which
 // Compile validates like any other rule.
-func assertLeakListsRefused(t *testing.T, cfg *config.Config) {
+func assertSecretListsRefused(t *testing.T, cfg *config.Config) {
 	t.Helper()
 	specs, err := ruleSpecs(cfg, NewRegistry())
 	if err != nil {
@@ -660,12 +660,12 @@ func assertLeakListsRefused(t *testing.T, cfg *config.Config) {
 	t.Fatal("no IsFreeOfSecrets spec assembled")
 }
 
-// TestLeakFilterGatesFilesAndMembers is the wiring test: ONE compiled selector
+// TestSecretFilterGatesFilesAndMembers is the wiring test: ONE compiled selector
 // filters top-level files and archive members within a single scan, so a
 // pattern like `secret.*\.txt$` drops both. The uppercase member pins the
 // case-SENSITIVE member matching, and the nested file pins the RelPath subject
 // - `^sub/` reaches a nested file exactly as it would reach a nested member.
-func TestLeakFilterGatesFilesAndMembers(t *testing.T) {
+func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 	dir := t.TempDir()
 	dropped := filepath.Join(dir, "secret-notes.txt")
 	kept := filepath.Join(dir, "public.txt")
@@ -681,8 +681,8 @@ func TestLeakFilterGatesFilesAndMembers(t *testing.T) {
 		{"inner/SECRET.txt", "token = abc\n"},
 	})
 
-	cfg := leakTestConfig(nil)
-	leakRule(t, &cfg).Exclude = []string{`secret.*\.txt$`, `^sub/`}
+	cfg := secretsTestConfig(nil)
+	secretsRuleSpec(t, &cfg).Exclude = []string{`secret.*\.txt$`, `^sub/`}
 
 	// RelPath is what the file gate matches; the collectors set it (here by
 	// hand, since the repository is built without one).
@@ -713,12 +713,12 @@ func TestLeakFilterGatesFilesAndMembers(t *testing.T) {
 	}
 }
 
-func TestCondenseLeakFindingsMemberMapping(t *testing.T) {
+func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
 	member := structs.ToFileWithDisplay("/data/data.zip", "inner/secret.txt", "inner/secret.txt", 12, "", "data.zip")
 	in := scanInput{sources: map[string]structs.File{"/tmp/pc-leakcheck-x/a000/0000_secret.txt": member}}
 	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-leakcheck-x/a000/0000_secret.txt"}}
 
-	msgs := condenseLeakFindings(findings, &in)
+	msgs := condenseSecretFindings(findings, &in)
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(msgs))
 	}
@@ -731,23 +731,23 @@ func TestCondenseLeakFindingsMemberMapping(t *testing.T) {
 	}
 }
 
-func TestFormatLeakLinesCap(t *testing.T) {
-	got := formatLeakLines([]int{9, 1, 5, 3, 7, 11, 13})
+func TestFormatSecretLinesCap(t *testing.T) {
+	got := formatSecretLines([]int{9, 1, 5, 3, 7, 11, 13})
 	want := "lines 1, 3, 5, 7, 9 +2 more"
 	if got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
-	if got := formatLeakLines([]int{4}); got != "line 4" {
+	if got := formatSecretLines([]int{4}); got != "line 4" {
 		t.Errorf("single line format wrong: %q", got)
 	}
 }
 
-func TestLeakAttrsDefaults(t *testing.T) {
-	a := leakAttrsFrom(nil, &config.GeneralConfig{MaxCores: 64})
+func TestSecretAttrsDefaults(t *testing.T) {
+	a := secretAttrsFrom(nil, &config.GeneralConfig{MaxCores: 64})
 	if a.binary != "" || a.timeoutSeconds != 120 || a.maxProcs != 4 || a.maxFileSize != 0 {
 		t.Errorf("unexpected defaults: %+v", a)
 	}
-	a = leakAttrsFrom(map[string]interface{}{
+	a = secretAttrsFrom(map[string]interface{}{
 		"binary": "/opt/bl", "timeoutSeconds": int64(30), "maxProcs": int64(1), "maxFileSize": int64(4096),
 	}, &config.GeneralConfig{MaxCores: 64})
 	if a.binary != "/opt/bl" || a.timeoutSeconds != 30 || a.maxProcs != 1 || a.maxFileSize != 4096 {
@@ -768,21 +768,21 @@ func TestNewSecretScannerDefaultBinary(t *testing.T) {
 	}
 }
 
-// TestLeakAttrsInheritMaxCores pins that the CHILD scanner obeys the CONFIGURED
+// TestSecretAttrsInheritMaxCores pins that the CHILD scanner obeys the CONFIGURED
 // CPU cap: it is a separate process, so it inherits nothing from this one's
 // GOMAXPROCS and would otherwise be the single place that ignores the cap.
-func TestLeakAttrsInheritMaxCores(t *testing.T) {
-	capped := leakAttrsFrom(map[string]interface{}{"maxProcs": int64(8)}, &config.GeneralConfig{MaxCores: 2})
+func TestSecretAttrsInheritMaxCores(t *testing.T) {
+	capped := secretAttrsFrom(map[string]interface{}{"maxProcs": int64(8)}, &config.GeneralConfig{MaxCores: 2})
 	if capped.maxProcs != 2 {
 		t.Errorf("maxProcs %d: the rule asked for 8 on a 2-core budget, want the budget", capped.maxProcs)
 	}
 	// Below the budget the rule's own, smaller number stands.
-	under := leakAttrsFrom(map[string]interface{}{"maxProcs": int64(1)}, &config.GeneralConfig{MaxCores: 8})
+	under := secretAttrsFrom(map[string]interface{}{"maxProcs": int64(1)}, &config.GeneralConfig{MaxCores: 8})
 	if under.maxProcs != 1 {
 		t.Errorf("maxProcs %d: the budget must not RAISE the rule's own limit", under.maxProcs)
 	}
 	// The rule setting nothing still takes the budget, not its own default.
-	silent := leakAttrsFrom(nil, &config.GeneralConfig{MaxCores: 1})
+	silent := secretAttrsFrom(nil, &config.GeneralConfig{MaxCores: 1})
 	if silent.maxProcs != 1 {
 		t.Errorf("maxProcs %d with no rule param on a 1-core budget, want 1", silent.maxProcs)
 	}
@@ -796,15 +796,15 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 	content := tempFile([]byte("nothing to find\n"))
 	defer os.Remove(content)
 
-	cfg := leakTestConfig(&config.GeneralConfig{
+	cfg := secretsTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     10 * 1024 * 1024,
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024 * 1024,
 		MaxCores:               2,
 	})
-	rule := leakRule(t, &cfg)
+	rule := secretsRuleSpec(t, &cfg)
 	if len(rule.Params) != 1 {
-		t.Fatalf("the leak rule carries %d parameter sets, want the fixture's one", len(rule.Params))
+		t.Fatalf("the secrets rule carries %d parameter sets, want the fixture's one", len(rule.Params))
 	}
 	rule.Params[0]["maxProcs"] = int64(8)
 
@@ -821,10 +821,10 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 // a parameter set carrying it is a load error, not a second switch over the
 // scan that the rule's own one would silently disagree with.
 func TestSecretParamsRefuseEnabled(t *testing.T) {
-	cfg := leakTestConfig(nil)
-	spec := leakRule(t, &cfg)
+	cfg := secretsTestConfig(nil)
+	spec := secretsRuleSpec(t, &cfg)
 	if len(spec.Params) != 1 {
-		t.Fatalf("the leak rule carries %d parameter sets, want the fixture's one", len(spec.Params))
+		t.Fatalf("the secrets rule carries %d parameter sets, want the fixture's one", len(spec.Params))
 	}
 	spec.Params[0]["enabled"] = true
 
@@ -991,7 +991,7 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	for _, path := range []string{text, docx} {
 		name := filepath.Base(path)
 		t.Run(name, func(t *testing.T) {
-			cfg := leakTestConfig(nil)
+			cfg := secretsTestConfig(nil)
 			file := structs.File{Path: path, Name: name, Size: structs.GetFileSize(path)}
 			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{file}})
 			found := false

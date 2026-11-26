@@ -10,8 +10,8 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// leakTempName strips characters that are unsafe in a temp file name.
-var leakTempName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+// scanNameUnsafe strips characters that are unsafe in a temp file name.
+var scanNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 // scanInput is what one scanner run sees: files scanned where they are, and
 // bytes pc produced (archive members, extracted text) written to one private
@@ -37,7 +37,7 @@ func (in *scanInput) addData(src structs.File, name string, data []byte, extract
 	if err := in.makeDir(); err != nil {
 		return err
 	}
-	base := leakTempName.ReplaceAllString(path.Base(name), "_")
+	base := scanNameUnsafe.ReplaceAllString(path.Base(name), "_")
 	if extracted {
 		base += ".txt"
 	}

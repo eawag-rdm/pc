@@ -249,7 +249,7 @@ func TestCompileReportsTwinsWithSiblingFaults(t *testing.T) {
 	}
 }
 
-// TestCompileSkipsDisabledSecretScan pins the phase gate's new home: the leak
+// TestCompileSkipsDisabledSecretScan pins the phase gate's new home: the secrets
 // scan runs off its rule's enabled flag, so a disabled scan is simply not in
 // the plan.
 func TestCompileSkipsDisabledSecretScan(t *testing.T) {
@@ -266,7 +266,7 @@ func TestCompileSkipsDisabledSecretScan(t *testing.T) {
 			found = found || entry.Def.Name == "IsFreeOfSecrets"
 		}
 		if found != enabled {
-			t.Errorf("enabled = %v: leak rule in plan = %v", enabled, found)
+			t.Errorf("enabled = %v: secrets rule in plan = %v", enabled, found)
 		}
 	}
 }

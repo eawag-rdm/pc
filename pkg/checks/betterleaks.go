@@ -49,13 +49,13 @@ func newSecretScanner(binary string, maxProcs int, probe bool) (secretScanner, e
 // betterleaks is the secretScanner backed by the external betterleaks binary.
 // This file owns how it is run: the default binary and the PATH probe, its
 // flags, the child process and how its CPU use is capped, its report format
-// and report caps. How many procs comes from the rule (leakcheck.go).
+// and report caps. How many procs comes from the rule (secrets.go).
 type betterleaks struct {
 	binary   string
 	maxProcs int // > 0 caps the child's GOMAXPROCS
 }
 
-// blFinding is the subset of a betterleaks JSON report entry the leak check
+// blFinding is the subset of a betterleaks JSON report entry the secrets check
 // consumes. The Secret/Match report fields are deliberately not decoded: the
 // scanner runs with --redact=100 and secret values must never reach analysis
 // output.
