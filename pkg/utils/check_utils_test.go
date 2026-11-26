@@ -19,10 +19,10 @@ import (
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed
 // as one: the check pipeline extracts in a subprocess started from the running
-// executable, which under `go test` is this test binary. Precautionary - no
-// fixture here is a PDF today, but without the handover the pool refuses to
-// start workers at all, so the first PDF fixture added would be acked as an
-// unavailable engine while the suite stayed green: a silent scanning gap.
+// executable, which under `go test` is this test binary. Without the handover
+// the pool refuses to start workers at all, so a PDF fixture - today only the
+// secrets benchmark's - would be acked as an unavailable engine while the
+// suite stayed green: a silent scanning gap.
 func TestMain(m *testing.M) {
 	readers.HandlePDFWorkerSentinel()
 	os.Exit(m.Run())
