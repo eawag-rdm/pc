@@ -285,12 +285,14 @@ func lzma2PairArchive(t *testing.T, prop0, prop1 byte) string {
 }
 
 // The limit holds for the sum over a folder's coders, each built with its own
-// dictionary.
+// dictionary. The sum saturates: 4 KiB plus an out-of-formula coder
+// (math.MaxUint64) must not wrap around to a small size.
 func TestSevenZipDictionaryLimit_FolderSum(t *testing.T) {
 	const limit = 4 << 20
 	setDictionaryLimit(t, limit)
 	path := lzma2PairArchive(t, 18, 18) // 2 MiB each
 	assertMemberAccepted(t, path, limit)
+	assertMemberRefused(t, lzma2PairArchive(t, 0, 41), limit)
 
 	setDictionaryLimit(t, limit-1)
 	assertHeapFlat(t, func() { assertMemberRefused(t, path, limit-1) })
