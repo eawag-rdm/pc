@@ -1,8 +1,10 @@
 package checks
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -151,7 +153,9 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // them, and the members of the rest are extracted through the same size-gated
 // iterator as the keyword checks (general.maxArchiveFileSize per member,
 // general.maxTotalArchiveMemory per archive) into a private temp directory.
-// The scanner itself never unpacks anything (--max-archive-depth 0).
+// Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
+// them, as their archive-member twins are. The scanner itself never unpacks
+// anything (--max-archive-depth 0).
 func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs leakAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
 	var messages []structs.Message
 
@@ -190,20 +194,28 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 
 	in := scanInput{sources: make(map[string]structs.File, len(plain))}
 	defer in.cleanup()
+	unstaged := 0 // files left unscanned because the temp dir is unavailable
 	for _, f := range plain {
-		in.addFile(f)
+		notes, noTempDir := stageFile(ctx, &in, f, limits)
+		messages = append(messages, notes...)
+		if noTempDir {
+			unstaged++
+		}
 	}
 
 	// Extract archive members (size-gated, text members only - the same
 	// iterator the keyword checks use) into a temp dir for scanning.
 	if len(archives) > 0 {
-		if err := in.makeDir(); err != nil {
-			output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", err)
-			reason := fmt.Sprintf("Skipped leak scan of %d archive(s): temp dir unavailable.", len(archives))
-			messages = append(messages, structs.Message{Content: reason, Source: structs.Repository{}, Skipped: true, Reason: reason})
+		if in.makeDir() != nil {
+			unstaged += len(archives)
 		} else {
 			messages = append(messages, extractArchivesForLeakScan(ctx, limits, memberFilter, archives, &in)...)
 		}
+	}
+	if unstaged > 0 {
+		output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", in.dirErr)
+		reason := fmt.Sprintf("Skipped leak scan of %d file(s): temp dir unavailable.", unstaged)
+		messages = append(messages, structs.Message{Content: reason, Source: structs.Repository{}, Skipped: true, Reason: reason})
 	}
 
 	if len(in.paths) == 0 {
@@ -242,16 +254,50 @@ func isExtractedTextMember(memberName string) bool {
 	return strings.EqualFold(filepath.Ext(memberName), ".pdf")
 }
 
+// fileTempCopyFailedReason acknowledges a file whose extracted text could not
+// be written for the scanner.
+const fileTempCopyFailedReason = "Skipped leak scan of file: a temporary copy of its text could not be written."
+
+// stageFile hands one top-level file to the scanner and returns the
+// acknowledgements staging it produced. A pdf/xlsx/docx goes as the text pc
+// extracts from it, with the same acknowledgements the keyword check shows: the
+// scanner cannot read those formats itself. Any other file - and one that is
+// not really a zip or a PDF - is scanned where it is. Only a regular file is
+// opened here: a FIFO would block the read, and a directory is the scanner's.
+// noTempDir reports extracted text left unscanned because the temp dir could
+// not be created; the caller acknowledges those files in one message.
+func stageFile(ctx context.Context, in *scanInput, f structs.File, limits readers.ArchiveLimits) (notes []structs.Message, noTempDir bool) {
+	if fi, err := os.Stat(f.Path); err != nil || !fi.Mode().IsRegular() {
+		in.addFile(f)
+		return nil, false
+	}
+	text, notes, ok := extractFileText(ctx, f, limits)
+	if !ok {
+		in.addFile(f)
+		return nil, false
+	}
+	if len(text.units) == 0 {
+		return notes, false
+	}
+	if in.makeDir() != nil {
+		return notes, true
+	}
+	if err := in.addData(f, f.Name, bytes.Join(text.units, []byte("\n")), true); err != nil {
+		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", f.Name, err)
+		notes = append(notes, structs.Message{Content: fileTempCopyFailedReason, Source: f, Skipped: true, Transient: true, Reason: fileTempCopyFailedReason})
+	}
+	return notes, false
+}
+
 // extractArchivesForLeakScan hands the size-gated text members of each archive
 // to the scanner input and returns the iterator's skip acknowledgements (member
 // too large / memory budget reached). A member whose temp copy cannot be
 // written is logged and left out; the walk goes on with the next one.
 //
-// NOTE: this iterator is independent of the keyword check's, so container
-// members (pdf/xlsx/docx) are extracted a second time when both checks run,
-// and the per-archive PDF time budget applies per iterator (two passes = two
-// budgets). Acceptable while the secret scan stays opt-in; sharing one
-// extraction across checks needs the fast/slow check split.
+// NOTE: the secret scan extracts on its own, apart from the keyword check:
+// with both checks on, every archive and every top-level pdf/xlsx/docx is
+// extracted twice, once per check, and the per-archive PDF time budget applies
+// per pass (two passes = two budgets).
 //
 // memberFilter is the rule's own selector, matched against the member path by
 // the iterator. nil means "no filter, admit every member" - a convenience for

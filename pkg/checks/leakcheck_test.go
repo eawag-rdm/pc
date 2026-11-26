@@ -14,24 +14,54 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// fakeScanner writes a shell script that logs its args and prints the given
-// report on stdout, standing in for the betterleaks binary.
+// echoReport makes fakeScanner report one finding (rule "fake-rule", line 1)
+// for every file path it is given, so a test can map findings back to sources
+// whose temp paths it cannot know in advance.
+const echoReport = "ECHO"
+
+// fakeScanner writes a shell script that logs its args, and the content of
+// every file it is given (to contents.txt beside the args log, each file
+// headed by "== <path>"), and prints the given report on stdout, standing in
+// for the betterleaks binary.
 func fakeScanner(t *testing.T, report string) (binPath string, argsFile string) {
 	t.Helper()
 	dir := t.TempDir()
 	binPath = filepath.Join(dir, "fake-betterleaks")
 	argsFile = filepath.Join(dir, "args.txt")
+	contentsFile := filepath.Join(dir, "contents.txt")
 	// The redirect target MUST stay quoted: t.TempDir() puts the subtest name
 	// into the path, and an unquoted parenthesis or space kills the script
 	// silently - which would make every "the scanner never ran" assertion pass
 	// for the wrong reason.
 	// The child's CPU cap arrives as an environment variable, not an argument,
 	// so the log carries it too - it is the only place the cap is observable.
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argsFile + "\"\nprintf 'GOMAXPROCS=%s\\n' \"$GOMAXPROCS\" >> \"" + argsFile + "\"\ncat <<'EOF'\n" + report + "\nEOF\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argsFile + "\"\nprintf 'GOMAXPROCS=%s\\n' \"$GOMAXPROCS\" >> \"" + argsFile + "\"\n" +
+		"for a in \"$@\"; do if [ -f \"$a\" ]; then printf '== %s\\n' \"$a\" >> \"" + contentsFile + "\"; cat \"$a\" >> \"" + contentsFile + "\"; printf '\\n' >> \"" + contentsFile + "\"; fi; done\n"
+	if report == echoReport {
+		script += "sep=''; printf '['; for a in \"$@\"; do if [ -f \"$a\" ]; then printf '%s{\"RuleID\":\"fake-rule\",\"StartLine\":1,\"File\":\"%s\"}' \"$sep\" \"$a\"; sep=','; fi; done; printf ']\\n'\n"
+	} else {
+		script += "cat <<'EOF'\n" + report + "\nEOF\n"
+	}
 	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return binPath, argsFile
+}
+
+// scannedContents returns what fakeScanner logged of the files it was given,
+// keyed by path; nil when the scanner never ran.
+func scannedContents(t *testing.T, argsFile string) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(argsFile), "contents.txt"))
+	if err != nil {
+		return nil
+	}
+	got := map[string]string{}
+	for _, entry := range strings.Split("\n"+string(raw), "\n== ")[1:] {
+		p, content, _ := strings.Cut(entry, "\n")
+		got[p] = content
+	}
+	return got
 }
 
 // zipMember is one entry of a test zip. makeZip writes the entries IN THE ORDER
@@ -331,6 +361,195 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	}
 	if !foundAck {
 		t.Errorf("a write failure must not drop already-recorded skip acknowledgements, got %v", messages)
+	}
+}
+
+// docxXML is a minimal word/document.xml with one paragraph per text.
+func docxXML(paragraphs ...string) string {
+	var body strings.Builder
+	for _, p := range paragraphs {
+		body.WriteString("<w:p><w:r><w:t>" + p + "</w:t></w:r></w:p>")
+	}
+	return `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body.String() + `</w:body></w:document>`
+}
+
+// TestIsFreeOfSecretsTopLevelContainers pins A10: a top-level pdf, xlsx or docx
+// reaches the scanner as the text pc extracts from it, in a .txt temp file, and
+// a finding in it is reported against the original file. The scanner cannot
+// read those formats itself, so passing them raw scanned nothing.
+func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
+	dir := t.TempDir()
+	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("first", "token in docx")}})
+	pdf := writePDFFixture(t, buildTestPDF("clean page", "token in pdf"))
+	tests := []struct {
+		file structs.File
+		text string // a piece of the text the scanner must see
+	}{
+		{structs.File{Path: docx, Name: "notes.docx"}, "token in docx"},
+		{structs.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}, "column2"},
+		{pdf, "token in pdf"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file.Name, func(t *testing.T) {
+			bin, argsFile := fakeScanner(t, echoReport)
+			tt.file.Size = structs.GetFileSize(tt.file.Path)
+			msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: []structs.File{tt.file}})
+
+			contents := scannedContents(t, argsFile)
+			if len(contents) != 1 {
+				t.Fatalf("want exactly the extracted text scanned, got %v", contents)
+			}
+			for p, content := range contents {
+				if p == tt.file.Path || !strings.HasSuffix(p, "_"+tt.file.Name+".txt") {
+					t.Errorf("the scanner must get a .txt copy of the extracted text, got %q", p)
+				}
+				if !strings.Contains(content, tt.text) {
+					t.Errorf("the scanned copy lacks %q: %q", tt.text, content)
+				}
+			}
+			if len(msgs) != 1 || msgs[0].Skipped {
+				t.Fatalf("want one finding, got %v", msgs)
+			}
+			if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != tt.file.Name || src.Path != tt.file.Path {
+				t.Errorf("finding not mapped back to %s: %+v", tt.file.Name, msgs[0].Source)
+			}
+		})
+	}
+}
+
+// TestIsFreeOfSecretsTopLevelNonContainers pins the fall-through: a file named
+// like a container that is not one (no zip, no %PDF magic), and a directory so
+// named, reach the scanner as themselves, with no acknowledgement.
+func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
+	dir := t.TempDir()
+	fakeDOCX := filepath.Join(dir, "fake.docx")
+	fakePDF := filepath.Join(dir, "fake.pdf")
+	folder := filepath.Join(dir, "folder.pdf")
+	for _, p := range []string{fakeDOCX, fakePDF} {
+		if err := os.WriteFile(p, []byte("token = abc\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bin, argsFile := fakeScanner(t, "null")
+	files := []structs.File{
+		{Path: fakeDOCX, Name: "fake.docx", Size: 12},
+		{Path: fakePDF, Name: "fake.pdf", Size: 12},
+		{Path: folder, Name: "folder.pdf", Size: 1},
+	}
+	msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: files})
+	if len(msgs) != 0 {
+		t.Errorf("want no message, got %v", msgs)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if !strings.Contains(string(args), f.Path+"\n") {
+			t.Errorf("%s must reach the scanner as itself: %s", f.Name, args)
+		}
+	}
+}
+
+// TestIsFreeOfSecretsDamagedContainer pins the acknowledgement: a docx pc cannot
+// parse gives the keyword check's skip reason and is not passed raw, where the
+// scanner would read nothing of it and say nothing.
+func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
+	dir := t.TempDir()
+	// Two word/document.xml parts: refused as unparsable.
+	damaged := makeZip(t, dir, "notes.docx", []zipMember{
+		{"word/document.xml", docxXML("token")},
+		{"word/document.xml", docxXML("token")},
+	})
+	plain := filepath.Join(dir, "plain.txt")
+	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin, argsFile := fakeScanner(t, "null")
+	files := []structs.File{
+		{Path: damaged, Name: "notes.docx", Size: structs.GetFileSize(damaged)},
+		{Path: plain, Name: "plain.txt", Size: 8},
+	}
+	msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: files})
+
+	const parseAck = "Skipped content scan of file: container could not be parsed."
+	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != parseAck {
+		t.Fatalf("want the parse acknowledgement only, got %v", msgs)
+	}
+	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != "notes.docx" {
+		t.Errorf("acknowledgement not on the docx: %+v", msgs[0].Source)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(args), damaged) || strings.Contains(string(args), "notes.docx") {
+		t.Errorf("a damaged docx must not reach the scanner: %s", args)
+	}
+}
+
+// TestIsFreeOfSecretsTempDirUnavailable pins the one acknowledgement for a temp
+// dir that cannot be created: it counts every file left unscanned for it - the
+// archive and the docx whose text needed a copy - and the rest is still scanned.
+func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
+	zipPath := makeZip(t, dir, "data.zip", []zipMember{{"inner.txt", "token = abc\n"}})
+	plain := filepath.Join(dir, "plain.txt")
+	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin, argsFile := fakeScanner(t, "null")
+	// A temp root that does not exist makes the temp dir's creation fail.
+	t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
+
+	files := []structs.File{
+		{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)},
+		{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true},
+		{Path: plain, Name: "plain.txt", Size: 8},
+	}
+	msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: files})
+	const want = "Skipped leak scan of 2 file(s): temp dir unavailable."
+	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want {
+		t.Fatalf("want %q only, got %v", want, msgs)
+	}
+	if _, ok := msgs[0].Source.(structs.Repository); !ok {
+		t.Errorf("acknowledgement not on the repository: %+v", msgs[0].Source)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), plain+"\n") {
+		t.Errorf("the plain file must still be scanned: %s", args)
+	}
+}
+
+// TestStageFileTempCopyFailure pins that extracted text the scan could not
+// write is acknowledged on its file, not only logged.
+func TestStageFileTempCopyFailure(t *testing.T) {
+	dir := t.TempDir()
+	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
+	// A temp dir that does not exist makes the write of the copy fail.
+	in := scanInput{dir: filepath.Join(dir, "missing")}
+
+	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
+	cfg := leakTestConfig("unused", nil)
+	msgs, noTempDir := stageFile(context.Background(), &in, file, archiveLimits(cfg.General))
+	if noTempDir {
+		t.Error("the temp dir exists; only the write failed")
+	}
+	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != fileTempCopyFailedReason || !msgs[0].Transient {
+		t.Fatalf("want one transient temp-copy acknowledgement, got %v", msgs)
+	}
+	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != "notes.docx" {
+		t.Errorf("acknowledgement not on the docx: %+v", msgs[0].Source)
+	}
+	if len(in.paths) != 0 {
+		t.Errorf("nothing may reach the scanner, got %v", in.paths)
 	}
 }
 

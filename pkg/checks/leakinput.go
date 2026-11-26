@@ -18,6 +18,7 @@ var leakTempName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 // temp directory.
 type scanInput struct {
 	dir     string // created by makeDir, 0o700; "" until then
+	dirErr  error  // why makeDir failed; it is not retried
 	seq     int    // numbers the temp files, so equal base names never collide
 	paths   []string
 	sources map[string]structs.File // scanner path -> the File a finding is reported against
@@ -50,16 +51,13 @@ func (in *scanInput) addData(src structs.File, name string, data []byte, extract
 }
 
 // makeDir creates the temp directory unless it exists; addData calls it too.
+// A failure is remembered and returned again, without a retry.
 func (in *scanInput) makeDir() error {
-	if in.dir != "" {
-		return nil
+	if in.dir != "" || in.dirErr != nil {
+		return in.dirErr
 	}
-	dir, err := os.MkdirTemp("", "pc-leakcheck-")
-	if err != nil {
-		return err
-	}
-	in.dir = dir
-	return nil
+	in.dir, in.dirErr = os.MkdirTemp("", "pc-leakcheck-")
+	return in.dirErr
 }
 
 func (in *scanInput) register(p string, f structs.File) {
