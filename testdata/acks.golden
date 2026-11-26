@@ -1,0 +1,77 @@
+# Every acknowledgement sentence pc builds for a scan it could not do in full.
+# One line per sentence: id, subject, transient|cached, content (tab-separated).
+# subject: archive (the archive itself), member:<path> (one archive member),
+# file (the file the check was handed) or repository.
+# Read by pkg/readers/acks_golden_test.go and pkg/checks/acks_golden_test.go.
+
+# The archive iterator: the archive as a whole.
+archive-7z-dictionary	archive	cached	Skipped content scan of archive: 7z dictionary exceeds the total archive memory limit (104857600 bytes).
+archive-7z-encrypted	archive	cached	Skipped content scan of archive: archive is encrypted.
+archive-7z-header	archive	cached	Skipped content scan of archive: 7z header exceeds the parser's limits.
+archive-corrupt	archive	cached	Skipped content scan of archive: archive is corrupt or not a valid archive.
+archive-damaged	archive	cached	Stopped content scan of archive: archive is corrupt or truncated; scanned only the members before the damage.
+archive-declared-size	archive	cached	Skipped content scan of archive: total declared uncompressed size exceeds 4x the total archive memory limit (20 bytes).
+archive-member-count	archive	cached	Skipped content scan of archive: scannable member count exceeds maximum (7).
+archive-ooxml-budget	archive	cached	Stopped content scan of OOXML members in archive: they exceed the per-archive budget (4x the total archive memory limit, 3500 bytes); the remaining OOXML members were not scanned.
+archive-pdf-engine	archive	transient	Stopped PDF extraction for archive: PDF engine unavailable; PDF members not scanned.
+archive-pdf-time	archive	cached	Stopped PDF extraction for archive: cumulative PDF extraction time exceeds 2m0s; remaining PDF members not scanned.
+archive-unreadable	archive	transient	Skipped content scan of archive: archive could not be read.
+archive-walk-cap	archive	cached	Stopped content scan of archive: decompressed data exceeds 4x the total archive memory limit (3000 bytes).
+
+# The archive iterator: one member.
+member-7z-dictionary	member:a.txt	cached	Skipped content scan of archive member: 7z dictionary exceeds the total archive memory limit (104857600 bytes).
+member-7z-encrypted	member:a.txt	cached	Skipped content scan of archive member: member is encrypted.
+member-7z-header	member:a.txt	cached	Skipped content scan of archive member: 7z header exceeds the parser's limits.
+member-memory	member:d.txt	cached	Skipped content scan of archive member: would exceed total archive memory limit (3000 bytes).
+member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (member limit 1000 bytes, total limit 3000 bytes).
+member-ooxml-incomplete-document	member:report.docx	cached	Content scan of archive member incomplete: parts of the document could not be read; scanned the rest.
+member-ooxml-incomplete-workbook	member:bad.xlsx	cached	Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest.
+member-ooxml-truncated	member:big.xlsx	cached	Stopped content scan of archive member: extracted text exceeds 16384 bytes; scanned the first part only.
+member-ooxml-unparsable	member:dup.docx	cached	Skipped content scan of archive member: container could not be parsed.
+member-overrun	member:m.txt	cached	Skipped content scan of archive member: content exceeds declared size (77 bytes).
+member-pdf-crashed	member:a.pdf	cached	Skipped content scan of archive member: PDF worker crashed on the document.
+member-pdf-no-text	member:scan.pdf	cached	Skipped content scan of archive member: PDF contains no extractable text.
+member-pdf-pages	member:two.pdf	cached	Skipped content scan of archive member: PDF exceeds the maximum page count (1).
+member-pdf-password	member:locked.pdf	cached	Skipped content scan of archive member: PDF is password-protected.
+member-pdf-timeout	member:slow.pdf	cached	Skipped content scan of archive member: PDF extraction timed out.
+member-pdf-too-large	member:big.pdf	cached	Skipped content scan of archive member: PDF exceeds the maximum PDF size (100 bytes).
+member-pdf-truncated	member:dense.pdf	cached	Stopped content scan of archive member: PDF exceeds 500 pages or 4096 extracted bytes; scanned the first part only.
+member-pdf-unparsable	member:bad.pdf	cached	Skipped content scan of archive member: PDF could not be parsed.
+member-size	member:dir/big.txt	cached	Skipped content scan of archive member: size (1500 bytes) exceeds maximum archive member size (1000 bytes).
+member-unreadable	member:a.txt	cached	Skipped content scan of archive member: member could not be read.
+member-unreadable-transient	member:m.txt	transient	Skipped content scan of archive member: member could not be read.
+
+# Top-level pdf, xlsx and docx text extraction (both content checks).
+file-ooxml-declared	file	cached	Skipped content scan of file: container declares more data than allowed (member limit 1000 bytes, total limit 3000 bytes).
+file-ooxml-incomplete-document	file	cached	Content scan of file incomplete: parts of the document could not be read; scanned the rest.
+file-ooxml-incomplete-workbook	file	cached	Content scan of file incomplete: parts of the workbook could not be read; scanned the rest.
+file-ooxml-truncated	file	cached	Stopped content scan of file: extracted text exceeds 1000 bytes; scanned the first part only.
+file-ooxml-unparsable	file	cached	Skipped content scan of file: container could not be parsed.
+file-pdf-crashed	file	cached	Skipped content scan of file: PDF worker crashed on the document.
+file-pdf-engine	file	transient	Skipped content scan of file: PDF engine unavailable.
+file-pdf-no-text	file	cached	Skipped content scan of file: PDF contains no extractable text.
+file-pdf-pages	file	cached	Skipped content scan of file: PDF exceeds the maximum page count (1).
+file-pdf-timeout	file	cached	Skipped content scan of file: PDF extraction timed out.
+file-pdf-password	file	cached	Skipped content scan of file: PDF is password-protected.
+file-pdf-too-large	file	cached	Skipped content scan of file: PDF exceeds the maximum PDF size (100 bytes).
+file-pdf-truncated	file	cached	Stopped content scan of file: PDF exceeds 5 pages or 10 extracted bytes; scanned the first part only.
+file-pdf-unparsable	file	cached	Skipped content scan of file: PDF could not be parsed.
+file-unreadable	file	transient	Skipped content scan of file: file could not be read.
+file-unreadable-cached	file	cached	Skipped content scan of file: file could not be read.
+
+# The keyword check.
+keyword-archive-unreadable	file	transient	Skipped content scan of archive: archive could not be read.
+keyword-binary	file	cached	Binary file detected
+keyword-file-unreadable	file	transient	Skipped content scan of file: file could not be read.
+keyword-oversize-archive	file	cached	Skipped content scan of archive: file size (2000 bytes) exceeds maximum (1000 bytes).
+keyword-oversize-file	file	cached	Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes).
+
+# The secrets check.
+leak-did-not-run	repository	cached	Leak scan did not run: scanner exited with status 2
+leak-oversize	repository	cached	Skipped leak scan of 1 file(s): file size exceeds maximum (1000 bytes).
+leak-oversize-rule	repository	cached	Skipped leak scan of 1 file(s): file size exceeds the rule's maxFileSize (500 bytes).
+leak-temp-copy	file	transient	Skipped leak scan of file: a temporary copy of its text could not be written.
+leak-temp-dir	repository	cached	Skipped leak scan of 1 file(s): temp dir unavailable.
+
+# The table-of-contents check.
+readme-unreadable	file	cached	Skipped table-of-contents check: the ReadMe could not be read.
