@@ -19,7 +19,9 @@ type secretFinding struct {
 	Line int
 }
 
-// secretScanner scans files on disk; findings name the path they were found in.
+// secretScanner scans files on disk. Every path it is handed is absolute and
+// names a regular file, with symlinks resolved, and every finding names the
+// exact path it was handed: that is how pc maps a finding back to its file.
 // It must not unpack archives: pc hands it archive members already extracted,
 // within the configured size limits.
 type secretScanner interface {

@@ -1066,6 +1066,143 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	}
 }
 
+// TestIsFreeOfSecretsRelativePaths pins a repository listed by relative
+// paths, as a relative CLI -location gives: the scanner is handed only
+// absolute paths - betterleaks refuses any other - and a finding in a file
+// scanned in place, and in an archive member's copy, maps back to its File.
+func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("plain.txt", []byte("token = abc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	makeZip(t, ".", "data.zip", []zipMember{{"inner.txt", "token = abc\n"}})
+	files := []structs.File{
+		{Path: "plain.txt", Name: "plain.txt", Size: 12},
+		{Path: filepath.Join(".", "data.zip"), Name: "data.zip", Size: structs.GetFileSize("data.zip"), IsArchive: true},
+	}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+
+	if len(fake.paths) != 2 {
+		t.Fatalf("want the file and the member handed on, got %v", fake.paths)
+	}
+	for _, p := range fake.paths {
+		if !filepath.IsAbs(p) {
+			t.Errorf("relative path handed to the scanner: %q", p)
+		}
+	}
+	var sources []string
+	for _, m := range msgs {
+		src, ok := m.Source.(structs.File)
+		if !ok {
+			t.Errorf("finding not mapped back to a file: %+v", m)
+			continue
+		}
+		sources = append(sources, src.Name)
+	}
+	slices.Sort(sources)
+	if want := []string{"inner.txt", "plain.txt"}; !slices.Equal(sources, want) {
+		t.Errorf("findings reported on %v, want %v", sources, want)
+	}
+}
+
+// TestIsFreeOfSecretsRealBinaryRelativePath is the relative-path case with
+// the real scanner: it runs, and finds the token in the file named relatively.
+func TestIsFreeOfSecretsRealBinaryRelativePath(t *testing.T) {
+	if _, err := exec.LookPath("betterleaks"); err != nil {
+		t.Skip("betterleaks binary not available")
+	}
+	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
+	token := "gh" + "p_" + tail
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("config.txt", []byte("github_token = \""+token+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := structs.File{Path: "config.txt", Name: "config.txt", Size: structs.GetFileSize("config.txt")}
+	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}})
+	found := false
+	for _, m := range msgs {
+		if m.Skipped {
+			t.Errorf("unexpected skip message with real binary: %s", m.Content)
+			continue
+		}
+		if src, ok := m.Source.(structs.File); ok && src.Name == "config.txt" && strings.Contains(m.Content, "github-pat") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the planted token was not found: %v", msgs)
+	}
+}
+
+// TestIsFreeOfSecretsSymlinks pins a file listed by a symlink: the scanner,
+// which skips a symlink, is handed the target, and a finding there maps back
+// to the link's File. Two links to one target are handed on once, and the
+// first one listed gets the finding.
+func TestIsFreeOfSecretsSymlinks(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "target.txt")
+	if err := os.WriteFile(outside, []byte("token = abc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pkg := t.TempDir()
+	var files []structs.File
+	for _, name := range []string{"first.txt", "second.txt"} {
+		link := filepath.Join(pkg, name)
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, structs.File{Path: link, Name: name, Size: 12})
+	}
+	target, err := filepath.EvalSymlinks(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+
+	if !slices.Equal(fake.paths, []string{target}) {
+		t.Errorf("want the target handed on once, got %v", fake.paths)
+	}
+	if len(msgs) != 1 || msgs[0].Source != structs.Source(files[0]) {
+		t.Errorf("want one finding on the first link's File, got %+v", msgs)
+	}
+}
+
+// TestIsFreeOfSecretsRealBinarySymlink is the symlink case with the real
+// scanner: the token sits only in the target, outside the package, and the
+// finding is reported on the link's File.
+func TestIsFreeOfSecretsRealBinarySymlink(t *testing.T) {
+	if _, err := exec.LookPath("betterleaks"); err != nil {
+		t.Skip("betterleaks binary not available")
+	}
+	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
+	token := "gh" + "p_" + tail
+	outside := filepath.Join(t.TempDir(), "real-config.txt")
+	if err := os.WriteFile(outside, []byte("github_token = \""+token+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "config.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	file := structs.File{Path: link, Name: "config.txt", Size: structs.GetFileSize(link)}
+	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}})
+	found := false
+	for _, m := range msgs {
+		if m.Skipped {
+			t.Errorf("unexpected skip message with real binary: %s", m.Content)
+			continue
+		}
+		if m.Source == structs.Source(file) && strings.Contains(m.Content, "github-pat") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the token behind the link was not reported on it: %v", msgs)
+	}
+}
+
 // TestCheckSecretAttrsUnknownKeyLists pins the unknown-key error's allowed-key
 // list: it names every knob a parameter set may carry, so a typo tells the
 // operator what to write instead - and never "enabled", which is the rule's

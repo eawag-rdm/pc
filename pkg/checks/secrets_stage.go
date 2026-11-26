@@ -3,6 +3,7 @@ package checks
 import (
 	"bufio"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -118,9 +119,25 @@ type scanInput struct {
 	sources map[string]structs.File // scanner path -> the File a finding is reported against
 }
 
-// addFile hands a file to the scanner where it is.
-func (in *scanInput) addFile(f structs.File) {
-	in.register(f.Path, f)
+// addFile hands a file to the scanner where it is, by its absolute,
+// symlink-resolved path: the scanner refuses a relative path and silently
+// skips a symlink, and it reports findings under the path it was handed,
+// which is the key source looks them up by. It fails when the path cannot be
+// made absolute (the working directory is gone) or resolved.
+func (in *scanInput) addFile(f structs.File) error {
+	p, err := filepath.Abs(f.Path)
+	if err != nil {
+		// A PathError, so the transient classifier can judge it.
+		return &fs.PathError{Op: "abs", Path: f.Path, Err: err}
+	}
+	if p, err = filepath.EvalSymlinks(p); err != nil {
+		return err
+	}
+	if _, seen := in.sources[p]; seen {
+		return nil // two inputs, one target: the first source wins
+	}
+	in.register(p, f)
+	return nil
 }
 
 // addCopy writes parts to the spool as name and hands the copy to the

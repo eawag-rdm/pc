@@ -284,7 +284,12 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 	}
 	text, skips, ok := extractFileText(ctx, f, limits)
 	if !ok {
-		in.addFile(f)
+		if err := in.addFile(f); err != nil {
+			output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
+			skip := structs.Skip(f, fileStatFailedReason)
+			skip.Transient = readers.IsTransientReadError(err)
+			return []structs.Message{skip}, false
+		}
 		return nil, false
 	}
 	notes = acks(contentScan, f, skips)
