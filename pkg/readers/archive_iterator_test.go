@@ -1294,6 +1294,34 @@ func TestOOXMLMemberRowErrorAck(t *testing.T) {
 	assert.Equal(t, map[string]int{"mixed.xlsx": 1, "onlybad.xlsx": 1}, acked, "got %+v", nfi.SkipMessages())
 }
 
+// A docx member with a damaged header is acknowledged as incomplete; the rest
+// of the document and the later members are still scanned.
+func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
+	const ack = "Content scan of archive member incomplete: parts of the document could not be read; scanned the rest."
+	path := buildMemberZip(t, map[string][]byte{
+		"report.docx": buildDOCX(t, zipMember{docxDocPart, docxPara("password")}, zipMember{"word/header1.xml", nil},
+			zipMember{"word/footer1.xml", docxPara("footer")}),
+		"plain.txt": []byte("ordinary text content\n"),
+	})
+	nfi := InitArchiveIterator(context.Background(), path, "members.zip",
+		ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+	assert.True(t, nfi.HasFilesToUnpack())
+	got := map[string][]byte{}
+	for nfi.HasNext() {
+		nfi.Next()
+		name, content, _ := nfi.UnpackedFile()
+		got[name] = content
+	}
+	assert.Equal(t, map[string][]byte{"report.docx": []byte("password\nfooter"), "plain.txt": []byte("ordinary text content\n")}, got)
+	acked := map[string]int{}
+	for _, m := range nfi.SkipMessages() {
+		if m.Content == ack {
+			acked[m.Source.(structs.File).Name]++
+		}
+	}
+	assert.Equal(t, map[string]int{"report.docx": 1}, acked, "got %+v", nfi.SkipMessages())
+}
+
 func TestOOXMLMemberGateReject(t *testing.T) {
 	// Container member whose inner index declares 1 TB: gate ack, member
 	// skipped, iteration continues to the scannable member behind it.
