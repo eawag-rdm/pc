@@ -9,9 +9,13 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// contentScan is the scan an acknowledgement names: what was skipped,
-// stopped or incomplete.
-const contentScan = "content scan"
+// The scans an acknowledgement names: what was skipped, stopped or
+// incomplete. Each content check words its own coverage: the keyword check
+// the content scan, the secrets check the secrets scan.
+const (
+	contentScan = "content scan"
+	secretsScan = "secrets scan"
+)
 
 // acks words what the readers could not read in full of src - a top-level
 // file, or an archive and its members - as acknowledgements of the named scan.

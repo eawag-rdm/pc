@@ -604,7 +604,7 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
 
-	const parseAck = "Skipped content scan of file: container could not be parsed."
+	const parseAck = "Skipped secrets scan of file: container could not be parsed."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != parseAck {
 		t.Fatalf("want the parse acknowledgement only, got %v", msgs)
 	}
@@ -637,7 +637,7 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	}
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
-	const want = "Skipped leak scan of 2 file(s): temp dir unavailable."
+	const want = "Skipped secrets scan of 2 file(s): temp dir unavailable."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want {
 		t.Fatalf("want %q only, got %v", want, msgs)
 	}

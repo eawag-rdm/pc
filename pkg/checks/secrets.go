@@ -196,7 +196,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 		}
 	}
 	if oversized > 0 {
-		reason := fmt.Sprintf("Skipped leak scan of %d file(s): file size exceeds %s (%d bytes).", oversized, limitName, sizeLimit)
+		reason := fmt.Sprintf("Skipped secrets scan of %d file(s): file size exceeds %s (%d bytes).", oversized, limitName, sizeLimit)
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
@@ -227,7 +227,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	}
 	if unstaged > 0 {
 		output.GlobalLogger.Warning("IsFreeOfSecrets: cannot create temp dir: %v", in.spool.err)
-		reason := fmt.Sprintf("Skipped leak scan of %d file(s): temp dir unavailable.", unstaged)
+		reason := fmt.Sprintf("Skipped secrets scan of %d file(s): temp dir unavailable.", unstaged)
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
@@ -249,7 +249,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 			return messages
 		}
 		output.GlobalLogger.Warning("IsFreeOfSecrets: %v", err)
-		reason := "Leak scan did not run: " + err.Error()
+		reason := "Secrets scan did not run: " + err.Error()
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 		return messages
 	}
@@ -264,7 +264,7 @@ const fileStatFailedReason = "Skipped secrets scan of file: file could not be re
 
 // fileTempCopyFailedReason acknowledges a file whose extracted text could not
 // be written for the scanner.
-const fileTempCopyFailedReason = "Skipped leak scan of file: a temporary copy of its text could not be written."
+const fileTempCopyFailedReason = "Skipped secrets scan of file: a temporary copy of its text could not be written."
 
 // stageFile hands one top-level file to the scanner and returns the
 // acknowledgements staging it produced. A pdf/xlsx/docx goes as the text pc
@@ -297,7 +297,7 @@ func stageFile(ctx context.Context, in *scanInput, f structs.File, limits reader
 		}
 		return nil, false
 	}
-	notes = acks(contentScan, f, skips)
+	notes = acks(secretsScan, f, skips)
 	if len(text.units) == 0 {
 		return notes, false
 	}
@@ -335,7 +335,7 @@ func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLi
 		}
 		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
 		if !it.HasFilesToUnpack() {
-			messages = append(messages, acks(contentScan, archive, it.Skips())...)
+			messages = append(messages, acks(secretsScan, archive, it.Skips())...)
 			continue
 		}
 		for it.HasNext() {
@@ -351,7 +351,7 @@ func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLi
 			}
 		}
 		it.Close()
-		messages = append(messages, acks(contentScan, archive, it.Skips())...)
+		messages = append(messages, acks(secretsScan, archive, it.Skips())...)
 	}
 	return messages
 }

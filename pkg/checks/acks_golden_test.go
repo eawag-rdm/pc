@@ -371,29 +371,38 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 
 	// The secrets check's own acknowledgements.
-	"leak-oversize": func(t *testing.T) ackRun {
+	"secrets-oversize": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "big.txt", bytes.Repeat([]byte("x"), 2000))
 		return secretsAcks(t, []structs.File{file}, 0, 1000, nil)
 	},
-	"leak-oversize-rule": func(t *testing.T) ackRun {
+	"secrets-oversize-rule": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "big.txt", bytes.Repeat([]byte("x"), 2000))
 		return secretsAcks(t, []structs.File{file}, 500, 1000, nil)
 	},
-	"leak-temp-dir": func(t *testing.T) ackRun {
+	"secrets-temp-dir": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"a.txt", "text\n"}))
 		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 		return secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
 	},
-	"leak-did-not-run": func(t *testing.T) ackRun {
+	"secrets-did-not-run": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.txt", []byte("text\n"))
 		return secretsAcks(t, []structs.File{file}, 0, 1<<30, errors.New("scanner exited with status 2"))
 	},
-	"leak-temp-copy": func(t *testing.T) ackRun {
+	"secrets-temp-copy": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "notes.docx", zipBytes(t, zipMember{"word/document.xml", docxXML("token")}))
 		// A temp dir that does not exist makes the write of the copy fail.
 		in := scanInput{spool: spool{dir: filepath.Join(t.TempDir(), "missing")}}
 		msgs, _ := stageFile(context.Background(), &in, file, ackLimits)
 		return ackRun{msgs: msgs, file: file}
+	},
+	// What the readers could not read, as the secrets check words it.
+	"secrets-file-ooxml-unparsable": func(t *testing.T) ackRun {
+		file := writeAckFile(t, "odd.xlsx", zipBytes(t, zipMember{"not-an-xlsx.txt", "hello"}))
+		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
+	},
+	"secrets-member-size": func(t *testing.T) ackRun {
+		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"dir/big.txt", strings.Repeat("x", 1500)}))
+		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
 	},
 	"secrets-file-unreadable": func(t *testing.T) ackRun {
 		file := structs.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt", Size: 5}
@@ -417,20 +426,6 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		readme := structs.File{Name: "readme.md", Path: readmePath}
 		repository := structs.Repository{Files: []structs.File{readme, {Name: "file1.txt"}}}
 		return ackRun{msgs: runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repository), file: readme}
-	},
-}
-
-// secretsHandOn produces, through the secrets check, acknowledgements whose
-// golden ids belong to the extractor and the iterator: the check hands them on
-// as it got them.
-var secretsHandOn = map[string]func(t *testing.T) ackRun{
-	"file-ooxml-unparsable": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "odd.xlsx", zipBytes(t, zipMember{"not-an-xlsx.txt", "hello"}))
-		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
-	},
-	"member-size": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"dir/big.txt", strings.Repeat("x", 1500)}))
-		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
 	},
 }
 
@@ -507,7 +502,6 @@ func TestCheckAcksMatchGolden(t *testing.T) {
 		}
 	}
 	run("checks", checkAckProducers)
-	run("secrets", secretsHandOn)
 	run("iterator", iterator)
 }
 
