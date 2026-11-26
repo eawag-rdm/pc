@@ -69,7 +69,13 @@ func rulesWithAnchors(rules []config.RuleSpec) []config.RuleSpec {
 // fabricated below passes it, exactly as the old helper's did.
 func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (CheckDef, []*BoundRule, *Batch) {
 	t.Helper()
-	registry := NewRegistry()
+	return bindTestRuleIn(t, NewRegistry(), name, cfg, scope)
+}
+
+// bindTestRuleIn is bindTestRule against registry, for a fixture that swaps
+// one check's Bind (the secrets check's scanner).
+func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Config, scope Scope) (CheckDef, []*BoundRule, *Batch) {
+	t.Helper()
 	cfg.Rules = rulesWithAnchors(cfg.Rules)
 	if cfg.General == nil {
 		cfg.General = &config.GeneralConfig{}

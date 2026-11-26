@@ -79,6 +79,15 @@ func leakAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig) 
 // on PATH. A rule carries the knobs as its ONE parameter set, where
 // "enabled" is the rule's own key and refused here.
 func bindSecrets(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
+	return bindSecretsWith(spec, general, newSecretScanner)
+}
+
+// scannerFactory builds the scanner a rule runs (newSecretScanner); the tests
+// hand bindSecretsWith an in-process fake instead.
+type scannerFactory func(binary string, maxProcs int, probe bool) (secretScanner, error)
+
+// bindSecretsWith is bindSecrets with the scanner built by newScanner.
+func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newScanner scannerFactory) (*BoundRule, error) {
 	if len(spec.Params) > 1 {
 		return nil, fmt.Errorf("check %q takes one parameter set", spec.Check)
 	}
@@ -92,7 +101,7 @@ func bindSecrets(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRul
 	// The child's cap comes from the CONFIG, never the live runtime - see leakAttrsFrom.
 	bound := leakAttrsFrom(table, general)
 	// An enabled scan without its scanner would skip every request; refuse it at load.
-	scanner, err := newSecretScanner(bound.binary, bound.maxProcs, spec.Enabled)
+	scanner, err := newScanner(bound.binary, bound.maxProcs, spec.Enabled)
 	if err != nil {
 		return nil, err
 	}

@@ -3,10 +3,10 @@ package checks
 import (
 	"archive/zip"
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,54 +14,85 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// echoReport makes fakeScanner report one finding (rule "fake-rule", line 1)
-// for every file path it is given, so a test can map findings back to sources
-// whose temp paths it cannot know in advance.
-const echoReport = "ECHO"
+// goScanner is an in-process secretScanner: it records what bind built it
+// with and what each run was handed, and reports what report returns for each
+// path. The orchestration tests run the secrets check through it, so they need
+// neither a scanner binary nor a shell.
+type goScanner struct {
+	report func(path string) []secretFinding // nil: no finding
+	err    error                             // returned by every run
 
-// fakeScanner writes a shell script that logs its args, and the content of
-// every file it is given (to contents.txt beside the args log, each file
-// headed by "== <path>"), and prints the given report on stdout, standing in
-// for the betterleaks binary.
-func fakeScanner(t *testing.T, report string) (binPath string, argsFile string) {
-	t.Helper()
-	dir := t.TempDir()
-	binPath = filepath.Join(dir, "fake-betterleaks")
-	argsFile = filepath.Join(dir, "args.txt")
-	contentsFile := filepath.Join(dir, "contents.txt")
-	// The redirect target MUST stay quoted: t.TempDir() puts the subtest name
-	// into the path, and an unquoted parenthesis or space kills the script
-	// silently - which would make every "the scanner never ran" assertion pass
-	// for the wrong reason.
-	// The child's CPU cap arrives as an environment variable, not an argument,
-	// so the log carries it too - it is the only place the cap is observable.
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argsFile + "\"\nprintf 'GOMAXPROCS=%s\\n' \"$GOMAXPROCS\" >> \"" + argsFile + "\"\n" +
-		"for a in \"$@\"; do if [ -f \"$a\" ]; then printf '== %s\\n' \"$a\" >> \"" + contentsFile + "\"; cat \"$a\" >> \"" + contentsFile + "\"; printf '\\n' >> \"" + contentsFile + "\"; fi; done\n"
-	if report == echoReport {
-		script += "sep=''; printf '['; for a in \"$@\"; do if [ -f \"$a\" ]; then printf '%s{\"RuleID\":\"fake-rule\",\"StartLine\":1,\"File\":\"%s\"}' \"$sep\" \"$a\"; sep=','; fi; done; printf ']\\n'\n"
-	} else {
-		script += "cat <<'EOF'\n" + report + "\nEOF\n"
-	}
-	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return binPath, argsFile
+	// What bind built it with.
+	binary   string
+	maxProcs int
+
+	// What the runs were handed.
+	runs     int
+	paths    []string
+	contents map[string]string // the regular files among paths, read during the run
 }
 
-// scannedContents returns what fakeScanner logged of the files it was given,
-// keyed by path; nil when the scanner never ran.
-func scannedContents(t *testing.T, argsFile string) map[string]string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(argsFile), "contents.txt"))
-	if err != nil {
+func (s *goScanner) Scan(_ context.Context, paths []string) ([]secretFinding, error) {
+	s.runs++
+	s.paths = append(s.paths, paths...)
+	if s.contents == nil {
+		s.contents = map[string]string{}
+	}
+	var out []secretFinding
+	for _, p := range paths {
+		// Read now: a temp copy is gone once the check returns.
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return nil, err
+			}
+			s.contents[p] = string(data)
+		}
+		if s.report != nil {
+			out = append(out, s.report(p)...)
+		}
+	}
+	return out, s.err
+}
+
+// factory is the scannerFactory bind is handed: it records the binary and the
+// cap and returns the fake itself.
+func (s *goScanner) factory(binary string, maxProcs int, _ bool) (secretScanner, error) {
+	s.binary, s.maxProcs = binary, maxProcs
+	return s, nil
+}
+
+// handed reports whether some path the scanner was handed satisfies match.
+func (s *goScanner) handed(match func(string) bool) bool {
+	return slices.ContainsFunc(s.paths, match)
+}
+
+// echoFinding reports one finding (rule "fake-rule", line 1) for every regular
+// file, so a test can map findings back to sources whose temp paths it cannot
+// know in advance.
+func echoFinding(p string) []secretFinding {
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
 		return nil
 	}
-	got := map[string]string{}
-	for _, entry := range strings.Split("\n"+string(raw), "\n== ")[1:] {
-		p, content, _ := strings.Cut(entry, "\n")
-		got[p] = content
+	return []secretFinding{{Path: p, Rule: "fake-rule", Line: 1}}
+}
+
+// fakeSecretsRegistry is the real registry with the secrets check's scanner
+// replaced by fake.
+func fakeSecretsRegistry(fake *goScanner) Registry {
+	registry := NewRegistry()
+	registry.defs[registry.index["IsFreeOfSecrets"]].Bind = func(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
+		return bindSecretsWith(spec, general, fake.factory)
 	}
-	return got
+	return registry
+}
+
+// runSecretsRule runs the secrets check over repository through the registry,
+// with its scanner replaced by fake.
+func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, repository structs.Repository, fake *goScanner) []structs.Message {
+	t.Helper()
+	def, rules, batch := bindTestRuleIn(t, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, ScopeRepository)
+	return def.RunRepository(ctx, repository, batch, rules)
 }
 
 // zipMember is one entry of a test zip. makeZip writes the entries IN THE ORDER
@@ -98,7 +129,9 @@ func makeZip(t *testing.T, dir, name string, members []zipMember) string {
 	return zipPath
 }
 
-func leakTestConfig(binary string, generalOverride *config.GeneralConfig) config.Config {
+// leakTestConfig declares one enabled secrets rule with an empty parameter set
+// (the default scanner) for the fixtures to amend.
+func leakTestConfig(generalOverride *config.GeneralConfig) config.Config {
 	general := &config.GeneralConfig{
 		MaxArchiveFileSize:     10 * 1024 * 1024,
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
@@ -111,9 +144,7 @@ func leakTestConfig(binary string, generalOverride *config.GeneralConfig) config
 		General: general,
 		Rules: []config.RuleSpec{{
 			Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
-			Params: []map[string]interface{}{
-				{"binary": binary},
-			},
+			Params: []map[string]interface{}{{}},
 		}},
 	}
 }
@@ -143,16 +174,18 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 	content := tempFile([]byte("stripe_key = \"sk_live_whatever\"\n"))
 	defer os.Remove(content)
 
-	report := fmt.Sprintf(`[
-  {"RuleID": "stripe-access-token", "StartLine": 1, "File": %q},
-  {"RuleID": "stripe-access-token", "StartLine": 7, "File": %q},
-  {"RuleID": "generic-api-key", "StartLine": 3, "File": %q}
-]`, content, content, content)
-	bin, argsFile := fakeScanner(t, report)
-
-	cfg := leakTestConfig(bin, nil)
+	fake := &goScanner{report: func(p string) []secretFinding {
+		if p != content {
+			return nil
+		}
+		return []secretFinding{
+			{Path: p, Rule: "stripe-access-token", Line: 1},
+			{Path: p, Rule: "stripe-access-token", Line: 7},
+			{Path: p, Rule: "generic-api-key", Line: 3},
+		}
+	}}
 	file := structs.File{Path: content, Name: "data.txt", Size: 10}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{file}})
+	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
 
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 condensed message, got %d: %v", len(msgs), msgs)
@@ -164,16 +197,8 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != "data.txt" {
 		t.Errorf("finding not mapped back to source file: %v", msgs[0].Source)
 	}
-
-	// The scanner must have been invoked with the fixed safety flags.
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, flag := range []string{"dir", "--redact=100", "--max-archive-depth", "--exit-code"} {
-		if !strings.Contains(string(args), flag) {
-			t.Errorf("scanner args missing %q: %s", flag, args)
-		}
+	if fake.runs != 1 || !slices.Equal(fake.paths, []string{content}) {
+		t.Errorf("want one run over the file where it is, got %d run(s) over %v", fake.runs, fake.paths)
 	}
 }
 
@@ -199,8 +224,7 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			bin, argsFile := fakeScanner(t, "null")
-			cfg := leakTestConfig(bin, &config.GeneralConfig{
+			cfg := leakTestConfig(&config.GeneralConfig{
 				MaxArchiveFileSize:     10 * 1024 * 1024,
 				MaxTotalArchiveMemory:  100 * 1024 * 1024,
 				MaxContentScanFileSize: tt.maxContentScan,
@@ -213,7 +237,8 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 				{Path: small, Name: "small.txt", Size: 5},
 				{Path: big, Name: "big.txt", Size: 2048},
 			}
-			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: files})
+			fake := &goScanner{}
+			msgs := runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
 
 			if len(msgs) != 1 || !msgs[0].Skipped {
 				t.Fatalf("expected exactly one aggregate skip message, got %v", msgs)
@@ -221,15 +246,8 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 			if !strings.Contains(msgs[0].Content, "1 file(s)") || !strings.Contains(msgs[0].Content, tt.wantLimit) {
 				t.Errorf("skip message should count 1 oversized file against %q: %s", tt.wantLimit, msgs[0].Content)
 			}
-			args, err := os.ReadFile(argsFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(args), big) {
-				t.Errorf("oversized file must not reach the scanner: %s", args)
-			}
-			if !strings.Contains(string(args), small) {
-				t.Errorf("small file should reach the scanner: %s", args)
+			if !slices.Equal(fake.paths, []string{small}) {
+				t.Errorf("only the small file may reach the scanner, got %v", fake.paths)
 			}
 		})
 	}
@@ -246,8 +264,7 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bin, argsFile := fakeScanner(t, "null")
-	cfg := leakTestConfig(bin, nil)
+	cfg := leakTestConfig(nil)
 	zipSize := structs.GetFileSize(zipPath)
 	// One byte under the container's size: the member would pass every member
 	// limit, so only a gate on the container itself can keep it out.
@@ -257,20 +274,14 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 		{Path: plain, Name: "notes.txt", Size: structs.GetFileSize(plain)},
 		{Path: zipPath, Name: "data.zip", Size: zipSize, IsArchive: true},
 	}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: files})
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
 
 	if len(msgs) != 1 || !msgs[0].Skipped || !strings.Contains(msgs[0].Content, "1 file(s)") {
 		t.Fatalf("expected exactly one aggregate skip message counting the archive, got %v", msgs)
 	}
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(args), "secret.txt") {
-		t.Errorf("no member of an archive over the rule's cap may be extracted: %s", args)
-	}
-	if !strings.Contains(string(args), plain) {
-		t.Errorf("file within the rule's cap should reach the scanner: %s", args)
+	if !slices.Equal(fake.paths, []string{plain}) {
+		t.Errorf("only the file within the rule's cap may reach the scanner, got %v", fake.paths)
 	}
 }
 
@@ -281,48 +292,49 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 		{"inner/too-big.txt", strings.Repeat("y", 4096)},
 	})
 
-	// The fake scanner echoes a finding for whatever path it got: capture args
-	// first, then rerun assertions on the mapping via a report crafted after
-	// the fact is impossible - so instead scan with a null report and assert
-	// extraction behavior via args, then test mapping separately.
-	bin, argsFile := fakeScanner(t, "null")
 	general := &config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big member exceeds this
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
 	}
-	cfg := leakTestConfig(bin, general)
-
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{archive}})
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsRule(t, context.Background(), leakTestConfig(general), structs.Repository{Files: []structs.File{archive}}, fake)
 
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
+	if len(fake.paths) != 1 || !strings.HasSuffix(fake.paths[0], "_secret.txt") || fake.contents[fake.paths[0]] != "token = abc\n" {
+		t.Fatalf("want the small member, and only it, extracted and scanned, got %v %v", fake.paths, fake.contents)
 	}
-	if !strings.Contains(string(args), "secret.txt") {
-		t.Errorf("small member should be extracted and scanned: %s", args)
-	}
-	if strings.Contains(string(args), "too-big") {
-		t.Errorf("oversized member must not be extracted for scanning: %s", args)
-	}
-	// The iterator reports the oversized member as a skip acknowledgement
-	// (the member is identified via the message Source).
-	foundSkip := false
+	// The finding in the temp copy is reported against the member, and the
+	// iterator's skip of the oversized member is handed on.
+	foundFinding, foundSkip := false, false
 	for _, m := range msgs {
 		src, isFile := m.Source.(structs.File)
-		if m.Skipped && isFile && strings.Contains(src.Name, "too-big") {
+		if !isFile {
+			continue
+		}
+		if !m.Skipped && src.Name == "inner/secret.txt" && src.ArchiveName == "data.zip" && src.Path == zipPath {
+			foundFinding = true
+		}
+		if m.Skipped && strings.Contains(src.Name, "too-big") {
 			foundSkip = true
 		}
+	}
+	if !foundFinding {
+		t.Errorf("expected the finding on the member inner/secret.txt of data.zip, got %v", msgs)
 	}
 	if !foundSkip {
 		t.Errorf("expected a skip acknowledgement for the oversized member, got %v", msgs)
 	}
 	// Temp extraction dir must be gone afterwards.
-	entries, _ := filepath.Glob(os.TempDir() + "/pc-leakcheck-*")
-	if len(entries) != 0 {
-		t.Errorf("temp extraction dirs left behind: %v", entries)
+	if dir := filepath.Dir(fake.paths[0]); dirExists(dir) {
+		t.Errorf("temp extraction dir left behind: %s", dir)
 	}
+}
+
+// dirExists reports whether p is an existing directory.
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 // TestExtractArchivesWriteFailureKeepsAcks pins a member whose temp copy cannot
@@ -337,7 +349,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 		{"small.txt", "token = abc\n"},
 	})
 
-	cfg := leakTestConfig("unused", &config.GeneralConfig{
+	cfg := leakTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big.txt exceeds this -> ack recorded
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
@@ -391,15 +403,14 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.file.Name, func(t *testing.T) {
-			bin, argsFile := fakeScanner(t, echoReport)
 			tt.file.Size = structs.GetFileSize(tt.file.Path)
-			msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: []structs.File{tt.file}})
+			fake := &goScanner{report: echoFinding}
+			msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: []structs.File{tt.file}}, fake)
 
-			contents := scannedContents(t, argsFile)
-			if len(contents) != 1 {
-				t.Fatalf("want exactly the extracted text scanned, got %v", contents)
+			if len(fake.contents) != 1 || len(fake.paths) != 1 {
+				t.Fatalf("want exactly the extracted text scanned, got %v", fake.paths)
 			}
-			for p, content := range contents {
+			for p, content := range fake.contents {
 				if p == tt.file.Path || !strings.HasSuffix(p, "_"+tt.file.Name+".txt") {
 					t.Errorf("the scanner must get a .txt copy of the extracted text, got %q", p)
 				}
@@ -433,24 +444,18 @@ func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	if err := os.Mkdir(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin, argsFile := fakeScanner(t, "null")
 	files := []structs.File{
 		{Path: fakeDOCX, Name: "fake.docx", Size: 12},
 		{Path: fakePDF, Name: "fake.pdf", Size: 12},
 		{Path: folder, Name: "folder.pdf", Size: 1},
 	}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: files})
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: files}, fake)
 	if len(msgs) != 0 {
 		t.Errorf("want no message, got %v", msgs)
 	}
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		if !strings.Contains(string(args), f.Path+"\n") {
-			t.Errorf("%s must reach the scanner as itself: %s", f.Name, args)
-		}
+	if want := []string{fakeDOCX, fakePDF, folder}; !slices.Equal(fake.paths, want) {
+		t.Errorf("each must reach the scanner as itself: got %v, want %v", fake.paths, want)
 	}
 }
 
@@ -468,12 +473,12 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bin, argsFile := fakeScanner(t, "null")
 	files := []structs.File{
 		{Path: damaged, Name: "notes.docx", Size: structs.GetFileSize(damaged)},
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: files})
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: files}, fake)
 
 	const parseAck = "Skipped content scan of file: container could not be parsed."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != parseAck {
@@ -482,12 +487,8 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != "notes.docx" {
 		t.Errorf("acknowledgement not on the docx: %+v", msgs[0].Source)
 	}
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(args), damaged) || strings.Contains(string(args), "notes.docx") {
-		t.Errorf("a damaged docx must not reach the scanner: %s", args)
+	if !slices.Equal(fake.paths, []string{plain}) {
+		t.Errorf("a damaged docx must not reach the scanner, got %v", fake.paths)
 	}
 }
 
@@ -502,7 +503,6 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	bin, argsFile := fakeScanner(t, "null")
 	// A temp root that does not exist makes the temp dir's creation fail.
 	t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
 
@@ -511,7 +511,8 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 		{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true},
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", leakTestConfig(bin, nil), structs.Repository{Files: files})
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), leakTestConfig(nil), structs.Repository{Files: files}, fake)
 	const want = "Skipped leak scan of 2 file(s): temp dir unavailable."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want {
 		t.Fatalf("want %q only, got %v", want, msgs)
@@ -519,12 +520,8 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	if _, ok := msgs[0].Source.(structs.Repository); !ok {
 		t.Errorf("acknowledgement not on the repository: %+v", msgs[0].Source)
 	}
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(args), plain+"\n") {
-		t.Errorf("the plain file must still be scanned: %s", args)
+	if !slices.Equal(fake.paths, []string{plain}) {
+		t.Errorf("the plain file must still be scanned, got %v", fake.paths)
 	}
 }
 
@@ -537,7 +534,7 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	in := scanInput{dir: filepath.Join(dir, "missing")}
 
 	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
-	cfg := leakTestConfig("unused", nil)
+	cfg := leakTestConfig(nil)
 	msgs, noTempDir := stageFile(context.Background(), &in, file, archiveLimits(cfg.General))
 	if noTempDir {
 		t.Error("the temp dir exists; only the write failed")
@@ -678,31 +675,13 @@ func TestLeakFilterGatesFilesAndMembers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+		{"inner/secret.txt", "token = abc\n"},
+		{"inner/other.txt", "token = abc\n"},
+		{"inner/SECRET.txt", "token = abc\n"},
+	})
 
-	zipPath := filepath.Join(dir, "data.zip")
-	zf, err := os.Create(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zw := zip.NewWriter(zf)
-	for _, member := range []string{"inner/secret.txt", "inner/other.txt", "inner/SECRET.txt"} {
-		w, err := zw.Create(member)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte("token = abc\n")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := zf.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	bin, argsFile := fakeScanner(t, "null")
-	cfg := leakTestConfig(bin, nil)
+	cfg := leakTestConfig(nil)
 	leakRule(t, &cfg).Exclude = []string{`secret.*\.txt$`, `^sub/`}
 
 	// RelPath is what the file gate matches; the collectors set it (here by
@@ -713,23 +692,23 @@ func TestLeakFilterGatesFilesAndMembers(t *testing.T) {
 		{Path: nested, Name: "creds.txt", RelPath: "sub/creds.txt", Size: structs.GetFileSize(nested)},
 		{Path: zipPath, Name: "data.zip", RelPath: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true},
 	}
-	runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: files})
+	fake := &goScanner{}
+	runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
 
-	raw, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("scanner did not run: %v", err)
+	if fake.runs != 1 {
+		t.Fatalf("want one scanner run, got %d", fake.runs)
 	}
-	args := string(raw)
 	// Extracted members are written as "<idx>_<base>", so "_x.txt" identifies a
 	// member and the bare path identifies a top-level file.
-	for _, want := range []string{"public.txt", "_other.txt", "_SECRET.txt"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("admitted subject %q missing from scanner args: %s", want, args)
+	suffix := func(s string) func(string) bool { return func(p string) bool { return strings.HasSuffix(p, s) } }
+	for _, want := range []string{"/public.txt", "_other.txt", "_SECRET.txt"} {
+		if !fake.handed(suffix(want)) {
+			t.Errorf("admitted subject %q missing from the scanner's paths: %v", want, fake.paths)
 		}
 	}
 	for _, unwanted := range []string{"secret-notes.txt", "_secret.txt", "creds.txt"} {
-		if strings.Contains(args, unwanted) {
-			t.Errorf("filtered subject %q reached the scanner: %s", unwanted, args)
+		if fake.handed(suffix(unwanted)) {
+			t.Errorf("filtered subject %q reached the scanner: %v", unwanted, fake.paths)
 		}
 	}
 }
@@ -811,13 +790,13 @@ func TestLeakAttrsInheritMaxCores(t *testing.T) {
 
 // TestSecretScanChildInheritsMaxCores pins the wiring, not the clamp: the bind
 // must take the cap from the config it is handed, so the child scanner honours
-// [general] maxCores however the rule was written.
+// [general] maxCores however the rule was written. That the cap reaches the
+// child process is TestBetterleaksScanArgsAndCap's.
 func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 	content := tempFile([]byte("nothing to find\n"))
 	defer os.Remove(content)
 
-	bin, argsFile := fakeScanner(t, "null")
-	cfg := leakTestConfig(bin, &config.GeneralConfig{
+	cfg := leakTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     10 * 1024 * 1024,
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024 * 1024,
@@ -830,14 +809,11 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 	rule.Params[0]["maxProcs"] = int64(8)
 
 	file := structs.File{Path: content, Name: "data.txt", Size: 10}
-	runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{file}})
+	fake := &goScanner{}
+	runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: []structs.File{file}}, fake)
 
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(args), "GOMAXPROCS=2\n") {
-		t.Errorf("child scanner ran without the configured 2-core cap (rule asked for 8): %s", args)
+	if fake.maxProcs != 2 {
+		t.Errorf("scanner built with maxProcs %d (rule asked for 8 on a 2-core budget), want 2", fake.maxProcs)
 	}
 }
 
@@ -845,7 +821,7 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 // a parameter set carrying it is a load error, not a second switch over the
 // scan that the rule's own one would silently disagree with.
 func TestSecretParamsRefuseEnabled(t *testing.T) {
-	cfg := leakTestConfig("betterleaks", nil)
+	cfg := leakTestConfig(nil)
 	spec := leakRule(t, &cfg)
 	if len(spec.Params) != 1 {
 		t.Fatalf("the leak rule carries %d parameter sets, want the fixture's one", len(spec.Params))
@@ -904,6 +880,35 @@ func TestSecretScannerProbedAtLoad(t *testing.T) {
 				t.Errorf("want an error naming %q, got %v", tt.wantErr, err)
 			}
 		})
+	}
+}
+
+// TestBetterleaksScanArgsAndCap pins how the adapter runs the child: the fixed
+// safety flags, the paths after them, and the CPU cap, which arrives as an
+// environment variable rather than an argument.
+func TestBetterleaksScanArgsAndCap(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-betterleaks")
+	argsFile := filepath.Join(dir, "args.txt")
+	// The redirect target MUST stay quoted: t.TempDir() puts the test name into
+	// the path, and an unquoted parenthesis or space kills the script silently.
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argsFile + "\"\nprintf 'GOMAXPROCS=%s\\n' \"$GOMAXPROCS\" >> \"" + argsFile + "\"\necho '[]'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "data.txt")
+	if _, err := (betterleaks{binary: bin, maxProcs: 2}).Scan(context.Background(), []string{target}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("scanner did not run: %v", err)
+	}
+	args := string(raw)
+	for _, want := range []string{"dir\n", "--redact=100\n", "--max-archive-depth\n0\n", "--exit-code\n0\n", target + "\n", "GOMAXPROCS=2\n"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("scanner run lacks %q: %s", want, args)
+		}
 	}
 }
 
@@ -986,7 +991,7 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	for _, path := range []string{text, docx} {
 		name := filepath.Base(path)
 		t.Run(name, func(t *testing.T) {
-			cfg := leakTestConfig("betterleaks", nil)
+			cfg := leakTestConfig(nil)
 			file := structs.File{Path: path, Name: name, Size: structs.GetFileSize(path)}
 			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{file}})
 			found := false

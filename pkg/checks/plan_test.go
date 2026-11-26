@@ -253,13 +253,14 @@ func TestCompileReportsTwinsWithSiblingFaults(t *testing.T) {
 // scan runs off its rule's enabled flag, so a disabled scan is simply not in
 // the plan.
 func TestCompileSkipsDisabledSecretScan(t *testing.T) {
-	bin, _ := fakeScanner(t, "[]")
 	for _, enabled := range []bool{false, true} {
 		cfg := anchoredConfig([]config.RuleSpec{
-			{Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: enabled,
-				Params: []map[string]interface{}{{"binary": bin}}},
+			{Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: enabled},
 		})
-		plan := compileAnchored(t, cfg)
+		plan, err := Compile(&cfg, fakeSecretsRegistry(&goScanner{}))
+		if err != nil {
+			t.Fatalf("compile rules: %v", err)
+		}
 		found := false
 		for _, entry := range plan.Scope(ScopeRepository) {
 			found = found || entry.Def.Name == "IsFreeOfSecrets"
