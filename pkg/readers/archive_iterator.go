@@ -66,10 +66,12 @@ type UnpackedFileIterator struct {
 	CurrentFilename    string
 	CurrentFileContent []byte
 	CurrentFileSize    int
+	currentExtracted   bool // see Extracted
 
 	bufferedFilename    string
 	bufferedFileContent []byte
 	bufferedFileSize    int
+	bufferedExtracted   bool
 	iterationEnded      bool
 	hasCheckedFirstFile bool
 	fileIndex           int
@@ -208,6 +210,13 @@ func InitArchiveIterator(ctx context.Context, archivePath string, archiveName st
 
 func (u *UnpackedFileIterator) UnpackedFile() (string, []byte, int) {
 	return u.CurrentFilename, u.CurrentFileContent, u.CurrentFileSize
+}
+
+// Extracted reports whether the current member's content is text pc
+// extracted from an OOXML or PDF member - a PDF found by its content
+// included - rather than the member's own bytes.
+func (u *UnpackedFileIterator) Extracted() bool {
+	return u.currentExtracted
 }
 
 // checkMemoryLimit verifies if processing another file would exceed memory limits
@@ -475,6 +484,7 @@ func (u *UnpackedFileIterator) tryBufferMember(name string, declared int64, r io
 	u.bufferedFilename = name
 	u.bufferedFileContent = content
 	u.bufferedFileSize = len(content)
+	u.bufferedExtracted = false
 	u.updateMemoryUsage(len(content))
 	return true
 }
@@ -560,6 +570,7 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		u.bufferedFilename = name
 		u.bufferedFileContent = data
 		u.bufferedFileSize = len(data)
+		u.bufferedExtracted = false
 		u.updateMemoryUsage(len(data))
 		return true
 	}
@@ -590,6 +601,7 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 	u.bufferedFilename = name
 	u.bufferedFileContent = text
 	u.bufferedFileSize = len(text)
+	u.bufferedExtracted = true
 	u.updateMemoryUsage(len(text))
 	return true
 }
@@ -654,6 +666,7 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 		u.bufferedFilename = name
 		u.bufferedFileContent = data
 		u.bufferedFileSize = len(data)
+		u.bufferedExtracted = false
 		u.updateMemoryUsage(len(data))
 		return true
 	}
@@ -762,6 +775,7 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	u.bufferedFilename = name
 	u.bufferedFileContent = text
 	u.bufferedFileSize = len(text)
+	u.bufferedExtracted = true
 	u.updateMemoryUsage(len(text))
 	return true
 }
@@ -776,6 +790,7 @@ func unpackTar(u *UnpackedFileIterator) bool {
 	u.CurrentFilename = u.bufferedFilename
 	u.CurrentFileContent = u.bufferedFileContent
 	u.CurrentFileSize = u.bufferedFileSize
+	u.currentExtracted = u.bufferedExtracted
 	u.bufferedFilename = ""
 	u.bufferedFileContent = nil
 	u.bufferedFileSize = 0
@@ -899,6 +914,7 @@ func unpackZip(u *UnpackedFileIterator) bool {
 	u.CurrentFilename = u.bufferedFilename
 	u.CurrentFileContent = u.bufferedFileContent
 	u.CurrentFileSize = u.bufferedFileSize
+	u.currentExtracted = u.bufferedExtracted
 	u.bufferedFilename = ""
 	u.bufferedFileContent = nil
 	u.bufferedFileSize = 0
@@ -1033,6 +1049,7 @@ func unpack7z(u *UnpackedFileIterator) bool {
 	u.CurrentFilename = u.bufferedFilename
 	u.CurrentFileContent = u.bufferedFileContent
 	u.CurrentFileSize = u.bufferedFileSize
+	u.currentExtracted = u.bufferedExtracted
 	u.bufferedFilename = ""
 	u.bufferedFileContent = nil
 	u.bufferedFileSize = 0

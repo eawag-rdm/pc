@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -249,15 +248,6 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	return messages
 }
 
-// isExtractedTextMember reports whether the iterator hands this member over
-// as extracted text rather than raw bytes (pdf/xlsx/docx containers).
-func isExtractedTextMember(memberName string) bool {
-	if readers.OOXMLKind(memberName) != "" {
-		return true
-	}
-	return strings.EqualFold(filepath.Ext(memberName), ".pdf")
-}
-
 // fileTempCopyFailedReason acknowledges a file whose extracted text could not
 // be written for the scanner.
 const fileTempCopyFailedReason = "Skipped leak scan of file: a temporary copy of its text could not be written."
@@ -322,7 +312,7 @@ func extractArchivesForSecretsScan(ctx context.Context, limits readers.ArchiveLi
 			it.Next()
 			memberName, content, memberSize := it.UnpackedFile()
 			member := structs.NewMember(archive, memberName, int64(memberSize))
-			if err := in.addCopy(member, scanFileName(memberName, isExtractedTextMember(memberName)), [][]byte{content}); err != nil {
+			if err := in.addCopy(member, scanFileName(memberName, it.Extracted()), [][]byte{content}); err != nil {
 				output.GlobalLogger.FileWarning(archive.GetDisplayName(), "IsFreeOfSecrets: cannot write temp copy of '%s': %v", memberName, err)
 				continue
 			}

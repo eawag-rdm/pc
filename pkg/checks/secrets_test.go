@@ -1118,3 +1118,34 @@ func TestSpoolWrite(t *testing.T) {
 		t.Errorf("remove left %s", s.dir)
 	}
 }
+
+// TestIsFreeOfSecretsExtractedMemberNames pins which member copies end in
+// .txt: the text extracted from a PDF - one found by its content under
+// another name included, which a scanner skipping images by extension would
+// otherwise skip - but not a text member that is only named .pdf.
+func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
+	dir := t.TempDir()
+	pdf := string(buildTestPDF("token in a renamed pdf"))
+	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+		{"scan.png", pdf},
+		{"notes.pdf", "plain text misnamed pdf\n"},
+	})
+	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	fake := &goScanner{}
+	runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{archive}}, fake)
+
+	if len(fake.paths) != 2 {
+		t.Fatalf("want both members scanned, got %v", fake.paths)
+	}
+	for _, p := range fake.paths {
+		switch {
+		case strings.HasSuffix(p, "_scan.png.txt"):
+			if !strings.Contains(fake.contents[p], "token in a renamed pdf") {
+				t.Errorf("the copy of scan.png lacks its text: %q", fake.contents[p])
+			}
+		case strings.HasSuffix(p, "_notes.pdf"):
+		default:
+			t.Errorf("unexpected copy name %q", p)
+		}
+	}
+}

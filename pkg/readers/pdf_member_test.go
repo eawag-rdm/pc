@@ -315,6 +315,35 @@ func TestContentRoutedPDFMemberScanned(t *testing.T) {
 	assert.Contains(t, string(got["report.pdf "]), "secret token")
 }
 
+// TestIteratorExtracted pins what Extracted tells the caller per member: true
+// for text pc extracted from a PDF (by name or by content) or an OOXML
+// container, false for a member's own bytes - a text member, and text
+// members misnamed .pdf or .docx included.
+func TestIteratorExtracted(t *testing.T) {
+	pdf := writeMinimalPDF("text of a pdf")
+	docx := buildDOCX(t, zipMember{"word/document.xml", docxPara("text of a docx")})
+	path := writeZipFixture(t, []zipMember{
+		{"doc.pdf", pdf},
+		{"attachment", pdf},
+		{"notes.pdf", []byte("plain text misnamed pdf\n")},
+		{"fake.docx", []byte("plain text misnamed docx\n")},
+		{"plain.txt", []byte("plain text\n")},
+		{"real.docx", docx},
+	})
+	want := map[string]bool{"doc.pdf": true, "attachment": true, "notes.pdf": false, "fake.docx": false, "plain.txt": false, "real.docx": true}
+	u := InitArchiveIterator(context.Background(), path, "fixture.zip", testMemberLimits, nil)
+	require.True(t, u.HasFilesToUnpack())
+	got := map[string]bool{}
+	for u.HasNext() {
+		if !u.Next() {
+			break
+		}
+		name, _, _ := u.UnpackedFile()
+		got[name] = u.Extracted()
+	}
+	assert.Equal(t, want, got)
+}
+
 func TestContentRoutedNonPDFStaysSilent(t *testing.T) {
 	// Binary member that merely contains the magic bytes: routed, fails to
 	// parse, and must stay as silent as any other binary member.
