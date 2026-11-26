@@ -2,12 +2,14 @@ package checks
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"sync"
 
 	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -44,29 +46,97 @@ func scanFileName(name string, extracted bool) string {
 }
 
 // spool is the private temp directory the bytes pc hands the scanner are
-// written to: archive members and extracted text.
+// written to: archive members and extracted text. A run's Session owns one; a
+// secrets check run outside a session makes its own. Either way it is
+// registered in liveSpools from creation to remove, so RemoveScanTempDirs can
+// reach it on a forced exit.
+//
+// write is called from one goroutine at a time (the repository phase is
+// serial); mu orders the writes against remove, which may come from another
+// goroutine - a signal handler - at any time.
 type spool struct {
-	dir  string        // created by makeDir, 0o700; "" until then
-	err  error         // why makeDir failed; it is not retried
+	mu     sync.Mutex // held by write, remove, failed and removed
+	closed bool       // set by remove: no file is written after it
+
+	dir  string        // created by newSpool, 0o700; "" when it was not
+	err  error         // why the directory could not be created
 	werr error         // the first failed write (a full disk); no write follows it
 	seq  int           // numbers the files, so equal names never collide
 	buf  *bufio.Writer // write's buffer, reset for each file
 }
 
-// failed reports whether the spool takes no more writes: its directory could
-// not be created, or a write failed.
-func (s *spool) failed() bool {
-	return s.err != nil || s.werr != nil
+// errSpoolRemoved refuses a write after remove.
+var errSpoolRemoved = errors.New("temporary directory already removed")
+
+// liveSpools is the one process global of the secrets scan: every spool from
+// newSpool to remove, and whether RemoveScanTempDirs has run. It exists for
+// RemoveScanTempDirs alone, so a process that exits without running its
+// deferred cleanup still leaves nothing behind; per-run state stays in the
+// Session.
+var liveSpools struct {
+	mu      sync.Mutex
+	all     map[*spool]struct{}
+	removed bool // set by RemoveScanTempDirs: newSpool creates no directory after it
 }
 
-// makeDir creates the directory unless it exists; write calls it too. A
-// failure is remembered and returned again, without a retry.
-func (s *spool) makeDir() error {
-	if s.dir != "" || s.err != nil {
-		return s.err
+// newSpool creates the directory, pc-secrets-* under $TMPDIR, and registers
+// it. A failure stays in the spool, which then refuses every write; the run
+// reports it. Once RemoveScanTempDirs has run it creates nothing and returns
+// a removed spool. The directory is created under liveSpools.mu, so none can
+// appear after RemoveScanTempDirs has looked.
+func newSpool() *spool {
+	s := &spool{}
+	liveSpools.mu.Lock()
+	defer liveSpools.mu.Unlock()
+	if liveSpools.removed {
+		s.closed = true
+		return s
 	}
 	s.dir, s.err = os.MkdirTemp("", "pc-secrets-")
-	return s.err
+	if s.err != nil {
+		s.dir = ""
+		return s
+	}
+	if liveSpools.all == nil {
+		liveSpools.all = make(map[*spool]struct{})
+	}
+	liveSpools.all[s] = struct{}{}
+	return s
+}
+
+// RemoveScanTempDirs removes the temp directory of every secrets scan still
+// running, and from then on newSpool creates none. It is for the paths that
+// end the process without returning from the analysis - a forced exit on a
+// second signal, a drain that timed out, a viewer closed mid-scan - where
+// os.Exit would skip the run's own cleanup. Against a run still going it is
+// best effort: the run writes nothing more, but a scanner it was just starting
+// may still run, over copies that are gone.
+func RemoveScanTempDirs() {
+	liveSpools.mu.Lock()
+	liveSpools.removed = true
+	live := make([]*spool, 0, len(liveSpools.all))
+	for s := range liveSpools.all {
+		live = append(live, s)
+	}
+	liveSpools.mu.Unlock()
+	for _, s := range live {
+		s.remove()
+	}
+}
+
+// failed reports whether the spool takes no more writes: its directory could
+// not be created, a write failed, or it was removed.
+func (s *spool) failed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err != nil || s.werr != nil || s.closed
+}
+
+// removed reports whether remove has run.
+func (s *spool) removed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
 }
 
 // write is THE one writer of a temp file: it writes parts, separated by "\n",
@@ -74,13 +144,23 @@ func (s *spool) makeDir() error {
 // returns its path. The parts are written through the spool's one buffer, never
 // joined into one copy. A file that could not be written in full is removed,
 // and the spool then refuses every later write with the same error: the cause
-// - a full disk, most likely - would only fail them one by one.
+// - a full disk, most likely - would only fail them one by one. After remove it
+// writes nothing and returns errSpoolRemoved.
 func (s *spool) write(name string, parts [][]byte) (string, error) {
-	if err := s.makeDir(); err != nil {
-		return "", err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", errSpoolRemoved
+	}
+	if s.err != nil {
+		return "", s.err
 	}
 	if s.werr != nil {
 		return "", s.werr
+	}
+	if s.dir == "" {
+		// Never a path relative to the working directory.
+		return "", errors.New("no temporary directory")
 	}
 	p := filepath.Join(s.dir, fmt.Sprintf("%05d_%s", s.seq, name))
 	s.seq++
@@ -119,17 +199,29 @@ func (s *spool) write(name string, parts [][]byte) (string, error) {
 	return p, nil
 }
 
-// remove removes the directory, if one was created.
+// remove removes the directory, if one was created, and unregisters it. It
+// waits for a write in progress and is idempotent: the Session's End, the
+// private spool's defer and RemoveScanTempDirs may all reach one spool.
 func (s *spool) remove() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
 	if s.dir != "" {
 		os.RemoveAll(s.dir)
 	}
+	s.mu.Unlock()
+	liveSpools.mu.Lock()
+	delete(liveSpools.all, s)
+	liveSpools.mu.Unlock()
 }
 
 // scanInput is what one scanner run sees: files scanned where they are, and
 // copies written to the spool.
 type scanInput struct {
-	spool   spool
+	spool   *spool
 	paths   []string
 	sources map[string]structs.File // scanner path -> the File a finding is reported against
 

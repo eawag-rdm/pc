@@ -103,10 +103,11 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 		return nil, err
 	}
 	return &BoundRule{
-		Rule:  spec.Name,
-		Rules: []string{spec.Name},
+		Rule:   spec.Name,
+		Rules:  []string{spec.Name},
+		spools: true,
 		applyRepo: func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message {
-			return isFreeOfSecrets(ctx, repository, scanner, bound, batch.limits, batch.maxContentScan, sel)
+			return isFreeOfSecrets(ctx, repository, scanner, bound, batch.limits, batch.maxContentScan, sel, batch.spool)
 		},
 	}, nil
 }
@@ -159,12 +160,15 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // them, as their archive-member twins are. The scanner itself never unpacks
 // anything (--max-archive-depth 0).
 //
-// The temp directory is created up front, for every run, and removed when the
-// run ends.
-func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
-	in := scanInput{sources: make(map[string]structs.File, len(repo.Files))}
-	in.spool.makeDir() // a failure stays in the spool; the run reports it
-	defer in.spool.remove()
+// The copies go to sp, the temp directory of the run's Session, which removes
+// it when the analysis ends. With sp nil - a call outside a session - the
+// check creates a directory of its own up front and removes it on return.
+func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector, sp *spool) []structs.Message {
+	if sp == nil {
+		sp = newSpool() // a failure stays in the spool; the run reports it
+		defer sp.remove()
+	}
+	in := scanInput{spool: sp, sources: make(map[string]structs.File, len(repo.Files))}
 	return runSecretsScan(ctx, &in, repo, scanner, attrs, limits, maxContentScan, memberFilter)
 }
 
@@ -223,6 +227,12 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 	// Extract archive members (size-gated, text members only - the same
 	// iterator the keyword checks use) into the temp dir for scanning.
 	messages = append(messages, extractArchivesForSecretsScan(ctx, limits, memberFilter, archives, in)...)
+	if in.spool.removed() {
+		// RemoveScanTempDirs took the directory: the process is on its way
+		// out. What was staged is gone, so the scanner is not run, and the
+		// writes it refused are not reported.
+		return messages
+	}
 	if m, ok := in.lostMessage(); ok {
 		messages = append(messages, m)
 	}

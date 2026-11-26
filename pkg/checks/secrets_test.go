@@ -360,7 +360,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 
 	// A temp dir that does not exist makes every write of a member fail.
-	in := scanInput{spool: spool{dir: filepath.Join(dir, "missing")}}
+	in := scanInput{spool: &spool{dir: filepath.Join(dir, "missing")}}
 	// No lists in this config, so the scan's selector filters nothing.
 	messages := extractArchivesForSecretsScan(context.Background(), archiveLimits(cfg.General), nil, []structs.File{archive}, &in)
 
@@ -560,7 +560,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 
 	// Cancelled once a member is staged: the walk stops there.
 	t.Run("mid-walk", func(t *testing.T) {
-		var in scanInput
+		in := scanInput{spool: newSpool()}
 		defer in.spool.remove()
 		ctx := cancelWhen{context.Background(), func() bool { return len(in.paths) > 0 }}
 		extractArchivesForSecretsScan(ctx, archiveLimits(general), nil, []structs.File{archive}, &in)
@@ -665,14 +665,14 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	limits := archiveLimits(secretsTestConfig(nil).General)
 	limits.MaxMemberSize = 1000
 
-	var written scanInput
+	written := scanInput{spool: newSpool()}
 	defer written.spool.remove()
 	if msgs := stageFile(context.Background(), &written, file, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
 		t.Fatalf("the fixture must note the truncation when the copy is written, got %v", msgs)
 	}
 
 	// A temp dir that does not exist makes the write of the copy fail.
-	in := scanInput{spool: spool{dir: filepath.Join(dir, "missing")}}
+	in := scanInput{spool: &spool{dir: filepath.Join(dir, "missing")}}
 	if msgs := stageFile(context.Background(), &in, file, limits); len(msgs) != 0 {
 		t.Errorf("no note may speak of text never scanned, got %v", msgs)
 	}
@@ -1360,7 +1360,7 @@ func TestScanFileName(t *testing.T) {
 // the buffer is shared; the directory goes with remove.
 func TestSpoolWrite(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	var s spool
+	s := newSpool()
 	defer s.remove()
 	parts := [][]byte{[]byte("first"), nil, []byte(strings.Repeat("x", 100<<10)), []byte("last")}
 	p, err := s.write(scanFileName(strings.Repeat("n", 400), true), parts)
@@ -1474,7 +1474,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			in := scanInput{spool: spool{dir: filepath.Join(dir, "missing")}}
+			in := scanInput{spool: &spool{dir: filepath.Join(dir, "missing")}}
 			fake := &goScanner{}
 			limits := ackLimits
 			limits.MaxTotalMemory = 1 << 20 // room for the docx members under the OOXML budget
@@ -1537,9 +1537,9 @@ func TestIsFreeOfSecretsTempDirUnusedNoMessage(t *testing.T) {
 // it again.
 func TestSpoolStopsAfterFailedWrite(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	var s spool
-	if err := s.makeDir(); err != nil {
-		t.Fatal(err)
+	s := newSpool()
+	if s.err != nil {
+		t.Fatal(s.err)
 	}
 	defer s.remove()
 	if err := os.Remove(s.dir); err != nil {
@@ -1557,6 +1557,31 @@ func TestSpoolStopsAfterFailedWrite(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(s.dir); len(entries) != 0 {
 		t.Errorf("nothing may be written after a failure, found %v", entries)
+	}
+}
+
+// TestSpoolWriteAfterRemove pins that remove ends the writing for good: a
+// later write fails with errSpoolRemoved and creates neither the directory
+// nor a file, and a second remove is a no-op.
+func TestSpoolWriteAfterRemove(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	s := newSpool()
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	s.remove()
+	if _, err := s.write("a.txt", [][]byte{[]byte("a")}); err != errSpoolRemoved {
+		t.Errorf("want errSpoolRemoved, got %v", err)
+	}
+	if dirExists(s.dir) {
+		t.Errorf("a write after remove left %s", s.dir)
+	}
+	s.remove()
+	liveSpools.mu.Lock()
+	_, live := liveSpools.all[s]
+	liveSpools.mu.Unlock()
+	if live {
+		t.Error("a removed spool is still registered")
 	}
 }
 

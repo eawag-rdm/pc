@@ -130,6 +130,10 @@ type Batch struct {
 	// archive-member walk over that acquisition included; it stays nil at the
 	// repository scope, whose acquisition never reads it.
 	merged *mergeNode
+
+	// spool is the run's temp directory for the secrets scan. It is nil in
+	// the Plan; only a Session's copy of a spooling entry's batch carries it.
+	spool *spool
 }
 
 // newBatch resolves the scan bounds every rule of one plan entry shares.
@@ -314,6 +318,10 @@ type BoundRule struct {
 	// rule at once, so whatever a scan mutates stays local to the call.
 	units     []unit
 	applyRepo func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message
+
+	// spools says the rule writes temp copies (the secrets scan): Plan.Begin
+	// then hands its entry's batch the run's spool.
+	spools bool
 }
 
 // setSelectors gives a rule the selectors compileRuleSelectors compiled for

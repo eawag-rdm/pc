@@ -909,7 +909,8 @@ func noFilesNotice() structs.Message {
 // they abandoned is lost. A caller that cares must consult ctx.Err() itself.
 //
 // plan must come from Compile; both frontends compile it once at startup and
-// carry it. Intended entry point is internal/analysis.Run, which pairs this with
+// carry it. The temp directory of the secrets scan is removed before this
+// returns, on every path: a normal end, cancellation, a panic. Intended entry point is internal/analysis.Run, which pairs this with
 // the metadata checks; call it rather than this directly.
 // Panics on a nil plan: dispatching nothing would report every package clean.
 //
@@ -937,10 +938,15 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 	var messages []structs.Message
 	sink := &diagSink{rules: newRuleReport(plan)}
 
-	fileChecks := plan.Scope(checks.ScopeFile)
-	listChecks := plan.Scope(checks.ScopeArchiveFileList)
-	memberChecks := plan.Scope(checks.ScopeArchiveMember)
-	repositoryChecks := plan.Scope(checks.ScopeRepository)
+	// The run's own state - the secrets scan's temp directory - lives in the
+	// session. End runs once every phase has returned, and each phase joins
+	// its workers before it returns; the defer also covers a panic escaping.
+	sess := plan.Begin()
+	defer sess.End()
+	fileChecks := sess.Scope(checks.ScopeFile)
+	listChecks := sess.Scope(checks.ScopeArchiveFileList)
+	memberChecks := sess.Scope(checks.ScopeArchiveMember)
+	repositoryChecks := sess.Scope(checks.ScopeRepository)
 
 	// The archives the two archive passes may not open, taken away from them
 	// once: both have to refuse the same ones, and one message stands for both.
