@@ -67,7 +67,7 @@ keyword-oversize-archive	file	cached	Skipped content scan of archive: file size 
 keyword-oversize-file	file	cached	Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes).
 
 # The secrets check.
-secrets-did-not-run	repository	cached	Secrets scan did not run: scanner exited with status 2
+secrets-did-not-run	repository	transient	Secrets scan did not run: scanner exited with status 2
 secrets-file-ooxml-unparsable	file	cached	Skipped secrets scan of file: container could not be parsed.
 secrets-file-unreadable	file	transient	Skipped secrets scan of file: file could not be read.
 secrets-file-unreadable-cached	file	cached	Skipped secrets scan of file: file could not be read.

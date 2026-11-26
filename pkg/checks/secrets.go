@@ -245,9 +245,11 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 			return messages
 		}
 		output.GlobalLogger.Warning("IsFreeOfSecrets: %v", err)
-		reason := "Secrets scan did not run: " + err.Error()
-		messages = append(messages, structs.Skip(structs.Repository{}, reason))
-		return messages
+		// Transient for every failure - a timeout, a crash, a bad exit: a run
+		// that scanned nothing must not be cached as clean.
+		skip := structs.Skip(structs.Repository{}, "Secrets scan did not run: "+err.Error())
+		skip.Transient = true
+		return append(messages, skip)
 	}
 
 	messages = append(messages, condenseSecretFindings(findings, in)...)
