@@ -943,27 +943,50 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 }
 
 // TestIsFreeOfSecretsRealBinary exercises the full path against a real
-// betterleaks binary when one is on PATH; skipped otherwise (CI-safe).
+// betterleaks binary when one is on PATH; skipped otherwise (CI-safe). A planted
+// GitHub token must be found by its own rule - in a text file and, through the extracted text,
+// in a top-level docx - and its value must never reach a message.
 func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	if _, err := os.Stat("/usr/local/bin/betterleaks"); err != nil {
 		if _, err := exec.LookPath("betterleaks"); err != nil {
 			t.Skip("betterleaks binary not available")
 		}
 	}
-	content := tempFile([]byte("aws_secret_access_key = \"" + strings.Repeat("A", 20) + "9xK2mQ7vLpZ4wR8tJ6nB\"\n"))
-	defer os.Remove(content)
-	cfg := leakTestConfig("betterleaks", nil)
-	file := structs.File{Path: content, Name: "config.txt", Size: structs.GetFileSize(content)}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{file}})
-	// Findings depend on scanner rules; assert only that no secret VALUE leaks
-	// into any message and no error/skip message appeared.
-	for _, m := range msgs {
-		if strings.Contains(m.Content, "9xK2mQ7vLpZ4wR8tJ6nB") {
-			t.Errorf("secret value leaked into message: %s", m.Content)
-		}
-		if m.Skipped {
-			t.Errorf("unexpected skip message with real binary: %s", m.Content)
-		}
+	// Built at run time, so the token literal never appears in the source.
+	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
+	token := "gh" + "p_" + tail
+	dir := t.TempDir()
+	text := filepath.Join(dir, "config.txt")
+	if err := os.WriteFile(text, []byte("github_token = \""+token+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("intro", "github_token = "+token)}})
+
+	for _, path := range []string{text, docx} {
+		name := filepath.Base(path)
+		t.Run(name, func(t *testing.T) {
+			cfg := leakTestConfig("betterleaks", nil)
+			file := structs.File{Path: path, Name: name, Size: structs.GetFileSize(path)}
+			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{file}})
+			found := false
+			for _, m := range msgs {
+				if strings.Contains(m.Content, tail) {
+					t.Errorf("secret value leaked into message: %s", m.Content)
+				}
+				if m.Skipped {
+					t.Errorf("unexpected skip message with real binary: %s", m.Content)
+					continue
+				}
+				// The token rule itself, not a generic key rule that the
+				// assignment alone could trip.
+				if src, ok := m.Source.(structs.File); ok && src.Name == name && strings.Contains(m.Content, "github-pat") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("the planted token was not found in %s: %v", name, msgs)
+			}
+		})
 	}
 }
 
