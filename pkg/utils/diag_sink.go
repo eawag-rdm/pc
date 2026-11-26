@@ -9,11 +9,10 @@ import (
 )
 
 // diagSink collects the run-scoped diagnostics of ONE scan. It is created by
-// the entry points (ApplyAllChecks / ApplyAllChecksWithProgress), threaded to
-// every frame that can emit, and drained once the scan is over - it is never
-// package-level, which is the whole point: what the engine reports about a run
-// travels back to the caller by value instead of through a process global that
-// only one frontend drains.
+// the entry point (ApplyAllChecks), threaded to every frame that can emit, and
+// drained once the scan is over - it is never package-level, which is the
+// whole point: what the engine reports about a run travels back to the caller
+// by value instead of through a process global that only one frontend drains.
 //
 // A sink is never nil, and newWorkerPool panics on one: a nil sink is a CRASH,
 // not a silent loss - logPanic runs inside a deferred recover, where a nil

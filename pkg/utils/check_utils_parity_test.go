@@ -18,11 +18,11 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// buildParityFixture writes a PDF-free file set covering the check groups both
-// engines dispatch: plain-file name/content checks, an archive's member-name
+// buildParityFixture writes a PDF-free file set covering the check groups the
+// engine dispatches: plain-file name/content checks, an archive's member-name
 // walk, its content scan, and the repository-wide checks. NOT covered:
 // BY_REPOSITORY_SECRETS - IsFreeOfSecrets is disabled in test_config.toml, so
-// both engines skip that branch identically and parity there is untested.
+// both runs skip that branch identically and parity there is untested.
 // PDF-free on purpose - the wasm reader's cold compile would dominate the
 // runtime without testing anything here.
 func buildParityFixture(t *testing.T) []structs.File {
@@ -87,7 +87,7 @@ func writeZipFixture(tb testing.TB, dir string) string {
 // messageKey canonicalises a Message for multiset comparison. Message itself is
 // not a map key: Source is an interface that may hold a Repository, whose Files
 // slice makes it non-comparable. Repository identity is deliberately out of
-// scope - both engines build the Repository from the same file slice, so the
+// scope - both runs build the Repository from the same file slice, so the
 // file count is all this comparison needs from it.
 func messageKey(m structs.Message) string {
 	var source string
@@ -110,7 +110,7 @@ func messageMultiset(messages []structs.Message) map[string]int {
 	return counts
 }
 
-// resetGlobalScanState clears the process-global state both engines accumulate
+// resetGlobalScanState clears the process-global state every run accumulates
 // into, so the second run starts from the first run's starting point.
 func resetGlobalScanState() {
 	output.GlobalLogger.ClearMessages()
@@ -123,8 +123,8 @@ type progressCall struct {
 	total   int
 }
 
-// assertEngineParity runs both engines over files and asserts they agree.
-// Message order is not part of the contract - the parallel path finishes files
+// assertEngineParity runs the engine over files without and with a progress
+// callback and asserts the two runs agree. Message order is not part of the contract - the parallel path finishes files
 // out of order - so the comparison is over multisets.
 func assertEngineParity(t *testing.T, cfg config.Config, files []structs.File) {
 	t.Helper()
@@ -132,13 +132,13 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []structs.File) {
 	plan := compilePlan(t, cfg)
 
 	resetGlobalScanState()
-	plain, _ := ApplyAllChecks(context.Background(), cfg, plan, files)
+	plain, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 
 	// Ticks are emitted from the pool's collect loop, which is this goroutine,
 	// so an unguarded slice is safe here. Ticking from a worker breaks it.
 	var calls []progressCall
 	resetGlobalScanState()
-	withProgress, _ := ApplyAllChecksWithProgress(context.Background(), cfg, plan, files, func(p structs.Progress) {
+	withProgress, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(p structs.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
@@ -162,17 +162,17 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []structs.File) {
 	var diffs []string
 	for key, n := range want {
 		if got[key] != n {
-			diffs = append(diffs, fmt.Sprintf("ApplyAllChecks=%d ApplyAllChecksWithProgress=%d: %s", n, got[key], key))
+			diffs = append(diffs, fmt.Sprintf("progress=nil:%d progress=func:%d: %s", n, got[key], key))
 		}
 	}
 	for key, n := range got {
 		if _, seen := want[key]; !seen {
-			diffs = append(diffs, fmt.Sprintf("ApplyAllChecks=0 ApplyAllChecksWithProgress=%d: %s", n, key))
+			diffs = append(diffs, fmt.Sprintf("progress=nil:0 progress=func:%d: %s", n, key))
 		}
 	}
 	if len(diffs) > 0 {
 		sort.Strings(diffs)
-		t.Fatalf("engine entrypoints drifted:\n%s", strings.Join(diffs, "\n"))
+		t.Fatalf("progress reporting changed the messages:\n%s", strings.Join(diffs, "\n"))
 	}
 }
 
@@ -200,12 +200,11 @@ func assertProgressAccounting(t *testing.T, calls []progressCall) {
 	}
 }
 
-// TestApplyAllChecks_ProgressVariantParity pins the two engine entrypoints
-// together: ApplyAllChecks and ApplyAllChecksWithProgress share the pool but
-// keep separate phase drivers (work-list building, ticking, message assembly)
-// that can silently drift, so assert they produce the same message multiset
-// over the same file set.
-func TestApplyAllChecks_ProgressVariantParity(t *testing.T) {
+// TestApplyAllChecks_ProgressParity pins that progress reporting does not
+// change results: a nil and a non-nil callback take different branches
+// (counting, the file phase's tick, the phase reports), so assert both runs
+// produce the same message multiset over the same file set.
+func TestApplyAllChecks_ProgressParity(t *testing.T) {
 	cfg, err := config.LoadConfig("../../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("parse test config: %v", err)
@@ -221,8 +220,8 @@ func TestApplyAllChecks_ProgressVariantParity(t *testing.T) {
 
 	// A .tar.gz over the content-scan cap, which dispatch takes away from both
 	// archive passes before either runs: its acknowledgement is the one message
-	// neither of them produces, so this is where the second engine's half of
-	// that classification is pinned.
+	// neither of them produces, so this is where that classification is pinned
+	// on the progress path.
 	capped := *cfg
 	general := *cfg.General
 	general.MaxContentScanFileSize = 1
@@ -232,7 +231,7 @@ func TestApplyAllChecks_ProgressVariantParity(t *testing.T) {
 	// The same .tar.gz UNDER the cap, with a member-scope keyword rule admitting
 	// it: dispatch fuses its content scan and its member-name walk into one
 	// decompression and runs both from the member phase, so this is where the
-	// second engine's half of the fused path is pinned.
+	// fused path is pinned on the progress path.
 	fused := planConfig([]config.RuleSpec{{
 		Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true,
 		Params: []map[string]interface{}{
@@ -242,11 +241,11 @@ func TestApplyAllChecks_ProgressVariantParity(t *testing.T) {
 	assertEngineParity(t, fused, []structs.File{tarGzFixture(t)})
 }
 
-// TestApplyAllChecksWithProgress_TotalCountsDispatchedItems pins the announced
+// TestApplyAllChecks_ProgressTotalCountsDispatchedItems pins the announced
 // total to the DISPATCHED work items: a file every file-scope check filters out
 // is never dispatched and must not be counted, or the announced total overshoots
 // and the bar sticks below 100% for the whole run.
-func TestApplyAllChecksWithProgress_TotalCountsDispatchedItems(t *testing.T) {
+func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	const excluded = "naïve_data.csv"
 	exclude := []string{"^" + regexp.QuoteMeta(excluded) + "$"}
 	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{
@@ -292,7 +291,7 @@ func TestApplyAllChecksWithProgress_TotalCountsDispatchedItems(t *testing.T) {
 	// Ticks come from the collect loop, this goroutine - see assertEngineParity.
 	var calls []progressCall
 	resetGlobalScanState()
-	ApplyAllChecksWithProgress(context.Background(), cfg, plan, files, func(p structs.Progress) {
+	ApplyAllChecks(context.Background(), cfg, plan, files, func(p structs.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 	resetGlobalScanState()

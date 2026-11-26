@@ -26,7 +26,7 @@ import (
 // decided: entryIdx is the entry's position in the scope, which together with
 // the rule index is the rule's identity. The unreported path is a separate loop
 // because this is the selection inner loop - it must not carry a per-rule branch
-// for the marks. Both entry points build a report, so that path is not the
+// for the marks. ApplyAllChecks always builds a report, so that path is not the
 // common case: it is what the tests and benchmarks (no report at all) and the
 // archive-member scope take - see newRuleReport. The other unreported scope,
 // repository, never reaches here at all: it dispatches per entry through
@@ -105,10 +105,6 @@ func ruleCount(entries []checks.PlanEntry) int {
 		total += len(entry.Rules)
 	}
 	return total
-}
-
-func applyChecksFilteredByFile(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, files []structs.File) []structs.Message {
-	return applyFileChecks(ctx, sink, entries, files, nil)
 }
 
 // allUnfiltered reports whether every rule of every entry admits every file -
@@ -201,7 +197,7 @@ func filterChecksForFiles(entries []checks.PlanEntry, scope checks.Scope, files 
 // tick must not panic:
 // a panic here skips the submit/collect handshake and runs the deferred stop
 // while a submit may be parked (see workerPool.stop), so callers guard their
-// callback - ApplyAllChecksWithProgress does.
+// callback - ApplyAllChecks does.
 func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, numWorkers int, tick func(int)) []structs.Message {
 	if len(workItems) == 0 {
 		return nil
@@ -287,11 +283,11 @@ func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, nu
 	return allMessages
 }
 
-// applyFileChecks is the whole file phase, shared by both entry points: the PDF
-// pre-pass, selection, then execution of the work list. begin, when non-nil, is
-// handed the work-item count once that list exists and before any check runs -
-// the progress path needs it for its total up front - and returns the tick (or
-// nil, for no progress).
+// applyFileChecks is the whole file phase of ApplyAllChecks: the PDF pre-pass,
+// selection, then execution of the work list. begin, when non-nil, is handed
+// the work-item count once that list exists and before any check runs - the
+// progress path needs it for its total up front - and returns the tick (or nil,
+// for no progress).
 //
 // Two files are enough to be worth a pool. The pass is NOT gated on the CPU
 // budget: most of its time is spent blocked on reads (and on PDF extraction),
@@ -890,10 +886,10 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 type ProgressCallback func(structs.Progress)
 
 // noFilesNotice returns a skip-style acknowledgement that no files were found to
-// analyse. ApplyAllChecks(WithProgress) appends it whenever the collected file
-// set is empty, so every output (CLI plain/TUI/JSON and the server) surfaces the
-// same clear, non-issue message - rather than the CLI erroring or the server
-// returning a silent empty result. It is modelled on a per-file skip but is
+// analyse. ApplyAllChecks appends it whenever the collected file set is empty,
+// so every output (CLI plain/TUI/JSON and the server) surfaces the same clear,
+// non-issue message - rather than the CLI erroring or the server returning a
+// silent empty result. It is modelled on a per-file skip but is
 // repository-scoped.
 func noFilesNotice() structs.Message {
 	skip := structs.Skip(structs.Repository{}, "No files were found to analyse.")
@@ -913,10 +909,14 @@ func noFilesNotice() structs.Message {
 // they abandoned is lost. A caller that cares must consult ctx.Err() itself.
 //
 // plan must come from Compile; both frontends compile it once at startup and
-// carry it. Intended entry point is internal/analysis.Run (progress == nil
-// branch), which pairs this with the metadata checks; call it rather than this
-// directly.
+// carry it. Intended entry point is internal/analysis.Run, which pairs this with
+// the metadata checks; call it rather than this directly.
 // Panics on a nil plan: dispatching nothing would report every package clean.
+//
+// progress, when non-nil, gets each phase's opening report and the file phase's
+// ticks (rate limited in the pool's collect loop); nil reports nothing and adds
+// no work. Reporting never changes the messages. The file phase is pooled, so
+// its messages arrive in completion order and the order varies between runs.
 //
 // The second return value carries the diagnostics THIS PACKAGE emits, neither
 // of them a finding: what happened to the SCAN (an archive whose file list could
@@ -930,25 +930,82 @@ func noFilesNotice() structs.Message {
 // output.GlobalLogger, so a caller wanting everything must drain that too -
 // internal/analysis.Run does exactly that and returns the union. See
 // structs.Diagnostic for who may see which.
-func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File) ([]structs.Message, []structs.Diagnostic) {
+func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File, progress ProgressCallback) ([]structs.Message, []structs.Diagnostic) {
 	if plan == nil {
 		panic("utils: ApplyAllChecks requires a compiled *checks.Plan")
 	}
 	var messages []structs.Message
 	sink := &diagSink{rules: newRuleReport(plan)}
 
+	fileChecks := plan.Scope(checks.ScopeFile)
 	listChecks := plan.Scope(checks.ScopeArchiveFileList)
 	memberChecks := plan.Scope(checks.ScopeArchiveMember)
+	repositoryChecks := plan.Scope(checks.ScopeRepository)
+
 	// The archives the two archive passes may not open, taken away from them
 	// once: both have to refuse the same ones, and one message stands for both.
 	refusals, remaining := refuseStreamListArchives(ctx, config.General, listChecks, memberChecks, files)
 
-	messages = append(messages, applyChecksFilteredByFile(ctx, sink, plan.Scope(checks.ScopeFile), files)...)
+	// Progress counters, counted only when someone listens. Total is completed
+	// by begin below: the file phase's term counts WORK ITEMS (one per file)
+	// where phases 2-4 count checks, so the counter is not "tests" and the file
+	// phase's share of the bar is ~6x smaller than a files x checks count.
+	// Archives count with all their checks, skipped ones included.
+	archives, totalTests, testsRun := 0, 0, 0
+	// begin completes the total from the work list the file phase built, then
+	// hands back the tick. Without a callback it stays nil: no closures, and a
+	// nil tick down the file phase.
+	var begin func(int) func(int)
+	if progress != nil {
+		for _, file := range files {
+			if file.IsArchive {
+				archives++
+			}
+		}
+		totalTests = archives*(len(listChecks)+len(memberChecks)) + len(repositoryChecks)
+		begin = func(items int) func(int) {
+			totalTests += items
+			progress(structs.Progress{Phase: structs.PhaseFileChecks, Current: testsRun, Total: totalTests, Start: true})
+			return func(current int) {
+				// The tick runs caller code inside the pool's collect loop: a
+				// panic there would skip the submit/collect handshake and run
+				// the deferred stop against a parked submit (workerPool.stop),
+				// in a goroutine no recover reaches. Progress is cosmetic -
+				// drop the tick and keep scanning.
+				defer func() {
+					if r := recover(); r != nil {
+						logPanic(sink, "Progress callback", "", r)
+					}
+				}()
+				testsRun = current
+				progress(structs.Progress{Phase: structs.PhaseFileChecks, Current: testsRun, Total: totalTests})
+			}
+		}
+	}
+	messages = append(messages, applyFileChecks(ctx, sink, fileChecks, files, begin)...)
+
+	if progress != nil {
+		progress(structs.Progress{Phase: structs.PhaseArchiveFileList, Current: testsRun, Total: totalTests, Start: true})
+	}
 	messages = append(messages, refusals...)
 	messages = append(messages, applyChecksFilteredByFileOnArchiveFileList(ctx, sink, config, listChecks, remaining)...)
-	messages = append(messages, applyChecksFilteredByFileOnArchive(ctx, sink, config, listChecks, memberChecks, remaining)...)
-	messages = append(messages, applyChecksFilteredByRepository(ctx, sink, plan.Scope(checks.ScopeRepository), files)...)
+	testsRun += archives * len(listChecks)
 
+	if progress != nil {
+		progress(structs.Progress{Phase: structs.PhaseArchiveContent, Current: testsRun, Total: totalTests, Start: true})
+	}
+	messages = append(messages, applyChecksFilteredByFileOnArchive(ctx, sink, config, listChecks, memberChecks, remaining)...)
+	testsRun += archives * len(memberChecks)
+
+	if progress != nil {
+		progress(structs.Progress{Phase: structs.PhaseRepository, Current: testsRun, Total: totalTests, Start: true})
+	}
+	messages = append(messages, applyChecksFilteredByRepository(ctx, sink, repositoryChecks, files)...)
+	testsRun += len(repositoryChecks)
+
+	if progress != nil {
+		progress(structs.Progress{Phase: structs.PhaseFinalizing, Current: testsRun, Total: totalTests, Start: true})
+	}
 	// Surface a clear, non-issue notice when there was nothing to analyse.
 	if len(files) == 0 {
 		messages = append(messages, noFilesNotice())
@@ -966,134 +1023,6 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 	// tells the operator a correct config is broken. The overlap half goes with
 	// it: one call site is simpler than two, and the pairs a truncated run
 	// happened to see are not worth the second one.
-	if ctx.Err() == nil {
-		diagnostics = append(diagnostics, sink.rules.diagnostics()...)
-	}
-	return messages, diagnostics
-}
-
-// ApplyAllChecksWithProgress is the progress-reporting twin of ApplyAllChecks
-// (same check groups, same messages) for the TUI. Every phase runs the same
-// dispatch as its twin - the file phase through the same shared helper, which
-// hands out its work-item count before executing, so the announced total is
-// what will actually run - and ticks it from the pool's collect loop, rate
-// limited there. That shared dispatch pools the file phase, so its messages now
-// arrive in completion order, not input order, and the rendered order varies
-// between runs (long true of ApplyAllChecks, new here). plan is the same
-// startup-built plan ApplyAllChecks takes. Intended caller is
-// internal/analysis.Run (progress != nil branch);
-// everything else takes ApplyAllChecks. Panics on a nil plan, like its twin.
-// Cancellation carries the same contract as its twin: a partial, unmarked
-// result set, with ctx.Err() as the caller's only signal.
-// The diagnostics return carries the same contract as its twin's, the verdicts
-// on the rule configuration and their cancellation gate included.
-func ApplyAllChecksWithProgress(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File, progressCallback ProgressCallback) ([]structs.Message, []structs.Diagnostic) {
-	if plan == nil {
-		panic("utils: ApplyAllChecksWithProgress requires a compiled *checks.Plan")
-	}
-	var messages []structs.Message
-	sink := &diagSink{rules: newRuleReport(plan)}
-
-	fileChecks := plan.Scope(checks.ScopeFile)
-	listChecks := plan.Scope(checks.ScopeArchiveFileList)
-	memberChecks := plan.Scope(checks.ScopeArchiveMember)
-	repositoryChecks := plan.Scope(checks.ScopeRepository)
-
-	// The archives the two archive passes may not open; see ApplyAllChecks.
-	refusals, remaining := refuseStreamListArchives(ctx, config.General, listChecks, memberChecks, files)
-
-	// Calculate total number of tests (including skipped tests). The file phase's
-	// term, added by begin below, counts WORK ITEMS (one per file) where phases
-	// 2-4 count checks, so the counter is no longer "tests" and the file phase's
-	// share of the bar is ~6x smaller than a files x checks count.
-	totalTests := 0
-
-	// Count ALL archive tests (including skipped ones)
-	for _, file := range files {
-		if file.IsArchive {
-			totalTests += len(listChecks) + len(memberChecks)
-		}
-	}
-
-	// Count repository tests
-	totalTests += len(repositoryChecks)
-
-	testsRun := 0
-
-	// Step 1: File checks (with per-test progress). begin completes the total
-	// from the work list the shared file phase built, then hands back the tick.
-	// Without a callback it stays nil: no closures, and a nil tick down a
-	// dispatch identical to ApplyAllChecks'.
-	var begin func(int) func(int)
-	if progressCallback != nil {
-		begin = func(items int) func(int) {
-			totalTests += items
-			progressCallback(structs.Progress{Phase: structs.PhaseFileChecks, Current: testsRun, Total: totalTests, Start: true})
-			return func(current int) {
-				// The tick runs caller code inside the pool's collect loop: a
-				// panic there would skip the submit/collect handshake and run
-				// the deferred stop against a parked submit (workerPool.stop),
-				// in a goroutine no recover reaches. Progress is cosmetic -
-				// drop the tick and keep scanning.
-				defer func() {
-					if r := recover(); r != nil {
-						logPanic(sink, "Progress callback", "", r)
-					}
-				}()
-				testsRun = current
-				progressCallback(structs.Progress{Phase: structs.PhaseFileChecks, Current: testsRun, Total: totalTests})
-			}
-		}
-	}
-	messages = append(messages, applyFileChecks(ctx, sink, fileChecks, files, begin)...)
-
-	// Step 2: Archive file list checks
-	if progressCallback != nil {
-		progressCallback(structs.Progress{Phase: structs.PhaseArchiveFileList, Current: testsRun, Total: totalTests, Start: true})
-	}
-	messages = append(messages, refusals...)
-	archiveListTests := applyChecksFilteredByFileOnArchiveFileList(ctx, sink, config, listChecks, remaining)
-	messages = append(messages, archiveListTests...)
-	// Update count for archive list tests (including skipped ones)
-	for _, file := range files {
-		if file.IsArchive {
-			testsRun += len(listChecks)
-		}
-	}
-
-	// Step 3: Archive content checks
-	if progressCallback != nil {
-		progressCallback(structs.Progress{Phase: structs.PhaseArchiveContent, Current: testsRun, Total: totalTests, Start: true})
-	}
-	archiveContentTests := applyChecksFilteredByFileOnArchive(ctx, sink, config, listChecks, memberChecks, remaining)
-	messages = append(messages, archiveContentTests...)
-	// Update count for archive content tests (including skipped ones)
-	for _, file := range files {
-		if file.IsArchive {
-			testsRun += len(memberChecks)
-		}
-	}
-
-	// Step 4: Repository checks
-	if progressCallback != nil {
-		progressCallback(structs.Progress{Phase: structs.PhaseRepository, Current: testsRun, Total: totalTests, Start: true})
-	}
-	repoTests := applyChecksFilteredByRepository(ctx, sink, repositoryChecks, files)
-	messages = append(messages, repoTests...)
-	testsRun += len(repositoryChecks)
-
-	// Final step
-	if progressCallback != nil {
-		progressCallback(structs.Progress{Phase: structs.PhaseFinalizing, Current: testsRun, Total: totalTests, Start: true})
-	}
-	// Surface a clear, non-issue notice when there was nothing to analyse.
-	if len(files) == 0 {
-		messages = append(messages, noFilesNotice())
-	}
-
-	// Drained once, after every phase, and the rule verdicts appended only to an
-	// uncancelled run; see ApplyAllChecks.
-	diagnostics := sink.drain()
 	if ctx.Err() == nil {
 		diagnostics = append(diagnostics, sink.rules.diagnostics()...)
 	}

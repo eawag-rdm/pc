@@ -110,7 +110,7 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	})
 
 	plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeFile: {panicking}})
-	_, diags := ApplyAllChecks(ctx, config.Config{}, plan, files)
+	_, diags := ApplyAllChecks(ctx, config.Config{}, plan, files, nil)
 
 	if len(diags) == 0 {
 		t.Fatal("a cancelled run dropped the diagnostics its workers had already produced")
@@ -235,14 +235,14 @@ func panickingPlan(scope checks.Scope) *checks.Plan {
 	return checks.NewPlan(map[checks.Scope][]checks.PlanEntry{scope: {entry}})
 }
 
-// TestProgressEngineReturnsDiagnostics pins the DEFAULT CLI/TUI path. Its twin
-// (ApplyAllChecks) was pinned from the start; without this, replacing the
-// progress engine's whole diagnostics return with nil leaves the module green.
-func TestProgressEngineReturnsDiagnostics(t *testing.T) {
+// TestProgressReturnsDiagnostics pins the DEFAULT CLI/TUI path, a non-nil
+// progress callback: the run must return its diagnostics there too, not only
+// on the nil-progress path pinned above.
+func TestProgressReturnsDiagnostics(t *testing.T) {
 	bufferedGlobal(t)
 
 	files := writeTempFiles(t, 3)
-	_, diags := ApplyAllChecksWithProgress(context.Background(), config.Config{},
+	_, diags := ApplyAllChecks(context.Background(), config.Config{},
 		panickingPlan(checks.ScopeFile), files, func(structs.Progress) {})
 
 	assertPanicDiagnostic(t, diags)
@@ -269,7 +269,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	}}})
 
 	files := writeTempFiles(t, 1)
-	messages, diags := ApplyAllChecks(context.Background(), config.Config{}, plan, files)
+	messages, diags := ApplyAllChecks(context.Background(), config.Config{}, plan, files, nil)
 	assertPanicDiagnostic(t, diags)
 	assertNotInGlobal(t, "internal error")
 	skips := panicSkips(messages)
@@ -293,7 +293,7 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	files := []structs.File{{Path: path, Name: "member.zip", IsArchive: true}}
 
 	messages, diags := ApplyAllChecks(context.Background(), config.Config{},
-		panickingPlan(checks.ScopeArchiveMember), files)
+		panickingPlan(checks.ScopeArchiveMember), files, nil)
 	assertPanicDiagnostic(t, diags)
 	assertNotInGlobal(t, "internal error")
 	var skips []structs.Message

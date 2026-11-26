@@ -99,13 +99,13 @@ func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
 	}
 }
 
-// TestApplyAllChecksWithProgress_PanickingTick_KeepsScanning pins the tick's
+// TestApplyAllChecks_PanickingTick_KeepsScanning pins the tick's
 // recover guard. The tick runs caller code inside the pool's collect loop, so an
 // escaping panic skips the submit/collect handshake and runs the deferred
 // pool.stop() while the submitter may still be parked on a full work channel -
 // a send on a closed channel, in a goroutine no recover reaches. With the guard
 // the call returns the same messages a well-behaved callback gets.
-func TestApplyAllChecksWithProgress_PanickingTick_KeepsScanning(t *testing.T) {
+func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	cfg, err := config.LoadConfig("../../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("parse test config: %v", err)
@@ -114,7 +114,7 @@ func TestApplyAllChecksWithProgress_PanickingTick_KeepsScanning(t *testing.T) {
 	plan := compilePlan(t, *cfg)
 
 	resetGlobalScanState()
-	want, _ := ApplyAllChecksWithProgress(context.Background(), *cfg, plan, files, func(structs.Progress) {})
+	want, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(structs.Progress) {})
 
 	// Only the tick is guarded - the phase announcements run unguarded on this
 	// goroutine - so panic on the tick alone: the file phase's reports with work
@@ -122,7 +122,7 @@ func TestApplyAllChecksWithProgress_PanickingTick_KeepsScanning(t *testing.T) {
 	// the counter needs no synchronisation.
 	panics := 0
 	resetGlobalScanState()
-	got, _ := ApplyAllChecksWithProgress(context.Background(), *cfg, plan, files, func(p structs.Progress) {
+	got, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(p structs.Progress) {
 		if p.Phase == structs.PhaseFileChecks && !p.Start {
 			panics++
 			panic("boom: simulated progress callback bug")
@@ -138,14 +138,14 @@ func TestApplyAllChecksWithProgress_PanickingTick_KeepsScanning(t *testing.T) {
 	}
 }
 
-// TestApplyAllChecksWithProgress_ReportsPhasesAndFileCounts pins what the engine
+// TestApplyAllChecks_ReportsPhasesAndFileCounts pins what the engine
 // REPORTS, now that the frontend words it: the phase every report comes from,
 // the Start flag the frontend tells an opening report from a count by, and - the
 // one datum a frontend cannot reconstruct - the file phase's counts, which open
 // at nothing done, advance, and end on the size of the work list that was
 // dispatched. The mock check makes the whole run's total that same size, so the
 // counters can be asserted exactly.
-func TestApplyAllChecksWithProgress_ReportsPhasesAndFileCounts(t *testing.T) {
+func TestApplyAllChecks_ReportsPhasesAndFileCounts(t *testing.T) {
 	files := progressFiles(6)
 	plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{
 		checks.ScopeFile: {mockEntry("counted", func(structs.File) []structs.Message { return nil })},
@@ -154,7 +154,7 @@ func TestApplyAllChecksWithProgress_ReportsPhasesAndFileCounts(t *testing.T) {
 	// Reports arrive on the collect loop's goroutine, which is this one, so an
 	// unguarded slice is safe here.
 	var reports []structs.Progress
-	ApplyAllChecksWithProgress(context.Background(), config.Config{}, plan, files, func(p structs.Progress) {
+	ApplyAllChecks(context.Background(), config.Config{}, plan, files, func(p structs.Progress) {
 		reports = append(reports, p)
 	})
 

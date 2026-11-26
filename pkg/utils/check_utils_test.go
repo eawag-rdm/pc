@@ -28,8 +28,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// TestApplyAllChecks_NoFilesNotice verifies both engine entrypoints append a
-// single skip-style "no files to analyse" notice when the file set is empty, so
+// TestApplyAllChecks_NoFilesNotice verifies the engine, with and without a
+// progress callback, appends a single skip-style "no files to analyse" notice when the file set is empty, so
 // the CLI and server surface the same clear, non-issue acknowledgement. The
 // repository scope runs over the empty set as well and reports what it finds
 // there (no readme), so the notice is picked out of the messages rather than
@@ -41,20 +41,15 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	for _, entry := range plan.Scope(checks.ScopeRepository) {
 		repositoryChecks[entry.Def.Name] = true
 	}
-	cases := map[string]func() []structs.Message{
-		"ApplyAllChecks": func() []structs.Message {
-			messages, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, nil)
-			return messages
-		},
-		"ApplyAllChecksWithProgress": func() []structs.Message {
-			messages, _ := ApplyAllChecksWithProgress(context.Background(), config.Config{}, plan, nil, nil)
-			return messages
-		},
+	cases := map[string]ProgressCallback{
+		"nil progress":     nil,
+		"non-nil progress": func(structs.Progress) {},
 	}
-	for name, run := range cases {
+	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
+			messages, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, nil, progress)
 			var notices []structs.Message
-			for _, m := range run() {
+			for _, m := range messages {
 				if m.TestName == "FilesPresent" {
 					notices = append(notices, m)
 					continue
@@ -81,24 +76,21 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 }
 
 // TestApplyAllChecks_NilPlanPanics: a nil plan dispatches nothing and would
-// report every package clean, so both engine entry points refuse it loudly.
+// report every package clean, so the engine refuses it loudly, with or without
+// a progress callback.
 func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
-	cases := map[string]func(){
-		"ApplyAllChecks": func() {
-			ApplyAllChecks(context.Background(), config.Config{}, nil, nil)
-		},
-		"ApplyAllChecksWithProgress": func() {
-			ApplyAllChecksWithProgress(context.Background(), config.Config{}, nil, nil, nil)
-		},
+	cases := map[string]ProgressCallback{
+		"nil progress":     nil,
+		"non-nil progress": func(structs.Progress) {},
 	}
-	for name, run := range cases {
+	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
 				if recover() == nil {
 					t.Fatal("must panic on a nil plan")
 				}
 			}()
-			run()
+			ApplyAllChecks(context.Background(), config.Config{}, nil, nil, progress)
 		})
 	}
 }
@@ -464,9 +456,9 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result := applyChecksFilteredByFile(context.Background(), &diagSink{}, test.entries, test.files)
+			result := applyFileChecks(context.Background(), &diagSink{}, test.entries, test.files, nil)
 			if !reflect.DeepEqual(result, test.expected) {
-				t.Errorf("%v: applyChecksFilteredByFile() = %v; want %v", test.name, result, test.expected)
+				t.Errorf("%v: applyFileChecks() = %v; want %v", test.name, result, test.expected)
 			}
 		})
 	}

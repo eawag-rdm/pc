@@ -459,7 +459,7 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 			counts := countInvocations(plan)
 
 			resetGlobalScanState()
-			ApplyAllChecks(context.Background(), *cfg, plan, multisetFixture(t))
+			ApplyAllChecks(context.Background(), *cfg, plan, multisetFixture(t), nil)
 			resetGlobalScanState()
 
 			var diffs []string
@@ -515,7 +515,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	plan := compilePlan(t, cfg)
 
 	resetGlobalScanState()
-	messages, _ := ApplyAllChecks(context.Background(), cfg, plan, files)
+	messages, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 	resetGlobalScanState()
 
 	// The unreadable archives draw unrelated findings and diagnostics; only the
@@ -649,7 +649,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 			plan := compilePlan(t, cfg)
 
 			resetGlobalScanState()
-			messages, diags := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive})
+			messages, diags := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
 			resetGlobalScanState()
 
 			var got, opened []structs.Message
@@ -732,7 +732,7 @@ func runPipeline(t *testing.T, cfg config.Config, files []structs.File) ([]struc
 
 	resetGlobalScanState()
 	before := readers.TarGzStreamOpens()
-	messages, _ := ApplyAllChecks(context.Background(), cfg, plan, files)
+	messages, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 	opens := readers.TarGzStreamOpens() - before
 	resetGlobalScanState()
 	return messages, opens
@@ -1075,7 +1075,7 @@ func TestFusedWalkUnopenedArchiveStillGetsListed(t *testing.T) {
 	cfg := keywordConfig()
 	plan := compilePlan(t, cfg)
 	resetGlobalScanState()
-	messages, diags := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive})
+	messages, diags := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
 	resetGlobalScanState()
 
 	for _, m := range messages {
@@ -1142,7 +1142,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 			cfg := keywordConfig()
 			plan := compilePlan(t, cfg)
 			resetGlobalScanState()
-			messages, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive})
+			messages, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
 			resetGlobalScanState()
 
 			reason := "archive could not be read."
@@ -1252,7 +1252,7 @@ func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 
 	run := func(file structs.File) []structs.Diagnostic {
 		resetGlobalScanState()
-		_, diags := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{file})
+		_, diags := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{file}, nil)
 		resetGlobalScanState()
 		return diags
 	}
@@ -1301,7 +1301,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 
 			resetGlobalScanState()
 			t.Cleanup(resetGlobalScanState)
-			ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive})
+			ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
 			// PDFTracker is process-global: snapshot it before the reset clears it.
 			tracked := helpers.PDFTracker.SnapshotFiles()
 

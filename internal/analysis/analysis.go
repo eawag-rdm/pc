@@ -45,9 +45,8 @@ type Result struct {
 // the metadata checks - metadata.RunChecks takes no ctx. CLI callers pass
 // context.Background().
 //
-// progress may be nil (server, non-TUI CLI). Both branches run the same
-// file-phase dispatch; the only difference is that the WithProgress engine
-// emits progress ticks.
+// progress may be nil (server, non-TUI CLI); it is handed to
+// utils.ApplyAllChecks, which reports progress only when it is non-nil.
 //
 // plan carries the bound rules of every check, compiled once at startup by each
 // frontend (checks.Compile) so a bad pattern or parameter fails the boot rather
@@ -78,13 +77,7 @@ func Run(ctx context.Context, cfg config.Config, plan *checks.Plan, files []stru
 	sevenzip.SetMaxDictionarySize(uint64(totalMemory))
 
 	messages := metadata.RunChecks(md)
-	var fileMessages []structs.Message
-	var diagnostics []structs.Diagnostic
-	if progress == nil {
-		fileMessages, diagnostics = utils.ApplyAllChecks(ctx, cfg, plan, files)
-	} else {
-		fileMessages, diagnostics = utils.ApplyAllChecksWithProgress(ctx, cfg, plan, files, progress)
-	}
+	fileMessages, diagnostics := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
 	// Diagnostics are GROUPED, not chronological: everything drained from the
 	// global first, then everything the engine returned. Each item carries its
 	// own emission Timestamp for a consumer that needs the real order.

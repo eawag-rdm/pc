@@ -124,16 +124,17 @@ func benchPipelineTree(b *testing.B, n int) []structs.File {
 }
 
 // BenchmarkApplyAllChecks gates the check-pipeline rework: all four phases (file,
-// archive file list, archive member, repository) over a 1000-file tree through
-// both entry points, so a benchstat A/B compares them and pins the allocation
-// budget. The tree is written once outside the timed loop - fixture I/O is
-// setup, not workload.
+// archive file list, archive member, repository) over a 1000-file tree without
+// and with a progress callback, so a benchstat A/B compares them and pins the
+// allocation budget. The tree is written once outside the timed loop - fixture
+// I/O is setup, not workload.
 //
-//   - plain: ApplyAllChecks, the parallel path both frontends take.
+//   - plain: ApplyAllChecks with a nil progress (no progress display).
 //   - plain-nolist: plain over the same tree with an empty archive-file-list
 //     scope, where dispatch skips the cheap-list archive's listing outright.
-//   - progress: ApplyAllChecksWithProgress, same pool plus the rate-limited
-//     progress path - the sub-benchmark exists for the A/B against plain.
+//   - progress: ApplyAllChecks with a no-op callback, same pool plus the
+//     rate-limited progress path - the sub-benchmark exists for the A/B against
+//     plain.
 func BenchmarkApplyAllChecks(b *testing.B) {
 	const fileCount = 1000
 	files := benchPipelineTree(b, fileCount)
@@ -157,7 +158,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 
 	b.Run("plain", func(b *testing.B) {
 		run(b, func() []structs.Message {
-			messages, diags := ApplyAllChecks(context.Background(), cfg, plan, files)
+			messages, diags := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -167,7 +168,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		noList := benchPipelineNoListConfig()
 		noListPlan := benchPipelinePlan(b, noList)
 		run(b, func() []structs.Message {
-			messages, diags := ApplyAllChecks(context.Background(), noList, noListPlan, files)
+			messages, diags := ApplyAllChecks(context.Background(), noList, noListPlan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -175,7 +176,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 
 	b.Run("progress", func(b *testing.B) {
 		run(b, func() []structs.Message {
-			messages, diags := ApplyAllChecksWithProgress(context.Background(), cfg, plan, files, func(structs.Progress) {})
+			messages, diags := ApplyAllChecks(context.Background(), cfg, plan, files, func(structs.Progress) {})
 			benchPipelineDiagnostics = diags
 			return messages
 		})

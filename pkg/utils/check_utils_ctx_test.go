@@ -41,7 +41,7 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 
 	done := make(chan []structs.Message, 1)
 	go func() {
-		messages, _ := ApplyAllChecks(ctx, config.Config{}, compilePlan(t, config.Config{}), files)
+		messages, _ := ApplyAllChecks(ctx, config.Config{}, compilePlan(t, config.Config{}), files, nil)
 		done <- messages
 	}()
 
@@ -84,14 +84,14 @@ func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T
 
 	done := make(chan struct{})
 	go func() {
-		applyChecksFilteredByFile(ctx, &diagSink{}, []checks.PlanEntry{slow}, files)
+		applyFileChecks(ctx, &diagSink{}, []checks.PlanEntry{slow}, files, nil)
 		close(done)
 	}()
 
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("applyChecksFilteredByFile did not return after mid-scan cancellation")
+		t.Fatal("applyFileChecks did not return after mid-scan cancellation")
 	}
 	// Returning is not enough: it must have returned because the scan was cut
 	// short. Only the items already queued when the cancel landed can still run,
@@ -116,7 +116,7 @@ func TestApplyChecksFilteredByFile_PanickingCheck_Parallel(t *testing.T) {
 		return []structs.Message{{Content: "healthy ran", Source: file}}
 	})
 
-	messages := applyChecksFilteredByFile(context.Background(), &diagSink{}, []checks.PlanEntry{panicking, healthy}, files)
+	messages := applyFileChecks(context.Background(), &diagSink{}, []checks.PlanEntry{panicking, healthy}, files, nil)
 
 	healthyCount := 0
 	for _, m := range messages {

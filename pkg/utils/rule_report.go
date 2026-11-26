@@ -248,7 +248,7 @@ const differentScans = "scan for different things"
 // diagnostics returns the run's rule diagnostics, built through the same
 // constructor diagSink.add uses. They are RETURNED rather than pushed into the
 // sink: the report hangs off the sink, and a child writing back into its parent
-// hides where the run's diagnostics come from - the entry points append these to
+// hides where the run's diagnostics come from - the entry point appends these to
 // what drain() handed them. A nil report has none.
 //
 // Both kinds carry an EMPTY subject: they describe the configuration, not a

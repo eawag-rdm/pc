@@ -58,7 +58,7 @@ func buildMetadata() *metadata.Metadata {
 	return md
 }
 
-// testConfig loads the shared test config; both engines read their per-check
+// testConfig loads the shared test config; the engine reads its per-check
 // settings from it.
 func testConfig(t *testing.T) config.Config {
 	t.Helper()
@@ -156,16 +156,16 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 	}
 }
 
-// TestRun_ProgressRoutesToProgressEngine pins the routing: a non-nil progress
-// must reach ApplyAllChecksWithProgress. Only that engine reports progress, so
-// an invocation is proof of the route; the final current == total pins that the
+// TestRun_ProgressReachesEngine pins the routing: a non-nil progress must reach
+// utils.ApplyAllChecks. Only the engine reports progress, so an invocation is
+// proof of the route; the final current == total pins that the
 // whole engine ran, not just its opening callback.
-func TestRun_ProgressRoutesToProgressEngine(t *testing.T) {
+func TestRun_ProgressReachesEngine(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
 
-	// The progress engine's file phase is single-threaded and the callback only
-	// runs on that goroutine, so an unguarded slice is safe here.
+	// The callback only runs on the calling goroutine, so an unguarded slice is
+	// safe here.
 	var calls []structs.Progress
 
 	resetGlobalScanState()
@@ -175,7 +175,7 @@ func TestRun_ProgressRoutesToProgressEngine(t *testing.T) {
 	resetGlobalScanState()
 
 	if len(calls) == 0 {
-		t.Fatal("progress callback never fired - Run did not route to ApplyAllChecksWithProgress")
+		t.Fatal("progress callback never fired - Run did not hand it to ApplyAllChecks")
 	}
 	last := calls[len(calls)-1]
 	if last.Total == 0 || last.Current != last.Total {
