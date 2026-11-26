@@ -1,6 +1,9 @@
 package checks
 
-import "slices"
+import (
+	"slices"
+	"sync/atomic"
+)
 
 // Session is one analysis run over a Plan. It owns what a run creates and
 // must remove when it ends: the temp directory the secrets scan writes its
@@ -8,6 +11,11 @@ import "slices"
 type Session struct {
 	scopes [NumScopes][]PlanEntry
 	spool  *spool // nil when no enabled rule writes temp copies
+
+	// extractions and walks count the top-level containers the run's checks
+	// extracted and the archives they walked, while the run has a secrets
+	// scan: they show what the checks share (export_test.go reads them).
+	extractions, walks atomic.Int64
 }
 
 // Begin starts a run. With no enabled secrets rule it serves the plan's own
@@ -18,24 +26,26 @@ type Session struct {
 // Each Begin must be paired with an End.
 func (p *Plan) Begin() *Session {
 	s := &Session{scopes: p.scopes}
-	if !p.spools() {
-		return s
-	}
-	s.spool = newSpool()
-	for sc, entries := range p.scopes {
-		if len(entries) == 0 {
-			continue
-		}
-		copied := slices.Clone(entries)
-		for i := range copied {
-			var batch Batch
-			if copied[i].Batch != nil {
-				batch = *copied[i].Batch
+	if p.spools() {
+		s.spool = newSpool()
+		for sc, entries := range p.scopes {
+			if len(entries) == 0 {
+				continue
 			}
-			batch.run = s
-			copied[i].Batch = &batch
+			copied := slices.Clone(entries)
+			for i := range copied {
+				var batch Batch
+				if copied[i].Batch != nil {
+					batch = *copied[i].Batch
+				}
+				batch.run = s
+				copied[i].Batch = &batch
+			}
+			s.scopes[sc] = copied
 		}
-		s.scopes[sc] = copied
+	}
+	if p.onBegin != nil {
+		p.onBegin(s)
 	}
 	return s
 }

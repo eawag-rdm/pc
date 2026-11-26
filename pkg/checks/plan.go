@@ -60,6 +60,10 @@ func (e PlanEntry) PairScansDiffer(a, b int) bool {
 // lives in config.Config, which the server copies per request.
 type Plan struct {
 	scopes [NumScopes][]PlanEntry
+
+	// onBegin, when set, is handed every Session Begin starts: a test seam
+	// (export_test.go), set before the plan's first run.
+	onBegin func(*Session)
 }
 
 // NewPlan builds a plan from ready-made entries. It is the only writer outside

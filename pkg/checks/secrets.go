@@ -310,6 +310,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 		}
 		return nil
 	}
+	in.run.extractions.Add(1)
 	notes := acks(secretsScan, f, skips)
 	if len(text.units) == 0 {
 		return notes
@@ -347,6 +348,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.Archi
 		in.lost++
 		return nil
 	}
+	in.run.walks.Add(1)
 	it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
 	if !it.HasFilesToUnpack() {
 		return acks(secretsScan, archive, it.Skips())

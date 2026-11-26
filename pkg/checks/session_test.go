@@ -314,3 +314,29 @@ func TestSessionSecretsOffCreatesNothing(t *testing.T) {
 	}
 	assertNoSpool(t, r.tmp)
 }
+
+// countedRun runs secretsRules secrets rules and the anchored checks over one
+// docx and one zip, and returns the run's counters: the extractions of
+// top-level containers and the archive walks of all its checks.
+func countedRun(t *testing.T, secretsRules int) (extractions, walks int64) {
+	t.Helper()
+	r := newLifetimeRun(t, secretsRules, nil)
+	docx := filepath.Join(t.TempDir(), "notes.docx")
+	writeZip(t, docx, "word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`)
+	r.files = []structs.File{structs.ToFile(docx, "", -1, ""), r.files[1]}
+	var sess *checks.Session
+	checks.OnBeginForTest(r.plan, func(s *checks.Session) { sess = s })
+	r.run(context.Background(), nil)
+	if sess == nil {
+		t.Fatal("the run began no session")
+	}
+	return sess.CountsForTest()
+}
+
+// TestSessionCountsExtractions pins what the counters count: each secrets
+// rule extracts the docx and walks the zip on its own.
+func TestSessionCountsExtractions(t *testing.T) {
+	if e, w := countedRun(t, 2); e != 2 || w != 2 {
+		t.Errorf("want 2 extractions and 2 walks, got %d and %d", e, w)
+	}
+}

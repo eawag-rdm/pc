@@ -46,3 +46,13 @@ func UndoRemoveScanTempDirsForTest() {
 	liveSpools.removed = false
 	liveSpools.mu.Unlock()
 }
+
+// OnBeginForTest hands every Session p.Begin starts to f, so a test that runs
+// the engine can read the run's counters. Set it before the plan's first run.
+func OnBeginForTest(p *Plan, f func(*Session)) { p.onBegin = f }
+
+// CountsForTest returns how many top-level containers the run's checks
+// extracted and how many archives they walked.
+func (s *Session) CountsForTest() (extractions, walks int64) {
+	return s.extractions.Load(), s.walks.Load()
+}
