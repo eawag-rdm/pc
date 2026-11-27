@@ -396,32 +396,27 @@ func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_Truncation verifies the 80-character cut:
-// only a check with several findings on one subject has its lines cut, to 77
-// bytes at a rune boundary plus "...".
-func TestPlainFormatter_FormatResults_Truncation(t *testing.T) {
+// TestPlainFormatter_FormatResults_LongMessagesInFull: a long message is
+// printed whole, in a check with several findings on one subject as in a
+// single one.
+func TestPlainFormatter_FormatResults_LongMessagesInFull(t *testing.T) {
 	file := local("long.txt")
-	// 76 ASCII bytes, then a 2-byte rune across byte 77: the cut backs off to 76.
-	long := strings.Repeat("a", 76) + "é" + strings.Repeat("b", 10)
-	exact := strings.Repeat("c", 80)
+	long := strings.Repeat("a", 76) + "é" + strings.Repeat("b", 100)
 	messages := []structs.Message{
 		{Content: long, Source: file, TestName: "Multi"},
-		{Content: exact, Source: file, TestName: "Multi"},
+		{Content: long + "c", Source: file, TestName: "Multi"},
 		{Content: long, Source: file, TestName: "Single"},
 	}
 
 	result := render("test/path", messages, nil, []structs.File{file})
 
 	for _, want := range []string{
-		"  • Multi (2 occurrences):\n    - " + strings.Repeat("a", 76) + "...\n    - " + exact + "\n",
+		"  • Multi (2 occurrences):\n    - " + long + "\n    - " + long + "c\n",
 		"  • " + long + "\n",
 	} {
 		if !strings.Contains(result, want) {
 			t.Errorf("Expected %q, got: %s", want, result)
 		}
-	}
-	if !utf8.ValidString(result) {
-		t.Errorf("truncated output is not valid UTF-8:\n%q", result)
 	}
 }
 
@@ -436,7 +431,6 @@ func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T)
 			{Content: "single " + name, Source: file, TestName: "HasNoWhiteSpace", Rules: []string{"rule " + name}},
 			{Content: "multi " + name, Source: file, TestName: "check " + name},
 			{Content: "multi again " + name, Source: file, TestName: "check " + name},
-			{Content: strings.Repeat("a", 76) + "é" + strings.Repeat("b", 10), Source: file, TestName: "check " + name},
 			{Content: "too big: " + name, Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
 			{Content: "member " + name, Source: member, TestName: "IsFreeOfKeywords"},
 		}
@@ -461,7 +455,7 @@ func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T)
 		t.Errorf("output is not valid UTF-8:\n%q", evil)
 	}
 	if !utf8.ValidString(harmless) {
-		t.Errorf("truncated output is not valid UTF-8:\n%q", harmless)
+		t.Errorf("output is not valid UTF-8:\n%q", harmless)
 	}
 	if got, want := strings.Count(evil, "\n"), strings.Count(harmless, "\n"); got != want {
 		t.Errorf("evil names rendered %d lines, harmless names %d:\n%s", got, want, evil)

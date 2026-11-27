@@ -3,7 +3,6 @@ package plain
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	pcoutput "github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/output/report"
@@ -64,16 +63,7 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 			}
 			output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", pcoutput.TermSafe(group[0].Check), len(group)))
 			for _, finding := range group {
-				// Truncate long messages for readability
-				content := pcoutput.TermSafe(finding.Message)
-				if len(content) > 80 {
-					cut := 77
-					for !utf8.RuneStart(content[cut]) {
-						cut--
-					}
-					content = content[:cut] + "..."
-				}
-				output.WriteString(fmt.Sprintf("    - %s\n", content))
+				output.WriteString(fmt.Sprintf("    - %s\n", pcoutput.TermSafe(finding.Message)))
 			}
 		}
 		output.WriteString("\n")
