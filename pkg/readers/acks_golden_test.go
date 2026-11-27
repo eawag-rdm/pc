@@ -165,7 +165,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"archive-7z-dictionary": func(t *testing.T) ackRun {
 		const limit = 100 << 20
-		setDictionaryLimit(t, limit)
 		limits := testMemberLimits
 		limits.MaxTotalMemory = limit
 		return walkAcks(encodedHeaderArchive(t, lzmaProps(1<<30)), "dict.7z", limits)
@@ -270,7 +269,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-7z-dictionary": func(t *testing.T) ackRun {
 		const limit = 100 << 20
-		setDictionaryLimit(t, limit)
 		limits := testMemberLimits
 		limits.MaxTotalMemory = limit
 		return walkAcks(lzmaMemberArchive(t, lzmaProps(1<<30)), "dict.7z", limits)

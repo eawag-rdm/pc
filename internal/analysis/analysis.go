@@ -9,7 +9,6 @@ package analysis
 import (
 	"context"
 
-	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
@@ -74,14 +73,6 @@ type Result struct {
 // a parameter every caller fills with the same global - revisit when the
 // remaining producers migrate.
 func Run(ctx context.Context, cfg config.Config, plan *checks.Plan, files []structs.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
-	general := cfg.General
-	if general == nil {
-		general = &config.GeneralConfig{}
-	}
-	_, totalMemory, _ := general.ArchiveLimits()
-	// Process-wide: caps the LZMA/LZMA2 dictionary any 7z coder may allocate.
-	sevenzip.SetMaxDictionarySize(uint64(totalMemory))
-
 	messages := metadata.RunChecks(md)
 	fileMessages, diagnostics, pdfs := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)

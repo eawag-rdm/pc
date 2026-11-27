@@ -4,9 +4,10 @@
 //
 // Dictionary: an LZMA or LZMA2 coder allocates the dictionary its properties
 // declare (up to 3 GiB) before reading any data, so a tiny archive could
-// exhaust memory. pc sets a process-wide limit; FolderReader refuses a folder
-// whose coders together declare more, before building any of them: a folder
-// may chain up to 64 coders, each allocating its own dictionary.
+// exhaust memory. pc gives each reader a limit (Options, passed to
+// OpenReader); the reader refuses a folder whose coders together declare more,
+// before building any of them: a folder may chain up to 64 coders, each
+// allocating its own dictionary.
 //
 // Password: an AES coder derives its key in 1<<cycles SHA-256 rounds, cycles
 // read from the header (up to 62), before reading any data. Without a password
@@ -29,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sync/atomic"
 )
 
 // ErrPasswordRequired is returned for an encrypted folder when no password was
@@ -71,21 +71,14 @@ func checkCount(n, limit uint64) error {
 }
 
 // ErrDictionaryTooLarge is returned when the coders of a folder together
-// declare dictionaries larger than the limit set with SetMaxDictionarySize.
+// declare dictionaries larger than Options.MaxDictionarySize.
 var ErrDictionaryTooLarge = errors.New("sevenzip: dictionary size exceeds limit")
 
-//nolint:gochecknoglobals
-var maxDictionarySize atomic.Uint64
-
-// SetMaxDictionarySize sets the process-wide limit on the dictionary size an
-// LZMA or LZMA2 coder may declare; 0 means no limit.
-func SetMaxDictionarySize(n uint64) {
-	maxDictionarySize.Store(n)
-}
-
-// MaxDictionarySize returns the limit set with SetMaxDictionarySize.
-func MaxDictionarySize() uint64 {
-	return maxDictionarySize.Load()
+// Options are pc's limits for one reader.
+type Options struct {
+	// MaxDictionarySize limits the dictionary size the LZMA and LZMA2 coders of
+	// one folder may declare together; 0 means no limit.
+	MaxDictionarySize uint64
 }
 
 // declaredDictionarySize returns the dictionary size an LZMA or LZMA2 coder
@@ -115,9 +108,8 @@ func declaredDictionarySize(id, properties []byte) uint64 {
 }
 
 // checkDictionarySize checks the dictionary sizes the folder's coders declare,
-// summed and saturating at math.MaxUint64, against the limit.
-func checkDictionarySize(f *folder) error {
-	limit := maxDictionarySize.Load()
+// summed and saturating at math.MaxUint64, against limit; 0 means no limit.
+func checkDictionarySize(f *folder, limit uint64) error {
 	if limit == 0 {
 		return nil
 	}

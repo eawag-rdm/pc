@@ -58,6 +58,8 @@ type Reader struct {
 	File  []*File
 	pool  []pool.Pooler
 
+	maxDictionarySize uint64 // pc: see pc.go.
+
 	fileListOnce sync.Once
 	fileList     []fileListEntry
 }
@@ -192,9 +194,14 @@ func (f *File) Open() (io.ReadCloser, error) {
 // password as the basis of the decryption key and return a [*ReadCloser]. If
 // name has a ".001" suffix it is assumed there are multiple volumes and each
 // sequential volume will be opened.
+func OpenReaderWithPassword(name, password string) (*ReadCloser, error) {
+	return openReader(name, password, Options{}) // pc: see pc.go.
+}
+
+// pc: openReader is OpenReaderWithPassword with Options, see pc.go.
 //
 //nolint:cyclop,funlen
-func OpenReaderWithPassword(name, password string) (*ReadCloser, error) {
+func openReader(name, password string, opts Options) (*ReadCloser, error) {
 	f, err := os.Open(filepath.Clean(name))
 	if err != nil {
 		return nil, fmt.Errorf("sevenzip: error opening: %w", err)
@@ -249,6 +256,7 @@ func OpenReaderWithPassword(name, password string) (*ReadCloser, error) {
 
 	r := new(ReadCloser)
 	r.p = password
+	r.maxDictionarySize = opts.MaxDictionarySize // pc: see pc.go.
 
 	if err := r.init(reader, size); err != nil {
 		for _, file := range files {
@@ -266,8 +274,10 @@ func OpenReaderWithPassword(name, password string) (*ReadCloser, error) {
 // OpenReader will open the 7-zip file specified by name and return a
 // [*ReadCloser]. If name has a ".001" suffix it is assumed there are multiple
 // volumes and each sequential volume will be opened.
-func OpenReader(name string) (*ReadCloser, error) {
-	return OpenReaderWithPassword(name, "")
+//
+// pc: opts, see pc.go.
+func OpenReader(name string, opts Options) (*ReadCloser, error) {
+	return openReader(name, "", opts)
 }
 
 // NewReaderWithPassword returns a new [*Reader] reading from r using password
@@ -295,6 +305,11 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 }
 
 func (z *Reader) folderReader(si *streamsInfo, f int) (*folderReadCloser, uint32, bool, error) {
+	// pc: dictionary limit, see pc.go.
+	if err := checkDictionarySize(si.unpackInfo.folder[f], z.maxDictionarySize); err != nil {
+		return nil, 0, false, err
+	}
+
 	// Create a SectionReader covering all of the streams data
 	return si.FolderReader(io.NewSectionReader(z.r, z.start, z.end-z.start), f, z.p)
 }

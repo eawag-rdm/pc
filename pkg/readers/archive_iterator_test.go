@@ -627,11 +627,13 @@ func TestZipBinaryBombAbortedAfterSniff(t *testing.T) {
 }
 
 func TestArchiveIterator_7zDeclaredSizeGate(t *testing.T) {
-	path := "../../testdata/archives/one_of_each.7z"
+	// One member under a 4 KiB dictionary: the budget, which also caps the
+	// dictionary, can sit on either side of the gate.
+	path := lzma2Archive(t, 0)
+	declared := int64(len(sevenZipText))
 
-	// Declared sum ~4.7 MB; budget 1 MB -> 4 MB gate limit -> rejected before
-	// any decompression.
-	nfi := newWalker(context.Background(), archiveAt(path, "one_of_each.7z"), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}, nil)
+	// Budget just under declared/4 -> rejected before any decompression.
+	nfi := newWalker(context.Background(), archiveAt(path, "dict.7z"), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: declared/DeclaredSizeBudgetMultiple - 1, MaxMemberCount: 1000}, nil)
 	assert.Empty(t, nfi.drain(nil))
 	skips := nfi.skips
 	if assert.Len(t, skips, 1) {
@@ -640,8 +642,8 @@ func TestArchiveIterator_7zDeclaredSizeGate(t *testing.T) {
 	}
 	assert.Equal(t, int64(0), nfi.used)
 
-	// Budget above sum/4: gate passes, scan proceeds.
-	ok, _ := walkAll(context.Background(), archiveAt(path, "one_of_each.7z"), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 2 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+	// Budget above sum/4, and the dictionary's: gate passes, scan proceeds.
+	ok, _ := walkAll(context.Background(), archiveAt(path, "dict.7z"), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 4 << 10, MaxMemberCount: 1000}, nil)
 	assert.NotEmpty(t, ok)
 }
 
@@ -1558,6 +1560,15 @@ func TestArchiveIterator_MembersDecompressedAndChargedOnce(t *testing.T) {
 			assert.Equal(t, contentSum, nfi.used, "each member must be charged exactly once")
 
 			// A budget of exactly the summed content must admit every member.
+			// The budget caps a 7z's dictionary too, and the fixture's 8 MiB one
+			// is far over its content: for 7z the same members are walked stored.
+			if ext == ".7z" {
+				stored := make([]namedText, len(members))
+				for i, m := range members {
+					stored[i] = namedText{m.Name, string(m.Content)}
+				}
+				path = sevenZipStored(t, stored)
+			}
 			tight := newWalker(context.Background(), archiveAt(path, filename), ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: contentSum, MaxMemberCount: 1000}, nil)
 			assert.Len(t, tight.drain(nil), 10, "exact-fit budget must not skip members")
 			assert.Empty(t, tight.skips)
@@ -1571,6 +1582,12 @@ func TestArchiveIterator_TotalMemorySkipEmitsMessages(t *testing.T) {
 		t.Run("memory skip "+ext, func(t *testing.T) {
 			path := "../../testdata/archives/one_of_each" + ext
 			filename := "one_of_each" + ext
+			if ext == ".7z" {
+				// The budget caps a 7z's dictionary too, and the fixture's 8 MiB
+				// one is over it: two stored 1 MiB members, the second over what
+				// the first leaves.
+				path = sevenZipStored(t, []namedText{{"a.txt", strings.Repeat("a", 1<<20)}, {"b.txt", strings.Repeat("b", 1<<20)}})
+			}
 
 			// Large per-member size limit but a small total-memory budget: members
 			// are rejected by the memory budget rather than their individual size.

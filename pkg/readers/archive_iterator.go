@@ -162,7 +162,7 @@ func (w *walker) walk(names *structs.ArchiveNameCollector, yield func(Member) bo
 		defer r.Close()
 		walkIndexed(w, r.File, zipMeta)
 	case archive7z:
-		r, err := sevenzip.OpenReader(w.archive.Path)
+		r, err := open7z(w.archive.Path, w.lim.MaxTotalMemory)
 		if err != nil {
 			w.openFailed("opening 7z file", err)
 			return

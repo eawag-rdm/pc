@@ -10,7 +10,8 @@ It is unmodified except for `pc.go` and `pc_test.go` (ours) and the hooks
 marked `// pc:` in `struct.go`, `types.go` and `reader.go`. `pc.go` documents
 each limit and why it exists:
 
-- dictionary limit per folder: `FolderReader` in `struct.go`;
+- dictionary limit per folder, set per reader through `Options` (the second
+  argument of `OpenReader`): `(*Reader).folderReader` in `reader.go`;
 - no key derivation without a password: `(*folder).coderReader` in `struct.go`;
 - header limits: the header parser in `types.go` and `(*Reader).init` in
   `reader.go`;
@@ -32,6 +33,5 @@ and `go test -count=1 -run TestPC github.com/bodgit/sevenzip`).
 `./third_party/sevenzip` without a version, so no advisory for
 `github.com/bodgit/sevenzip` can match. Watch upstream advisories by hand.
 
-Drop the copy and the `replace` once upstream covers these limits; pc's
-three importers (`internal/analysis`, `pkg/readers`, `pkg/utils`) then move to
-upstream's API.
+Drop the copy and the `replace` once upstream covers these limits; pc's one
+importer (`pkg/readers`) then moves to upstream's API.

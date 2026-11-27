@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
@@ -233,23 +232,6 @@ func TestRun_MergesGlobalAndEngineDiagnostics(t *testing.T) {
 	}
 	if buffered := output.GlobalLogger.Drain(); len(buffered) != 0 {
 		t.Errorf("Run must drain the buffer, it still holds %v", buffered)
-	}
-}
-
-// TestRun_SetsSevenZipDictionaryLimit pins that Run caps 7z dictionaries at the
-// configured total archive memory limit.
-func TestRun_SetsSevenZipDictionaryLimit(t *testing.T) {
-	prev := sevenzip.MaxDictionarySize()
-	t.Cleanup(func() { sevenzip.SetMaxDictionarySize(prev) })
-	cfg := testConfig(t)
-	cfg.General.MaxTotalArchiveMemory = 12345
-
-	resetGlobalScanState()
-	Run(context.Background(), cfg, planFor(t, cfg), nil, nil, nil)
-	resetGlobalScanState()
-
-	if got := sevenzip.MaxDictionarySize(); got != 12345 {
-		t.Fatalf("dictionary limit = %d, want 12345", got)
 	}
 }
 

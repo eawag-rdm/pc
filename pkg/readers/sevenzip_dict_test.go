@@ -99,13 +99,6 @@ func lzmaProps(dict uint32) []byte {
 	return binary.LittleEndian.AppendUint32([]byte{0x5d}, dict)
 }
 
-// setDictionaryLimit sets the process-wide limit for one test.
-func setDictionaryLimit(t *testing.T, n uint64) {
-	prev := sevenzip.MaxDictionarySize()
-	sevenzip.SetMaxDictionarySize(n)
-	t.Cleanup(func() { sevenzip.SetMaxDictionarySize(prev) })
-}
-
 // assertHeapFlat runs fn and fails if the heap grew by 64 MiB or more.
 func assertHeapFlat(t *testing.T, fn func()) {
 	t.Helper()
@@ -117,9 +110,9 @@ func assertHeapFlat(t *testing.T, fn func()) {
 	assert.Less(t, after.HeapSys, before.HeapSys+64<<20, "heap grew while refusing the dictionary")
 }
 
-// scan7z drains a 7z through the content walk, with the walk's total
-// archive memory limit equal to the dictionary limit (as analysis.Run sets it);
-// 0 keeps the default test limits.
+// scan7z drains a 7z through the content walk, with the walk's total archive
+// memory limit, which is its dictionary limit, set to limit; 0 keeps the
+// default test limits.
 func scan7z(path string, limit uint64) (map[string][]byte, []Skip) {
 	limits := testMemberLimits
 	if limit != 0 {
@@ -159,12 +152,11 @@ func lzmaMemberArchive(t *testing.T, props []byte) string {
 
 func TestSevenZipDictionaryLimit_LZMA2Member(t *testing.T) {
 	const limit = 100 << 20
-	setDictionaryLimit(t, limit)
 	path := lzma2Archive(t, 39) // 3 GiB
 
 	assertHeapFlat(t, func() {
 		// The member's dictionary is not needed to list the names.
-		files, truncated, err := Read7ZipFileListWithDisplayName(path, "dict.7z", 10)
+		files, truncated, err := Read7ZipFileListWithDisplayName(path, "dict.7z", 10, limit)
 		require.NoError(t, err)
 		assert.False(t, truncated)
 		require.Len(t, files, 1)
@@ -174,9 +166,25 @@ func TestSevenZipDictionaryLimit_LZMA2Member(t *testing.T) {
 	})
 }
 
-func TestSevenZipDictionaryLimit_Unset(t *testing.T) {
-	setDictionaryLimit(t, 0)
-	assertMemberAccepted(t, lzma2Archive(t, 18), 0) // 2 MiB
+// TestSevenZipDictionaryLimit_PerReader pins that the limit is each reader's
+// own: readers open on one archive at once keep theirs, and a zero Options
+// sets none.
+func TestSevenZipDictionaryLimit_PerReader(t *testing.T) {
+	path := lzma2Archive(t, 18) // 2 MiB
+	var rs []*sevenzip.ReadCloser
+	for _, limit := range []uint64{2<<20 - 1, 2 << 20, 0} {
+		r, err := sevenzip.OpenReader(path, sevenzip.Options{MaxDictionarySize: limit})
+		require.NoError(t, err)
+		defer r.Close()
+		rs = append(rs, r)
+	}
+	_, err := rs[0].File[0].Open()
+	assert.ErrorIs(t, err, sevenzip.ErrDictionaryTooLarge)
+	for _, r := range rs[1:] {
+		rc, err := r.File[0].Open()
+		require.NoError(t, err)
+		rc.Close()
+	}
 }
 
 func TestSevenZipDictionaryLimit_Boundary(t *testing.T) {
@@ -192,7 +200,6 @@ func TestSevenZipDictionaryLimit_Boundary(t *testing.T) {
 		{"3MiB equal", 19, 3 << 20, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			setDictionaryLimit(t, c.limit)
 			path := lzma2Archive(t, c.prop)
 			if c.ok {
 				assertMemberAccepted(t, path, c.limit)
@@ -207,7 +214,6 @@ func TestSevenZipDictionaryLimit_Boundary(t *testing.T) {
 // use the formula (rejects, or falls back to 8 MiB from 104 on).
 func TestSevenZipDictionaryLimit_LZMA2OutOfFormula(t *testing.T) {
 	const limit = 100 << 20
-	setDictionaryLimit(t, limit)
 	assertMemberRefused(t, lzma2Archive(t, 104), limit)
 }
 
@@ -221,11 +227,10 @@ func TestSevenZipDictionaryLimit_EncodedHeader(t *testing.T) {
 		{"no properties", []byte{}}, // the decoder would take the dictionary from the unpack size
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			setDictionaryLimit(t, limit)
 			path := encodedHeaderArchive(t, c.props)
 
 			assertHeapFlat(t, func() {
-				_, _, err := Read7ZipFileListWithDisplayName(path, "dict.7z", 10)
+				_, _, err := Read7ZipFileListWithDisplayName(path, "dict.7z", 10, limit)
 				require.True(t, errors.Is(err, sevenzip.ErrDictionaryTooLarge), "got %v", err)
 				assert.False(t, IsTransientReadError(err))
 
@@ -249,7 +254,6 @@ func TestSevenZipDictionaryLimit_LZMAMember(t *testing.T) {
 		{"no properties", []byte{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			setDictionaryLimit(t, limit)
 			path := lzmaMemberArchive(t, c.props)
 			assertHeapFlat(t, func() { assertMemberRefused(t, path, limit) })
 		})
@@ -282,11 +286,9 @@ func lzma2PairArchive(t *testing.T, prop0, prop1 byte) string {
 // (math.MaxUint64) must not wrap around to a small size.
 func TestSevenZipDictionaryLimit_FolderSum(t *testing.T) {
 	const limit = 4 << 20
-	setDictionaryLimit(t, limit)
 	path := lzma2PairArchive(t, 18, 18) // 2 MiB each
 	assertMemberAccepted(t, path, limit)
 	assertMemberRefused(t, lzma2PairArchive(t, 0, 41), limit)
 
-	setDictionaryLimit(t, limit-1)
 	assertHeapFlat(t, func() { assertMemberRefused(t, path, limit-1) })
 }

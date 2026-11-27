@@ -261,11 +261,6 @@ func (si *streamsInfo) folderOffset(folder int) int64 {
 func (si *streamsInfo) FolderReader(r io.ReaderAt, folder int, password string) (*folderReadCloser, uint32, bool, error) {
 	f := si.unpackInfo.folder[folder]
 
-	// pc: dictionary limit, see pc.go.
-	if err := checkDictionarySize(f); err != nil {
-		return nil, 0, false, err
-	}
-
 	in := make([]io.ReadCloser, f.in)
 	out := make([]io.ReadCloser, f.out)
 

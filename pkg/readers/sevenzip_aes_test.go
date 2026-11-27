@@ -38,7 +38,7 @@ type encryptedScan struct {
 
 func scanEncrypted(path string) encryptedScan {
 	var r encryptedScan
-	r.files, _, r.err = Read7ZipFileListWithDisplayName(path, "enc.7z", 10)
+	r.files, _, r.err = Read7ZipFileListWithDisplayName(path, "enc.7z", 10, testMemberLimits.MaxTotalMemory)
 	r.got, r.skips = scan7z(path, 0)
 	return r
 }

@@ -178,7 +178,7 @@ func TestSevenZipHeaderCounts(t *testing.T) {
 						err = fmt.Errorf("panic: %v", p)
 					}
 				}()
-				r, err := sevenzip.OpenReader(path)
+				r, err := sevenzip.OpenReader(path, sevenzip.Options{})
 				if r != nil {
 					r.Close()
 				}
