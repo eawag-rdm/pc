@@ -12,7 +12,7 @@ var benchQuoteSink int
 // benchmarkOriginalCase quotes three keywords planted at the end of text, so
 // the quote's offset mapping walks the whole text.
 func benchmarkOriginalCase(b *testing.B, filler string, size int) {
-	fm := newMatcher([]string{"password", "secret", "api_key"})
+	fm := NewMatcher([]string{"password", "secret", "api_key"})
 	text := []byte(strings.Repeat(filler, size/len(filler)+1)[:size] + " PassWord SECRET Api_Key")
 	lower := bytes.ToLower(text)
 	b.SetBytes(int64(len(text)))
@@ -79,7 +79,7 @@ func BenchmarkOriginalCaseCapitals(b *testing.B) {
 				}
 				text := []byte(body[:cut] + c.plant + body[cut:])
 				lower := bytes.ToLower(text)
-				fm := newMatcher(c.patterns)
+				fm := NewMatcher(c.patterns)
 				b.SetBytes(int64(len(text)))
 				b.ReportAllocs()
 				for b.Loop() {

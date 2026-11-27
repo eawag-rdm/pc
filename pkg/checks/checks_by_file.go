@@ -313,14 +313,15 @@ func isTextFile(filePath, name string) (bool, error) {
 // the info string every finding of the set is reported with. Keyword lists are
 // never merged into one automaton - each match must stay attributable to its
 // own info string - so there is one matcher per set, not per rule.
-//
-// It doubles as that set's dedup key: optimization.GetMatcher interns matchers
-// by keyword list, so two sets with the same keywords hold the same pointer and
-// two rules that bound the same set are one unit.
 type keywordSet struct {
 	matcher *optimization.FastMatcher
 	info    string
 }
+
+// keywordKey is a keyword set's dedup key: its keyword list, NUL-joined so
+// ["a|b"] and ["a", "b"] stay apart, and its info string. Two rules that bound
+// the same set are one unit.
+type keywordKey struct{ keywords, info string }
 
 // bindKeywords binds one keyword rule: its matchers, built here and never
 // looked up again. The scan bounds are the batch's, not the rule's - one
@@ -343,12 +344,12 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 		if len(keywords) == 0 {
 			continue // an empty list matched nothing before and matches nothing now
 		}
-		bound := keywordSet{matcher: optimization.GetMatcher(keywords), info: info}
+		bound := keywordSet{matcher: optimization.NewMatcher(keywords), info: info}
 		units = append(units, unit{
 			scan: func(ctx context.Context, _ structs.File, body, lowered [][]byte, report reporting) []structs.Message {
 				return scanKeywords(ctx, bound, body, lowered, report)
 			},
-			key: unitKeyOf(bound),
+			key: unitKeyOf(keywordKey{strings.Join(keywords, "\x00"), info}),
 		})
 	}
 	return &BoundRule{

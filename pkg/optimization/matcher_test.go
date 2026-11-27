@@ -10,7 +10,7 @@ import (
 
 // find runs a fresh matcher for patterns over text.
 func find(patterns []string, text string) []string {
-	return newMatcher(patterns).Find([]byte(text), bytes.ToLower([]byte(text)))
+	return NewMatcher(patterns).Find([]byte(text), bytes.ToLower([]byte(text)))
 }
 
 func TestFind(t *testing.T) {
@@ -48,18 +48,8 @@ func TestFind(t *testing.T) {
 	}
 }
 
-func TestGetMatcher_Caching(t *testing.T) {
-	first := GetMatcher([]string{"password", "secret"})
-	if GetMatcher([]string{"password", "secret"}) != first {
-		t.Error("equal pattern lists got different matchers")
-	}
-	if GetMatcher([]string{"a|b"}) == GetMatcher([]string{"a", "b"}) {
-		t.Error(`["a|b"] and ["a", "b"] share a matcher`)
-	}
-}
-
 func TestFind_Concurrent(t *testing.T) {
-	fm := GetMatcher([]string{"password", "secret", "api_key"})
+	fm := NewMatcher([]string{"password", "secret", "api_key"})
 	text := []byte("This contains PASSWORD and secret")
 	lower := bytes.ToLower(text)
 	var wg sync.WaitGroup

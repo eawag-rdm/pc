@@ -104,7 +104,7 @@ func TestFind_MatchesReference(t *testing.T) {
 		"ωσ":     {"\u2126Σ", "ΩΣ", "ωσ"},
 		"\ufffd": {"\xff", "\ufffd"},
 	}
-	fm := newMatcher(patterns)
+	fm := NewMatcher(patterns)
 	rng := rand.New(rand.NewSource(1))
 	for iter := 0; iter < 5000; iter++ {
 		size := 1 + rng.Intn(60)
@@ -171,7 +171,7 @@ func TestFind_PanicsOnForeignLoweredCopy(t *testing.T) {
 			t.Fatal("Find accepted a lowered copy that is not bytes.ToLower(text)")
 		}
 	}()
-	newMatcher([]string{"secret"}).Find([]byte("SECRET"), []byte("xxxxxxxxxx secret"))
+	NewMatcher([]string{"secret"}).Find([]byte("SECRET"), []byte("xxxxxxxxxx secret"))
 }
 
 // Matches that share a start or overlap are each quoted.

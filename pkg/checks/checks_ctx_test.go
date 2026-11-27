@@ -133,7 +133,7 @@ func TestScanKeywordsStopsBetweenBodyEntries(t *testing.T) {
 		[]byte("page three mentions a password"),
 		[]byte("page four mentions a password"),
 	}
-	set := keywordSet{matcher: optimization.GetMatcher([]string{"password"}), info: "Possible credentials in file"}
+	set := keywordSet{matcher: optimization.NewMatcher([]string{"password"}), info: "Possible credentials in file"}
 
 	full := scanKeywords(context.Background(), set, body, lowerAll(body), reportPaged)
 	if len(full) != len(body) {

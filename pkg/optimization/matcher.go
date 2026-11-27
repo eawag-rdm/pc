@@ -3,8 +3,6 @@ package optimization
 import (
 	"bytes"
 	"slices"
-	"strings"
-	"sync"
 	"unicode/utf8"
 )
 
@@ -15,7 +13,8 @@ type FastMatcher struct {
 	patterns [][]byte
 }
 
-func newMatcher(patterns []string) *FastMatcher {
+// NewMatcher builds the matcher for patterns.
+func NewMatcher(patterns []string) *FastMatcher {
 	fm := &FastMatcher{}
 	for _, p := range patterns {
 		lp := bytes.ToLower([]byte(p))
@@ -76,24 +75,4 @@ func skipUnits(text []byte, at int, lowered []byte) int {
 		at += w
 	}
 	return at
-}
-
-var (
-	cacheMu sync.Mutex
-	cache   = make(map[string]*FastMatcher)
-)
-
-// GetMatcher returns the matcher for patterns, built once per pattern list, so
-// equal lists share one pointer. The cache is unbounded by design: lists come
-// from the config. The key is NUL-joined; "|" collided ["a|b"] with ["a", "b"].
-func GetMatcher(patterns []string) *FastMatcher {
-	key := strings.Join(patterns, "\x00")
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	fm, ok := cache[key]
-	if !ok {
-		fm = newMatcher(patterns)
-		cache[key] = fm
-	}
-	return fm
 }

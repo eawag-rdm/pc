@@ -585,6 +585,30 @@ func TestPairScansDiffer(t *testing.T) {
 	}
 }
 
+// TestKeywordSetKey pins the keyword sets' dedup key: the keyword list and the
+// info string, the list joined so that ["a|b"] and ["a", "b"] stay two sets.
+func TestKeywordSetKey(t *testing.T) {
+	set := func(info string, keywords ...string) map[string]interface{} {
+		return map[string]interface{}{"keywords": keywords, "info": info}
+	}
+	// Compile refuses two rules that bind one set, so a key that merged the
+	// first two sets would fail it.
+	entry := planEntry(t, compileAnchored(t, anchoredConfig([]config.RuleSpec{
+		{Name: "joined", Check: "IsFreeOfKeywords", Enabled: true,
+			Params: []map[string]interface{}{set("found", "a|b")}},
+		{Name: "split", Check: "IsFreeOfKeywords", Enabled: true,
+			Params: []map[string]interface{}{set("found", "a", "b"), set("found", "c"), set("other", "c")}},
+	})), "IsFreeOfKeywords", ScopeFile)
+
+	// a|b; a and b; c, and c again under another info.
+	if got := len(entry.Batch.merged.units); got != 4 {
+		t.Errorf("want 4 units, got %d", got)
+	}
+	if !entry.PairScansDiffer(0, 1) {
+		t.Error(`["a|b"] and ["a", "b"] were merged into one scan`)
+	}
+}
+
 // TestCompileRefusesMoreThan64RulesOfOneCheck pins the merge mask's edge: an
 // entry's contributor bits are a uint64, so a 65th rule of one check in one
 // scope is a LOAD ERROR rather than a second, untested pass on the

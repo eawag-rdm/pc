@@ -36,7 +36,7 @@ func isFreeOfKeywordsCoreList(file structs.File, keywordList []string, info stri
 	if isBinary {
 		report = reportIndexed
 	}
-	set := keywordSet{matcher: optimization.GetMatcher(keywordList), info: info}
+	set := keywordSet{matcher: optimization.NewMatcher(keywordList), info: info}
 	var src structs.Source
 	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body), report))
 }
