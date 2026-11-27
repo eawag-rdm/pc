@@ -1,12 +1,14 @@
 # Release pipeline: a tag vX.Y.Z tests, cross-builds and publishes a GitLab release.
+# Docs: the default branch builds docs/ with Hugo and publishes it with GitLab Pages.
 # Branch and MR tests run on GitHub Actions (.github/workflows/go.yml).
-# Each job carries its own rules, so later jobs (e.g. GitLab Pages) can add theirs.
+# Each job carries its own rules.
 # Docker image: could be added later as a build job with kaniko or docker:dind pushing $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG.
 
 stages:
   - test
   - build
   - release
+  - deploy
 
 variables:
   GO_IMAGE: golang:1.26.11
@@ -124,3 +126,21 @@ release:
         - name: SHA256SUMS
           url: ${PACKAGE_URL}/SHA256SUMS
           link_type: other
+
+# Docs site: the demo files under docs/static/demo/ are committed, so this job needs
+# neither Go nor betterleaks (regenerate them with docs/scripts/make-demo-report.sh).
+pages:
+  stage: deploy
+  image:
+    name: hugomods/hugo:exts-0.131.0
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "1"
+  script:
+    - hugo version
+    - hugo --source docs --destination "$CI_PROJECT_DIR/public" --minify --baseURL "$CI_PAGES_URL"
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
