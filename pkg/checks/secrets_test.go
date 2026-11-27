@@ -1506,7 +1506,7 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 // acknowledgement, logged without a file subject (the server would turn a
 // subject into a per-file note), and the scanner still runs over what needs no
 // copy. A failure met in a walk ends it: the archive counts as one, the notes
-// about its failed member and about the member read ahead after it are
+// about its failed member and about the member met after it are
 // dropped, and those about members met before it are kept. An archive met
 // after the failure is not walked, and a container not extracted; each counts
 // as one.
@@ -1523,9 +1523,9 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	odd := write("odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"})) // extracted, it is unparsable
 	plain := write("plain.txt", []byte("nothing\n"))
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
-		{"big.txt", strings.Repeat("y", 1500)},
-		{"report.docx", string(docxBytes)},
-		{"more.docx", string(docxBytes)},
+		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
+		{"report.docx", string(docxBytes)},     // its copy fails
+		{"more.docx", string(docxBytes)},       // met after the failed member, never scanned
 		{"inner.txt", "token = abc\n"},
 	}...)
 
@@ -1725,16 +1725,16 @@ func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
 // TestSharedWalkWriteFailure pins a failed write met during the keyword
 // check's walk: the secrets scan then reports what its own walk reports on
 // the same failure - the archive lost once, the note about the member before
-// the failed one kept, those about it and the member read ahead dropped -
+// the failed one kept, those about it and the member met after it dropped -
 // while the keyword check still scans every member.
 func TestSharedWalkWriteFailure(t *testing.T) {
 	dir := t.TempDir()
 	long := docxXML(strings.Repeat("words ", 100))
 	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", long}, testkit.Member{"word/header1.xml", long}, testkit.Member{"word/footer1.xml", long})
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
-		{"big.txt", strings.Repeat("y", 1500)},
-		{"report.docx", string(docxBytes)},
-		{"more.docx", string(docxBytes)},
+		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
+		{"report.docx", string(docxBytes)},     // its copy fails
+		{"more.docx", string(docxBytes)},       // met after the failed member, never scanned
 		{"inner.txt", "token = abc\n"},
 	}...)
 

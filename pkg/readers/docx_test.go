@@ -423,10 +423,10 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	doc := zipMember{docxDocPart, []byte(docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`))}
 	path := buildMemberZip(t, map[string][]byte{"dup.docx": buildDOCX(t, doc, doc)})
 
-	nfi := InitArchiveIterator(context.Background(), archiveAt(path, "members.zip"),
+	nfi := newWalker(context.Background(), archiveAt(path, "members.zip"),
 		ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
-	assert.False(t, nfi.HasFilesToUnpack(), "the member must not be yielded")
-	skips := nfi.Skips()
+	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
+	skips := nfi.skips
 	if assert.Len(t, skips, 1) {
 		assert.Equal(t, SkipOOXMLUnparsable, skips[0].Kind)
 	}

@@ -117,7 +117,7 @@ func assertHeapFlat(t *testing.T, fn func()) {
 	assert.Less(t, after.HeapSys, before.HeapSys+64<<20, "heap grew while refusing the dictionary")
 }
 
-// scan7z drains a 7z through the content iterator, with the iterator's total
+// scan7z drains a 7z through the content walk, with the walk's total
 // archive memory limit equal to the dictionary limit (as analysis.Run sets it);
 // 0 keeps the default test limits.
 func scan7z(path string, limit uint64) (map[string][]byte, []Skip) {
@@ -125,9 +125,8 @@ func scan7z(path string, limit uint64) (map[string][]byte, []Skip) {
 	if limit != 0 {
 		limits.MaxTotalMemory = int64(limit)
 	}
-	u := InitArchiveIterator(context.Background(), archiveAt(path, "dict.7z"), limits, nil)
-	defer u.Close()
-	return drainMembers(u), u.Skips()
+	u := newWalker(context.Background(), archiveAt(path, "dict.7z"), limits, nil)
+	return drainMembers(u), u.skips
 }
 
 func assertMemberRefused(t *testing.T, path string, limit uint64) {

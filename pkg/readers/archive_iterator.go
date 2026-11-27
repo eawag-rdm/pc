@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -22,7 +23,7 @@ import (
 )
 
 // ArchiveLimits carries the effective per-archive unpacking limits (derive via
-// config.GeneralConfig.ArchiveLimits). The iterator applies them verbatim and
+// config.GeneralConfig.ArchiveLimits). The walk applies them verbatim and
 // fails closed: a non-positive limit means nothing qualifies, never "unlimited".
 type ArchiveLimits struct {
 	MaxMemberSize  int64 // per-member size ceiling (bytes)
@@ -32,108 +33,17 @@ type ArchiveLimits struct {
 	MaxPDFFileSize int64 // PDF member admission gate (bytes); over it the member is not read
 }
 
-type UnpackedFileIterator struct {
-	ArchivePath   string
-	ArchiveName   string
-	MaxMemberSize int64
-
-	// MemberNames is the collector the caller copies over from the archive
-	// File's hand-off field, so the member names this walk already sees do not
-	// have to be decompressed a second time for the name checks. Only the
-	// tar.gz walk fills it; nil - the hot path - collects nothing.
-	//
-	// Assign it before the first HasFilesToUnpack/HasNext or nothing is
-	// collected.
-	MemberNames *structs.ArchiveNameCollector
-
-	// Archive is the archive as collected, which the walk's diagnostics name
-	// (FileWarningOf); ArchivePath and ArchiveName are its Path and Name.
-	Archive structs.File
-
-	// ctx bounds a member's PDF extraction and is checked before each PDF or
-	// OOXML member is extracted. Stored rather than threaded because one
-	// iterator serves one request, so it outlives nothing.
-	ctx context.Context
-
-	// memberFilter decides which members are content-scanned; nil filters
-	// nothing. It is compiled once by the caller and shared read-only across
-	// archives and goroutines. memberScratch carries one member name through it
-	// and is NOT shareable: one iterator runs on one goroutine (like sniffBuf
-	// below), so the scratch lives here. memberBaseName selects the base-name
-	// subject, read once at construction instead of per member - forward
-	// support for rule-derived selectors, which no production caller builds
-	// yet: every filter reaching this iterator today declares subject "path".
-	memberFilter   *selector.Selector
-	memberScratch  selector.Scratch
-	memberBaseName bool
-
-	CurrentFilename    string
-	CurrentFileContent []byte
-	CurrentFileSize    int
-	currentExtracted   bool // see Extracted
-
-	// bufferedFilename is empty when nothing is buffered: no walk buffers a
-	// member with an empty name (skipNameless).
-	bufferedFilename    string
-	bufferedFileContent []byte
-	bufferedFileSize    int
-	bufferedExtracted   bool
-	iterationEnded      bool
-	hasCheckedFirstFile bool
-	fileIndex           int
-
-	// Memory tracking
-	totalMemoryUsed    int64
-	maxTotalMemory     int64
-	maxMemberCount     int
-	processedFileCount int
-
-	// PDF member extraction: page limit (0 = fail closed, skip PDF members)
-	// and the per-archive wall-clock budget that bounds crafted many-PDF
-	// archives (the per-member timeout alone would amplify to hours).
-	maxPDFPages      int
-	maxPDFFileSize   int64
-	pdfWallTime      time.Duration
-	pdfBudgetAckSent bool
-
-	// ooxmlDeclared sums the charges (inner declared sizes plus the per-entry
-	// floor) of OOXML members parsed so far, bounded by walkByteBudget;
-	// ooxmlBudgetAckSent: its one ack is out and later OOXML members are dropped.
-	ooxmlDeclared      int64
-	ooxmlBudgetAckSent bool
-
-	// candidateCount tracks unpack candidates (regular, size > 0, name-filter
-	// pass) for the tar family, where counting is only possible inline during
-	// the single pass. zip/7z pre-count over their indexes instead.
-	candidateCount int
-	// tarHeaderSeen: the tar walk read at least one header, so a later
-	// failure is mid-walk damage rather than an unreadable archive.
-	tarHeaderSeen bool
-
-	// skips accumulates what was not content-scanned in full (members skipped
-	// or read in part, the archive stopped). Callers drain them via Skips().
-	skips []Skip
-
-	// sniffBuf is per-member scratch for content-type detection (iterator is
-	// single-goroutine); avoids one allocation per member. sniffLen is how
-	// much of it the last sniff filled, so callers can reuse those bytes
-	// instead of re-reading them.
-	sniffBuf [512]byte
-	sniffLen int
-
-	// walkCounter bounds decompressed bytes for tar.gz walks (nil otherwise).
-	walkCounter *countingReader
-
-	// fillMemberNames is true between a claimed MemberNames fill and the Finish
-	// that closes it. The member loop tests this one bool, so a walk with no
-	// collector - and a walk whose fill was refused - costs what it costs today.
-	fillMemberNames bool
-
-	tarFile        *os.File
-	tarReader      *tar.Reader
-	gzipReader     *gzip.Reader
-	zipReader      *zip.ReadCloser
-	sevenZipReader *sevenzip.ReadCloser
+// Member is one scannable archive member as WalkArchive hands it over.
+type Member struct {
+	Name    string
+	Content []byte // the member's own bytes, or the text pc extracted from it
+	// Extracted reports whether Content is text pc extracted from an OOXML or
+	// PDF member - a PDF found by its content included - rather than the
+	// member's own bytes.
+	Extracted bool
+	// Skips is how many skips the walk had recorded when it handed this member
+	// over, the member's own included.
+	Skips int
 }
 
 // DeclaredSizeBudgetMultiple bounds per-archive decompression work relative to
@@ -165,105 +75,134 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// InitArchiveIterator prepares an iterator over the scannable members of one
-// archive. memberFilter decides which members are admitted for content
-// scanning; nil is the single form of "unfiltered", and a selector holding no
-// pattern is normalized to it here, so the member loop never asks a filter that
-// cannot reject anything. Compile the filter once and share it - it is
-// stateless, and the per-member scratch lives on the iterator.
+// WalkArchive hands the scannable members of one archive to yield, once each
+// and in archive order, and returns what it could not content-scan in full:
+// members it skipped or read only in part, and why the archive as a whole
+// stopped. yield returning false ends the walk.
+//
+// admit decides which members are admitted for content scanning; nil is the
+// single form of "unfiltered", and a selector holding no pattern is normalized
+// to it, so the member loop never asks a filter that cannot reject anything.
+// Compile it once and share it - it is stateless, and the per-member scratch
+// lives on the walk.
+//
+// names is the collector dispatch hands over, so the member names this walk
+// already sees do not have to be decompressed a second time for the name
+// checks. Only the tar.gz walk fills it; nil - the hot path - collects nothing.
 //
 // ctx must be non-nil: it bounds PDF member extraction and, once cancelled,
-// ends the iteration before the next PDF or OOXML member is extracted, while
-// the member walk at large is the caller's to stop.
-func InitArchiveIterator(ctx context.Context, archive structs.File, limits ArchiveLimits, memberFilter *selector.Selector) *UnpackedFileIterator {
-	if memberFilter != nil && memberFilter.Unfiltered() {
-		memberFilter = nil
+// ends the walk before the next PDF or OOXML member is extracted, while the
+// member walk at large is the caller's to stop.
+func WalkArchive(ctx context.Context, archive structs.File, lim ArchiveLimits, admit *selector.Selector, names *structs.ArchiveNameCollector, yield func(Member) bool) []Skip {
+	w := newWalker(ctx, archive, lim, admit)
+	w.walk(names, yield)
+	return w.skips
+}
+
+// walker is one walk over one archive, on one goroutine.
+type walker struct {
+	ctx     context.Context
+	archive structs.File // as collected; the walk's diagnostics name it
+	lim     ArchiveLimits
+	yield   func(Member) bool
+	stop    bool // yield returned false, or a cancelled ctx was seen
+
+	// admit is the member filter, nil for none. scratch carries one member
+	// name through it and is NOT shareable, so it lives here. baseName selects
+	// the base-name subject, read once instead of per member - forward support
+	// for rule-derived selectors, which no production caller builds yet:
+	// every filter reaching this walk today declares subject "path".
+	admit    *selector.Selector
+	scratch  selector.Scratch
+	baseName bool
+
+	used       int64 // content charged against lim.MaxTotalMemory
+	candidates int   // tar family: unpack candidates (regular, size > 0, admitted) so far
+
+	// PDF members: the per-archive wall-clock budget spent so far, which
+	// bounds crafted many-PDF archives (the per-member timeout alone would
+	// amplify to hours), and whether its one archive-level ack is out.
+	pdfTime time.Duration
+	pdfAck  bool
+
+	// ooxmlCharged sums the charges (inner declared sizes plus the per-entry
+	// floor) of OOXML members parsed so far, bounded by walkByteBudget;
+	// ooxmlAck: its one ack is out and later OOXML members are dropped.
+	ooxmlCharged int64
+	ooxmlAck     bool
+
+	counter *countingReader               // tar.gz: bounds decompressed bytes; nil otherwise
+	names   *structs.ArchiveNameCollector // a claimed fill, open until the end of the archive; nil otherwise
+	skips   []Skip
+
+	// sniff is per-member scratch for content-type detection; sniffLen is how
+	// much of it the last sniff filled, so those bytes are reused instead of
+	// re-read.
+	sniff    [512]byte
+	sniffLen int
+}
+
+func newWalker(ctx context.Context, archive structs.File, lim ArchiveLimits, admit *selector.Selector) *walker {
+	if admit != nil && admit.Unfiltered() {
+		admit = nil
 	}
-	baseName := memberFilter != nil && memberFilter.Subject() == selector.SubjectName
-	return &UnpackedFileIterator{
-		ArchivePath:        archive.Path,
-		ArchiveName:        archive.Name,
-		Archive:            archive,
-		MaxMemberSize:      limits.MaxMemberSize,
-		ctx:                ctx,
-		memberFilter:       memberFilter,
-		memberBaseName:     baseName,
-		CurrentFilename:    "",
-		CurrentFileContent: []byte{},
-		CurrentFileSize:    0,
+	return &walker{ctx: ctx, archive: archive, lim: lim, admit: admit,
+		baseName: admit != nil && admit.Subject() == selector.SubjectName}
+}
 
-		bufferedFilename:    "",
-		bufferedFileContent: []byte{},
-		bufferedFileSize:    0,
-
-		iterationEnded:      false,
-		hasCheckedFirstFile: false,
-		fileIndex:           -1,
-
-		totalMemoryUsed:    0,
-		maxTotalMemory:     limits.MaxTotalMemory,
-		maxMemberCount:     limits.MaxMemberCount,
-		maxPDFPages:        limits.MaxPDFPages,
-		maxPDFFileSize:     limits.MaxPDFFileSize,
-		processedFileCount: 0,
-
-		tarFile:        nil,
-		tarReader:      nil,
-		gzipReader:     nil,
-		zipReader:      nil,
-		sevenZipReader: nil,
+func (w *walker) walk(names *structs.ArchiveNameCollector, yield func(Member) bool) {
+	w.yield = yield
+	switch kind := archiveKindOf(w.archive.Name); kind {
+	case archiveZip:
+		r, err := zip.OpenReader(w.archive.Path)
+		if err != nil {
+			w.openFailed("opening zip file", err)
+			return
+		}
+		defer r.Close()
+		walkIndexed(w, r.File, zipMeta)
+	case archive7z:
+		r, err := sevenzip.OpenReader(w.archive.Path)
+		if err != nil {
+			w.openFailed("opening 7z file", err)
+			return
+		}
+		defer r.Close()
+		if !passes7zDeclaredSizeGate(r.File, w.lim.MaxTotalMemory) {
+			w.skipArchive(SkipDeclaredSize, w.lim.MaxTotalMemory)
+			return
+		}
+		walkIndexed(w, r.File, sevenZipMeta)
+	case archiveTar, archiveTarGz:
+		w.tar(kind == archiveTarGz, names)
+	default:
+		w.warn("Unsupported archive type '%s'", w.archive.Name)
 	}
-}
-
-func (u *UnpackedFileIterator) UnpackedFile() (string, []byte, int) {
-	return u.CurrentFilename, u.CurrentFileContent, u.CurrentFileSize
-}
-
-// Extracted reports whether the current member's content is text pc
-// extracted from an OOXML or PDF member - a PDF found by its content
-// included - rather than the member's own bytes.
-func (u *UnpackedFileIterator) Extracted() bool {
-	return u.currentExtracted
-}
-
-// checkMemoryLimit verifies if processing another file would exceed memory limits
-func (u *UnpackedFileIterator) checkMemoryLimit(additionalBytes int64) bool {
-	return u.totalMemoryUsed+additionalBytes <= u.maxTotalMemory
-}
-
-// updateMemoryUsage charges a scanned member against the archive memory
-// budget and counts it. Enforcement is checkMemoryLimit's job, not this
-// one's; processedFileCount has no production reader and exists for the
-// "each member is processed exactly once" assertions in the tests.
-func (u *UnpackedFileIterator) updateMemoryUsage(fileSize int) {
-	u.totalMemoryUsed += int64(fileSize)
-	u.processedFileCount++
 }
 
 // warn reports a diagnostic about the archive.
-func (u *UnpackedFileIterator) warn(format string, args ...interface{}) {
-	output.GlobalLogger.FileWarningOf(u.Archive, format, args...)
+func (w *walker) warn(format string, args ...interface{}) {
+	output.GlobalLogger.FileWarningOf(w.archive, format, args...)
 }
 
-// container is the archive as the member Files built here point back to it:
-// its path and its Name (not a display name), so a member's ArchiveName is the
-// iterator's ArchiveName.
-func (u *UnpackedFileIterator) container() structs.File {
-	return structs.File{Path: u.ArchivePath, Name: u.ArchiveName}
+// openFailed reports and records an archive that could not be opened.
+func (w *walker) openFailed(what string, err error) {
+	w.warn("Error (archive content checks) %s '%s' -> %v", what, w.archive.Name, err)
+	w.recordUnreadableArchive(err)
 }
 
 // skipArchive records that the archive as a whole was not content-scanned in
 // full; the caller sets any further field on the Skip it returns.
-func (u *UnpackedFileIterator) skipArchive(kind SkipKind, limit int64) *Skip {
-	u.skips = append(u.skips, Skip{Kind: kind, Level: SkipArchive, Limit: limit})
-	return &u.skips[len(u.skips)-1]
+func (w *walker) skipArchive(kind SkipKind, limit int64) *Skip {
+	w.skips = append(w.skips, Skip{Kind: kind, Level: SkipArchive, Limit: limit})
+	return &w.skips[len(w.skips)-1]
 }
 
 // skipMember records that one member was not content-scanned in full; the
 // caller sets any further field on the Skip it returns.
-func (u *UnpackedFileIterator) skipMember(kind SkipKind, name string, size, limit int64) *Skip {
-	u.skips = append(u.skips, Skip{Kind: kind, Level: SkipMember, Member: name, Size: size, Limit: limit})
-	return &u.skips[len(u.skips)-1]
+func (w *walker) skipMember(kind SkipKind, name string, size, limit int64) *Skip {
+	w.skips = append(w.skips, Skip{Kind: kind, Level: SkipMember, Member: name, Size: size, Limit: limit})
+	return &w.skips[len(w.skips)-1]
 }
 
 // recordUnreadableArchive records an archive that could not be opened, a tar
@@ -271,38 +210,26 @@ func (u *UnpackedFileIterator) skipMember(kind SkipKind, name string, size, limi
 // clear. A read error a retry may clear is marked Transient so the result is
 // not cached; a refused 7z dictionary, an encrypted 7z header and a 7z header
 // over its limits get their own kinds; any other error is a corrupt archive.
-func (u *UnpackedFileIterator) recordUnreadableArchive(err error) {
+func (w *walker) recordUnreadableArchive(err error) {
 	if kind, ok := SevenZipSkipKind(err); ok {
-		u.skipArchive(kind, u.maxTotalMemory)
+		w.skipArchive(kind, w.lim.MaxTotalMemory)
 		return
 	}
 	if IsTransientReadError(err) {
-		u.skipArchive(SkipUnreadable, 0).Transient = true
+		w.skipArchive(SkipUnreadable, 0).Transient = true
 		return
 	}
-	u.skipArchive(SkipCorrupt, 0)
-}
-
-// Skips returns what this walk could not content-scan in full: members it
-// skipped or read only in part, and why the archive as a whole stopped.
-func (u *UnpackedFileIterator) Skips() []Skip {
-	return u.skips
+	w.skipArchive(SkipCorrupt, 0)
 }
 
 // recordReadSkip records a member dropped because reading it failed; a read
 // error a retry may clear is marked Transient so the result is not cached.
-func (u *UnpackedFileIterator) recordReadSkip(name string, declared int64, err error) {
-	u.skipMember(SkipUnreadable, name, declared, 0).Transient = IsTransientReadError(err)
-}
-
-// skipNameless records a member with an empty name as not scanned: a finding
-// in it could not say where it is.
-func (u *UnpackedFileIterator) skipNameless(size int64) {
-	u.skipMember(SkipNameless, "", size, 0)
+func (w *walker) recordReadSkip(name string, declared int64, err error) {
+	w.skipMember(SkipUnreadable, name, declared, 0).Transient = IsTransientReadError(err)
 }
 
 // admitMember reports whether a member survives the name filter, the first and
-// cheapest of the three admission gates (name -> size -> memory).
+// cheapest of the admission gates (name -> nameless -> size -> memory).
 //
 // The subject is the member path VERBATIM - no normalization, so a directory
 // member keeps the trailing slash its archive gave it - or the member's base
@@ -313,179 +240,237 @@ func (u *UnpackedFileIterator) skipNameless(size int64) {
 // (archive_iterator_test.go).
 //
 // Hot path: one call per member per walk, no allocation and no lock.
-func (u *UnpackedFileIterator) admitMember(memberPath string) bool {
-	if u.memberFilter == nil {
+func (w *walker) admitMember(memberPath string) bool {
+	if w.admit == nil {
 		return true
 	}
 	subject := memberPath
-	if u.memberBaseName {
+	if w.baseName {
 		subject = path.Base(memberPath)
 	}
-	u.memberScratch.Set(subject)
-	return u.memberFilter.MatchScratch(&u.memberScratch)
+	w.scratch.Set(subject)
+	return w.admit.MatchScratch(&w.scratch)
 }
 
-func (u *UnpackedFileIterator) findFirstTar() bool {
-	if u.tarReader == nil {
-		file, err := os.Open(u.ArchivePath)
-		if err != nil {
-			u.warn("Error (archive content checks) opening tar file '%s' -> %v", u.ArchiveName, err)
-			u.recordUnreadableArchive(err)
-			u.iterationEnded = true
-			return false
-		}
-		u.tarFile = file
-		u.tarReader = tar.NewReader(file)
+// gate runs an admitted candidate through the nameless, size and memory gates,
+// in that order, and records the skip of a member it turns away. A member with
+// an empty name is not scanned: a finding in it could not say where it is.
+// size is the header-declared size; non-positive limits fail closed (a
+// negative int64 would wrap huge as uint64).
+func (w *walker) gate(name string, size uint64) bool {
+	declared := int64(size)
+	switch {
+	case name == "":
+		w.skipMember(SkipNameless, "", declared, 0)
+	case w.lim.MaxMemberSize <= 0 || size > uint64(w.lim.MaxMemberSize):
+		w.skipMember(SkipSize, name, declared, w.lim.MaxMemberSize)
+	case w.used+declared > w.lim.MaxTotalMemory:
+		w.skipMember(SkipMemory, name, declared, w.lim.MaxTotalMemory)
+	default:
+		return true
 	}
-	return u.bufferNextTar()
+	return false
 }
 
-func (u *UnpackedFileIterator) findFirstTarGz() bool {
-	if u.tarReader == nil {
-		file, err := os.Open(u.ArchivePath)
-		if err != nil {
-			u.warn("Error (archive content checks) opening tar.gz file '%s' -> %v", u.ArchiveName, err)
-			u.recordUnreadableArchive(err)
-			u.iterationEnded = true
-			return false
-		}
-		u.tarFile = file
-
-		gzipReader, err := gzip.NewReader(file)
-		if err != nil {
-			u.warn("Error (archive content checks) creating gzip reader for '%s' -> %v", u.ArchiveName, err)
-			u.recordUnreadableArchive(err)
-			u.iterationEnded = true
-			return false
-		}
-		u.gzipReader = gzipReader
-		tarGzStreamOpens.Add(1)
-		u.walkCounter = &countingReader{r: gzipReader, limit: walkByteBudget(u.maxTotalMemory)}
-		u.tarReader = tar.NewReader(u.walkCounter)
-		if u.MemberNames != nil {
-			u.fillMemberNames = u.MemberNames.BeginFill()
-		}
+// emit charges a member's content to the archive memory budget and hands it to
+// yield.
+func (w *walker) emit(name string, content []byte, extracted bool) {
+	w.used += int64(len(content))
+	if !w.yield(Member{Name: name, Content: content, Extracted: extracted, Skips: len(w.skips)}) {
+		w.stop = true
 	}
-	return u.bufferNextTar()
 }
 
-// noteMemberName hands one tar header to the claimed MemberNames fill. The File
-// is built by structs.NewMember as ReadTarGzFileListWithDisplayName builds it,
-// so the fused walk and the standalone file list hand the name checks identical
-// input - except for ArchiveName, which is the archive's Name here and its
-// DISPLAY name there, and which dispatch rewrites on the collected members
-// before running any check over them.
-func (u *UnpackedFileIterator) noteMemberName(header *tar.Header) {
-	u.MemberNames.Note(structs.NewMember(u.container(), header.Name, header.Size))
-}
-
-// endMemberNames finishes a claimed MemberNames fill, exactly once per walk. It
-// is reached from the end of the archive alone; every other exit leaves a
-// partial list, which stays unusable precisely because it is never finished.
-func (u *UnpackedFileIterator) endMemberNames() {
-	if !u.fillMemberNames {
+// tar opens a tar or tar.gz archive and walks its stream.
+func (w *walker) tar(gz bool, names *structs.ArchiveNameCollector) {
+	file, err := os.Open(w.archive.Path)
+	if err != nil {
+		what := "opening tar file"
+		if gz {
+			what = "opening tar.gz file"
+		}
+		w.openFailed(what, err)
 		return
 	}
-	u.fillMemberNames = false
-	u.MemberNames.Finish()
+	defer file.Close()
+	var stream io.Reader = file
+	if gz {
+		gzipReader, err := gzip.NewReader(file)
+		if err != nil {
+			w.openFailed("creating gzip reader for", err)
+			return
+		}
+		defer gzipReader.Close()
+		tarGzStreamOpens.Add(1)
+		w.counter = &countingReader{r: gzipReader, limit: walkByteBudget(w.lim.MaxTotalMemory)}
+		stream = w.counter
+		if names != nil && names.BeginFill() {
+			w.names = names
+		}
+	}
+	w.walkTar(tar.NewReader(stream))
 }
 
-// bufferNextTar advances the tar stream until the next scannable text member
-// is buffered, exactly once per member. Skipped members are discarded by the
-// next tar.Next call (a Seek on plain tar files, bounded by the walk cap for
-// tar.gz). Returns false when iteration ended (EOF, error, or walk cap).
-func (u *UnpackedFileIterator) bufferNextTar() bool {
-	for {
-		header, err := u.tarReader.Next()
+// walkTar walks a tar stream, exactly once. Skipped members are discarded by
+// the next tar.Next call (a Seek on plain tar files, bounded by the walk cap
+// for tar.gz).
+func (w *walker) walkTar(tarReader *tar.Reader) {
+	// headerSeen: a later failure is mid-walk damage rather than an
+	// unreadable archive.
+	headerSeen := false
+	for !w.stop {
+		header, err := tarReader.Next()
 		if err != nil {
 			switch {
 			case errors.Is(err, errWalkCapExceeded):
-				u.skipArchive(SkipWalkCap, u.maxTotalMemory)
+				w.skipArchive(SkipWalkCap, w.lim.MaxTotalMemory)
 			case errors.Is(err, io.EOF):
-				u.endMemberNames()
-			case !u.tarHeaderSeen || IsTransientReadError(err):
-				u.recordUnreadableArchive(err)
+				// The end of the archive alone finishes a claimed fill; every
+				// other exit leaves a partial list, which stays unusable
+				// precisely because it is never finished.
+				if w.names != nil {
+					w.names.Finish()
+				}
+			case !headerSeen || IsTransientReadError(err):
+				w.recordUnreadableArchive(err)
 			default:
-				u.skipArchive(SkipDamaged, 0)
+				w.skipArchive(SkipDamaged, 0)
 			}
-			u.iterationEnded = true
-			return false
+			return
 		}
-		u.tarHeaderSeen = true
+		headerSeen = true
 
 		// Stop before decompressing a member that would bust the walk cap anyway.
 		// This stays FIRST: cap enforcement must not slide into the drains.
 		// Subtraction, not addition: a PAX header size of MaxInt64 wraps the sum
 		// negative and would slip past the stop.
-		if u.walkCounter != nil && header.Size > u.walkCounter.limit-u.walkCounter.count {
-			u.skipArchive(SkipWalkCap, u.maxTotalMemory)
-			u.iterationEnded = true
-			return false
+		if w.counter != nil && header.Size > w.counter.limit-w.counter.count {
+			w.skipArchive(SkipWalkCap, w.lim.MaxTotalMemory)
+			return
 		}
 
 		// Every header, before any admission gate: the name checks see the
-		// directories and the zero-size members too.
-		if u.fillMemberNames {
-			u.noteMemberName(header)
+		// directories and the zero-size members too. The File is built as
+		// ReadTarGzFileListWithDisplayName builds it, so the fused walk and the
+		// standalone file list hand the name checks identical input - except for
+		// ArchiveName, which is the archive's Name here and its DISPLAY name
+		// there, and which dispatch rewrites on the collected members before
+		// running any check over them.
+		if w.names != nil {
+			w.names.Note(structs.NewMember(structs.File{Path: w.archive.Path, Name: w.archive.Name}, header.Name, header.Size))
 		}
 
-		// Ack precedence: name filter (silent) -> size -> memory. Members the
-		// check excludes by name get no acknowledgements at all.
-		isFile := !(header.Typeflag == tar.TypeDir)
-		if !(isFile && header.Size > 0) || !u.admitMember(header.Name) {
+		// Ack precedence: name filter (silent) -> nameless -> size -> memory.
+		// Members the check excludes by name get no acknowledgements at all.
+		if header.Typeflag == tar.TypeDir || header.Size <= 0 || !w.admitMember(header.Name) {
 			continue
 		}
 		// Candidates count toward the member limit whether or not they end up
 		// size- or memory-skipped; members already yielded stay scanned.
-		u.candidateCount++
-		if u.candidateCount > u.maxMemberCount {
-			u.skipArchive(SkipMemberCount, int64(u.maxMemberCount))
-			u.iterationEnded = true
-			return false
+		w.candidates++
+		if w.candidates > w.lim.MaxMemberCount {
+			w.skipArchive(SkipMemberCount, int64(w.lim.MaxMemberCount))
+			return
 		}
-		if header.Name == "" {
-			u.skipNameless(header.Size)
-			continue
-		}
-		if header.Size > u.MaxMemberSize {
-			u.skipMember(SkipSize, header.Name, header.Size, u.MaxMemberSize)
-			continue
-		}
-		if !u.checkMemoryLimit(header.Size) {
-			u.skipMember(SkipMemory, header.Name, header.Size, u.maxTotalMemory)
-			continue
-		}
-
 		// Truncated members yield their truncated content (tar errors are
-		// sticky, so iteration ends on the next Next call either way).
-		if u.tryBufferMember(header.Name, header.Size, u.tarReader) {
-			return true
-		}
-		// The member handler ends the iteration when the caller gave up; walking
-		// on would decompress and buffer the next qualifying member for nobody.
-		if u.iterationEnded {
-			return false
+		// sticky, so the walk ends on the next Next call either way).
+		if w.gate(header.Name, uint64(header.Size)) {
+			w.read(header.Name, header.Size, tarReader)
 		}
 	}
 }
 
-// tryBufferMember runs one candidate member through the shared classify ->
-// read -> ack-or-buffer -> charge tail. It fills the look-ahead buffer and
-// returns true when the member qualified. Non-text members are skipped
-// silently (the caller's loop continues); read errors and overruns get an ack.
-// OOXML and PDF members route by extension BEFORE the sniff (they classify
-// as binary).
-func (u *UnpackedFileIterator) tryBufferMember(name string, declared int64, r io.Reader) bool {
+// indexedFile is a member of a format with an index (zip, 7z).
+type indexedFile interface {
+	*zip.File | *sevenzip.File
+	Open() (io.ReadCloser, error)
+	FileInfo() fs.FileInfo
+}
+
+func zipMeta(f *zip.File) (string, uint64)           { return f.Name, f.UncompressedSize64 }
+func sevenZipMeta(f *sevenzip.File) (string, uint64) { return f.Name, f.UncompressedSize }
+
+// walkIndexed walks a zip or 7z index. It first counts unpack candidates over
+// the index: field reads plus the name filter, zero decompression, early exit
+// past the limit. Directory entries carry size 0 and are excluded by the size
+// term (no FileInfo call - it allocates); a crafted entry that claims a size
+// AND a trailing slash is excluded by the slash, so the count admits exactly
+// what the walk's IsDir test admits.
+func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint64)) {
+	count := 0
+	for _, f := range files {
+		name, size := meta(f)
+		if size == 0 || strings.HasSuffix(name, "/") || !w.admitMember(name) {
+			continue
+		}
+		if count++; count > w.lim.MaxMemberCount {
+			w.skipArchive(SkipMemberCount, int64(w.lim.MaxMemberCount))
+			return
+		}
+	}
+	for _, f := range files {
+		if w.stop {
+			return
+		}
+		// Ack precedence: name filter (silent) -> nameless -> size -> memory.
+		// Members the check excludes by name get no acknowledgements at all.
+		name, size := meta(f)
+		if size == 0 || f.FileInfo().IsDir() || !w.admitMember(name) || !w.gate(name, size) {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			w.warn("Cannot open archive member '%s' -> %v", name, err)
+			if k, ok := SevenZipSkipKind(err); ok {
+				w.skipMember(k, name, int64(size), w.lim.MaxTotalMemory)
+			} else {
+				w.recordReadSkip(name, int64(size), err)
+			}
+			continue
+		}
+		w.read(name, int64(size), rc)
+		rc.Close()
+	}
+}
+
+// passes7zDeclaredSizeGate bounds solid-folder transit decompression: in 7z,
+// skipped members still cost transit CPU for later members in the same folder,
+// so the summed declared sizes are the honest bound on decompression work.
+// O(entries) field reads, zero decompression; the running sum rejects early
+// and saturates so crafted huge headers cannot wrap it.
+func passes7zDeclaredSizeGate(files []*sevenzip.File, maxTotalMemory int64) bool {
+	limit := uint64(DeclaredSizeBudgetMultiple) * uint64(maxTotalMemory)
+	var sum uint64
+	for _, f := range files {
+		s := f.UncompressedSize
+		if s == 0 {
+			continue
+		}
+		sum += s
+		if sum < s || sum > limit {
+			return false
+		}
+	}
+	return true
+}
+
+// read runs one gated member through the shared classify -> read ->
+// ack-or-yield tail. Non-text members are skipped silently; read errors and
+// overruns get an ack. OOXML and PDF members route by extension BEFORE the
+// sniff (they classify as binary).
+func (w *walker) read(name string, declared int64, r io.Reader) {
 	if kind := OOXMLKind(name); kind != "" {
-		return u.tryBufferOOXMLMember(name, declared, r, kind)
+		w.readOOXML(name, declared, r, kind)
+		return
 	}
 	if strings.EqualFold(filepath.Ext(name), ".pdf") {
-		return u.tryBufferPDFMember(name, declared, r, nil, true)
+		w.readPDF(name, declared, r, nil, true)
+		return
 	}
-	isText, content, overrun, err := u.sniffThenRead(r, declared)
+	isText, content, overrun, err := w.sniffThenRead(r, declared)
 	if err != nil {
-		u.recordReadSkip(name, declared, err)
-		return false
+		w.recordReadSkip(name, declared, err)
+		return
 	}
 	if !isText {
 		// Content-routed PDF: a genuine PDF whose name lacks the .pdf
@@ -494,21 +479,16 @@ func (u *UnpackedFileIterator) tryBufferMember(name string, declared int64, r io
 		// dropped silently - the extension is the attacker's to choose.
 		// The sniff bytes are reused, so this costs nothing extra; members
 		// that then fail to parse stay silent exactly like binaries today.
-		if prefix := u.sniffBuf[:u.sniffLen]; bytes.Contains(prefix, PDFMagic) {
-			return u.tryBufferPDFMember(name, declared, r, prefix, false)
+		if prefix := w.sniff[:w.sniffLen]; bytes.Contains(prefix, PDFMagic) {
+			w.readPDF(name, declared, r, prefix, false)
 		}
-		return false
+		return
 	}
 	if overrun {
-		u.skipMember(SkipOverrun, name, declared, 0)
-		return false
+		w.skipMember(SkipOverrun, name, declared, 0)
+		return
 	}
-	u.bufferedFilename = name
-	u.bufferedFileContent = content
-	u.bufferedFileSize = len(content)
-	u.bufferedExtracted = false
-	u.updateMemoryUsage(len(content))
-	return true
+	w.emit(name, content, false)
 }
 
 // readDeclaredMember reads up to declared bytes, optionally after a prefix
@@ -532,35 +512,34 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 	return data[:len(prefix)+n], nil
 }
 
-// tryBufferOOXMLMember extracts the text of an xlsx/docx archive member and
-// buffers it as ONE concatenated block (per-sheet indexing is lost for
-// members - documented trade-off). Extracted text is what gets charged to the
-// archive memory budget; the extraction cap is the remaining budget, so
-// shared-string amplification cannot blow past it. The container's declared
-// inner size (for a docx, of the parts it reads) plus a floor per inner entry
-// is charged to a separate per-archive OOXML budget, text or not.
-func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64, r io.Reader, kind string) bool {
-	// Text-less members never return to the caller, so a cancelled caller is
-	// only seen here: end the walk silently, as the PDF path does.
-	if u.ctx.Err() != nil {
-		u.iterationEnded = true
-		return false
+// readOOXML extracts the text of an xlsx/docx archive member and yields it as
+// ONE concatenated block (per-sheet indexing is lost for members - documented
+// trade-off). Extracted text is what gets charged to the archive memory
+// budget; the extraction cap is the remaining budget, so shared-string
+// amplification cannot blow past it. The container's declared inner size (for
+// a docx, of the parts it reads) plus a floor per inner entry is charged to a
+// separate per-archive OOXML budget, text or not.
+func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string) {
+	// Text-less members never reach yield, so a cancelled caller is only seen
+	// here: end the walk silently, as the PDF path does.
+	if w.ctx.Err() != nil {
+		w.stop = true
+		return
 	}
 	data, err := readDeclaredMember(r, declared, nil)
 	if err != nil {
-		u.recordReadSkip(name, declared, err)
-		return false
+		w.recordReadSkip(name, declared, err)
+		return
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
 
 	limits := ArchiveLimits{
-		MaxMemberSize:  min(u.MaxMemberSize, u.maxTotalMemory-u.totalMemoryUsed),
-		MaxTotalMemory: u.maxTotalMemory,
+		MaxMemberSize:  min(w.lim.MaxMemberSize, w.lim.MaxTotalMemory-w.used),
+		MaxTotalMemory: w.lim.MaxTotalMemory,
 	}
 	var content [][]byte
 	var truncated, incomplete bool
-	br := bytes.NewReader(data)
-	zr, err := ooxmlZipReader(br, declared, limits)
+	zr, err := ooxmlZipReader(bytes.NewReader(data), declared, limits)
 	if err == nil {
 		declaredPart := declaredTotal(zr)
 		if kind != "xlsx" {
@@ -569,14 +548,14 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		charge := declaredPart + int64(len(zr.File))*ooxmlEntryCharge
 		// Sticky: once acknowledged, no later OOXML member is parsed. The
 		// charged total never exceeds the budget, so the subtraction cannot wrap.
-		if u.ooxmlBudgetAckSent || charge > walkByteBudget(u.maxTotalMemory)-u.ooxmlDeclared {
-			if !u.ooxmlBudgetAckSent {
-				u.ooxmlBudgetAckSent = true
-				u.skipArchive(SkipOOXMLBudget, u.maxTotalMemory)
+		if w.ooxmlAck || charge > walkByteBudget(w.lim.MaxTotalMemory)-w.ooxmlCharged {
+			if !w.ooxmlAck {
+				w.ooxmlAck = true
+				w.skipArchive(SkipOOXMLBudget, w.lim.MaxTotalMemory)
 			}
-			return false
+			return
 		}
-		u.ooxmlDeclared += charge
+		w.ooxmlCharged += charge
 		if kind == "xlsx" {
 			content, truncated, incomplete, err = readXLSXZip(zr, limits)
 		} else {
@@ -585,25 +564,21 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 	}
 	if errors.Is(err, ErrOOXMLNotZip) {
 		// Misnamed member: classify the raw bytes like the sniff path would.
-		n := min(len(data), len(u.sniffBuf))
+		n := min(len(data), len(w.sniff))
 		if n == 0 || !strings.HasPrefix(http.DetectContentType(data[:n]), "text/") {
-			return false
+			return
 		}
-		u.bufferedFilename = name
-		u.bufferedFileContent = data
-		u.bufferedFileSize = len(data)
-		u.bufferedExtracted = false
-		u.updateMemoryUsage(len(data))
-		return true
+		w.emit(name, data, false)
+		return
 	}
 	if errors.Is(err, ErrOOXMLDeclaredSize) {
-		u.skipMember(SkipOOXMLDeclared, name, declared, limits.MaxMemberSize).Limit2 = limits.MaxTotalMemory
-		return false
+		w.skipMember(SkipOOXMLDeclared, name, declared, limits.MaxMemberSize).Limit2 = limits.MaxTotalMemory
+		return
 	}
 	if err != nil {
-		u.warn("Cannot parse %s member '%s' -> %v", kind, name, err)
-		u.skipMember(SkipOOXMLUnparsable, name, declared, 0)
-		return false
+		w.warn("Cannot parse %s member '%s' -> %v", kind, name, err)
+		w.skipMember(SkipOOXMLUnparsable, name, declared, 0)
+		return
 	}
 
 	if incomplete {
@@ -611,47 +586,42 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		if kind != "xlsx" {
 			incomplete = SkipDocumentIncomplete
 		}
-		u.skipMember(incomplete, name, declared, 0)
+		w.skipMember(incomplete, name, declared, 0)
 	}
 	text := bytes.Join(content, []byte("\n"))
 	if len(text) == 0 {
-		return false
+		return
 	}
 	if truncated {
-		u.skipMember(SkipTextTruncated, name, declared, limits.MaxMemberSize)
+		w.skipMember(SkipTextTruncated, name, declared, limits.MaxMemberSize)
 	}
-	u.bufferedFilename = name
-	u.bufferedFileContent = text
-	u.bufferedFileSize = len(text)
-	u.bufferedExtracted = true
-	u.updateMemoryUsage(len(text))
-	return true
+	w.emit(name, text, true)
 }
 
-// tryBufferPDFMember extracts the text of a PDF archive member and buffers it
-// as ONE concatenated block (page attribution is lost for members - same
-// documented trade-off as OOXML sheet indexing). The magic is sniffed from a
-// small prefix BEFORE committing to the full member read, so a binary member
-// merely named .pdf costs at most PDFMagicWindow decompressed bytes, like the
-// generic sniff path. Extracted text is charged to the archive budget and the
-// extraction cap is the remaining budget; a per-archive wall-clock budget
-// (MaxArchivePDFTime) bounds crafted many-PDF archives.
+// readPDF extracts the text of a PDF archive member and yields it as ONE
+// concatenated block (page attribution is lost for members - same documented
+// trade-off as OOXML sheet indexing). The magic is sniffed from a small prefix
+// BEFORE committing to the full member read, so a binary member merely named
+// .pdf costs at most PDFMagicWindow decompressed bytes, like the generic sniff
+// path. Extracted text is charged to the archive budget and the extraction cap
+// is the remaining budget; a per-archive wall-clock budget (MaxArchivePDFTime)
+// bounds crafted many-PDF archives.
 //
 // consumed carries bytes already read from r (the caller's sniff). byName is
 // true when the .pdf extension routed the member here: content-routed members
 // that turn out not to parse stay silent, exactly like the binary members
 // they would otherwise have been.
-func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r io.Reader, consumed []byte, byName bool) bool {
-	if u.maxPDFPages <= 0 || u.maxPDFFileSize <= 0 {
-		return false // fail closed, silently: iterator built without PDF limits
+func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []byte, byName bool) {
+	if w.lim.MaxPDFPages <= 0 || w.lim.MaxPDFFileSize <= 0 {
+		return // fail closed, silently: a walk without PDF limits
 	}
 	// Declared size is known from the header, so an over-limit PDF member is
 	// turned away before any of it is decompressed.
-	if declared > u.maxPDFFileSize {
+	if declared > w.lim.MaxPDFFileSize {
 		if byName {
-			u.skipMember(SkipPDFTooLarge, name, declared, u.maxPDFFileSize)
+			w.skipMember(SkipPDFTooLarge, name, declared, w.lim.MaxPDFFileSize)
 		}
-		return false
+		return
 	}
 
 	prefix := make([]byte, min(declared, PDFMagicWindow))
@@ -659,8 +629,8 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	if int64(len(consumed)) < int64(len(prefix)) {
 		pn, err := io.ReadFull(r, prefix[len(consumed):])
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			u.recordReadSkip(name, declared, err)
-			return false
+			w.recordReadSkip(name, declared, err)
+			return
 		}
 		// Short delivery still gets scanned (see readDeclaredMember).
 		prefix = prefix[:len(consumed)+pn]
@@ -669,7 +639,7 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	readRest := func() []byte {
 		data, err := readDeclaredMember(r, declared, prefix)
 		if err != nil {
-			u.recordReadSkip(name, declared, err)
+			w.recordReadSkip(name, declared, err)
 			return nil
 		}
 		return data
@@ -677,49 +647,43 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 
 	if !bytes.Contains(prefix, PDFMagic) {
 		// Misnamed member: classify the prefix like the sniff path would.
-		n := min(len(prefix), len(u.sniffBuf))
+		n := min(len(prefix), len(w.sniff))
 		if n == 0 || !strings.HasPrefix(http.DetectContentType(prefix[:n]), "text/") {
-			return false // binary: bail without decompressing the rest
+			return // binary: bail without decompressing the rest
 		}
-		data := readRest()
-		if data == nil {
-			return false
+		if data := readRest(); data != nil {
+			w.emit(name, data, false)
 		}
-		u.bufferedFilename = name
-		u.bufferedFileContent = data
-		u.bufferedFileSize = len(data)
-		u.bufferedExtracted = false
-		u.updateMemoryUsage(len(data))
-		return true
+		return
 	}
 
 	// Genuine PDF: the wall-clock budget only gates extraction, never the
 	// misnamed-text fallback above. One archive-level ack, then silence.
-	remainingBudget := MaxArchivePDFTime - u.pdfWallTime
+	remainingBudget := MaxArchivePDFTime - w.pdfTime
 	if remainingBudget <= 0 {
-		if !u.pdfBudgetAckSent {
-			u.pdfBudgetAckSent = true
-			u.skipArchive(SkipPDFTime, 0)
+		if !w.pdfAck {
+			w.pdfAck = true
+			w.skipArchive(SkipPDFTime, 0)
 		}
-		return false
+		return
 	}
 
 	// A caller that has given up must not pay for the rest of this member, nor
 	// for the PDF members behind it: the walk ends here, silently - an ack
 	// would blame a readable document for the cancellation.
-	if u.ctx.Err() != nil {
-		u.iterationEnded = true
-		return false
+	if w.ctx.Err() != nil {
+		w.stop = true
+		return
 	}
 
 	data := readRest()
 	if data == nil {
-		return false
+		return
 	}
 	limits := PDFLimits{
-		MaxFileBytes: u.maxPDFFileSize,
-		MaxPages:     u.maxPDFPages,
-		MaxTextBytes: min(u.MaxMemberSize, u.maxTotalMemory-u.totalMemoryUsed),
+		MaxFileBytes: w.lim.MaxPDFFileSize,
+		MaxPages:     w.lim.MaxPDFPages,
+		MaxTextBytes: min(w.lim.MaxMemberSize, w.lim.MaxTotalMemory-w.used),
 		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
 		// DefaultPDFTimeout.
@@ -729,44 +693,44 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	// worker, and charging it here would let a busy pool silently consume
 	// this archive's scan budget. A crash retry's worker wait is the one
 	// exception, bounded like a timed-out document: its timeout plus the grace.
-	pageBlocks, truncated, extractTime, err := readPDF(u.ctx, data, limits)
-	u.pdfWallTime += extractTime
+	pageBlocks, truncated, extractTime, err := readPDF(w.ctx, data, limits)
+	w.pdfTime += extractTime
 
 	switch {
 	case errors.Is(err, ErrPDFPassword):
-		u.skipMember(SkipPDFPassword, name, declared, 0)
-		return false
+		w.skipMember(SkipPDFPassword, name, declared, 0)
+		return
 	case errors.Is(err, ErrPDFTimeout):
-		u.skipMember(SkipPDFTimeout, name, declared, 0)
-		return false
+		w.skipMember(SkipPDFTimeout, name, declared, 0)
+		return
 	case errors.Is(err, ErrPDFWorkerCrashed):
-		u.skipMember(SkipPDFCrashed, name, declared, 0)
-		return false
+		w.skipMember(SkipPDFCrashed, name, declared, 0)
+		return
 	case errors.Is(err, ErrPDFTooLarge):
-		u.skipMember(SkipPDFTooLarge, name, declared, u.maxPDFFileSize)
-		return false
+		w.skipMember(SkipPDFTooLarge, name, declared, w.lim.MaxPDFFileSize)
+		return
 	case errors.Is(err, ErrPDFTooManyPages):
-		u.skipMember(SkipPDFPages, name, declared, int64(u.maxPDFPages))
-		return false
+		w.skipMember(SkipPDFPages, name, declared, int64(w.lim.MaxPDFPages))
+		return
 	case errors.Is(err, ErrPDFRuntime):
 		// One honest archive-level cause beats one bogus per-member parse
 		// failure for every PDF in the archive.
-		if !u.pdfBudgetAckSent {
-			u.pdfBudgetAckSent = true
-			u.skipArchive(SkipPDFEngine, 0).Transient = true
+		if !w.pdfAck {
+			w.pdfAck = true
+			w.skipArchive(SkipPDFEngine, 0).Transient = true
 		}
-		return false
+		return
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		// The scan was abandoned, not the member: silent, because an ack
 		// would blame a readable document for the caller giving up.
-		return false
+		return
 	case err != nil:
 		if !byName {
-			return false // content-routed non-PDF: silent, like any binary member
+			return // content-routed non-PDF: silent, like any binary member
 		}
-		u.warn("Cannot parse PDF member '%s' -> %v", name, err)
-		u.skipMember(SkipPDFUnparsable, name, declared, 0)
-		return false
+		w.warn("Cannot parse PDF member '%s' -> %v", name, err)
+		w.skipMember(SkipPDFUnparsable, name, declared, 0)
+		return
 	}
 
 	// Drop empty placeholder pages before joining: an n-page image-only PDF
@@ -788,37 +752,13 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 	if len(text) == 0 {
 		// Scanned/image-only PDF: the highest-risk shape (secrets live in the
 		// image), so it must not read as "scanned and clean".
-		u.skipMember(SkipPDFNoText, name, declared, 0)
-		return false
+		w.skipMember(SkipPDFNoText, name, declared, 0)
+		return
 	}
 	if truncated {
-		u.skipMember(SkipPDFTruncated, name, declared, int64(limits.MaxPages)).Limit2 = limits.MaxTextBytes
+		w.skipMember(SkipPDFTruncated, name, declared, int64(limits.MaxPages)).Limit2 = limits.MaxTextBytes
 	}
-	u.bufferedFilename = name
-	u.bufferedFileContent = text
-	u.bufferedFileSize = len(text)
-	u.bufferedExtracted = true
-	u.updateMemoryUsage(len(text))
-	return true
-}
-
-// unpackTar promotes the buffered member to current and buffers the next one.
-func unpackTar(u *UnpackedFileIterator) bool {
-	if u.bufferedFilename == "" {
-		u.iterationEnded = true
-		return false
-	}
-
-	u.CurrentFilename = u.bufferedFilename
-	u.CurrentFileContent = u.bufferedFileContent
-	u.CurrentFileSize = u.bufferedFileSize
-	u.currentExtracted = u.bufferedExtracted
-	u.bufferedFilename = ""
-	u.bufferedFileContent = nil
-	u.bufferedFileSize = 0
-
-	u.bufferNextTar()
-	return true
+	w.emit(name, text, true)
 }
 
 // sniffThenRead classifies rc from its first 512 bytes and reads the rest only
@@ -827,13 +767,13 @@ func unpackTar(u *UnpackedFileIterator) bool {
 // the memory budget; both archive libraries cap reads at it, so the content is
 // preallocated exactly. overrun means the stream outgrew declared (defense in
 // depth against library bugs).
-func (u *UnpackedFileIterator) sniffThenRead(rc io.Reader, declared int64) (isText bool, content []byte, overrun bool, err error) {
-	n, err := io.ReadFull(rc, u.sniffBuf[:])
-	u.sniffLen = n
+func (w *walker) sniffThenRead(rc io.Reader, declared int64) (isText bool, content []byte, overrun bool, err error) {
+	n, err := io.ReadFull(rc, w.sniff[:])
+	w.sniffLen = n
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return false, nil, false, err
 	}
-	if n == 0 || !strings.HasPrefix(http.DetectContentType(u.sniffBuf[:n]), "text/") {
+	if n == 0 || !strings.HasPrefix(http.DetectContentType(w.sniff[:n]), "text/") {
 		return false, nil, false, nil
 	}
 	if int64(n) > declared {
@@ -841,15 +781,15 @@ func (u *UnpackedFileIterator) sniffThenRead(rc io.Reader, declared int64) (isTe
 	}
 
 	content = make([]byte, declared)
-	copy(content, u.sniffBuf[:n])
+	copy(content, w.sniff[:n])
 	if int64(n) < declared {
 		m, err := io.ReadFull(rc, content[n:])
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			// Stream ended early (7z members may be shorter than declared).
 			// A much-shorter member would pin the declared-size backing array
-			// for its whole buffer lifetime: copy the small actual content out
-			// and release the big allocation (also makes len == cap, so the
-			// memory charge is honest).
+			// for as long as the caller keeps it: copy the small actual
+			// content out and release the big allocation (also makes
+			// len == cap, so the memory charge is honest).
 			read := n + m
 			if int64(cap(content))-int64(read) >= 64*1024 {
 				trimmed := make([]byte, read)
@@ -874,336 +814,4 @@ func (u *UnpackedFileIterator) sniffThenRead(rc io.Reader, declared int64) (isTe
 		return true, nil, false, err
 	}
 	return true, content, false, nil
-}
-
-// bufferNextZip scans forward from fileIndex+1, decompresses the next scannable
-// text member exactly once into the look-ahead buffer. Ends iteration when no
-// further member qualifies.
-func (u *UnpackedFileIterator) bufferNextZip() bool {
-	files := u.zipReader.File
-	// Fail closed on non-positive limits (a negative int64 would wrap huge as uint64).
-	sizeOK := u.MaxMemberSize > 0
-	maxSize := uint64(max(u.MaxMemberSize, 0))
-
-	for i := u.fileIndex + 1; i < len(files); i++ {
-		f := files[i]
-
-		// Ack precedence: name filter (silent) -> size -> memory. Members the
-		// check excludes by name get no acknowledgements at all.
-		if f.FileInfo().IsDir() || f.UncompressedSize64 == 0 || !u.admitMember(f.Name) {
-			continue
-		}
-		if f.Name == "" {
-			u.skipNameless(int64(f.UncompressedSize64))
-			continue
-		}
-		if !(sizeOK && f.UncompressedSize64 <= maxSize) {
-			u.skipMember(SkipSize, f.Name, int64(f.UncompressedSize64), u.MaxMemberSize)
-			continue
-		}
-		if !u.checkMemoryLimit(int64(f.UncompressedSize64)) {
-			u.skipMember(SkipMemory, f.Name, int64(f.UncompressedSize64), u.maxTotalMemory)
-			continue
-		}
-
-		rc, err := f.Open()
-		if err != nil {
-			u.warn("Cannot open archive member '%s' -> %v", f.Name, err)
-			u.recordReadSkip(f.Name, int64(f.UncompressedSize64), err)
-			continue
-		}
-		ok := u.tryBufferMember(f.Name, int64(f.UncompressedSize64), rc)
-		rc.Close()
-		if ok {
-			u.fileIndex = i
-			return true
-		}
-		// The member handler ends the iteration when the caller gave up; walking
-		// on would decompress and buffer the next qualifying member for nobody.
-		if u.iterationEnded {
-			return false
-		}
-	}
-
-	u.iterationEnded = true
-	return false
-}
-
-// unpackZip promotes the buffered member to current and buffers the next one,
-// so each member is decompressed and charged to the memory budget exactly once.
-func unpackZip(u *UnpackedFileIterator) bool {
-	if u.bufferedFilename == "" {
-		u.iterationEnded = true
-		return false
-	}
-
-	u.CurrentFilename = u.bufferedFilename
-	u.CurrentFileContent = u.bufferedFileContent
-	u.CurrentFileSize = u.bufferedFileSize
-	u.currentExtracted = u.bufferedExtracted
-	u.bufferedFilename = ""
-	u.bufferedFileContent = nil
-	u.bufferedFileSize = 0
-
-	u.bufferNextZip()
-	return true
-}
-
-// bufferNext7z scans forward from fileIndex+1, decompresses the next scannable
-// text member exactly once into the look-ahead buffer. Ends iteration when no
-// further member qualifies.
-func (u *UnpackedFileIterator) bufferNext7z() bool {
-	files := u.sevenZipReader.File
-	// Fail closed on non-positive limits (a negative int64 would wrap huge as uint64).
-	sizeOK := u.MaxMemberSize > 0
-	maxSize := uint64(max(u.MaxMemberSize, 0))
-
-	for i := u.fileIndex + 1; i < len(files); i++ {
-		f := files[i]
-
-		// Ack precedence: name filter (silent) -> size -> memory. Members the
-		// check excludes by name get no acknowledgements at all.
-		if f.FileInfo().IsDir() || f.UncompressedSize == 0 || !u.admitMember(f.Name) {
-			continue
-		}
-		if f.Name == "" {
-			u.skipNameless(int64(f.UncompressedSize))
-			continue
-		}
-		if !(sizeOK && f.UncompressedSize <= maxSize) {
-			u.skipMember(SkipSize, f.Name, int64(f.UncompressedSize), u.MaxMemberSize)
-			continue
-		}
-		if !u.checkMemoryLimit(int64(f.UncompressedSize)) {
-			u.skipMember(SkipMemory, f.Name, int64(f.UncompressedSize), u.maxTotalMemory)
-			continue
-		}
-
-		rc, err := f.Open()
-		if err != nil {
-			u.warn("Cannot open archive member '%s' -> %v", f.Name, err)
-			if k, ok := SevenZipSkipKind(err); ok {
-				u.skipMember(k, f.Name, int64(f.UncompressedSize), u.maxTotalMemory)
-			} else {
-				u.recordReadSkip(f.Name, int64(f.UncompressedSize), err)
-			}
-			continue
-		}
-		ok := u.tryBufferMember(f.Name, int64(f.UncompressedSize), rc)
-		rc.Close()
-		if ok {
-			u.fileIndex = i
-			return true
-		}
-		// The member handler ends the iteration when the caller gave up; walking
-		// on would decompress and buffer the next qualifying member for nobody.
-		if u.iterationEnded {
-			return false
-		}
-	}
-
-	u.iterationEnded = true
-	return false
-}
-
-func (u *UnpackedFileIterator) findFirst7z() bool {
-	if u.sevenZipReader == nil {
-		reader, err := sevenzip.OpenReader(u.ArchivePath)
-		if err != nil {
-			u.warn("Error (archive content checks) opening 7z file '%s' -> %v", u.ArchiveName, err)
-			u.recordUnreadableArchive(err)
-			u.iterationEnded = true
-			return false
-		}
-		u.sevenZipReader = reader
-	}
-	if !u.passes7zDeclaredSizeGate() {
-		u.skipArchive(SkipDeclaredSize, u.maxTotalMemory)
-		u.iterationEnded = true
-		return false
-	}
-	if u.sevenZipCandidateCountExceeded() {
-		u.skipArchive(SkipMemberCount, int64(u.maxMemberCount))
-		u.iterationEnded = true
-		return false
-	}
-	return u.bufferNext7z()
-}
-
-// sevenZipCandidateCountExceeded mirrors zipCandidateCountExceeded over the
-// 7z file list, trailing-slash exclusion included.
-func (u *UnpackedFileIterator) sevenZipCandidateCountExceeded() bool {
-	count := 0
-	for i := range u.sevenZipReader.File {
-		f := u.sevenZipReader.File[i]
-		if f.UncompressedSize == 0 || strings.HasSuffix(f.Name, "/") || !u.admitMember(f.Name) {
-			continue
-		}
-		count++
-		if count > u.maxMemberCount {
-			return true
-		}
-	}
-	return false
-}
-
-// passes7zDeclaredSizeGate bounds solid-folder transit decompression: in 7z,
-// skipped members still cost transit CPU for later members in the same folder,
-// so the summed declared sizes are the honest bound on decompression work.
-// O(entries) field reads, zero decompression; the running sum rejects early
-// and saturates so crafted huge headers cannot wrap it.
-func (u *UnpackedFileIterator) passes7zDeclaredSizeGate() bool {
-	limit := uint64(DeclaredSizeBudgetMultiple) * uint64(u.maxTotalMemory)
-	var sum uint64
-	for i := range u.sevenZipReader.File {
-		s := u.sevenZipReader.File[i].UncompressedSize
-		if s == 0 {
-			continue
-		}
-		sum += s
-		if sum < s || sum > limit {
-			return false
-		}
-	}
-	return true
-}
-
-// unpack7z promotes the buffered member to current and buffers the next one,
-// so each member is decompressed and charged to the memory budget exactly once.
-func unpack7z(u *UnpackedFileIterator) bool {
-	if u.bufferedFilename == "" {
-		u.iterationEnded = true
-		return false
-	}
-
-	u.CurrentFilename = u.bufferedFilename
-	u.CurrentFileContent = u.bufferedFileContent
-	u.CurrentFileSize = u.bufferedFileSize
-	u.currentExtracted = u.bufferedExtracted
-	u.bufferedFilename = ""
-	u.bufferedFileContent = nil
-	u.bufferedFileSize = 0
-
-	u.bufferNext7z()
-	return true
-}
-
-func (u *UnpackedFileIterator) findFirstZip() bool {
-	if u.zipReader == nil {
-		reader, err := zip.OpenReader(u.ArchivePath)
-		if err != nil {
-			u.warn("Error (archive content checks) opening zip file '%s' -> %v", u.ArchiveName, err)
-			u.recordUnreadableArchive(err)
-			u.iterationEnded = true
-			return false
-		}
-		u.zipReader = reader
-	}
-	if u.zipCandidateCountExceeded() {
-		u.skipArchive(SkipMemberCount, int64(u.maxMemberCount))
-		u.iterationEnded = true
-		return false
-	}
-	return u.bufferNextZip()
-}
-
-// zipCandidateCountExceeded counts unpack candidates over the central
-// directory: field reads plus the name filter, zero decompression, early exit
-// past the limit. Directory entries carry size 0 and are excluded by the size
-// term (no FileInfo call - it allocates); a crafted entry that claims a size
-// AND a trailing slash is excluded by the slash, so this preview admits exactly
-// what bufferNextZip's IsDir test admits.
-func (u *UnpackedFileIterator) zipCandidateCountExceeded() bool {
-	count := 0
-	for i := range u.zipReader.File {
-		f := u.zipReader.File[i]
-		if f.UncompressedSize64 == 0 || strings.HasSuffix(f.Name, "/") || !u.admitMember(f.Name) {
-			continue
-		}
-		count++
-		if count > u.maxMemberCount {
-			return true
-		}
-	}
-	return false
-}
-
-// Close releases the underlying archive handles and ends iteration.
-// Idempotent. Called automatically when iteration runs to its end; exported so
-// consumers that exit early (error paths, future context cancellation) can
-// release file descriptors deterministically instead of waiting for GC.
-func (u *UnpackedFileIterator) Close() {
-	u.iterationEnded = true
-	if u.tarFile != nil {
-		u.tarFile.Close()
-		u.tarFile = nil
-	}
-	if u.gzipReader != nil {
-		u.gzipReader.Close()
-		u.gzipReader = nil
-	}
-	if u.zipReader != nil {
-		u.zipReader.Close()
-		u.zipReader = nil
-	}
-	if u.sevenZipReader != nil {
-		u.sevenZipReader.Close()
-		u.sevenZipReader = nil
-	}
-	u.tarReader = nil
-}
-
-func (u *UnpackedFileIterator) HasNext() bool {
-	if u.iterationEnded {
-		u.Close()
-	}
-	return !u.iterationEnded
-}
-
-func (u *UnpackedFileIterator) HasFilesToUnpack() bool {
-
-	if u.hasCheckedFirstFile {
-		return !u.iterationEnded
-	}
-	u.hasCheckedFirstFile = true
-
-	var found bool
-	switch archiveKindOf(u.ArchiveName) {
-	case archiveTarGz:
-		found = u.findFirstTarGz()
-	case archiveZip:
-		found = u.findFirstZip()
-	case archiveTar:
-		found = u.findFirstTar()
-	case archive7z:
-		found = u.findFirst7z()
-	default:
-		u.warn("Unsupported archive type '%s'", u.ArchiveName)
-		u.iterationEnded = true
-	}
-	// Consumers never call HasNext after a false here, so release fds now.
-	if !found {
-		u.Close()
-	}
-	return found
-}
-
-func (u *UnpackedFileIterator) Next() bool {
-	if u.iterationEnded {
-		return false
-	}
-
-	switch archiveKindOf(u.ArchiveName) {
-	case archiveTarGz:
-		return unpackTar(u) // Reuse TAR unpacking logic for TAR.GZ
-	case archiveZip:
-		return unpackZip(u)
-	case archiveTar:
-		return unpackTar(u)
-	case archive7z:
-		return unpack7z(u)
-	default:
-		u.iterationEnded = true
-		return false
-	}
 }

@@ -64,7 +64,7 @@ func secretAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig
 
 // bindSecrets binds the secrets scan: its attrs, and nothing else. The ONE
 // selector matched at both of the scan's gates - the repository narrowing that
-// picks the files, and the archive iterator that picks the members - and the
+// picks the files, and the archive walk that picks the members - and the
 // scan bounds are HANDED IN by the dispatch, which holds the rule and its
 // batch. The closure must not read them back off the rule it lives on: that
 // would make a BoundRule uncopyable and force a bind per scope.
@@ -154,7 +154,7 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // flags: top-level files larger than general.maxContentScanFileSize - or than
 // the rule's own maxFileSize, where it sets one - are skipped, archives among
 // them, and the members of the rest are extracted through the same size-gated
-// iterator as the keyword checks (general.maxArchiveFileSize per member,
+// walk as the keyword checks (general.maxArchiveFileSize per member,
 // general.maxTotalArchiveMemory per archive) into the run's temp directory.
 // Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
 // them, as their archive-member twins are. The scanner itself never unpacks
@@ -219,7 +219,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 
 	// Each file in repository order: what the run's other checks staged of it
 	// already is reused; the rest is staged here - top-level files, and the
-	// members of archives through the same size-gated iterator the keyword
+	// members of archives through the same size-gated walk the keyword
 	// check walks them with.
 	in.inputs = make([]stagedItem, 0, len(read)) // archives add their members on top
 	in.index = make(map[string]int, len(read))
@@ -350,19 +350,19 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 }
 
 // walkArchive hands the size-gated text members of the archive in.files[i]
-// to the scanner input and returns the iterator's skip acknowledgements
+// to the scanner input and returns the walk's skip acknowledgements
 // (member too large / memory budget reached), worded for the secrets scan. It
 // is the scan's own walk, for an archive the keyword check's walk did not
 // stage, and stages through the same archiveStage. A failed write of a
 // member's copy ends the walk, and the archive counts as one file in in.lost,
 // the failed member and the rest of it together. The member notes from the
-// failed member on are dropped: its own, and those recorded while the walk
-// read ahead past it, which speak of text never scanned or of the rest. Notes
-// about the members met before it are kept. An archive met after the spool
-// has failed is not walked at all and counts as one file.
+// failed member on are dropped: its own, and any the walk records after it,
+// which speak of text never scanned or of the rest. Notes about the members
+// met before it are kept. An archive met after the spool has failed is not
+// walked at all and counts as one file.
 //
 // memberFilter is the rule's own selector, matched against the member path by
-// the iterator. nil means "no filter, admit every member" - a convenience for
+// the walk. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
 func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits, memberFilter *selector.Selector) []structs.Message {
@@ -372,26 +372,25 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.Archi
 		rec.lost = true
 	} else {
 		in.run.walks.Add(1)
-		it := readers.InitArchiveIterator(ctx, archive, limits, memberFilter)
-		hasMembers := it.HasFilesToUnpack()
-		a := in.run.newArchiveStage(&rec, it)
-		for hasMembers && !a.stopped && it.HasNext() && ctx.Err() == nil {
-			it.Next()
-			a.add(it)
-		}
-		it.Close()
-		a.end(ctx, it)
+		a := in.run.newArchiveStage(&rec)
+		skips := readers.WalkArchive(ctx, archive, limits, memberFilter, nil, func(m readers.Member) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			a.add(m)
+			return !a.stopped
+		})
+		a.end(ctx, skips)
 	}
 	msgs, _ := in.addStaged(i, &rec) // its copies are new: never in the input yet
 	return msgs
 }
 
-// dropUnscanned leaves out the member skips about the member failed and every
-// member skip from index readAhead on, recorded while the walk read past it.
-func dropUnscanned(skips []readers.Skip, failed string, readAhead int) []readers.Skip {
+// dropUnscanned leaves out the member skips about the member failed.
+func dropUnscanned(skips []readers.Skip, failed string) []readers.Skip {
 	kept := make([]readers.Skip, 0, len(skips))
-	for i, s := range skips {
-		if s.Level == readers.SkipMember && (s.Member == failed || i >= readAhead) {
+	for _, s := range skips {
+		if s.Level == readers.SkipMember && s.Member == failed {
 			continue
 		}
 		kept = append(kept, s)

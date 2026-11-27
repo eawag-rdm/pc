@@ -19,7 +19,7 @@ func TestIteratorDiagnosticCarriesArchive(t *testing.T) {
 	})
 	archive := structs.File{Path: "/scan/a/x.rar", Name: "x.rar", RelPath: "a/x.rar", DisplayName: "x.rar"}
 
-	InitArchiveIterator(context.Background(), archive, testMemberLimits, nil).HasFilesToUnpack()
+	WalkArchive(context.Background(), archive, testMemberLimits, nil, nil, func(Member) bool { return true })
 
 	diags := output.GlobalLogger.Drain()
 	if len(diags) != 1 {

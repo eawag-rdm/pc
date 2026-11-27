@@ -497,32 +497,18 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 		return append(messages, oversizeSkip(file, "archive", fileInfo.Size(), batch.maxContentScan))
 	}
 
-	archiveIterator := readers.InitArchiveIterator(ctx, file, batch.limits, batch.admit)
-	defer archiveIterator.Close()
-	// Dispatch's hand-off: the walk below notes the member names it passes so the
-	// name checks need no second decompression. Nil for every caller but the one
-	// dispatch routine that fuses the two walks.
-	archiveIterator.MemberNames = file.MemberNames
-	hasMembers := archiveIterator.HasFilesToUnpack()
 	// The run's secrets scan, when it shares this walk, stages every member the
 	// walk yields; nil otherwise.
-	staging := batch.run.beginArchive(batch, file, archiveIterator)
-	if !hasMembers {
-		batch.run.endArchive(ctx, staging, archiveIterator)
-		// Even with no scannable members, the iterator may have skipped members
-		// (too large / over memory budget). Surface those acknowledgements.
-		messages = append(messages, acks(contentScan, file, archiveIterator.Skips())...)
-		return messages
-	}
+	staging := batch.run.beginArchive(batch, file)
 
 	// Whether the per-rule member gates still have to run is a property of what
-	// the iterator was given (batch.admit), which Compile decided over the whole
+	// the walk was given (batch.admit), which Compile decided over the whole
 	// plan - never of how many rules this archive happened to match.
 	perRule := batch.perRule
 	// The entry's rules folded into ONE pass over deduplicated units: a member
 	// two rules of one check both admit is scanned once and reported once,
 	// naming both. The gates are skipped only where the entry's single rule
-	// handed the iterator its own filter (memberAdmission), and that rule
+	// handed the walk its own filter (memberAdmission), and that rule
 	// contributes to every member, so its mask is resolved here for the whole
 	// archive.
 	merged := batch.merged
@@ -535,16 +521,18 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	var memberLower []byte
 	var pathScratch, nameScratch selector.Scratch // a Scratch belongs to one goroutine
 
-	for archiveIterator.HasNext() {
+	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
+	// passes so the name checks need no second decompression. Nil for every
+	// caller but the one dispatch routine that fuses the two walks.
+	skips := readers.WalkArchive(ctx, file, batch.limits, batch.admit, file.MemberNames, func(m readers.Member) bool {
 		// Cancellation is observed per MEMBER: the member in progress finishes,
-		// the walk stops, and the messages (plus the iterator's
-		// acknowledgements below) stand as partial results.
+		// the walk stops, and the messages (plus the walk's acknowledgements
+		// below) stand as partial results.
 		if ctx.Err() != nil {
-			break
+			return false
 		}
-		archiveIterator.Next()
-		batch.run.addMember(staging, archiveIterator) // before any rule's gate: the scan wants every member
-		fileName, fileContent, fileSize := archiveIterator.UnpackedFile()
+		batch.run.addMember(staging, m) // before any rule's gate: the scan wants every member
+		fileName, fileContent := m.Name, m.Content
 
 		// The rules whose own gate admits THIS member: a unit runs when one of
 		// them contributed it, and its finding names exactly those of them that
@@ -560,7 +548,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 				}
 			}
 			if active == 0 {
-				continue
+				return true
 			}
 		}
 
@@ -589,7 +577,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 				continue
 			}
 			if !built {
-				archivedFile = structs.NewMember(file, fileName, int64(fileSize))
+				archivedFile = structs.NewMember(file, fileName, int64(len(fileContent)))
 				src = archivedFile
 				built = true
 			}
@@ -598,11 +586,13 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 			}
 			messages = append(messages, tag(u.attribution(hit), found)...)
 		}
-	}
+		return true
+	})
 
-	// Thread out skip acknowledgements collected while iterating archive members.
-	batch.run.endArchive(ctx, staging, archiveIterator)
-	messages = append(messages, acks(contentScan, file, archiveIterator.Skips())...)
+	// Thread out the skip acknowledgements the walk collected, a walk that
+	// found no scannable member included.
+	batch.run.endArchive(ctx, staging, skips)
+	messages = append(messages, acks(contentScan, file, skips)...)
 	return messages
 }
 

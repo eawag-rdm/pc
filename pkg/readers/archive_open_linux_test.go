@@ -50,17 +50,25 @@ func TestArchiveMemberOpenErrorIsTransient(t *testing.T) {
 
 			// Opened here, so the reads can fail after the index is read and
 			// before the first member is opened.
-			u := InitArchiveIterator(context.Background(), archiveAt(path, "open"+ext), testMemberLimits, nil)
+			u := newWalker(context.Background(), archiveAt(path, "open"+ext), testMemberLimits, nil)
+			yielded := 0
+			u.yield = func(Member) bool { yielded++; return true }
 			if ext == ".zip" {
-				u.zipReader, err = zip.OpenReader(path)
+				r, err := zip.OpenReader(path)
+				require.NoError(t, err)
+				defer r.Close()
+				failReads(t, path)
+				walkIndexed(u, r.File, zipMeta)
 			} else {
-				u.sevenZipReader, err = sevenzip.OpenReader(path)
+				r, err := sevenzip.OpenReader(path)
+				require.NoError(t, err)
+				defer r.Close()
+				failReads(t, path)
+				walkIndexed(u, r.File, sevenZipMeta)
 			}
-			require.NoError(t, err)
-			failReads(t, path)
 
-			assert.Empty(t, drainMembers(u))
-			skips := u.Skips()
+			assert.Zero(t, yielded)
+			skips := u.skips
 			assert.Len(t, skips, 10)
 			for _, s := range skips {
 				assert.Equal(t, SkipUnreadable, s.Kind, s.Member)

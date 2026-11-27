@@ -104,31 +104,32 @@ func (s *Session) offerText(ctx context.Context, batch *Batch, f structs.File, t
 }
 
 // beginArchive starts staging, for the secrets scan, the members of the
-// archive the keyword check walks with it under batch; it is called once the
-// walk has found its first member, or found none. nil when the run has no
-// secrets scan, the walk cannot serve it, or no secrets rule reads f - and
-// then addMember and endArchive cost a nil check each.
-func (s *Session) beginArchive(batch *Batch, f structs.File, it *readers.UnpackedFileIterator) *archiveStage {
+// archive the keyword check walks with it under batch; it is called before the
+// walk. nil when the run has no secrets scan, the walk cannot serve it, or no
+// secrets rule reads f - and then addMember and endArchive cost a nil check
+// each.
+func (s *Session) beginArchive(batch *Batch, f structs.File) *archiveStage {
 	if s == nil {
 		return nil
 	}
-	return s.stageArchive(batch, f, it)
+	return s.stageArchive(batch, f)
 }
 
-// addMember stages the member the walk has just read (it.Next).
-func (s *Session) addMember(a *archiveStage, it *readers.UnpackedFileIterator) {
+// addMember stages the member the walk has just handed over.
+func (s *Session) addMember(a *archiveStage, m readers.Member) {
 	if a == nil {
 		return
 	}
-	a.add(it)
+	a.add(m)
 }
 
-// endArchive ends the staging when the walk stops, for whatever reason.
-func (s *Session) endArchive(ctx context.Context, a *archiveStage, it *readers.UnpackedFileIterator) {
+// endArchive ends the staging when the walk stops, for whatever reason, with
+// the walk's skips.
+func (s *Session) endArchive(ctx context.Context, a *archiveStage, skips []readers.Skip) {
 	if a == nil {
 		return
 	}
-	a.end(ctx, it)
+	a.end(ctx, skips)
 }
 
 // Scope returns the bound rules of one dispatch scope for this run, grouped

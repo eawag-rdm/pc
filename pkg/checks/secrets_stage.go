@@ -401,20 +401,18 @@ type archiveStage struct {
 	run *Session
 	rec *stagedFile
 
-	before  int  // the walk's skip count before the member in hand was read
 	stopped bool // no member is staged any more
 	whole   bool // the spool had failed before the walk: nothing of it is reported
 
-	// Set by a failed write: the member, the skip count before it was read
-	// and the skip count once it was.
-	failed               string
-	readAhead, failSkips int
+	// Set by a failed write: the member, and the walk's skip count once it
+	// was read.
+	failed    string
+	failSkips int
 }
 
-// newArchiveStage stages a walk into rec; it is called once the walk has
-// found its first member, or found none.
-func (s *Session) newArchiveStage(rec *stagedFile, it *readers.UnpackedFileIterator) *archiveStage {
-	return &archiveStage{run: s, rec: rec, before: len(it.Skips())}
+// newArchiveStage stages a walk into rec; it is called before the walk.
+func (s *Session) newArchiveStage(rec *stagedFile) *archiveStage {
+	return &archiveStage{run: s, rec: rec}
 }
 
 // stageArchive is beginArchive for a run with a secrets scan: it counts the
@@ -423,7 +421,7 @@ func (s *Session) newArchiveStage(rec *stagedFile, it *readers.UnpackedFileItera
 // side that wants every member - and some secrets rule reads f. Once the
 // spool has failed the archive is lost from the start, as the secrets scan
 // would not walk it.
-func (s *Session) stageArchive(batch *Batch, f structs.File, it *readers.UnpackedFileIterator) *archiveStage {
+func (s *Session) stageArchive(batch *Batch, f structs.File) *archiveStage {
 	s.walks.Add(1)
 	st := s.stage
 	if batch.limits != st.limits || !st.wantsAllMembers || (batch.admit != nil && !batch.admit.Unfiltered()) || !st.admits(f) {
@@ -433,47 +431,45 @@ func (s *Session) stageArchive(batch *Batch, f structs.File, it *readers.Unpacke
 	if rec == nil {
 		return nil
 	}
-	a := s.newArchiveStage(rec, it)
+	a := s.newArchiveStage(rec)
 	if s.spool.failed() {
 		rec.lost, a.stopped, a.whole = true, true, true
 	}
 	return a
 }
 
-// add writes the member the walk has just read.
-func (a *archiveStage) add(it *readers.UnpackedFileIterator) {
+// add writes the member the walk has just handed over.
+func (a *archiveStage) add(m readers.Member) {
 	if a.stopped {
 		return
 	}
 	if hook := a.run.stage.onMember; hook != nil {
 		hook()
 	}
-	name, content, size := it.UnpackedFile()
-	p, err := a.run.spool.write(scanFileName(name, it.Extracted()), [][]byte{content})
+	p, err := a.run.spool.write(scanFileName(m.Name, m.Extracted), [][]byte{m.Content})
 	if err != nil {
 		a.stopped, a.rec.lost = true, true
-		a.failed, a.readAhead, a.failSkips = name, a.before, len(it.Skips())
+		a.failed, a.failSkips = m.Name, m.Skips
 		return
 	}
-	a.rec.items = append(a.rec.items, stagedItem{path: p, member: name, size: int64(size)})
-	a.before = len(it.Skips())
+	a.rec.items = append(a.rec.items, stagedItem{path: p, member: m.Name, size: int64(len(m.Content))})
 }
 
 // end records the walk's skips. The record counts as finished only when the
-// walk ran to its end - the iterator's own, a member-count stop included -
-// and the caller had not cancelled: a walk broken off short stays unfinished,
-// and the repository phase walks the archive itself. A walk that panicked
-// never gets here, and stays unfinished too.
-func (a *archiveStage) end(ctx context.Context, it *readers.UnpackedFileIterator) {
-	skips := it.Skips()
+// caller had not cancelled: a walk broken off short stays unfinished, and the
+// repository phase walks the archive itself. The keyword check's walk - the
+// one whose record is looked up - ends early only on a cancel; the walk's own
+// stops, a member-count stop included, end it as finished. A walk that
+// panicked never gets here, and stays unfinished too.
+func (a *archiveStage) end(ctx context.Context, skips []readers.Skip) {
 	switch {
 	case a.whole:
 	case a.stopped:
-		a.rec.skips = dropUnscanned(skips[:a.failSkips], a.failed, a.readAhead)
+		a.rec.skips = dropUnscanned(skips[:a.failSkips], a.failed)
 	default:
 		a.rec.skips = skips
 	}
-	a.rec.done = ctx.Err() == nil && !it.HasNext()
+	a.rec.done = ctx.Err() == nil
 }
 
 // scanInput is what one scanner run sees: files scanned where they are, and
