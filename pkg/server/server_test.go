@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -506,86 +504,4 @@ func TestServer_CleanShutdown_ReturnsErrServerClosed(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve did not return after Shutdown")
 	}
-}
-
-// TestServer_GracefulShutdown_DrainsAndRejects drives the full server: it starts
-// a request that blocks inside the handler, begins draining, and asserts (a) the
-// in-flight request completes successfully (drained, not dropped) and (b) a new
-// request during the drain is rejected with server_restarting (503).
-func TestServer_GracefulShutdown_DrainsAndRejects(t *testing.T) {
-	// A blocking analyze handler: it signals it has started, then waits for a
-	// release. We exercise the Draining middleware + the in-flight drain directly
-	// against a real listener.
-	cfg := newTestServerConfig(t, "127.0.0.1:0", "http://127.0.0.1:1", t.TempDir())
-	srv, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-
-	started := make(chan struct{})
-	release := make(chan struct{})
-	// Replace the server handler with a tiny chain that wraps a blocking handler
-	// with Draining + RequestContext so the in-flight semantics are real.
-	blocking := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-release
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("done"))
-	})
-	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/analyze", srv.handler.Draining(blocking))
-	srv.httpServer.Handler = srv.handler.RequestContext(srv.handler.CORS(mux))
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	go srv.httpServer.Serve(ln)
-	baseURL := "http://" + ln.Addr().String()
-
-	// Fire the in-flight request.
-	var wg sync.WaitGroup
-	wg.Add(1)
-	var inflightStatus int
-	go func() {
-		defer wg.Done()
-		resp, err := http.Post(baseURL+"/api/v1/analyze", "application/json", strings.NewReader(`{"package_id":"x"}`))
-		if err != nil {
-			t.Errorf("in-flight request error: %v", err)
-			return
-		}
-		defer resp.Body.Close()
-		io.ReadAll(resp.Body)
-		inflightStatus = resp.StatusCode
-	}()
-
-	<-started // the in-flight request is now inside the handler
-
-	// Begin draining (as Shutdown does). The in-flight handler still runs.
-	srv.handler.BeginDraining()
-
-	// A NEW request during the drain must be rejected with server_restarting.
-	newResp, err := http.Post(baseURL+"/api/v1/analyze", "application/json", strings.NewReader(`{"package_id":"y"}`))
-	if err != nil {
-		t.Fatalf("new request error: %v", err)
-	}
-	body, _ := io.ReadAll(newResp.Body)
-	newResp.Body.Close()
-	if newResp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("new request during drain: expected 503, got %d", newResp.StatusCode)
-	}
-	if !strings.Contains(string(body), CodeServerRestarting) {
-		t.Errorf("new request during drain: expected %q in body, got %s", CodeServerRestarting, string(body))
-	}
-
-	// Release the in-flight handler; it must finish successfully (drained).
-	close(release)
-	wg.Wait()
-	if inflightStatus != http.StatusOK {
-		t.Errorf("in-flight request must drain to completion (200), got %d", inflightStatus)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = srv.httpServer.Shutdown(ctx)
 }

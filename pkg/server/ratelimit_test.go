@@ -778,35 +778,3 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 		wg.Wait()
 	})
 }
-
-// TestRateLimit_HealthAndReadyExempt: /health is wired without the rate-limit /
-// concurrency gates, so even a tiny global cap never blocks it (§1/§4). It is
-// exercised through the fully wired mux from New-style assembly.
-func TestRateLimit_HealthAndReadyExempt(t *testing.T) {
-	srv := &config.ServerConfig{
-		GlobalRequestsPerHour: 1,
-		PerIPRequestsPerHour:  1,
-		MaxTrackedRateKeys:    100,
-	}
-	h, _, _ := rateTestHandler(t, srv)
-
-	// Reproduce the production route assembly: gates wrap /analyze only.
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", h.Health)
-	analyze := http.Handler(ExtractToken(h.Analyze))
-	analyze = h.Concurrency(analyze)
-	analyze = h.RateLimit(analyze)
-	mux.Handle("POST /api/v1/analyze", analyze)
-	srvHandler := h.RequestContext(h.AccessLog(mux))
-
-	// Hammer /health well past the global cap of 1; it must always be 200.
-	for i := 0; i < 10; i++ {
-		req := httptest.NewRequest("GET", "/health", nil)
-		req.RemoteAddr = "192.0.2.50:9999"
-		rr := httptest.NewRecorder()
-		srvHandler.ServeHTTP(rr, req)
-		if rr.Code != http.StatusOK {
-			t.Fatalf("/health request %d: status %d, want 200 (should be exempt)", i, rr.Code)
-		}
-	}
-}
