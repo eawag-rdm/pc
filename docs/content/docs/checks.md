@@ -287,7 +287,7 @@ The finding lists up to 10 files and then the number of further ones.
 
 - If the package has no readme, this check reports nothing. `HasReadme` reports the missing readme.
 - Members of archives are not compared.
-- A file whose name starts with a dot and has no other dot, such as `.gitignore`, is never reported.
+- A file whose name starts with a dot and has no other dot, such as `.gitignore`, is looked for by its full name.
 
 ## Metadata checks for CKAN packages {#metadata}
 

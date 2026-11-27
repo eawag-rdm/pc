@@ -145,6 +145,11 @@ func readMeContainsTOC(repository structs.Repository, names []string) []structs.
 	for _, file := range repository.Files {
 		if !isReadMe(file, names) {
 			nameWithoutSuffix := strings.TrimSuffix(file.Name, filepath.Ext(file.Name))
+			if nameWithoutSuffix == "" {
+				// A dotfile (.gitignore) is all suffix: an empty search
+				// string would always be found, so look for the full name.
+				nameWithoutSuffix = file.Name
+			}
 			if !bytes.Contains(content, []byte(nameWithoutSuffix)) {
 				missing_files = append(missing_files, file.Name)
 			}

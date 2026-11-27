@@ -204,6 +204,35 @@ func TestReadMeContainsTOCMissingList(t *testing.T) {
 	}
 }
 
+// TestReadMeContainsTOCDotfile pins that a top-level dotfile is searched for
+// by its full name: stripping its extension leaves an empty string, which
+// every readme contains.
+func TestReadMeContainsTOCDotfile(t *testing.T) {
+	for _, tt := range []struct {
+		name, readme string
+		want         []string
+	}{
+		{"not listed", "# Table of Contents\n", []string{"ReadMe file is missing a complete table of contents for this repository. Missing files are: '.gitignore'"}},
+		{"listed", "# Table of Contents\n- .gitignore\n", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			readmePath := filepath.Join(t.TempDir(), "readme.md")
+			if err := os.WriteFile(readmePath, []byte(tt.readme), 0o644); err != nil {
+				t.Fatalf("Failed to write readme file: %v", err)
+			}
+			files := []structs.File{{Name: "readme.md", Path: readmePath}, {Name: ".gitignore"}}
+
+			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), structs.Repository{Files: files})
+
+			var got []string
+			for _, m := range result {
+				got = append(got, m.Content)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 // TestReadMeContainsTOCUnreadableReadme pins the unreadable-readme path: a
 // directory at the readme's path fails os.ReadFile for every user, root
 // included, where a mode-0 file would not.
