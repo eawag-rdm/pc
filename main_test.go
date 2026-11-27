@@ -744,8 +744,13 @@ func TestInvalidHTMLPath(t *testing.T) {
 	configPath := createTestConfigFile(t, tempDir)
 	testDir := createTestFiles(t, tempDir)
 
-	// Try to write HTML to invalid path
-	invalidHTMLPath := "/root/readonly/report.html" // Should fail on most systems
+	// The parent of the HTML path is a regular file, so creating the folder
+	// and writing the report fail even when the tests run as root.
+	notADir := filepath.Join(tempDir, "not-a-dir")
+	if err := os.WriteFile(notADir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	invalidHTMLPath := filepath.Join(notADir, "report.html")
 
 	// Run scanner with invalid HTML path (need --no-tui since --html alone launches TUI)
 	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", testDir, "-html", invalidHTMLPath, "-no-tui")
