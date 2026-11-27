@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -319,6 +320,117 @@ func TestJSONWithHTMLKeepsStdoutJSON(t *testing.T) {
 
 	if _, err := os.Stat(htmlPath); err != nil {
 		t.Fatalf("HTML report file was not created: %v", err)
+	}
+}
+
+// TestScanFindsResults pins that a scan's results reach every non-TUI output:
+// the keyword in test.go and the missing readme, each where that output puts
+// it. The other output tests only check the shape, which an empty result has
+// too.
+func TestScanFindsResults(t *testing.T) {
+	const keywordHit = "Test security check 'password', 'secret'"
+	const noReadme = "No ReadMe file at the top level of the repository."
+
+	// checkJSON requires the JSON document to carry both findings.
+	checkJSON := func(t *testing.T, stdout []byte) {
+		t.Helper()
+		type finding struct{ Check, Message string }
+		var doc struct {
+			Files []struct {
+				Path     string
+				Findings []finding
+			}
+			Repository struct{ Findings []finding }
+		}
+		if err := json.Unmarshal(stdout, &doc); err != nil {
+			t.Fatalf("stdout is not the JSON document: %v\n%s", err, stdout)
+		}
+		if len(doc.Files) != 1 || doc.Files[0].Path != "test.go" ||
+			!slices.Equal(doc.Files[0].Findings, []finding{{"IsFreeOfKeywords", keywordHit}}) {
+			t.Errorf("files = %+v, want test.go with its keyword finding", doc.Files)
+		}
+		if !slices.Equal(doc.Repository.Findings, []finding{{"HasReadme", noReadme}}) {
+			t.Errorf("repository findings = %+v, want the missing readme", doc.Repository.Findings)
+		}
+	}
+
+	tempDir := t.TempDir()
+	configPath := createTestConfigFile(t, tempDir)
+	testDir := createTestFiles(t, tempDir)
+	htmlPath := filepath.Join(tempDir, "report.html")
+
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		check func(t *testing.T, stdout []byte)
+	}{
+		{"json", []string{"-json"}, checkJSON},
+		{"plain", []string{"-plain"}, func(t *testing.T, stdout []byte) {
+			for _, want := range []string{
+				"📄 test.go (1 issue):\n  • " + keywordHit + "\n",
+				"📁 Repository Issues:\n  • " + noReadme + "\n",
+				"Total issues: 2\n",
+			} {
+				if !strings.Contains(string(stdout), want) {
+					t.Errorf("plain output lacks %q:\n%s", want, stdout)
+				}
+			}
+		}},
+		{"json and html", []string{"-json", "-html", htmlPath}, func(t *testing.T, stdout []byte) {
+			checkJSON(t, stdout)
+			page, err := os.ReadFile(htmlPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The page embeds the JSON document its script draws.
+			for _, want := range []string{keywordHit, noReadme} {
+				if !strings.Contains(string(page), want) {
+					t.Errorf("the HTML report does not carry %q", want)
+				}
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(testBinaryPath, append([]string{"-config", configPath, "-location", testDir}, tc.args...)...)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("scan failed: %v\nstderr: %s", err, stderr.String())
+			}
+			tc.check(t, stdout)
+		})
+	}
+}
+
+// TestScanCKANPackage pins the CKAN collector end to end: the CLI reads the
+// package from package_show, its upload from the FileStore, and scans it.
+func TestScanCKANPackage(t *testing.T) {
+	tempDir := t.TempDir()
+	storage := filepath.Join(tempDir, "storage")
+	ckan := testkit.FakeCKAN(t, storage, "demo-pkg", "", "",
+		testkit.Upload{ID: "abcdef0123456789", Name: "notes.txt", Data: []byte("the password is here\n")})
+	configPath := writeConfig(t, tempDir, "CkanCollector", fmt.Sprintf(
+		"\n[collector.CkanCollector]\nattrs = {url = %q, token = \"\", verify = false, ckan_storage_path = %q}\n", ckan.URL, storage))
+
+	var stderr bytes.Buffer
+	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", "demo-pkg", "-json")
+	cmd.Stderr = &stderr
+	stdout, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("scan failed: %v\nstderr: %s", err, stderr.String())
+	}
+	var doc struct {
+		Files []struct {
+			Name     string
+			Findings []struct{ Check string }
+		}
+	}
+	if err := json.Unmarshal(stdout, &doc); err != nil {
+		t.Fatalf("stdout is not the JSON document: %v\n%s", err, stdout)
+	}
+	if len(doc.Files) != 1 || doc.Files[0].Name != "notes.txt" || len(doc.Files[0].Findings) != 1 || doc.Files[0].Findings[0].Check != "IsFreeOfKeywords" {
+		t.Errorf("files = %+v, want notes.txt with its keyword finding\n%s", doc.Files, stdout)
 	}
 }
 
