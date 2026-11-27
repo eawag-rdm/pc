@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -42,19 +43,12 @@ func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	}
 	defer stop()
 
-	data := &ScanResult{Timestamp: "2024-01-14T10:30:00Z"}
+	var msgs []structs.Message
 	for i := range 30 {
-		name := fmt.Sprintf("file%02d.txt", i)
-		data.Scanned = append(data.Scanned, ScannedFile{
-			Filename: name,
-			Issues:   []CheckSummary{{Checkname: "HasOnlyASCII", IssueCount: 1}},
-		})
-		data.DetailsSubjectFocused = append(data.DetailsSubjectFocused, SubjectDetails{
-			Subject: name,
-			Issues:  []CheckIssue{{Checkname: "HasOnlyASCII", Message: "non-ASCII"}},
-		})
+		msgs = append(msgs, found(localFile(fmt.Sprintf("file%02d.txt", i)), "HasOnlyASCII", "non-ASCII"))
 	}
-	data.DetailsCheckFocused = []CheckDetails{{Checkname: "HasOnlyASCII"}, {Checkname: "IsValidName"}}
+	msgs = append(msgs, found(localFile("file00.txt"), "IsValidName", "bad name"))
+	data := buildReport(msgs)
 
 	updatesDone := make(chan struct{})
 	go func() {
@@ -119,13 +113,13 @@ func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	}
 	stop()
 
-	if subjects != len(data.Scanned) {
-		t.Errorf("subjects list has %d items, want %d", subjects, len(data.Scanned))
+	if subjects != len(data.Files) {
+		t.Errorf("subjects list has %d items, want %d", subjects, len(data.Files))
 	}
-	if checks != len(data.DetailsCheckFocused) {
-		t.Errorf("checks list has %d items, want %d", checks, len(data.DetailsCheckFocused))
+	if checks != len(data.Checks) {
+		t.Errorf("checks list has %d items, want %d", checks, len(data.Checks))
 	}
-	if !strings.Contains(info, data.Timestamp) {
+	if !strings.Contains(info, testStamp) {
 		t.Errorf("summary does not show the new timestamp: %q", info)
 	}
 }

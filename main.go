@@ -212,7 +212,7 @@ func main() {
 		}()
 
 		// Channel for scan completion
-		scanComplete := make(chan *tui.ScanResult)
+		scanComplete := make(chan *report.Report)
 		scanErrors := make(chan error)
 
 		// How the scan ended, for the exit status once the viewer closes.
@@ -239,20 +239,15 @@ func main() {
 					return
 				}
 
-				// Create JSON formatter and generate output
-				formatter := jsonformatter.NewJSONFormatter()
-
-				// Get collector name from config
-				collectorName := generalConfig.Operation["main"].Collector
-
-				jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
-				if err != nil {
-					scanErrors <- fmt.Errorf("formatting error: %v", err)
-					return
-				}
-
-				// Generate HTML if requested (during TUI scan)
+				// Generate HTML if requested (during TUI scan); it embeds the
+				// legacy JSON shape.
 				if generateHtml {
+					collectorName := generalConfig.Operation["main"].Collector
+					jsonResult, err := jsonformatter.NewJSONFormatter().FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
+					if err != nil {
+						scanErrors <- fmt.Errorf("formatting error: %v", err)
+						return
+					}
 					htmlFormatter := htmlformatter.NewHTMLFormatter()
 					if err := htmlFormatter.GenerateReport(jsonResult, *htmlOutput); err != nil {
 						scanErrors <- fmt.Errorf("HTML generation error: %v", err)
@@ -260,15 +255,8 @@ func main() {
 					}
 				}
 
-				// Parse JSON for TUI
-				var scanResult tui.ScanResult
-				if err := json.Unmarshal([]byte(jsonResult), &scanResult); err != nil {
-					scanErrors <- fmt.Errorf("JSON parsing error: %v", err)
-					return
-				}
-
-				// Send results
-				scanComplete <- &scanResult
+				// The TUI reads the report model.
+				scanComplete <- report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
 			}()
 
 			// Handle scan completion; the outcome is recorded before the UI

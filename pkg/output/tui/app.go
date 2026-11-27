@@ -10,6 +10,7 @@ import (
 
 	"github.com/atotto/clipboard"
 	"github.com/eawag-rdm/pc/pkg/output"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -39,7 +40,8 @@ var leftPanelSections = []string{"Subjects", "Checks", "PDFs", "Skipped", "Warni
 
 type App struct {
 	app                              *tview.Application
-	data                             *ScanResult
+	data                             *report.Report
+	subjects                         []int // the subjects list's entries: an index into data.Files, or repoEntry
 	subjectsList                     *tview.List
 	checksList                       *tview.List
 	leftSections                     *tview.TextView // Header bar for Subjects/Checks switching
@@ -52,7 +54,7 @@ type App struct {
 	leftPanel                        *tview.Flex     // Store reference to left panel for dynamic content
 	rightPanel                       *tview.Flex     // Store reference to right panel for dynamic height
 	currentView                      string          // "subjects", "checks", or "details"
-	currentSubject                   string          // Currently selected subject/check
+	current                          int             // Selected entry of the active list (subjects or checks), -1 for none
 	selectedSection                  int             // Currently selected details section (0-3)
 	selectedLeftPanel                int             // Currently selected left panel (0=subjects, 1=checks)
 	isScanning                       bool            // Whether we're currently scanning
@@ -66,13 +68,17 @@ type App struct {
 	summaryMinGroupSizeForTruncation int             // Minimum group size to trigger truncation
 }
 
-func NewApp(data *ScanResult) *App {
-	if data != nil {
-		data.BuildCache()
+// repoEntry is the repository's entry in App.subjects.
+const repoEntry = -1
+
+func NewApp(data *report.Report) *App {
+	if data == nil {
+		data = &report.Report{}
 	}
 	app := &App{
 		app:               tview.NewApplication(),
 		data:              data,
+		current:           -1,
 		currentView:       "subjects",
 		selectedSection:   0,
 		selectedLeftPanel: 0,     // Start with subjects selected
@@ -84,23 +90,11 @@ func NewApp(data *ScanResult) *App {
 
 // NewScanningApp creates a new TUI app for live scanning with progress bar
 func NewScanningApp() *App {
-	// Create empty initial data
-	emptyData := &ScanResult{
-		Timestamp:             "Scanning...",
-		Scanned:               []ScannedFile{},
-		Skipped:               []SkippedFile{},
-		DetailsSubjectFocused: []SubjectDetails{},
-		DetailsCheckFocused:   []CheckDetails{},
-		DetailsRuleFocused:    []RuleDetails{},
-		DetailsMetadata:       []MetadataDetails{},
-		PDFFiles:              []string{},
-		Errors:                []output.LogMessage{},
-		Warnings:              []output.LogMessage{},
-	}
-
+	// No result yet: an empty report, whose zero timestamp reads "Scanning...".
 	app := &App{
 		app:               tview.NewApplication(),
-		data:              emptyData,
+		data:              &report.Report{},
+		current:           -1,
 		currentView:       "subjects",
 		selectedSection:   0,
 		selectedLeftPanel: 0,    // Start with subjects selected
@@ -158,7 +152,7 @@ func (a *App) setupUI() {
 		AddItem(a.leftContent, 0, 1, true)
 
 	a.rightPanel = tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(a.info, 6, 0, false).
+		AddItem(a.info, 7, 0, false).
 		AddItem(a.detailsContent, 0, 1, false)
 
 	mainContent := tview.NewFlex().
@@ -200,40 +194,30 @@ func (a *App) setupUI() {
 func (a *App) populateSubjectsList() {
 	a.subjectsList.Clear()
 
-	// Pre-allocate with known capacity
-	capacity := len(a.data.Scanned)
-	if a.data.cachedHasRepository {
-		capacity++
-	}
-	subjectNames := make([]string, 0, capacity)
-
-	// Add scanned files
-	for _, file := range a.data.Scanned {
-		issueCount := 0
-		for _, issue := range file.Issues {
-			issueCount += issue.IssueCount
+	// The entries are set before the first item is added: adding it calls the
+	// changed handler, which reads them.
+	a.subjects = nil
+	for i := range a.data.Files {
+		if len(a.data.Files[i].Findings) > 0 {
+			a.subjects = append(a.subjects, i)
 		}
-
-		mainText := fmt.Sprintf("%s (%d)", safeText(file.Filename), issueCount)
-		a.subjectsList.AddItem(mainText, "", 0, nil)
-		subjectNames = append(subjectNames, file.Filename)
 	}
-
-	// Add repository if cached flag indicates it exists
-	if a.data.cachedHasRepository {
-		if repo, ok := a.data.subjectIndex["repository"]; ok {
-			issueCount := len(repo.Issues)
-			mainText := fmt.Sprintf("repository (%d)", issueCount)
-			a.subjectsList.AddItem(mainText, "", 0, nil)
-			subjectNames = append(subjectNames, "repository")
+	if len(a.data.Repository.Findings) > 0 {
+		a.subjects = append(a.subjects, repoEntry)
+	}
+	for _, e := range a.subjects {
+		if e == repoEntry {
+			a.subjectsList.AddItem(fmt.Sprintf("Repository (%d)", len(a.data.Repository.Findings)), "", 0, nil)
+			continue
 		}
+		f := &a.data.Files[e]
+		a.subjectsList.AddItem(fmt.Sprintf("%s (%d)", safeText(subjectLabel(f)), len(f.Findings)), "", 0, nil)
 	}
 
 	// Set up selection change handler for automatic details update
 	a.subjectsList.SetChangedFunc(func(index int, mainText, secondaryText string, shortcut rune) {
-		if index >= 0 && index < len(subjectNames) {
-			// Update current subject and refresh details
-			a.currentSubject = subjectNames[index]
+		if index >= 0 && index < len(a.subjects) {
+			a.current = index
 			if a.currentView == "subjects" {
 				a.showSubjectDetails()
 			}
@@ -244,23 +228,14 @@ func (a *App) populateSubjectsList() {
 func (a *App) populateChecksList() {
 	a.checksList.Clear()
 
-	// Store check names for selection change handler
-	var checkNames []string
-
-	for _, check := range a.data.DetailsCheckFocused {
-		issueCount := len(check.Issues)
-
-		mainText := fmt.Sprintf("%s (%d)", safeText(check.Checkname), issueCount)
-
-		a.checksList.AddItem(mainText, "", 0, nil)
-		checkNames = append(checkNames, check.Checkname)
+	for _, check := range a.data.Checks {
+		a.checksList.AddItem(fmt.Sprintf("%s (%d)", safeText(check.Check), check.Findings), "", 0, nil)
 	}
 
 	// Set up selection change handler for automatic details update
 	a.checksList.SetChangedFunc(func(index int, mainText, secondaryText string, shortcut rune) {
-		if index >= 0 && index < len(checkNames) {
-			// Update current check and refresh details
-			a.currentSubject = checkNames[index]
+		if index >= 0 && index < len(a.data.Checks) {
+			a.current = index
 			if a.currentView == "checks" {
 				a.showCheckDetails()
 			}
@@ -268,25 +243,45 @@ func (a *App) populateChecksList() {
 	})
 }
 
-func (a *App) updateInfo() {
-	totalScanned := len(a.data.Scanned)
-	totalSkipped := 0
-	if a.data.Skipped != nil {
-		totalSkipped = len(a.data.Skipped)
+// subjectLabel names a file by its path, a member as "<archive> > <path>".
+func subjectLabel(s *report.Subject) string {
+	if s.Archive != "" {
+		return s.Archive + " > " + s.Path
 	}
+	return s.Path
+}
 
-	// Use cached total instead of iterating
-	totalIssues := a.data.cachedTotalIssues
+// refLabel names a PDF the way subjectLabel names a subject.
+func refLabel(r report.Ref) string {
+	if r.Archive != "" {
+		return r.Archive + " > " + r.Path
+	}
+	return r.Path
+}
 
+// repositoryLabel names the repository wherever a subject's label stands.
+const repositoryLabel = "Repository"
+
+// stamp is the report's timestamp as shown; a report without one is the
+// placeholder of a scan still running.
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return "Scanning..."
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func (a *App) updateInfo() {
+	s := a.data.Summary
 	info := fmt.Sprintf(
 		"[yellow]PC Scanner Results[white]\n"+
 			"Timestamp: %s\n"+
-			"Scanned: %d  |  Skipped: %d\n"+
-			"Issues: %d  |  Errors: %d  |  Warnings: %d",
-		safeText(a.data.Timestamp),
-		totalScanned,
-		totalSkipped,
-		totalIssues,
+			"Files: %d  |  With findings: %d  |  Skipped: %d\n"+
+			"Findings: %d in files  |  %d repository  |  %d metadata\n"+
+			"Errors: %d  |  Warnings: %d",
+		stamp(a.data.Timestamp),
+		s.Files, s.FilesWithFindings, s.FilesSkipped,
+		s.FileFindings, s.RepositoryFindings, s.MetadataFindings,
 		len(a.data.Errors),
 		len(a.data.Warnings),
 	)
@@ -363,7 +358,7 @@ func (a *App) setupKeyBindings() {
 			a.focusChecks()
 			return nil
 		case 'd', 'D':
-			if a.currentSubject != "" {
+			if a.current >= 0 {
 				a.focusDetails()
 			}
 			return nil
@@ -396,7 +391,7 @@ func (a *App) switchFocus() {
 	switch a.currentView {
 	case "subjects", "checks":
 		// Switch from left panel (navigation) to right panel (content)
-		if a.currentSubject != "" {
+		if a.current >= 0 {
 			a.focusDetails()
 		} else {
 			// If no subject selected, stay in left panel but ensure proper focus
@@ -528,25 +523,21 @@ func (a *App) populateLeftSections() {
 		var count int
 		switch i {
 		case 0: // Subjects
-			count = len(a.data.Scanned)
-			// Use cached flag instead of loop
-			if a.data.cachedHasRepository {
-				count++
-			}
+			count = len(a.subjects)
 		case 1: // Checks
-			count = len(a.data.DetailsCheckFocused)
+			count = len(a.data.Checks)
 		case 2: // PDFs
 			count = len(a.data.PDFFiles)
 		case 3: // Skipped
-			count = len(a.data.Skipped)
+			count = a.skipCount()
 		case 4: // Warnings
 			count = len(a.data.Warnings)
 		case 5: // Errors
 			count = len(a.data.Errors)
 		case 6: // Metadata
-			count = len(a.data.DetailsMetadata)
+			count = len(a.data.Metadata)
 		case 7: // Rules
-			count = len(a.data.DetailsRuleFocused)
+			count = len(a.data.Rules)
 		}
 
 		var sectionText string
@@ -585,41 +576,38 @@ func (a *App) showEmptyLeftPanel(title string) {
 }
 
 func (a *App) showSubjectDetails() {
-	if a.currentSubject == "" {
+	if a.current < 0 || a.current >= len(a.subjects) {
 		a.detailsContent.SetText("[dim]No subject selected[white]")
 		return
 	}
 
-	// O(1) lookup instead of O(n) loop
-	subject, ok := a.data.subjectIndex[a.currentSubject]
-	if !ok {
-		a.detailsContent.SetText("[dim]No details found[white]")
-		return
-	}
-
-	// Use strings.Builder instead of += concatenation
+	var findings []report.Finding
 	var sb strings.Builder
-	sb.Grow(256 + len(subject.Issues)*100) // Pre-allocate estimated size
-
-	sb.WriteString("[yellow]Subject: ")
-	sb.WriteString(safeText(subject.Subject))
-	sb.WriteString("[white]\n")
-
-	if subject.ArchiveName != "" {
-		sb.WriteString("Archive: ")
-		sb.WriteString(safeText(subject.ArchiveName))
-		sb.WriteString("\n")
-	}
-	if subject.Path != "" {
+	if e := a.subjects[a.current]; e == repoEntry {
+		findings = a.data.Repository.Findings
+		sb.Grow(256 + len(findings)*100) // Pre-allocate estimated size
+		sb.WriteString("[yellow]Subject: " + repositoryLabel + "[white]\n")
+	} else {
+		subject := &a.data.Files[e]
+		findings = subject.Findings
+		sb.Grow(256 + len(findings)*100) // Pre-allocate estimated size
+		sb.WriteString("[yellow]Subject: ")
+		sb.WriteString(safeText(subject.Name))
+		sb.WriteString("[white]\n")
+		if subject.Archive != "" {
+			sb.WriteString("Archive: ")
+			sb.WriteString(safeText(subject.Archive))
+			sb.WriteString("\n")
+		}
 		sb.WriteString("Path: ")
 		sb.WriteString(safeText(subject.Path))
 		sb.WriteString("\n")
 	}
 
-	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", len(subject.Issues)))
+	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", len(findings)))
 
-	for i, issue := range subject.Issues {
-		sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, safeText(issue.Checkname)))
+	for i, issue := range findings {
+		sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, safeText(issue.Check)))
 		sb.WriteString("   ")
 		sb.WriteString(safeText(issue.Message))
 		sb.WriteString("\n")
@@ -629,42 +617,42 @@ func (a *App) showSubjectDetails() {
 }
 
 func (a *App) showCheckDetails() {
-	if a.currentSubject == "" {
+	if a.current < 0 || a.current >= len(a.data.Checks) {
 		a.detailsContent.SetText("[dim]No check selected[white]")
 		return
 	}
-
-	// O(1) lookup instead of O(n) loop
-	check, ok := a.data.checkIndex[a.currentSubject]
-	if !ok {
-		a.detailsContent.SetText("[dim]No details found[white]")
-		return
-	}
+	check := a.data.Checks[a.current]
 
 	// Use strings.Builder with pre-allocation
 	var sb strings.Builder
-	sb.Grow(128 + len(check.Issues)*150)
+	sb.Grow(128 + check.Findings*150)
 
 	sb.WriteString("[yellow]Check: ")
-	sb.WriteString(safeText(a.currentSubject))
+	sb.WriteString(safeText(check.Check))
 	sb.WriteString("[white]\n")
-	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", len(check.Issues)))
+	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", check.Findings))
 
-	for i, issue := range check.Issues {
-		if issue.ArchiveName != "" {
-			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s > %s[white]\n", i+1, safeText(issue.ArchiveName), safeText(issue.Subject)))
-		} else {
-			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, safeText(issue.Subject)))
-		}
-		if issue.Path != "" {
-			sb.WriteString("   Path: ")
-			sb.WriteString(safeText(issue.Path))
+	// The check's findings over the files, the members and the repository,
+	// in the report's order.
+	n := 0
+	write := func(label string, fs []report.Finding) {
+		for _, f := range fs {
+			if f.Check != check.Check {
+				continue
+			}
+			n++
+			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", n, label))
+			sb.WriteString("   ")
+			sb.WriteString(safeText(f.Message))
 			sb.WriteString("\n")
 		}
-		sb.WriteString("   ")
-		sb.WriteString(safeText(issue.Message))
-		sb.WriteString("\n")
 	}
+	for i := range a.data.Files {
+		if f := &a.data.Files[i]; len(f.Findings) > 0 {
+			write(safeText(subjectLabel(f)), f.Findings)
+		}
+	}
+	write(repositoryLabel, a.data.Repository.Findings)
 
 	a.detailsContent.SetText(sb.String())
 }
@@ -699,7 +687,7 @@ func (a *App) getPDFsContent() string {
 
 	sb.WriteString(fmt.Sprintf("[yellow]PDF Files (%d):[white]\n\n", len(a.data.PDFFiles)))
 	for i, file := range a.data.PDFFiles {
-		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(file)))
+		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(refLabel(file))))
 	}
 	return sb.String()
 }
@@ -794,52 +782,62 @@ func (a *App) updateDetailsForCurrentSelection() {
 	// Get the currently selected item from the active list
 	if a.currentView == "subjects" {
 		currentIndex := a.subjectsList.GetCurrentItem()
-		if currentIndex >= 0 {
-			// Get subject name based on index
-			if currentIndex < len(a.data.Scanned) {
-				a.currentSubject = a.data.Scanned[currentIndex].Filename
-			} else {
-				// Must be repository
-				a.currentSubject = "repository"
-			}
+		if currentIndex >= 0 && currentIndex < len(a.subjects) {
+			a.current = currentIndex
 			// Update details panel with selected subject
 			a.showSubjectDetails()
 		}
 	} else if a.currentView == "checks" {
 		currentIndex := a.checksList.GetCurrentItem()
-		if currentIndex >= 0 && currentIndex < len(a.data.DetailsCheckFocused) {
-			a.currentSubject = a.data.DetailsCheckFocused[currentIndex].Checkname
+		if currentIndex >= 0 && currentIndex < len(a.data.Checks) {
+			a.current = currentIndex
 			// Update details panel with selected check
 			a.showCheckDetails()
 		}
 	}
 }
 
+// skipCount is the number of skip notices, over the files, the members and
+// the repository.
+func (a *App) skipCount() int {
+	n := len(a.data.Repository.Skipped)
+	for i := range a.data.Files {
+		n += len(a.data.Files[i].Skipped)
+	}
+	return n
+}
+
 func (a *App) getSkippedContent() string {
-	if len(a.data.Skipped) == 0 {
+	total := a.skipCount()
+	if total == 0 {
 		return "[dim]No skipped files[white]"
 	}
 
 	var sb strings.Builder
-	sb.Grow(64 + len(a.data.Skipped)*100)
+	sb.Grow(64 + total*100)
 
-	sb.WriteString(fmt.Sprintf("[yellow]Skipped Files (%d):[white]\n\n", len(a.data.Skipped)))
-	for i, file := range a.data.Skipped {
-		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(file.Filename)))
-		if file.Checkname != "" {
-			sb.WriteString("   [dim]Check: ")
-			sb.WriteString(safeText(file.Checkname))
-			sb.WriteString("[white]\n")
+	sb.WriteString(fmt.Sprintf("[yellow]Skipped Files (%d):[white]\n\n", total))
+	n := 0
+	write := func(label string, ss []report.Skip) {
+		for _, skip := range ss {
+			n++
+			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", n, label))
+			if skip.Check != "" {
+				sb.WriteString("   [dim]Check: ")
+				sb.WriteString(safeText(skip.Check))
+				sb.WriteString("[white]\n")
+			}
+			sb.WriteString("   [dim]Reason: ")
+			sb.WriteString(safeText(skip.Reason))
+			sb.WriteString("[white]\n\n")
 		}
-		if file.Path != "" {
-			sb.WriteString("   [dim]Path: ")
-			sb.WriteString(safeText(file.Path))
-			sb.WriteString("[white]\n")
-		}
-		sb.WriteString("   [dim]Reason: ")
-		sb.WriteString(safeText(file.Reason))
-		sb.WriteString("[white]\n\n")
 	}
+	for i := range a.data.Files {
+		if f := &a.data.Files[i]; len(f.Skipped) > 0 {
+			write(safeText(subjectLabel(f)), f.Skipped)
+		}
+	}
+	write(repositoryLabel, a.data.Repository.Skipped)
 	return sb.String()
 }
 
@@ -878,23 +876,20 @@ func (a *App) showMetadataDetails() {
 }
 
 func (a *App) getMetadataContent() string {
-	if len(a.data.DetailsMetadata) == 0 {
+	if len(a.data.Metadata) == 0 {
 		return "[dim]No metadata issues[white]"
 	}
 
-	total := 0
-	for _, ent := range a.data.DetailsMetadata {
-		total += len(ent.Issues)
-	}
+	total := a.data.Summary.MetadataFindings
 
 	var sb strings.Builder
 	sb.Grow(64 + total*120)
 	sb.WriteString(fmt.Sprintf("[yellow]Metadata Issues (%d):[white]\n", total))
 
-	for _, ent := range a.data.DetailsMetadata {
+	for _, ent := range a.data.Metadata {
 		sb.WriteString(fmt.Sprintf("\n[green]%s: %s[white]\n", safeText(ent.Kind), safeText(ent.Name)))
-		for i, issue := range ent.Issues {
-			sb.WriteString(fmt.Sprintf("[cyan]%d. %s[white]\n", i+1, safeText(issue.Checkname)))
+		for i, issue := range ent.Findings {
+			sb.WriteString(fmt.Sprintf("[cyan]%d. %s[white]\n", i+1, safeText(issue.Check)))
 			sb.WriteString("   ")
 			sb.WriteString(safeText(issue.Message))
 			sb.WriteString("\n")
@@ -907,33 +902,57 @@ func (a *App) showRulesDetails() {
 	a.detailsContent.SetText(a.getRulesContent())
 }
 
+// ruleHit is one subject a rule flagged and the number of its findings that
+// name the rule.
+type ruleHit struct {
+	label string // safe for display
+	n     int
+}
+
 func (a *App) getRulesContent() string {
-	if len(a.data.DetailsRuleFocused) == 0 {
+	if len(a.data.Rules) == 0 {
 		return "[dim]No rule attribution[white]"
 	}
 
-	total := 0
-	subjects := 0
-	for _, rule := range a.data.DetailsRuleFocused {
-		total += rule.IssueCount
-		subjects += len(rule.Subjects)
+	// The subjects of each rule, in the report's order: one pass over the
+	// findings.
+	hits := make(map[string][]ruleHit, len(a.data.Rules))
+	counts := make(map[string]int)
+	add := func(label string, fs []report.Finding) {
+		clear(counts)
+		for _, f := range fs {
+			for _, rule := range f.Rules {
+				counts[rule]++
+			}
+		}
+		for rule, n := range counts {
+			hits[rule] = append(hits[rule], ruleHit{label: label, n: n})
+		}
+	}
+	for i := range a.data.Files {
+		if f := &a.data.Files[i]; len(f.Findings) > 0 {
+			add(safeText(subjectLabel(f)), f.Findings)
+		}
+	}
+	add(repositoryLabel, a.data.Repository.Findings)
+
+	total, subjects := 0, 0
+	for _, rule := range a.data.Rules {
+		total += rule.Findings
+		subjects += len(hits[rule.Rule])
 	}
 
 	var sb strings.Builder
-	sb.Grow(64 + len(a.data.DetailsRuleFocused)*80 + subjects*100)
+	sb.Grow(64 + len(a.data.Rules)*80 + subjects*100)
 	sb.WriteString(fmt.Sprintf("[yellow]Rule Issues (%d):[white]\n", total))
 
-	for _, rule := range a.data.DetailsRuleFocused {
-		sb.WriteString(fmt.Sprintf("\n[green]%s (%d)[white]\n", safeText(rule.Rule), rule.IssueCount))
+	for _, rule := range a.data.Rules {
+		sb.WriteString(fmt.Sprintf("\n[green]%s (%d)[white]\n", safeText(rule.Rule), rule.Findings))
 		sb.WriteString("[dim]Check: ")
-		sb.WriteString(safeText(rule.Checkname))
+		sb.WriteString(safeText(rule.Check))
 		sb.WriteString("[white]\n")
-		for i, subject := range rule.Subjects {
-			name := subject.Subject
-			if subject.ArchiveName != "" {
-				name = subject.ArchiveName + " > " + subject.Subject
-			}
-			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [dim](%d)[white]\n", i+1, safeText(name), subject.IssueCount))
+		for i, hit := range hits[rule.Rule] {
+			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [dim](%d)[white]\n", i+1, hit.label, hit.n))
 		}
 	}
 	return sb.String()
@@ -1028,12 +1047,11 @@ func progressLabel(p structs.Progress) string {
 	}
 }
 
-func (a *App) UpdateData(newData *ScanResult) {
-	newData.BuildCache() // Build lookup maps once, before the UI can see newData
-
+func (a *App) UpdateData(newData *report.Report) {
 	// Called from the scan goroutine: state and widgets are touched only on the event loop.
 	a.app.QueueUpdateDraw(func() {
 		a.data = newData
+		a.current = -1
 
 		a.populateSubjectsList()
 		a.populateChecksList()
@@ -1050,16 +1068,8 @@ func (a *App) UpdateData(newData *ScanResult) {
 
 func (a *App) autoSelectFirstSubject() {
 	// Auto-select first subject if any subjects are available
-	if len(a.data.Scanned) > 0 {
-		// Select first scanned file
-		firstFile := a.data.Scanned[0]
-		a.currentSubject = firstFile.Filename
-		a.subjectsList.SetCurrentItem(0)
-		// Explicitly update details for the selected subject
-		a.showSubjectDetails()
-	} else if a.data.cachedHasRepository {
-		// Use cached flag instead of loop
-		a.currentSubject = "repository"
+	if len(a.subjects) > 0 {
+		a.current = 0
 		a.subjectsList.SetCurrentItem(0)
 		// Explicitly update details for the selected subject
 		a.showSubjectDetails()

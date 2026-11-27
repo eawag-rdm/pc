@@ -1,75 +1,40 @@
 package tui
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
-	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 )
 
-// The TUI's texts as they are today, pinned before the TUI reads the output
-// model instead of a JSON round trip. Rewrite the goldens with
+// The TUI's texts for the shared fixture. Rewrite the goldens with
 // `go test ./pkg/output/tui -run 'TestTUIGolden|TestSummaryGolden' -update`.
 
 // tuiNotes name today's known flaws where the screen golden shows them.
 var tuiNotes = []outputtest.Note{
-	{After: "== info ==", Contains: "Scanned: 7",
-		Text: "\"Scanned\" counts the subjects WITH findings (len(scanned)), not the files scanned."},
-	{After: "== info ==", Contains: "Issues: 16",
-		Text: "the file named repository's finding is counted twice, from scanned[] and from the merged \"repository\" subject: the data holds 15 findings."},
-	{After: "== subjects ==", Contains: "data.zip > readme.txt (2)",
-		Text: "the readme.txt members of a/data.zip and b/data.zip are one entry."},
-	{After: "== subjects ==", Contains: "data.zip (2)",
-		Text: "a/data.zip and b/data.zip are one entry."},
-	{After: "== subjects ==", Contains: "notes.txt (3)",
-		Text: "a/notes.txt and b/notes.txt are one entry."},
-	{After: "== subjects ==", Contains: "repository (1)",
-		Text: "\"repository\" is listed twice, once for the file (here) and once for the repository (last); both open the same merged subject."},
-	{After: "== subjects ==", Contains: "results.csv (2)",
-		Text: "two CKAN resources named results.csv are one entry."},
-	{After: "== subject 5:", Contains: "Issues (2):",
-		Text: "the file named repository opens the merged subject, the repository's finding included."},
+	{After: "== subjects ==", Contains: "results.csv (1)",
+		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart (docs/plan-output-json.md, open point 1)."},
 }
 
 // summaryNotes name today's known flaws where the summary golden shows them.
 var summaryNotes = []outputtest.Note{
-	{Contains: "  - repository: No ReadMe",
-		Text: "the repository's finding is labelled \"repository\": the renderer looks for \"Repository\" (formatIssueItem)."},
-	{Contains: "  - data.zip -> readme.txt",
+	{Contains: "  - a/data.zip -> readme.txt",
 		Text: "members are written \"archive -> member\" here and \"archive > member\" everywhere else."},
-	{Contains: "Total: 15 issues in 6 files",
-		Text: "\"files\" are distinct subject names without the archive: readme.txt (two members and a top-level file), notes.txt, results.csv and data.zip each count once, and the repository counts as a file."},
 }
 
-// fixtureScanResult is what main.go hands the TUI: the fixture's JSON
-// document, unmarshalled. The document is canonicalised first, since its
-// arrays come in map order today.
-func fixtureScanResult(t *testing.T) *ScanResult {
-	t.Helper()
+// fixtureReport is what main.go hands the TUI: the fixture's report.
+func fixtureReport() *report.Report {
 	f := outputtest.Build()
-	out, err := jsonformatter.NewJSONFormatter().FormatResults("/scan", "LocalCollector", f.Messages, f.TotalFiles(), jsonformatter.PDFNames(f.PDFs), f.Diagnostics)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canon, err := outputtest.CanonicalJSON([]byte(out))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sr ScanResult
-	if err := json.Unmarshal(canon, &sr); err != nil {
-		t.Fatal(err)
-	}
-	return &sr
+	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, testTime)
 }
 
 // TestTUIGolden pins the texts the screen shows for the fixture: the info
 // header, the section bar, both lists, the details of every subject and check,
 // and every other panel. Texts keep their tview tags.
 func TestTUIGolden(t *testing.T) {
-	a := NewApp(fixtureScanResult(t))
+	a := NewApp(fixtureReport())
 	var sb strings.Builder
 	section := func(title, text string) {
 		fmt.Fprintf(&sb, "== %s ==\n%s\n", title, strings.TrimRight(text, "\n"))
@@ -116,6 +81,6 @@ func TestTUIGolden(t *testing.T) {
 // TestSummaryGolden pins SummaryGenerator.Generate for the fixture, with the
 // default truncation settings.
 func TestSummaryGolden(t *testing.T) {
-	sg := NewSummaryGenerator(fixtureScanResult(t), "/scan", "Intro.", 5, 3)
+	sg := NewSummaryGenerator(fixtureReport(), "/scan", "Intro.", 5, 3)
 	outputtest.Golden(t, "testdata/summary.golden", sg.Generate(), summaryNotes)
 }

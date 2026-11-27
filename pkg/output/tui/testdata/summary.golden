@@ -2,7 +2,7 @@ Intro.
 
 === Package Checker Scan Summary ===
 Location: /scan
-Timestamp: <masked>
+Timestamp: 2024-01-14T10:30:00Z
 
 ## Metadata Issues
 
@@ -15,27 +15,26 @@ Timestamp: <masked>
 ## Issues by Type
 
 ### HasReadme (1 issue)
->>> KNOWN FLAW: the repository's finding is labelled "repository": the renderer looks for "Repository" (formatIssueItem).
-  - repository: No ReadMe file found in the package.
+  - Repository: No ReadMe file found in the package.
 
 ### IsFreeOfKeywords (7 issues)
-  - notes.txt: Found keyword 'password' in line 3
-  - notes.txt: Found keyword 'secret' in line 7
 >>> KNOWN FLAW: members are written "archive -> member" here and "archive > member" everywhere else.
-  - data.zip -> readme.txt: Found keyword 'password' in line 1
-  - data.zip -> readme.txt: Found keyword 'token' in line 2
+  - a/data.zip -> readme.txt: Found keyword 'password' in line 1
+  - a/notes.txt: Found keyword 'password' in line 3
+  - b/data.zip -> readme.txt: Found keyword 'token' in line 2
+  - b/notes.txt: Found keyword 'secret' in line 7
   - readme.txt: Found keyword 'todo' in line 5
-  ... and 2 more in "Found keyword"
+  - results.csv: Found keyword 'confidential' in line 4
+  - results.csv: Found keyword 'internal' in line 9
 
 ### IsFreeOfSecrets (1 issue)
-  - data.zip -> config/.env: Possible secret(s) detected: generic-api-key (line 1)
+  - b/data.zip -> config/.env: Possible secret(s) detected: generic-api-key (line 1)
 
 ### IsValidName (4 issues)
-  - data.zip: File name 'data.zip' is too generic
-  - data.zip: File name 'data.zip' is too generic
-  - notes.txt: File name 'notes.txt' does not follow the naming convention
+  - a/data.zip: File name 'data.zip' is too generic
+  - a/notes.txt: File name 'notes.txt' does not follow the naming convention
+  - b/data.zip: File name 'data.zip' is too generic
   - repository: File name 'repository' has no extension
 
 ---
->>> KNOWN FLAW: "files" are distinct subject names without the archive: readme.txt (two members and a top-level file), notes.txt, results.csv and data.zip each count once, and the repository counts as a file.
-Total: 15 issues in 6 files
+Total: 12 issues in 8 of 12 files, 1 repository issue, 2 metadata issues

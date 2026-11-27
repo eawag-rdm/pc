@@ -2,15 +2,15 @@ package tui
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/output"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 )
 
 // SummaryGenerator creates plain-text summaries grouped by check type
 type SummaryGenerator struct {
-	data                      *ScanResult
+	data                      *report.Report
 	location                  string
 	introText                 string
 	maxIssuesBeforeTruncation int
@@ -19,14 +19,14 @@ type SummaryGenerator struct {
 
 // IssueItem represents a single issue for the summary
 type IssueItem struct {
-	Subject     string // filename or "Repository"
-	ArchivePath string // inner path if from archive (empty if not from archive)
+	Subject     string // the file's path, the archive's path for a member, or "Repository"
+	ArchivePath string // the member's path inside the archive (empty if not from archive)
 	Message     string // the issue content (without archive suffix)
 }
 
 // groupedIssue wraps an issue with computed grouping keys for pattern detection
 type groupedIssue struct {
-	issue      SubjectIssue
+	issue      IssueItem
 	fullPath   string // "archive -> path/file" or just "path/file"
 	parentPath string // parent directory for path-based grouping
 	messageKey string // normalized message for message-based grouping
@@ -43,7 +43,7 @@ type issueGroup struct {
 }
 
 // NewSummaryGenerator creates a generator from scan results
-func NewSummaryGenerator(data *ScanResult, location, introText string, maxIssues, minGroupSize int) *SummaryGenerator {
+func NewSummaryGenerator(data *report.Report, location, introText string, maxIssues, minGroupSize int) *SummaryGenerator {
 	return &SummaryGenerator{
 		data:                      data,
 		location:                  location,
@@ -72,65 +72,49 @@ func (sg *SummaryGenerator) Generate() string {
 	if sg.location != "" {
 		sb.WriteString(fmt.Sprintf("Location: %s\n", output.TermSafe(sg.location)))
 	}
-	if sg.data.Timestamp != "" {
-		sb.WriteString(fmt.Sprintf("Timestamp: %s\n", sg.data.Timestamp))
+	if !sg.data.Timestamp.IsZero() {
+		sb.WriteString(fmt.Sprintf("Timestamp: %s\n", stamp(sg.data.Timestamp)))
 	}
 	sb.WriteString("\n")
 
-	// Count total issues
-	totalIssues := 0
-	filesWithIssues := make(map[string]struct{})
+	counts := sg.data.Summary
 
 	// Nothing found at all
-	if len(sg.data.DetailsCheckFocused) == 0 && len(sg.data.DetailsMetadata) == 0 {
+	if counts.FileFindings+counts.RepositoryFindings+counts.MetadataFindings == 0 {
 		sb.WriteString("No issues found.\n")
 		return sb.String()
 	}
 
 	// Metadata issues first (metadata checks run before file checks)
-	if len(sg.data.DetailsMetadata) > 0 {
+	if len(sg.data.Metadata) > 0 {
 		sb.WriteString("## Metadata Issues\n\n")
-		for _, ent := range sg.data.DetailsMetadata {
-			sb.WriteString(fmt.Sprintf("### %s: %s (%d issue", output.TermSafe(ent.Kind), output.TermSafe(ent.Name), len(ent.Issues)))
-			if len(ent.Issues) != 1 {
+		for _, ent := range sg.data.Metadata {
+			sb.WriteString(fmt.Sprintf("### %s: %s (%d issue", output.TermSafe(ent.Kind), output.TermSafe(ent.Name), len(ent.Findings)))
+			if len(ent.Findings) != 1 {
 				sb.WriteString("s")
 			}
 			sb.WriteString(")\n")
-			for _, issue := range ent.Issues {
+			for _, issue := range ent.Findings {
 				sb.WriteString("  - " + output.TermSafe(issue.Message) + "\n")
 			}
 			sb.WriteString("\n")
-			totalIssues += len(ent.Issues)
 		}
 	}
 
-	// Group file/repository issues by check type
-	if len(sg.data.DetailsCheckFocused) > 0 {
+	// Group file/repository issues by check type, in the report's order
+	// (checks by name).
+	if len(sg.data.Checks) > 0 {
 		sb.WriteString("## Issues by Type\n\n")
 	}
+	byCheck := sg.issuesByCheck()
 
-	// Sort check names for consistent output
-	checkNames := make([]string, 0, len(sg.data.DetailsCheckFocused))
-	checkMap := make(map[string][]SubjectIssue)
-	for _, check := range sg.data.DetailsCheckFocused {
-		checkNames = append(checkNames, check.Checkname)
-		checkMap[check.Checkname] = check.Issues
-	}
-	sort.Strings(checkNames)
-
-	for _, checkName := range checkNames {
-		issues := checkMap[checkName]
+	for _, check := range sg.data.Checks {
+		issues := byCheck[check.Check]
 		if len(issues) == 0 {
 			continue
 		}
 
-		// Count for header
-		totalIssues += len(issues)
-		for _, issue := range issues {
-			filesWithIssues[issue.Subject] = struct{}{}
-		}
-
-		sb.WriteString(fmt.Sprintf("### %s (%d issue", output.TermSafe(checkName), len(issues)))
+		sb.WriteString(fmt.Sprintf("### %s (%d issue", output.TermSafe(check.Check), len(issues)))
 		if len(issues) != 1 {
 			sb.WriteString("s")
 		}
@@ -141,29 +125,54 @@ func (sg *SummaryGenerator) Generate() string {
 		sb.WriteString("\n")
 	}
 
-	// Summary footer
+	// Summary footer: the report's counts, one per category.
 	sb.WriteString("---\n")
-	sb.WriteString(fmt.Sprintf("Total: %d issue", totalIssues))
-	if totalIssues != 1 {
-		sb.WriteString("s")
-	}
-	sb.WriteString(fmt.Sprintf(" in %d file", len(filesWithIssues)))
-	if len(filesWithIssues) != 1 {
-		sb.WriteString("s")
-	}
-	sb.WriteString("\n")
+	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s\n",
+		plural(counts.FileFindings, "issue"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),
+		plural(counts.RepositoryFindings, "repository issue"), plural(counts.MetadataFindings, "metadata issue")))
 
 	return sb.String()
 }
 
+// issuesByCheck lists each check's findings over the files, the members and
+// the repository, in the report's order.
+func (sg *SummaryGenerator) issuesByCheck() map[string][]IssueItem {
+	byCheck := make(map[string][]IssueItem, len(sg.data.Checks))
+	for i := range sg.data.Files {
+		f := &sg.data.Files[i]
+		for _, finding := range f.Findings {
+			item := IssueItem{Subject: f.Path, Message: finding.Message}
+			if f.Archive != "" {
+				item.Subject, item.ArchivePath = f.Archive, f.Path
+			}
+			byCheck[finding.Check] = append(byCheck[finding.Check], item)
+		}
+	}
+	for _, finding := range sg.data.Repository.Findings {
+		byCheck[finding.Check] = append(byCheck[finding.Check], IssueItem{Subject: repositoryLabel, Message: finding.Message})
+	}
+	return byCheck
+}
+
+// plural is "<n> <noun>", with an s unless n is 1.
+func plural(n int, noun string) string {
+	return fmt.Sprintf("%d %s%s", n, noun, pluralS(n))
+}
+
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
 // formatIssuesWithTruncation formats issues with automatic pattern-based truncation
-func formatIssuesWithTruncation(issues []SubjectIssue, maxIssues, minGroupSize int) string {
+func formatIssuesWithTruncation(issues []IssueItem, maxIssues, minGroupSize int) string {
 	if len(issues) <= maxIssues {
 		// No truncation needed, output all
 		var sb strings.Builder
 		for _, issue := range issues {
-			item := parseIssueItem(issue)
-			sb.WriteString(formatIssueItem(item))
+			sb.WriteString(formatIssueItem(issue))
 		}
 		return sb.String()
 	}
@@ -182,15 +191,15 @@ func formatIssuesWithTruncation(issues []SubjectIssue, maxIssues, minGroupSize i
 }
 
 // computeGroupingKeys extracts grouping keys from an issue
-func computeGroupingKeys(issue SubjectIssue, index int) groupedIssue {
+func computeGroupingKeys(issue IssueItem, index int) groupedIssue {
 	gi := groupedIssue{
 		issue: issue,
 		index: index,
 	}
 
 	// Build full path
-	if issue.ArchiveName != "" {
-		gi.fullPath = issue.ArchiveName + " -> " + issue.Subject
+	if issue.ArchivePath != "" {
+		gi.fullPath = issue.Subject + " -> " + issue.ArchivePath
 	} else {
 		gi.fullPath = issue.Subject
 	}
@@ -294,14 +303,12 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 			len(group.issues) < minGroupSize {
 			// Small group - show all issues
 			for _, gi := range group.issues {
-				item := parseIssueItem(gi.issue)
-				sb.WriteString(formatIssueItem(item))
+				sb.WriteString(formatIssueItem(gi.issue))
 			}
 		} else {
 			// Large group - show first N and truncate
 			for i := 0; i < maxIssues; i++ {
-				item := parseIssueItem(group.issues[i].issue)
-				sb.WriteString(formatIssueItem(item))
+				sb.WriteString(formatIssueItem(group.issues[i].issue))
 			}
 
 			remaining := len(group.issues) - maxIssues
@@ -310,22 +317,6 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 	}
 
 	return sb.String()
-}
-
-// parseIssueItem extracts archive context from an issue
-func parseIssueItem(issue SubjectIssue) IssueItem {
-	item := IssueItem{
-		Subject: issue.Subject,
-		Message: issue.Message,
-	}
-
-	// Use structured ArchiveName field if present
-	if issue.ArchiveName != "" {
-		item.ArchivePath = issue.Subject // The subject is the file path within archive
-		item.Subject = issue.ArchiveName // The archive name becomes the main subject
-	}
-
-	return item
 }
 
 // formatIssueItem formats a single issue for display
@@ -338,11 +329,8 @@ func formatIssueItem(item IssueItem) string {
 		sb.WriteString(output.TermSafe(item.Subject))
 		sb.WriteString(" -> ")
 		sb.WriteString(output.TermSafe(item.ArchivePath))
-	} else if item.Subject == "Repository" || item.Subject == "" {
-		// Repository-level issue
-		sb.WriteString("Repository")
 	} else {
-		// Regular file issue
+		// File or repository issue
 		sb.WriteString(output.TermSafe(item.Subject))
 	}
 

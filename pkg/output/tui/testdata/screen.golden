@@ -1,113 +1,127 @@
 == info ==
 [yellow]PC Scanner Results[white]
-Timestamp: <masked>
->>> KNOWN FLAW: "Scanned" counts the subjects WITH findings (len(scanned)), not the files scanned.
-Scanned: 7  |  Skipped: 6
->>> KNOWN FLAW: the file named repository's finding is counted twice, from scanned[] and from the merged "repository" subject: the data holds 15 findings.
-Issues: 16  |  Errors: 2  |  Warnings: 3
+Timestamp: 2024-01-14T10:30:00Z
+Files: 12  |  With findings: 8  |  Skipped: 4
+Findings: 12 in files  |  1 repository  |  2 metadata
+Errors: 2  |  Warnings: 3
 == sections ==
-[black:white]Subjects (8)[-:-]  [white]Checks (4)  [white]PDFs (2)  [white]Skipped (6)  [white]Warnings (3)  [white]Errors (2)
+[black:white]Subjects (12)[-:-]  [white]Checks (4)  [white]PDFs (2)  [white]Skipped (6)  [white]Warnings (3)  [white]Errors (2)
 [white]Metadata (2)  [white]Rules (5)
 == subjects ==
-data.zip > config/.env (1)
->>> KNOWN FLAW: the readme.txt members of a/data.zip and b/data.zip are one entry.
-data.zip > readme.txt (2)
->>> KNOWN FLAW: a/data.zip and b/data.zip are one entry.
-data.zip (2)
->>> KNOWN FLAW: a/notes.txt and b/notes.txt are one entry.
-notes.txt (3)
+a/data.zip (1)
+a/data.zip > readme.txt (1)
+a/notes.txt (2)
+b/data.zip (1)
+b/data.zip > config/.env (1)
+b/data.zip > readme.txt (1)
+b/notes.txt (1)
 readme.txt (1)
->>> KNOWN FLAW: "repository" is listed twice, once for the file (here) and once for the repository (last); both open the same merged subject.
 repository (1)
->>> KNOWN FLAW: two CKAN resources named results.csv are one entry.
-results.csv (2)
-repository (2)
-== subject 0: data.zip > config/.env (1) ==
-[yellow]Subject: config/.env[white]
-Archive: data.zip
-Path: /scan/b/data.zip
+>>> KNOWN FLAW: two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart (docs/plan-output-json.md, open point 1).
+results.csv (1)
+results.csv (1)
+Repository (1)
+== subject 0: a/data.zip (1) ==
+[yellow]Subject: data.zip[white]
+Path: a/data.zip
+
+[green]Issues (1):[white]
+
+[cyan]1. IsValidName[white]
+   File name 'data.zip' is too generic
+== subject 1: a/data.zip > readme.txt (1) ==
+[yellow]Subject: readme.txt[white]
+Archive: a/data.zip
+Path: readme.txt
+
+[green]Issues (1):[white]
+
+[cyan]1. IsFreeOfKeywords[white]
+   Found keyword 'password' in line 1
+== subject 2: a/notes.txt (2) ==
+[yellow]Subject: notes.txt[white]
+Path: a/notes.txt
+
+[green]Issues (2):[white]
+
+[cyan]1. IsFreeOfKeywords[white]
+   Found keyword 'password' in line 3
+
+[cyan]2. IsValidName[white]
+   File name 'notes.txt' does not follow the naming convention
+== subject 3: b/data.zip (1) ==
+[yellow]Subject: data.zip[white]
+Path: b/data.zip
+
+[green]Issues (1):[white]
+
+[cyan]1. IsValidName[white]
+   File name 'data.zip' is too generic
+== subject 4: b/data.zip > config/.env (1) ==
+[yellow]Subject: .env[white]
+Archive: b/data.zip
+Path: config/.env
 
 [green]Issues (1):[white]
 
 [cyan]1. IsFreeOfSecrets[white]
    Possible secret(s) detected: generic-api-key (line 1)
-== subject 1: data.zip > readme.txt (2) ==
+== subject 5: b/data.zip > readme.txt (1) ==
 [yellow]Subject: readme.txt[white]
-Archive: data.zip
-Path: /scan/b/data.zip
+Archive: b/data.zip
+Path: readme.txt
 
-[green]Issues (2):[white]
+[green]Issues (1):[white]
 
 [cyan]1. IsFreeOfKeywords[white]
-   Found keyword 'password' in line 1
-
-[cyan]2. IsFreeOfKeywords[white]
    Found keyword 'token' in line 2
-== subject 2: data.zip (2) ==
-[yellow]Subject: data.zip[white]
-Path: /scan/b/data.zip
-
-[green]Issues (2):[white]
-
-[cyan]1. IsValidName[white]
-   File name 'data.zip' is too generic
-
-[cyan]2. IsValidName[white]
-   File name 'data.zip' is too generic
-== subject 3: notes.txt (3) ==
+== subject 6: b/notes.txt (1) ==
 [yellow]Subject: notes.txt[white]
-Path: /scan/b/notes.txt
+Path: b/notes.txt
 
-[green]Issues (3):[white]
+[green]Issues (1):[white]
 
 [cyan]1. IsFreeOfKeywords[white]
-   Found keyword 'password' in line 3
-
-[cyan]2. IsFreeOfKeywords[white]
    Found keyword 'secret' in line 7
-
-[cyan]3. IsValidName[white]
-   File name 'notes.txt' does not follow the naming convention
-== subject 4: readme.txt (1) ==
+== subject 7: readme.txt (1) ==
 [yellow]Subject: readme.txt[white]
-Path: /scan/readme.txt
+Path: readme.txt
 
 [green]Issues (1):[white]
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'todo' in line 5
-== subject 5: repository (1) ==
+== subject 8: repository (1) ==
 [yellow]Subject: repository[white]
+Path: repository
 
->>> KNOWN FLAW: the file named repository opens the merged subject, the repository's finding included.
-[green]Issues (2):[white]
+[green]Issues (1):[white]
 
-[cyan]1. HasReadme[white]
-   No ReadMe file found in the package.
-
-[cyan]2. IsValidName[white]
+[cyan]1. IsValidName[white]
    File name 'repository' has no extension
-== subject 6: results.csv (2) ==
+== subject 9: results.csv (1) ==
 [yellow]Subject: results.csv[white]
-Path: /store/resources/fed/cba/9876543210
+Path: results.csv
 
-[green]Issues (2):[white]
+[green]Issues (1):[white]
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'confidential' in line 4
+== subject 10: results.csv (1) ==
+[yellow]Subject: results.csv[white]
+Path: results.csv
 
-[cyan]2. IsFreeOfKeywords[white]
+[green]Issues (1):[white]
+
+[cyan]1. IsFreeOfKeywords[white]
    Found keyword 'internal' in line 9
-== subject 7: repository (2) ==
-[yellow]Subject: repository[white]
+== subject 11: Repository (1) ==
+[yellow]Subject: Repository[white]
 
-[green]Issues (2):[white]
+[green]Issues (1):[white]
 
 [cyan]1. HasReadme[white]
    No ReadMe file found in the package.
-
-[cyan]2. IsValidName[white]
-   File name 'repository' has no extension
 == checks ==
 HasReadme (1)
 IsFreeOfKeywords (7)
@@ -118,104 +132,87 @@ IsValidName (4)
 
 [green]Issues (1):[white]
 
-[cyan]1. repository[white]
+[cyan]1. Repository[white]
    No ReadMe file found in the package.
 == check 1: IsFreeOfKeywords (7) ==
 [yellow]Check: IsFreeOfKeywords[white]
 
 [green]Issues (7):[white]
 
-[cyan]1. notes.txt[white]
-   Path: /scan/a/notes.txt
-   Found keyword 'password' in line 3
-
-[cyan]2. notes.txt[white]
-   Path: /scan/b/notes.txt
-   Found keyword 'secret' in line 7
-
-[cyan]3. data.zip > readme.txt[white]
-   Path: /scan/a/data.zip
+[cyan]1. a/data.zip > readme.txt[white]
    Found keyword 'password' in line 1
 
-[cyan]4. data.zip > readme.txt[white]
-   Path: /scan/b/data.zip
+[cyan]2. a/notes.txt[white]
+   Found keyword 'password' in line 3
+
+[cyan]3. b/data.zip > readme.txt[white]
    Found keyword 'token' in line 2
 
+[cyan]4. b/notes.txt[white]
+   Found keyword 'secret' in line 7
+
 [cyan]5. readme.txt[white]
-   Path: /scan/readme.txt
    Found keyword 'todo' in line 5
 
 [cyan]6. results.csv[white]
-   Path: /store/resources/abc/def/0123456789
    Found keyword 'confidential' in line 4
 
 [cyan]7. results.csv[white]
-   Path: /store/resources/fed/cba/9876543210
    Found keyword 'internal' in line 9
 == check 2: IsFreeOfSecrets (1) ==
 [yellow]Check: IsFreeOfSecrets[white]
 
 [green]Issues (1):[white]
 
-[cyan]1. data.zip > config/.env[white]
-   Path: /scan/b/data.zip
+[cyan]1. b/data.zip > config/.env[white]
    Possible secret(s) detected: generic-api-key (line 1)
 == check 3: IsValidName (4) ==
 [yellow]Check: IsValidName[white]
 
 [green]Issues (4):[white]
 
-[cyan]1. data.zip[white]
-   Path: /scan/a/data.zip
+[cyan]1. a/data.zip[white]
    File name 'data.zip' is too generic
 
-[cyan]2. data.zip[white]
-   Path: /scan/b/data.zip
-   File name 'data.zip' is too generic
-
-[cyan]3. notes.txt[white]
-   Path: /scan/a/notes.txt
+[cyan]2. a/notes.txt[white]
    File name 'notes.txt' does not follow the naming convention
 
+[cyan]3. b/data.zip[white]
+   File name 'data.zip' is too generic
+
 [cyan]4. repository[white]
-   Path: /scan/repository
    File name 'repository' has no extension
 == panel PDFs ==
 [yellow]PDF Files (2):[white]
 
-[cyan]1.[white] manual.pdf
-[cyan]2.[white] data.zip -> docs/guide.pdf
+[cyan]1.[white] a/data.zip > docs/guide.pdf
+[cyan]2.[white] manual.pdf
 == panel Skipped ==
 [yellow]Skipped Files (6):[white]
 
-[cyan]1.[white] big.xlsx
+[cyan]1.[white] a/data.zip > secret.txt
    [dim]Check: IsFreeOfKeywords[white]
-   [dim]Path: /scan/tables/big.xlsx[white]
-   [dim]Reason: Skipped content scan of file: container could not be parsed.[white]
-
-[cyan]2.[white] big.xlsx
-   [dim]Check: IsFreeOfSecrets[white]
-   [dim]Path: /scan/tables/big.xlsx[white]
-   [dim]Reason: Skipped secrets scan of file: container could not be parsed.[white]
-
-[cyan]3.[white] data.zip > secret.txt
-   [dim]Check: IsFreeOfKeywords[white]
-   [dim]Path: /scan/a/data.zip[white]
    [dim]Reason: Skipped content scan of archive member: member is encrypted.[white]
 
-[cyan]4.[white] notes.txt
+[cyan]2.[white] b/notes.txt
    [dim]Check: IsFreeOfKeywords[white]
-   [dim]Path: /scan/b/notes.txt[white]
    [dim]Reason: Skipped content scan of file: file could not be read.[white]
 
-[cyan]5.[white] repository
+[cyan]3.[white] repository
+   [dim]Check: IsFreeOfKeywords[white]
+   [dim]Reason: Binary file detected[white]
+
+[cyan]4.[white] tables/big.xlsx
+   [dim]Check: IsFreeOfKeywords[white]
+   [dim]Reason: Skipped content scan of file: container could not be parsed.[white]
+
+[cyan]5.[white] tables/big.xlsx
+   [dim]Check: IsFreeOfSecrets[white]
+   [dim]Reason: Skipped secrets scan of file: container could not be parsed.[white]
+
+[cyan]6.[white] Repository
    [dim]Check: IsFreeOfSecrets[white]
    [dim]Reason: Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).[white]
-
-[cyan]6.[white] repository
-   [dim]Check: IsFreeOfKeywords[white]
-   [dim]Path: /scan/repository[white]
-   [dim]Reason: Binary file detected[white]
 == panel Warnings ==
 [yellow]Warnings (3):[white]
 
@@ -242,25 +239,29 @@ IsValidName (4)
 
 [green]keywords (7)[white]
 [dim]Check: IsFreeOfKeywords[white]
-[cyan]1.[white] notes.txt [dim](2)[white]
-[cyan]2.[white] data.zip > readme.txt [dim](2)[white]
-[cyan]3.[white] readme.txt [dim](1)[white]
-[cyan]4.[white] results.csv [dim](2)[white]
+[cyan]1.[white] a/data.zip > readme.txt [dim](1)[white]
+[cyan]2.[white] a/notes.txt [dim](1)[white]
+[cyan]3.[white] b/data.zip > readme.txt [dim](1)[white]
+[cyan]4.[white] b/notes.txt [dim](1)[white]
+[cyan]5.[white] readme.txt [dim](1)[white]
+[cyan]6.[white] results.csv [dim](1)[white]
+[cyan]7.[white] results.csv [dim](1)[white]
 
 [green]keywords-strict (1)[white]
 [dim]Check: IsFreeOfKeywords[white]
-[cyan]1.[white] data.zip > readme.txt [dim](1)[white]
+[cyan]1.[white] b/data.zip > readme.txt [dim](1)[white]
 
 [green]names (4)[white]
 [dim]Check: IsValidName[white]
-[cyan]1.[white] data.zip [dim](2)[white]
-[cyan]2.[white] notes.txt [dim](1)[white]
-[cyan]3.[white] repository [dim](1)[white]
+[cyan]1.[white] a/data.zip [dim](1)[white]
+[cyan]2.[white] a/notes.txt [dim](1)[white]
+[cyan]3.[white] b/data.zip [dim](1)[white]
+[cyan]4.[white] repository [dim](1)[white]
 
 [green]readme (1)[white]
 [dim]Check: HasReadme[white]
-[cyan]1.[white] repository [dim](1)[white]
+[cyan]1.[white] Repository [dim](1)[white]
 
 [green]secrets (1)[white]
 [dim]Check: IsFreeOfSecrets[white]
-[cyan]1.[white] data.zip > config/.env [dim](1)[white]
+[cyan]1.[white] b/data.zip > config/.env [dim](1)[white]

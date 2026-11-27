@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/eawag-rdm/pc/pkg/metadata"
+	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 func TestSummaryGenerator_Generate_EmptyData(t *testing.T) {
@@ -16,10 +19,7 @@ func TestSummaryGenerator_Generate_EmptyData(t *testing.T) {
 }
 
 func TestSummaryGenerator_Generate_NoIssues(t *testing.T) {
-	data := &ScanResult{
-		Timestamp:           "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{},
-	}
+	data := buildReport(nil)
 
 	sg := NewSummaryGenerator(data, "test-package", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -33,17 +33,9 @@ func TestSummaryGenerator_Generate_NoIssues(t *testing.T) {
 }
 
 func TestSummaryGenerator_Generate_SingleCheck(t *testing.T) {
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "IsFreeOfKeywords",
-				Issues: []SubjectIssue{
-					{Subject: "config.yaml", Path: "/path/config.yaml", Message: "Found 'PASSWORD'"},
-				},
-			},
-		},
-	}
+	data := buildReport([]structs.Message{
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
+	})
 
 	sg := NewSummaryGenerator(data, "my-package", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -71,30 +63,17 @@ func TestSummaryGenerator_Generate_SingleCheck(t *testing.T) {
 	}
 
 	// Check summary
-	if !strings.Contains(result, "Total: 1 issue in 1 file") {
+	if !strings.Contains(result, "Total: 1 issue in 1 of 1 file, 0 repository issues, 0 metadata issues") {
 		t.Errorf("Missing or incorrect summary in '%s'", result)
 	}
 }
 
 func TestSummaryGenerator_Generate_MultipleChecks(t *testing.T) {
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "IsFreeOfKeywords",
-				Issues: []SubjectIssue{
-					{Subject: "config.yaml", Message: "Found 'PASSWORD'"},
-					{Subject: "secrets.txt", Message: "Found 'API_KEY'"},
-				},
-			},
-			{
-				Checkname: "IsValidName",
-				Issues: []SubjectIssue{
-					{Subject: "my file.txt", Message: "File name contains spaces"},
-				},
-			},
-		},
-	}
+	data := buildReport([]structs.Message{
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
+		found(localFile("secrets.txt"), "IsFreeOfKeywords", "Found 'API_KEY'"),
+		found(localFile("my file.txt"), "IsValidName", "File name contains spaces"),
+	})
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -108,34 +87,17 @@ func TestSummaryGenerator_Generate_MultipleChecks(t *testing.T) {
 	}
 
 	// Check total
-	if !strings.Contains(result, "Total: 3 issues in 3 files") {
+	if !strings.Contains(result, "Total: 3 issues in 3 of 3 files, 0 repository issues, 0 metadata issues") {
 		t.Errorf("Incorrect total in '%s'", result)
 	}
 }
 
 func TestSummaryGenerator_Generate_ArchiveNesting(t *testing.T) {
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "IsFreeOfKeywords",
-				Issues: []SubjectIssue{
-					{
-						Subject:     "secrets/config.txt",
-						Path:        "/path/archive.zip",
-						ArchiveName: "archive.zip",
-						Message:     "Possible credentials in file 'PASSWORD'",
-					},
-					{
-						Subject:     "backup/settings.ini",
-						Path:        "/path/data.tar.gz",
-						ArchiveName: "data.tar.gz",
-						Message:     "Possible credentials in file 'API_KEY'",
-					},
-				},
-			},
-		},
-	}
+	zip, tgz := localFile("archive.zip"), localFile("data.tar.gz")
+	data := buildReport([]structs.Message{
+		found(memberOf(zip, "secrets/config.txt"), "IsFreeOfKeywords", "Possible credentials in file 'PASSWORD'"),
+		found(memberOf(tgz, "backup/settings.ini"), "IsFreeOfKeywords", "Possible credentials in file 'API_KEY'"),
+	}, zip, tgz)
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -155,17 +117,9 @@ func TestSummaryGenerator_Generate_ArchiveNesting(t *testing.T) {
 }
 
 func TestSummaryGenerator_Generate_RepositoryIssues(t *testing.T) {
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "HasReadme",
-				Issues: []SubjectIssue{
-					{Subject: "Repository", Path: "", Message: "No README file found"},
-				},
-			},
-		},
-	}
+	data := buildReport([]structs.Message{
+		found(structs.Repository{}, "HasReadme", "No README file found"),
+	})
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -180,24 +134,12 @@ func TestSummaryGenerator_Generate_RepositoryIssues(t *testing.T) {
 }
 
 func TestSummaryGenerator_Generate_MixedIssues(t *testing.T) {
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "IsFreeOfKeywords",
-				Issues: []SubjectIssue{
-					{Subject: "config.yaml", Message: "Found 'PASSWORD'"},
-					{Subject: "nested/file.txt", ArchiveName: "archive.zip", Message: "Found 'SECRET'"},
-				},
-			},
-			{
-				Checkname: "HasReadMe",
-				Issues: []SubjectIssue{
-					{Subject: "Repository", Message: "No README file found"},
-				},
-			},
-		},
-	}
+	zip := localFile("archive.zip")
+	data := buildReport([]structs.Message{
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
+		found(memberOf(zip, "nested/file.txt"), "IsFreeOfKeywords", "Found 'SECRET'"),
+		found(structs.Repository{}, "HasReadMe", "No README file found"),
+	}, zip)
 
 	sg := NewSummaryGenerator(data, "mixed-test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -217,50 +159,10 @@ func TestSummaryGenerator_Generate_MixedIssues(t *testing.T) {
 		t.Error("Missing repository issue")
 	}
 
-	// Total should count unique files (config.yaml, archive.zip, Repository)
-	if !strings.Contains(result, "Total: 3 issues in 3 files") {
+	// The report's counts: two of two files with findings (the member counts
+	// for its archive), the repository's finding on its own.
+	if !strings.Contains(result, "Total: 2 issues in 2 of 2 files, 1 repository issue, 0 metadata issues") {
 		t.Errorf("Incorrect total count in '%s'", result)
-	}
-}
-
-func TestParseIssueItem_RegularIssue(t *testing.T) {
-	issue := SubjectIssue{
-		Subject: "test.txt",
-		Path:    "/path/test.txt",
-		Message: "Some issue found",
-	}
-
-	item := parseIssueItem(issue)
-
-	if item.Subject != "test.txt" {
-		t.Errorf("Expected subject 'test.txt', got '%s'", item.Subject)
-	}
-	if item.ArchivePath != "" {
-		t.Errorf("Expected empty archive path, got '%s'", item.ArchivePath)
-	}
-	if item.Message != "Some issue found" {
-		t.Errorf("Expected message 'Some issue found', got '%s'", item.Message)
-	}
-}
-
-func TestParseIssueItem_ArchiveIssue(t *testing.T) {
-	issue := SubjectIssue{
-		Subject:     "config/secrets.txt",
-		Path:        "/path/archive.zip",
-		ArchiveName: "archive.zip",
-		Message:     "Found keyword 'PASSWORD'",
-	}
-
-	item := parseIssueItem(issue)
-
-	if item.Subject != "archive.zip" {
-		t.Errorf("Expected subject 'archive.zip', got '%s'", item.Subject)
-	}
-	if item.ArchivePath != "config/secrets.txt" {
-		t.Errorf("Expected archive path 'config/secrets.txt', got '%s'", item.ArchivePath)
-	}
-	if item.Message != "Found keyword 'PASSWORD'" {
-		t.Errorf("Expected message without archive suffix, got '%s'", item.Message)
 	}
 }
 
@@ -348,24 +250,12 @@ func TestNormalizeMessageKey(t *testing.T) {
 
 func TestTruncation_SameParentPath(t *testing.T) {
 	// Create 10 issues in the same parent folder
-	issues := make([]SubjectIssue, 10)
+	zip := localFile("data.zip")
+	var msgs []structs.Message
 	for i := 0; i < 10; i++ {
-		issues[i] = SubjectIssue{
-			Subject:     "Level0/not used/file" + string(rune('A'+i)) + ".xml",
-			ArchiveName: "data.zip",
-			Message:     "File name contains spaces",
-		}
+		msgs = append(msgs, found(memberOf(zip, "Level0/not used/file"+string(rune('A'+i))+".xml"), "HasValidFileName", "File name contains spaces"))
 	}
-
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "HasValidFileName",
-				Issues:    issues,
-			},
-		},
-	}
+	data := buildReport(msgs, zip)
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -383,35 +273,19 @@ func TestTruncation_SameParentPath(t *testing.T) {
 
 func TestTruncation_DifferentMessageTypes(t *testing.T) {
 	// Create issues with DIFFERENT error types in the same parent folder
-	issues := []SubjectIssue{}
+	zip := localFile("data.zip")
+	var msgs []structs.Message
 
 	// 8 issues with keyword detection
 	for i := 0; i < 8; i++ {
-		issues = append(issues, SubjectIssue{
-			Subject:     "Level0/file" + string(rune('A'+i)) + ".xml",
-			ArchiveName: "data.zip",
-			Message:     "Hardcoded file paths detected 'Q:'",
-		})
+		msgs = append(msgs, found(memberOf(zip, "Level0/file"+string(rune('A'+i))+".xml"), "IsFreeOfKeywords", "Hardcoded file paths detected 'Q:'"))
 	}
 
 	// 8 issues with different error type (spaces in filename)
 	for i := 0; i < 8; i++ {
-		issues = append(issues, SubjectIssue{
-			Subject:     "Level0/my file" + string(rune('A'+i)) + ".xml",
-			ArchiveName: "data.zip",
-			Message:     "File name contains spaces",
-		})
+		msgs = append(msgs, found(memberOf(zip, "Level0/my file"+string(rune('A'+i))+".xml"), "IsFreeOfKeywords", "File name contains spaces"))
 	}
-
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "IsFreeOfKeywords",
-				Issues:    issues,
-			},
-		},
-	}
+	data := buildReport(msgs, zip)
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -431,35 +305,19 @@ func TestTruncation_DifferentMessageTypes(t *testing.T) {
 func TestTruncation_SameMessageNormalized(t *testing.T) {
 	// Create issues with same error TYPE but different specific values
 	// These should be grouped together since the normalized message is the same
-	issues := []SubjectIssue{}
+	zip := localFile("data.zip")
+	var msgs []structs.Message
 
 	// 8 issues with 'Q:' detected
 	for i := 0; i < 8; i++ {
-		issues = append(issues, SubjectIssue{
-			Subject:     "Level0/file" + string(rune('A'+i)) + ".xml",
-			ArchiveName: "data.zip",
-			Message:     "Hardcoded file paths detected 'Q:'",
-		})
+		msgs = append(msgs, found(memberOf(zip, "Level0/file"+string(rune('A'+i))+".xml"), "IsFreeOfKeywords", "Hardcoded file paths detected 'Q:'"))
 	}
 
 	// 8 issues with '/Users/' detected (same error type, different value)
 	for i := 0; i < 8; i++ {
-		issues = append(issues, SubjectIssue{
-			Subject:     "Level0/file" + string(rune('A'+8+i)) + ".xml",
-			ArchiveName: "data.zip",
-			Message:     "Hardcoded file paths detected '/Users/'",
-		})
+		msgs = append(msgs, found(memberOf(zip, "Level0/file"+string(rune('A'+8+i))+".xml"), "IsFreeOfKeywords", "Hardcoded file paths detected '/Users/'"))
 	}
-
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "IsFreeOfKeywords",
-				Issues:    issues,
-			},
-		},
-	}
+	data := buildReport(msgs, zip)
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -478,23 +336,11 @@ func TestTruncation_SameMessageNormalized(t *testing.T) {
 
 func TestTruncation_NoTruncationForSmallGroups(t *testing.T) {
 	// Create only 4 issues - below truncation threshold
-	issues := make([]SubjectIssue, 4)
+	var msgs []structs.Message
 	for i := 0; i < 4; i++ {
-		issues[i] = SubjectIssue{
-			Subject: "file" + string(rune('A'+i)) + ".txt",
-			Message: "Some issue",
-		}
+		msgs = append(msgs, found(localFile("file"+string(rune('A'+i))+".txt"), "HasValidFileName", "Some issue"))
 	}
-
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "HasValidFileName",
-				Issues:    issues,
-			},
-		},
-	}
+	data := buildReport(msgs)
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
 	result := sg.Generate()
@@ -514,10 +360,7 @@ func TestTruncation_NoTruncationForSmallGroups(t *testing.T) {
 }
 
 func TestSummaryGenerator_CustomIntroText(t *testing.T) {
-	data := &ScanResult{
-		Timestamp:           "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{},
-	}
+	data := buildReport(nil)
 
 	customIntro := "This is a custom intro message for the summary."
 	sg := NewSummaryGenerator(data, "test", customIntro, 5, 3)
@@ -529,10 +372,7 @@ func TestSummaryGenerator_CustomIntroText(t *testing.T) {
 }
 
 func TestSummaryGenerator_EmptyIntroText(t *testing.T) {
-	data := &ScanResult{
-		Timestamp:           "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{},
-	}
+	data := buildReport(nil)
 
 	sg := NewSummaryGenerator(data, "test", "", 5, 3)
 	result := sg.Generate()
@@ -545,24 +385,12 @@ func TestSummaryGenerator_EmptyIntroText(t *testing.T) {
 
 func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 	// Create 8 issues in the same parent folder
-	issues := make([]SubjectIssue, 8)
+	zip := localFile("data.zip")
+	var msgs []structs.Message
 	for i := 0; i < 8; i++ {
-		issues[i] = SubjectIssue{
-			Subject:     "Level0/file" + string(rune('A'+i)) + ".xml",
-			ArchiveName: "data.zip",
-			Message:     "File name contains spaces",
-		}
+		msgs = append(msgs, found(memberOf(zip, "Level0/file"+string(rune('A'+i))+".xml"), "HasValidFileName", "File name contains spaces"))
 	}
-
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "HasValidFileName",
-				Issues:    issues,
-			},
-		},
-	}
+	data := buildReport(msgs, zip)
 
 	t.Run("DefaultTruncation", func(t *testing.T) {
 		// With default settings (5, 3), should truncate to 5 + "... and 3 more"
@@ -609,20 +437,13 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 // location, metadata kind, name and message, check name, file and archive
 // names, messages, and a truncated group's parent path.
 func summaryFixture(s string) string {
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsMetadata: []MetadataDetails{{Kind: "resource" + s, Name: "res" + s,
-			Issues: []CheckIssue{{Checkname: "M", Message: "meta" + s}}}},
-		DetailsCheckFocused: []CheckDetails{
-			{Checkname: "Check" + s, Issues: []SubjectIssue{
-				{Subject: "dir" + s + "/a.txt", Message: "msg" + s},
-				{Subject: "dir" + s + "/b.txt", Message: "msg" + s},
-			}},
-			{Checkname: "Other", Issues: []SubjectIssue{
-				{Subject: "inner" + s + ".txt", ArchiveName: "arch" + s + ".zip", Message: "found" + s},
-			}},
-		},
-	}
+	arch := localFile("arch" + s + ".zip")
+	data := buildReport([]structs.Message{
+		{Content: "meta" + s, Source: &metadata.Entity{Kind: "resource" + s, Name: "res" + s}, TestName: "M"},
+		found(localFile("dir"+s+"/a.txt"), "Check"+s, "msg"+s),
+		found(localFile("dir"+s+"/b.txt"), "Check"+s, "msg"+s),
+		found(memberOf(arch, "inner"+s+".txt"), "Other", "found"+s),
+	}, arch)
 	return NewSummaryGenerator(data, "loc"+s, "Intro.", 1, 2).Generate()
 }
 
@@ -650,7 +471,7 @@ func TestSummaryCleanOutputUnchanged(t *testing.T) {
 	const want = "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: locx\nTimestamp: 2024-01-14T10:30:00Z\n\n" +
 		"## Metadata Issues\n\n### resourcex: resx (1 issue)\n  - metax\n\n## Issues by Type\n\n" +
 		"### Checkx (2 issues)\n  - dirx/a.txt: msgx\n  ... and 1 more in \"dirx\" with \"msgx\"\n\n" +
-		"### Other (1 issue)\n  - archx.zip -> innerx.txt: foundx\n\n---\nTotal: 4 issues in 3 files\n"
+		"### Other (1 issue)\n  - archx.zip -> innerx.txt: foundx\n\n---\nTotal: 3 issues in 3 of 3 files, 0 repository issues, 1 metadata issue\n"
 	if got := summaryFixture("x"); got != want {
 		t.Errorf("summary changed:\ngot  %q\nwant %q", got, want)
 	}

@@ -1,11 +1,12 @@
 package tui
 
 import (
+	"path"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/eawag-rdm/pc/pkg/output"
+	"github.com/eawag-rdm/pc/pkg/metadata"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/rivo/tview"
 )
@@ -20,20 +21,11 @@ import (
 // broken state. Only reading detailsContent proves the rule data reaches the
 // screen.
 func TestRulesPanelRendersRuleAttribution(t *testing.T) {
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsRuleFocused: []RuleDetails{
-			{
-				Rule:       "sensitive-content",
-				Checkname:  "IsFreeOfKeywords",
-				IssueCount: 2,
-				Subjects: []RuleSubject{
-					{Subject: "inner.txt", Path: "/path/archive.zip", ArchiveName: "archive.zip", IssueCount: 1},
-					{Subject: "config.yaml", Path: "/path/config.yaml", IssueCount: 1},
-				},
-			},
-		},
-	}
+	archive := localFile("archive.zip")
+	data := buildReport([]structs.Message{
+		found(memberOf(archive, "inner.txt"), "IsFreeOfKeywords", "Found 'PASSWORD'", "sensitive-content"),
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'SECRET'", "sensitive-content"),
+	}, archive)
 
 	app := NewApp(data)
 
@@ -47,7 +39,7 @@ func TestRulesPanelRendersRuleAttribution(t *testing.T) {
 	rendered := app.detailsContent.GetText(true)
 
 	for _, want := range []string{
-		"Rule Issues (2)", // aggregate over the rules' IssueCount
+		"Rule Issues (2)", // aggregate over the rules' counts
 		"sensitive-content",
 		"IsFreeOfKeywords",
 		"archive.zip > inner.txt",
@@ -68,7 +60,7 @@ func TestRulesPanelRendersRuleAttribution(t *testing.T) {
 // TestRulesPanelEmptyState pins the guard for a run without rule attribution:
 // the panel renders its own placeholder instead of an empty document.
 func TestRulesPanelEmptyState(t *testing.T) {
-	app := NewApp(&ScanResult{Timestamp: "2024-01-14T10:30:00Z"})
+	app := NewApp(buildReport(nil))
 
 	app.selectedLeftPanel = 7
 	app.switchToSelectedLeftPanel()
@@ -88,13 +80,9 @@ func TestRulesPanelEmptyState(t *testing.T) {
 // last section before Rules, so one step right must land on Rules (7) and a
 // further step must not move past it.
 func TestRulesSectionIsReachable(t *testing.T) {
-	app := NewApp(&ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsRuleFocused: []RuleDetails{
-			{Rule: "sensitive-content", Checkname: "IsFreeOfKeywords", IssueCount: 1,
-				Subjects: []RuleSubject{{Subject: "config.yaml", IssueCount: 1}}},
-		},
-	})
+	app := NewApp(buildReport([]structs.Message{
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", "sensitive-content"),
+	}))
 
 	app.selectedLeftPanel = 6 // Metadata, the last section before Rules
 	app.navigateLeftPanelRight()
@@ -117,33 +105,15 @@ func TestRulesSectionIsReachable(t *testing.T) {
 // package..."). Rule names are the operator's own configuration vocabulary
 // (internal grouping labels), so they are kept out of THAT text, no matter how
 // the rule section grows. This says nothing about the other outputs: the
-// server's analyze response deliberately carries details_rule_focused, by an
-// explicit operator decision that the section behaves like its two sibling
+// server's analyze response deliberately carries the rules, by an explicit
+// operator decision that the section behaves like its two sibling
 // sections everywhere.
 func TestSummaryOmitsRuleNames(t *testing.T) {
 	const ruleName = "internal-only-rule-name"
 
-	data := &ScanResult{
-		Timestamp: "2024-01-14T10:30:00Z",
-		DetailsCheckFocused: []CheckDetails{
-			{
-				Checkname: "IsFreeOfKeywords",
-				Issues: []SubjectIssue{
-					{Subject: "config.yaml", Path: "/path/config.yaml", Message: "Found 'PASSWORD'"},
-				},
-			},
-		},
-		DetailsRuleFocused: []RuleDetails{
-			{
-				Rule:       ruleName,
-				Checkname:  "IsFreeOfKeywords",
-				IssueCount: 1,
-				Subjects: []RuleSubject{
-					{Subject: "config.yaml", Path: "/path/config.yaml", IssueCount: 1},
-				},
-			},
-		},
-	}
+	data := buildReport([]structs.Message{
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", ruleName),
+	})
 
 	sg := NewSummaryGenerator(data, "my-package", "We have analyzed your data package.", 5, 3)
 	result := sg.Generate()
@@ -208,24 +178,13 @@ func TestProgressLabelWordsEveryPhase(t *testing.T) {
 }
 
 func TestNewApp(t *testing.T) {
-	// Create test data
-	data := &ScanResult{
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Scanned: []ScannedFile{
-			{Filename: "test.go", Issues: []CheckSummary{{Checkname: "TestCheck", IssueCount: 1}}},
-		},
-		Skipped: []SkippedFile{
-			{Filename: "binary.bin", Reason: "Binary file detected"},
-		},
-		DetailsSubjectFocused: []SubjectDetails{
-			{Subject: "test.go", Path: "/path/test.go", Issues: []CheckIssue{{Checkname: "TestCheck", Message: "Test issue"}}},
-		},
-		DetailsCheckFocused: []CheckDetails{
-			{Checkname: "TestCheck", Issues: []SubjectIssue{{Subject: "test.go", Path: "/path/test.go", Message: "Test issue"}}},
-		},
-		Errors:   []output.LogMessage{{Level: "error", Message: "Test error", Timestamp: time.Now().UTC().Format(time.RFC3339)}},
-		Warnings: []output.LogMessage{{Level: "warning", Message: "Test warning", Timestamp: time.Now().UTC().Format(time.RFC3339)}},
-	}
+	data := report.Build([]structs.Message{
+		found(localFile("test.go"), "TestCheck", "Test issue"),
+		skipped(localFile("binary.bin"), "IsFreeOfKeywords", "Binary file detected"),
+	}, []structs.Diagnostic{
+		{Level: structs.DiagError, Message: "Test error", Timestamp: testStamp},
+		{Level: structs.DiagWarning, Message: "Test warning", Timestamp: testStamp},
+	}, []structs.File{localFile("test.go"), localFile("binary.bin")}, nil, testTime)
 
 	// Create app
 	app := NewScanningApp()
@@ -271,16 +230,7 @@ func TestNewApp(t *testing.T) {
 }
 
 func TestAppWithEmptyData(t *testing.T) {
-	// Create empty data
-	data := &ScanResult{
-		Timestamp:             time.Now().UTC().Format(time.RFC3339),
-		Scanned:               []ScannedFile{},
-		Skipped:               []SkippedFile{},
-		DetailsSubjectFocused: []SubjectDetails{},
-		DetailsCheckFocused:   []CheckDetails{},
-		Errors:                []output.LogMessage{},
-		Warnings:              []output.LogMessage{},
-	}
+	data := buildReport(nil)
 
 	// Create app
 	app := NewScanningApp()
@@ -294,27 +244,31 @@ func TestAppWithEmptyData(t *testing.T) {
 	}
 }
 
+// TestAppWithNilData pins that NewApp takes nil as an empty report.
 func TestAppWithNilData(t *testing.T) {
-	// The app should handle nil data gracefully or we should provide empty data
-	// Since the TUI code expects valid data, let's test with empty data instead
-	t.Skip("Skipping nil data test - TUI requires valid data structure")
+	app := NewApp(nil)
+	if n := app.subjectsList.GetItemCount(); n != 0 {
+		t.Errorf("subjects list has %d items, want 0", n)
+	}
+	app.showSubjectDetails()
+	if got := app.detailsContent.GetText(true); !strings.Contains(got, "No subject selected") {
+		t.Errorf("details without data: %q", got)
+	}
 }
 
 func TestGetSkippedContent_NamesCheck(t *testing.T) {
 	app := NewScanningApp()
-	app.data = &ScanResult{
-		Skipped: []SkippedFile{
-			{Filename: "data.pdf", Reason: "too big", Checkname: "IsFreeOfKeywords"},
-			{Filename: "data.pdf", Reason: "too big", Checkname: "IsFreeOfSecrets"},
-			{Filename: "other.pdf", Reason: "unnamed"},
-		},
-	}
+	app.data = buildReport([]structs.Message{
+		skipped(localFile("data.pdf"), "IsFreeOfKeywords", "too big"),
+		skipped(localFile("data.pdf"), "IsFreeOfSecrets", "too big"),
+		skipped(structs.Repository{}, "IsFreeOfSecrets", "unnamed"),
+	})
 
 	content := app.getSkippedContent()
 	for _, want := range []string{
 		"1.[white] data.pdf\n   [dim]Check: IsFreeOfKeywords[white]\n",
 		"2.[white] data.pdf\n   [dim]Check: IsFreeOfSecrets[white]\n",
-		"3.[white] other.pdf\n   [dim]Reason: unnamed",
+		"3.[white] Repository\n   [dim]Check: IsFreeOfSecrets[white]\n   [dim]Reason: unnamed",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("Expected %q in skipped content, got: %s", want, content)
@@ -322,83 +276,91 @@ func TestGetSkippedContent_NamesCheck(t *testing.T) {
 	}
 }
 
+// TestAppDataCounting pins that the header shows the report's own counts.
 func TestAppDataCounting(t *testing.T) {
-	// Create test data with known counts
-	data := &ScanResult{
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Scanned: []ScannedFile{
-			{Filename: "file1.go", Issues: []CheckSummary{{Checkname: "Check1", IssueCount: 2}}},
-			{Filename: "file2.py", Issues: []CheckSummary{{Checkname: "Check2", IssueCount: 1}}},
-		},
-		Skipped: []SkippedFile{
-			{Filename: "binary1.bin", Reason: "Binary file detected"},
-			{Filename: "binary2.exe", Reason: "Binary file detected"},
-		},
-		DetailsSubjectFocused: []SubjectDetails{
-			{Subject: "file1.go", Path: "/path/file1.go", Issues: []CheckIssue{{Checkname: "Check1", Message: "Issue 1"}}},
-			{Subject: "file2.py", Path: "/path/file2.py", Issues: []CheckIssue{{Checkname: "Check2", Message: "Issue 2"}}},
-		},
-		DetailsCheckFocused: []CheckDetails{
-			{Checkname: "Check1", Issues: []SubjectIssue{{Subject: "file1.go", Path: "/path/file1.go", Message: "Issue 1"}}},
-			{Checkname: "Check2", Issues: []SubjectIssue{{Subject: "file2.py", Path: "/path/file2.py", Message: "Issue 2"}}},
-		},
-		Errors: []output.LogMessage{
-			{Level: "error", Message: "Error 1", Timestamp: time.Now().UTC().Format(time.RFC3339)},
-			{Level: "error", Message: "Error 2", Timestamp: time.Now().UTC().Format(time.RFC3339)},
-		},
-		Warnings: []output.LogMessage{
-			{Level: "warning", Message: "Warning 1", Timestamp: time.Now().UTC().Format(time.RFC3339)},
-		},
+	file1, file2 := localFile("file1.go"), localFile("file2.py")
+	data := report.Build([]structs.Message{
+		found(file1, "Check1", "Issue 1"),
+		found(file1, "Check1", "Issue 2"),
+		found(file2, "Check2", "Issue 3"),
+		found(structs.Repository{}, "HasReadme", "No README"),
+		skipped(localFile("binary1.bin"), "IsFreeOfKeywords", "Binary file detected"),
+		skipped(localFile("binary2.exe"), "IsFreeOfKeywords", "Binary file detected"),
+	}, []structs.Diagnostic{
+		{Level: structs.DiagError, Message: "Error 1", Timestamp: testStamp},
+		{Level: structs.DiagError, Message: "Error 2", Timestamp: testStamp},
+		{Level: structs.DiagWarning, Message: "Warning 1", Timestamp: testStamp},
+	}, []structs.File{file1, file2, localFile("binary1.bin"), localFile("binary2.exe"), localFile("clean.txt")}, nil, testTime)
+
+	app := NewApp(data)
+
+	info := app.info.GetText(true)
+	for _, want := range []string{
+		"Timestamp: " + testStamp,
+		"Files: 5  |  With findings: 2  |  Skipped: 2",
+		"Findings: 3 in files  |  1 repository  |  0 metadata",
+		"Errors: 2  |  Warnings: 1",
+	} {
+		if !strings.Contains(info, want) {
+			t.Errorf("header missing %q, got:\n%s", want, info)
+		}
 	}
-
-	app := NewScanningApp()
-	app.data = data
-
-	// Verify data counts
-	if len(app.data.Scanned) != 2 {
-		t.Errorf("Expected 2 scanned files, got %d", len(app.data.Scanned))
-	}
-
-	if len(app.data.Skipped) != 2 {
-		t.Errorf("Expected 2 skipped files, got %d", len(app.data.Skipped))
-	}
-
-	if len(app.data.Errors) != 2 {
-		t.Errorf("Expected 2 errors, got %d", len(app.data.Errors))
-	}
-
-	if len(app.data.Warnings) != 1 {
-		t.Errorf("Expected 1 warning, got %d", len(app.data.Warnings))
+	if sections := app.leftSections.GetText(true); !strings.Contains(sections, "Subjects (3)") || !strings.Contains(sections, "Skipped (2)") {
+		t.Errorf("section counts wrong, got:\n%s", sections)
 	}
 }
 
-// Test helper functions for data validation
-func TestValidateTestData(t *testing.T) {
-	// Test that our test data structures are valid
-	data := &ScanResult{
-		Timestamp: "2023-07-12T10:00:00Z",
-		Scanned: []ScannedFile{
-			{Filename: "test.go", Issues: []CheckSummary{{Checkname: "TestCheck", IssueCount: 1}}},
-		},
-		DetailsSubjectFocused: []SubjectDetails{
-			{Subject: "test.go", Path: "/path/test.go", Issues: []CheckIssue{{Checkname: "TestCheck", Message: "Test message"}}},
-		},
-	}
+// TestSameNamedMembersStaySeparate pins the identity by path: two archives of
+// one name, each with a member of one name, give two entries, and each opens
+// its own findings.
+func TestSameNamedMembersStaySeparate(t *testing.T) {
+	zipA, zipB := localFile("a/data.zip"), localFile("b/data.zip")
+	app := NewApp(buildReport([]structs.Message{
+		found(memberOf(zipA, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'password' in line 1"),
+		found(memberOf(zipB, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'token' in line 2"),
+	}, zipA, zipB))
 
-	if data.Timestamp == "" {
-		t.Error("Timestamp should not be empty")
+	want := []struct{ label, archive, has, hasNot string }{
+		{"a/data.zip > readme.txt (1)", "a/data.zip", "'password'", "'token'"},
+		{"b/data.zip > readme.txt (1)", "b/data.zip", "'token'", "'password'"},
 	}
-
-	if len(data.Scanned) == 0 {
-		t.Error("Should have at least one scanned file for test")
+	if n := app.subjectsList.GetItemCount(); n != len(want) {
+		t.Fatalf("subjects list has %d items, want %d", n, len(want))
 	}
-
-	if data.Scanned[0].Filename == "" {
-		t.Error("Scanned file should have a filename")
+	app.focusSubjects()
+	for i, w := range want {
+		if main, _ := app.subjectsList.GetItemText(i); main != w.label {
+			t.Errorf("entry %d is %q, want %q", i, main, w.label)
+		}
+		app.subjectsList.SetCurrentItem(i)
+		app.updateDetailsForCurrentSelection()
+		got := app.detailsContent.GetText(true)
+		if !strings.Contains(got, "Archive: "+w.archive+"\n") || !strings.Contains(got, w.has) || strings.Contains(got, w.hasNot) {
+			t.Errorf("entry %d shows the wrong findings:\n%s", i, got)
+		}
 	}
+}
 
-	if len(data.DetailsSubjectFocused) == 0 {
-		t.Error("Should have subject details for test")
+// TestRepositoryApartFromFileNamedRepository pins that a file named
+// repository and the repository are two entries with their own findings.
+func TestRepositoryApartFromFileNamedRepository(t *testing.T) {
+	app := NewApp(buildReport([]structs.Message{
+		found(localFile("repository"), "IsValidName", "File name 'repository' has no extension"),
+		found(structs.Repository{}, "HasReadme", "No ReadMe file found in the package."),
+	}))
+	app.focusSubjects()
+	for i, w := range []struct{ label, has, hasNot string }{
+		{"repository (1)", "IsValidName", "HasReadme"},
+		{"Repository (1)", "HasReadme", "IsValidName"},
+	} {
+		if main, _ := app.subjectsList.GetItemText(i); main != w.label {
+			t.Errorf("entry %d is %q, want %q", i, main, w.label)
+		}
+		app.subjectsList.SetCurrentItem(i)
+		app.updateDetailsForCurrentSelection()
+		if got := app.detailsContent.GetText(true); !strings.Contains(got, w.has) || strings.Contains(got, w.hasNot) {
+			t.Errorf("entry %d shows the wrong findings:\n%s", i, got)
+		}
 	}
 }
 
@@ -414,24 +376,22 @@ func shown(s string) string {
 func unbreak(s string) string { return strings.ReplaceAll(s, tagBreak, "") }
 
 // TestUntrustedTextShownLiterally feeds a tag-shaped value into every details
-// renderer and asserts the screen shows it verbatim, not as styling.
+// renderer and asserts the screen shows it verbatim, not as styling. The value
+// is an archive's path and its member's path, so a label "<archive> > <path>"
+// shows it twice; the member's name is the path's last element.
 func TestUntrustedTextShownLiterally(t *testing.T) {
-	log := []output.LogMessage{{Level: "error", Message: taggedName, Timestamp: "2024-01-14T10:30:00Z"}}
-	data := &ScanResult{
-		DetailsSubjectFocused: []SubjectDetails{{Subject: taggedName, Path: taggedName, ArchiveName: taggedName,
-			Issues: []CheckIssue{{Checkname: "IsValidName", Message: taggedName}}}},
-		DetailsCheckFocused: []CheckDetails{{Checkname: "IsValidName",
-			Issues: []SubjectIssue{{Subject: taggedName, Path: taggedName, ArchiveName: taggedName, Message: taggedName}}}},
-		DetailsRuleFocused: []RuleDetails{{Rule: taggedName, Checkname: "IsValidName", IssueCount: 1,
-			Subjects: []RuleSubject{{Subject: taggedName, ArchiveName: taggedName, IssueCount: 1}}}},
-		DetailsMetadata: []MetadataDetails{{Kind: taggedName, Name: taggedName,
-			Issues: []CheckIssue{{Checkname: "IsValidName", Message: taggedName}}}},
-		Skipped:  []SkippedFile{{Filename: taggedName, Path: taggedName, Reason: taggedName}},
-		PDFFiles: []string{taggedName},
-		Errors:   log,
-		Warnings: log,
+	archive := localFile(taggedName)
+	member := memberOf(archive, taggedName)
+	msgs := []structs.Message{
+		found(member, "IsValidName", taggedName, taggedName),
+		skipped(member, "IsValidName", taggedName),
+		{Content: taggedName, Source: &metadata.Entity{Kind: taggedName, Name: taggedName}, TestName: "IsValidName"},
 	}
-	app := NewApp(data)
+	diags := []structs.Diagnostic{
+		{Level: structs.DiagError, Message: taggedName, Timestamp: testStamp},
+		{Level: structs.DiagWarning, Message: taggedName, Timestamp: testStamp},
+	}
+	app := NewApp(report.Build(msgs, diags, []structs.File{archive}, []structs.File{member}, testTime))
 
 	tests := []struct {
 		name   string
@@ -439,19 +399,23 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 		want   int // occurrences of taggedName expected on screen
 	}{
 		{"subject", func() string {
-			app.currentSubject = taggedName + " > " + taggedName
+			app.current = 0
 			app.showSubjectDetails()
-			return unbreak(app.detailsContent.GetText(true))
-		}, 4},
+			got := unbreak(app.detailsContent.GetText(true))
+			if name := "Subject: " + path.Base(taggedName) + "\n"; !strings.Contains(got, name) {
+				t.Errorf("subject name not shown literally, want %q in:\n%s", name, got)
+			}
+			return got
+		}, 3},
 		{"check", func() string {
-			app.currentSubject = "IsValidName"
+			app.current = 0
 			app.showCheckDetails()
 			return unbreak(app.detailsContent.GetText(true))
-		}, 4},
+		}, 3},
 		{"rules", func() string { return shown(app.getRulesContent()) }, 3},
 		{"metadata", func() string { return shown(app.getMetadataContent()) }, 3},
 		{"skipped", func() string { return shown(app.getSkippedContent()) }, 3},
-		{"pdfs", func() string { return shown(app.getPDFsContent()) }, 1},
+		{"pdfs", func() string { return shown(app.getPDFsContent()) }, 2},
 		{"errors", func() string { return shown(app.getErrorsContent()) }, 1},
 		{"warnings", func() string { return shown(app.getWarningsContent()) }, 1},
 	}
@@ -466,18 +430,12 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 }
 
 // TestTaggedSubjectNameResolves pins that only the displayed list text is
-// escaped: selecting the entry must still find the subject by its raw name.
+// escaped: selecting the entry must still open the subject's details.
 func TestTaggedSubjectNameResolves(t *testing.T) {
-	app := NewApp(&ScanResult{
-		Scanned: []ScannedFile{
-			{Filename: "first.txt", Issues: []CheckSummary{{Checkname: "IsValidName", IssueCount: 1}}},
-			{Filename: taggedName, Issues: []CheckSummary{{Checkname: "IsValidName", IssueCount: 1}}},
-		},
-		DetailsSubjectFocused: []SubjectDetails{
-			{Subject: "first.txt", Issues: []CheckIssue{{Checkname: "IsValidName", Message: "first"}}},
-			{Subject: taggedName, Issues: []CheckIssue{{Checkname: "IsValidName", Message: "bad name"}}},
-		},
-	})
+	app := NewApp(buildReport([]structs.Message{
+		found(localFile("0first.txt"), "IsValidName", "first"),
+		found(localFile(taggedName), "IsValidName", "bad name"),
+	}))
 
 	if main, _ := app.subjectsList.GetItemText(1); shown(main) != taggedName+" (1)" {
 		t.Errorf("list entry shown as %q, want %q", shown(main), taggedName+" (1)")
@@ -485,7 +443,7 @@ func TestTaggedSubjectNameResolves(t *testing.T) {
 
 	app.subjectsList.SetCurrentItem(1)
 	got := unbreak(app.detailsContent.GetText(true))
-	if !strings.Contains(got, "Subject: "+taggedName) || !strings.Contains(got, "bad name") {
+	if !strings.Contains(got, "Path: "+taggedName) || !strings.Contains(got, "bad name") {
 		t.Errorf("selecting %q did not show its details, got:\n%s", taggedName, got)
 	}
 }
@@ -493,10 +451,7 @@ func TestTaggedSubjectNameResolves(t *testing.T) {
 // TestTaggedCheckNameListed pins that the checks list shows a tag-like check
 // name literally.
 func TestTaggedCheckNameListed(t *testing.T) {
-	app := NewApp(&ScanResult{
-		DetailsCheckFocused: []CheckDetails{{Checkname: taggedName,
-			Issues: []SubjectIssue{{Subject: "x.txt", Message: "m"}}}},
-	})
+	app := NewApp(buildReport([]structs.Message{found(localFile("x.txt"), taggedName, "m")}))
 	if main, _ := app.checksList.GetItemText(0); shown(main) != taggedName+" (1)" {
 		t.Errorf("checks list entry shown as %q, want %q", shown(main), taggedName+" (1)")
 	}
