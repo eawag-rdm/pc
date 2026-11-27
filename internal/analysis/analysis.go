@@ -30,8 +30,8 @@ type Result struct {
 	// mode. In stream mode the logger PRINTS instead of buffering, so the ~44
 	// sites in pkg/readers, pkg/collectors, pkg/checks and pkg/server that still
 	// emit there contribute nothing here - silently. Both frontends set the mode
-	// at boot (main.go:59, server.go:87); a test that does not is the case to
-	// watch. Frontends route these to their operator channel; structs.Diagnostic
+	// at boot (SetJSONMode in main and in server.New); a test that does not is
+	// the case to watch. Frontends route these to their operator channel; structs.Diagnostic
 	// documents which of them may also be acknowledged to a depositor.
 	Diagnostics []structs.Diagnostic
 	// PDFFiles is the run's PDF list (utils.ApplyAllChecks says in which
@@ -68,9 +68,9 @@ type Result struct {
 //
 // NOT SAFE FOR CONCURRENT USE, and the reason is not local: the drained buffer
 // is process-global, so two Runs in flight steal each other's diagnostics. The
-// server serializes whole analyses on Handler.analysisMu (handlers.go:403) and
-// the CLI runs one scan per process; a third caller must provide the same
-// guarantee. Passing the logger in would remove the constraint, at the cost of
+// server serializes whole analyses on Handler.analysisMu (taken in
+// Handler.runAnalysis) and the CLI runs one scan per process; a third caller
+// must provide the same guarantee. Passing the logger in would remove the constraint, at the cost of
 // a parameter every caller fills with the same global - revisit when the
 // remaining producers migrate.
 func Run(ctx context.Context, cfg config.Config, plan *checks.Plan, files []structs.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {

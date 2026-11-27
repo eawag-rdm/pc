@@ -70,7 +70,7 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 // the global logger, so the acknowledgement appears either way. Only the
 // engine's own text ("archive filelist checks") is unique to the value channel.
 // The logger is therefore put in the mode server.New uses in production
-// (server.go:87), so the global's contribution is buffered and merged exactly
+// (output.GlobalLogger.SetJSONMode in New), so the global's contribution is buffered and merged exactly
 // as it is in a real run.
 func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 	ckan, pcConfig, storage := makeBrokenArchiveCKAN(t)

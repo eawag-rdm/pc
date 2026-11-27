@@ -611,8 +611,8 @@ func TestGetCKANResourcesMalformedAndSkips(t *testing.T) {
 	}
 }
 
-// TestRequestNeverLeaksToken is a regression test for the deleted token print
-// at ckan_collector.go:46. On a non-200 response the collector must not emit the
+// TestRequestNeverLeaksToken is a regression test for a token print once
+// deleted from Request. On a non-200 response the collector must not emit the
 // token (or the query-carrying URL) to any output stream.
 func TestRequestNeverLeaksToken(t *testing.T) {
 	const secretToken = "super-secret-ckan-token-DO-NOT-LEAK"
