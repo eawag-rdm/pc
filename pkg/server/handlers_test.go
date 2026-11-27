@@ -844,8 +844,8 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 	if got := rr2.Header().Get("X-PC-Cache"); got != "hit" {
 		t.Errorf("second: X-PC-Cache = %q, want hit", got)
 	}
-	// Both bodies go on the wire compact: the server formats with
-	// FormatResultsCompact, and a hit republishes those very bytes. Indentation
+	// Both bodies go on the wire compact: the server renders with
+	// RenderCompact, and a hit republishes those very bytes. Indentation
 	// here would be pure payload for every client of every response.
 	raw1, raw2 := rr1.Body.Bytes(), rr2.Body.Bytes()
 	if bytes.Contains(raw1, []byte("\n")) {

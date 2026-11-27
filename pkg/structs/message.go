@@ -1,7 +1,7 @@
 package structs
 
-// Source identifies what a Message refers to. Both File and Repository satisfy
-// it, and Message.Format() type-switches on the concrete type.
+// Source identifies what a Message refers to: a File, a Repository or a
+// *metadata.Entity.
 type Source interface{}
 
 // a struct that defines the message structure, retuned by the failed checks
@@ -44,21 +44,4 @@ func AnyTransient(msgs []Message) bool {
 		}
 	}
 	return false
-}
-
-// define a method for displaying the message
-func (m Message) Format() string {
-	switch m.Source.(type) {
-	case File:
-		file := m.Source.(File)
-		displayName := file.GetDisplayName()
-		if file.ArchiveName != "" {
-			return "- File issue in '" + file.ArchiveName + " > " + displayName + "': " + m.Content
-		}
-		return "- File issue in '" + displayName + "': " + m.Content
-	case Repository:
-		return "- Repository issue: " + m.Content
-	default:
-		return "- Unknown source issue: " + m.Content
-	}
 }

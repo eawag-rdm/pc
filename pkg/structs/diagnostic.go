@@ -1,7 +1,7 @@
 package structs
 
 // DiagLevel is the severity of a Diagnostic. Producers set it from the
-// constants below and both consumers (the JSON formatter's errors[]/warnings[]
+// constants below and both consumers (the report model's errors/warnings
 // split, the server's slog severity mapping) switch on those same constants,
 // so the set is closed by use rather than by an untyped literal matching by
 // luck.
@@ -29,23 +29,16 @@ const (
 //     distinct file (File when set, else Subject) into the depositor-facing
 //     response.
 //
-// WIRE SHAPE. The json tags are the server/CLI response shape: output.LogMessage
-// is an alias of this type, so a diagnostic travels from the engine into the
-// JSON body (ScanResult.Errors/Warnings) without conversion. That is what keeps
-// the emission timestamps of the still-unmigrated producers intact, and it is
-// also the hazard: a field added here SHIPS INTO THE PUBLIC RESPONSE without
-// touching pkg/output or pkg/output/json. Adding one is a wire decision. The
-// alternative - a tagged copy owned by package json, mapped at two sites, the
-// way structs.Message is - was weighed and declined for this commit because the
-// conversion would drop the timestamps the 44 unmigrated sites still set.
+// The outputs never serialize a Diagnostic: the report model copies it into a
+// report.Notice, so a field added here reaches no response by itself.
 type Diagnostic struct {
-	Level   DiagLevel `json:"level"`
-	Message string    `json:"message"`
+	Level   DiagLevel
+	Message string
 	// Timestamp is RFC3339, stamped when the diagnostic is emitted.
-	Timestamp string `json:"timestamp"`
-	Subject   string `json:"subject,omitempty"`
+	Timestamp string
+	Subject   string
 	// File is the file a per-file diagnostic is about, nil when the producer
-	// had only its name. It is never serialized; the report model derives the
-	// notice's name and path from it.
-	File *File `json:"-"`
+	// had only its name. The report model derives the notice's name and path
+	// from it.
+	File *File
 }

@@ -905,9 +905,6 @@ func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
 	if !ok || src.ArchiveName != "data.zip" || src.Name != "inner/secret.txt" {
 		t.Errorf("member finding should map to archive member source, got %+v", msgs[0].Source)
 	}
-	if !strings.Contains(msgs[0].Format(), "data.zip > inner/secret.txt") {
-		t.Errorf("formatted message should show archive context: %s", msgs[0].Format())
-	}
 }
 
 func TestFormatSecretLinesCap(t *testing.T) {

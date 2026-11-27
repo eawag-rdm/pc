@@ -10,7 +10,7 @@ import (
 
 // LogMessage is the buffered diagnostic. It is an ALIAS of structs.Diagnostic,
 // not a second type: the check engine returns structs.Diagnostic values and
-// they arrive here - and in the JSON body - unconverted. structs.Diagnostic
+// they arrive here unconverted. structs.Diagnostic
 // carries the field documentation, including which diagnostics may reach a
 // depositor-facing response.
 type LogMessage = structs.Diagnostic

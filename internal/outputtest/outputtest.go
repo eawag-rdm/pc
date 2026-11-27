@@ -1,7 +1,6 @@
 // Package outputtest holds what the output goldens share: one fixture message
-// set, a canonical form for the legacy map-ordered JSON, an ordered form for
-// the report document, and the golden file helper. Only _test.go files import
-// it.
+// set, an ordered form for the report document, and the golden file helper.
+// Only _test.go files import it.
 //
 // The goldens pin TODAY's output, known flaws included; each flaw is named in
 // the golden by a Note, so the diff that fixes one shows the note going with
@@ -15,7 +14,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
@@ -29,26 +27,14 @@ var update = flag.Bool("update", false, "rewrite the golden files instead of com
 type Fixture struct {
 	Messages    []structs.Message
 	Diagnostics []structs.Diagnostic
-	// Files is the collected file list the messages refer to: TotalFiles()
-	// files plus the directory entries the local collector lists beside them.
+	// Files is the collected file list the messages refer to, with the
+	// directory entries the local collector lists beside the files.
 	Files []structs.File
 	// PDFs is the run's PDF list: a top-level file and an archive member.
 	PDFs []structs.File
 	// RuleMessages is the rules' messages by rule name, as the compiled plan
 	// gives them: every rule of the fixture but "secrets" has one.
 	RuleMessages map[string]string
-}
-
-// TotalFiles is the number of collected files without directories, the count
-// the legacy outputs are handed.
-func (f Fixture) TotalFiles() int {
-	n := 0
-	for _, file := range f.Files {
-		if !file.IsDir {
-			n++
-		}
-	}
-	return n
 }
 
 // The fixture's files. Local files live under /scan, CKAN resources under
@@ -260,26 +246,6 @@ type node struct {
 	kind   byte // '{', '[' or 0 for a scalar
 }
 
-// CanonicalJSON returns data indented, with every array except those in
-// ordered sorted by the compact form of its (canonical) elements and the
-// top-level "timestamp" masked. Object key order is kept: it is part of today's
-// bytes. Today's other arrays are filled in map order, so this is the only
-// stable form of them.
-func CanonicalJSON(data []byte) ([]byte, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	root, err := parse(dec)
-	if err != nil {
-		return nil, err
-	}
-	maskTimestamp(root)
-	canon(root, "")
-	var buf bytes.Buffer
-	write(&buf, root, "")
-	buf.WriteByte('\n')
-	return buf.Bytes(), nil
-}
-
 // OrderedJSON returns data indented, in its own order, with the top-level
 // "timestamp" masked: the stable form of a document whose order is fixed by
 // the code (the report document).
@@ -345,43 +311,13 @@ func parse(dec *json.Decoder) (*node, error) {
 	return &node{scalar: raw}, err
 }
 
-// ordered names the arrays whose order the code documents, so they are kept as
-// they come: pdf_files (top-level files, then archive members) and the
-// diagnostics (drained ones first, then the engine's).
-var ordered = map[string]bool{".pdf_files": true, ".errors": true, ".warnings": true}
-
-func canon(n *node, path string) {
-	for i, v := range n.vals {
-		canon(v, path+"."+n.keys[i])
-	}
-	for _, e := range n.elems {
-		canon(e, path+"[]")
-	}
-	if n.kind == '[' && !ordered[path] {
-		sort.SliceStable(n.elems, func(i, j int) bool {
-			return compact(n.elems[i]) < compact(n.elems[j])
-		})
-	}
-}
-
-func compact(n *node) string {
-	var buf bytes.Buffer
-	write(&buf, n, "\x00")
-	return buf.String()
-}
-
-// write renders n; indent "\x00" means compact.
+// write renders n indented.
 func write(buf *bytes.Buffer, n *node, indent string) {
 	nl := func(ind string) {
-		if indent != "\x00" {
-			buf.WriteByte('\n')
-			buf.WriteString(ind)
-		}
+		buf.WriteByte('\n')
+		buf.WriteString(ind)
 	}
 	inner := indent + "  "
-	if indent == "\x00" {
-		inner = indent
-	}
 	switch n.kind {
 	case '{':
 		if len(n.keys) == 0 {
@@ -396,10 +332,7 @@ func write(buf *bytes.Buffer, n *node, indent string) {
 			nl(inner)
 			key, _ := json.Marshal(k)
 			buf.Write(key)
-			buf.WriteByte(':')
-			if indent != "\x00" {
-				buf.WriteByte(' ')
-			}
+			buf.WriteString(": ")
 			write(buf, n.vals[i], inner)
 		}
 		nl(indent)
