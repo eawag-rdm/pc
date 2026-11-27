@@ -164,24 +164,25 @@ func main() {
 			outputError("collector_error", "Please provide a CKAN package name (use the location flag '-location')")
 			os.Exit(1)
 		}
-		// Single package_show call; files and metadata both derive from it. The
-		// CLI has no deadline of its own, so the call runs under Background. The
-		// CLI authenticates with the config's token.
-		var token string
-		if generalConfig.CKAN != nil {
-			token = generalConfig.CKAN.Token
-		}
-		result, err := collectors.CkanPackageShow(context.Background(), *folder_or_url, token, *generalConfig)
+		client, err := collectors.NewCkanClient(generalConfig.CKAN)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		files, filesErr = collectors.CkanFilesFromResult(result, *generalConfig)
-		if filesErr != nil {
-			outputError("collector_error", filesErr.Error())
+		// Single package_show call; files and metadata both derive from it. The
+		// CLI has no deadline of its own, so the call runs under Background, and
+		// it authenticates with the config's token.
+		pkg, err := client.PackageShow(context.Background(), *folder_or_url, generalConfig.CKAN.Token)
+		if err != nil {
+			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		metadataResult = metadata.CkanMetadataFromJSON(result)
+		collected, err := collectors.CollectCkan(pkg, generalConfig.CKAN)
+		if err != nil {
+			outputError("collector_error", err.Error())
+			os.Exit(1)
+		}
+		files, metadataResult = collected.Files, collected.Metadata
 
 	} else {
 		outputError("collector_error", "Unknown collector")

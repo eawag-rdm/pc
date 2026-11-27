@@ -1,33 +1,37 @@
 package metadata
 
-import "strconv"
+import "github.com/eawag-rdm/pc/internal/ckan"
 
-// CkanMetadataFromJSON maps the "result" object of a CKAN package_show
-// response into a Metadata: one "package" entity plus one "resource" entity
-// per resource, with the Eawag publication checks registered against them.
+// CkanMetadata maps a CKAN package_show result into a Metadata: one "package"
+// entity plus one "resource" entity per resource, with the Eawag publication
+// checks registered against them.
 //
-// This is the pure mapping step - no IO - so it is fully unit-testable. A
-// network-bound collector wraps this after fetching and parsing the response.
-func CkanMetadataFromJSON(result map[string]any) *Metadata {
+// This is the pure mapping step - no IO - so it is fully unit-testable.
+// Booleans and numbers are read as their JSON spelling, so the model stays
+// uniformly string-typed; a missing or null field reads as "".
+func CkanMetadata(p *ckan.Package) *Metadata {
 	m := &Metadata{}
 
-	pkg := m.Entity("package", str(result, "name"))
-	pkg.Field("title", one(str(result, "title")), Required(), TitleFormat())
-	pkg.Field("author", strSlice(result, "author"), Required(), AuthorFormat())
-	pkg.Field("private", one(str(result, "private")), Required(), Equals("false"))
-	pkg.Field("status", one(str(result, "status")), Required(), Equals("complete"))
-	pkg.Field("review_level", one(str(result, "review_level")), Required())
-	pkg.Field("reviewed_by", one(str(result, "reviewed_by")), Required())
-	pkg.Field("usage_contact", one(str(result, "usage_contact")), Required())
+	pkg := m.Entity("package", p.Name.Text())
+	pkg.Field("title", one(p.Title.Text()), Required(), TitleFormat())
+	pkg.Field("author", p.Author, Required(), AuthorFormat())
+	pkg.Field("private", one(p.Private.Text()), Required(), Equals("false"))
+	pkg.Field("status", one(p.Status.Text()), Required(), Equals("complete"))
+	pkg.Field("review_level", one(p.ReviewLevel.Text()), Required())
+	pkg.Field("reviewed_by", one(p.ReviewedBy.Text()), Required())
+	pkg.Field("usage_contact", one(p.UsageContact.Text()), Required())
 
 	// embargo: when set, the date must already have passed. DateExpired passes
 	// when the field is absent (nothing to check). The exact CKAN key is
 	// assumed to be "embargo" - confirm against a real embargoed package.
-	pkg.Field("embargo", one(str(result, "embargo")), DateExpired())
+	pkg.Field("embargo", one(p.Embargo.Text()), DateExpired())
 
-	for _, r := range objSlice(result, "resources") {
-		res := m.Entity("resource", str(r, "name"))
-		res.Field("restricted_level", one(str(r, "restricted_level")),
+	for _, r := range p.Resources {
+		if r == nil {
+			continue
+		}
+		res := m.Entity("resource", r.Name.Text())
+		res.Field("restricted_level", one(r.RestrictedLevel.Text()),
 			Required(), Equals("public"))
 	}
 	return m
@@ -36,48 +40,3 @@ func CkanMetadataFromJSON(result map[string]any) *Metadata {
 // one wraps a single scalar value as a slice for Entity.Field. A blank value
 // is dropped by Entity.Field, leaving the field unset.
 func one(v string) []string { return []string{v} }
-
-// str returns m[key] as a string. Booleans and numbers are stringified so the
-// model stays uniformly string-typed; missing/null yields "".
-func str(m map[string]any, key string) string {
-	switch v := m[key].(type) {
-	case string:
-		return v
-	case bool:
-		return strconv.FormatBool(v)
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	default:
-		return ""
-	}
-}
-
-// strSlice returns m[key] as a []string, keeping only string elements.
-func strSlice(m map[string]any, key string) []string {
-	raw, ok := m[key].([]any)
-	if !ok {
-		return nil
-	}
-	out := make([]string, 0, len(raw))
-	for _, item := range raw {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// objSlice returns m[key] as a []map[string]any, keeping only object elements.
-func objSlice(m map[string]any, key string) []map[string]any {
-	raw, ok := m[key].([]any)
-	if !ok {
-		return nil
-	}
-	out := make([]map[string]any, 0, len(raw))
-	for _, item := range raw {
-		if o, ok := item.(map[string]any); ok {
-			out = append(out, o)
-		}
-	}
-	return out
-}

@@ -6,24 +6,24 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-func loadResult(t *testing.T, file string) map[string]any {
+func loadResult(t *testing.T, file string) *ckan.Package {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", file))
 	if err != nil {
 		t.Fatalf("read fixture %s: %v", file, err)
 	}
-	var doc map[string]any
+	var doc struct{ Result *ckan.Package }
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parse fixture %s: %v", file, err)
 	}
-	result, ok := doc["result"].(map[string]any)
-	if !ok {
+	if doc.Result == nil {
 		t.Fatalf("fixture %s missing 'result' object", file)
 	}
-	return result
+	return doc.Result
 }
 
 func countByTest(msgs []structs.Message) map[string]int {
@@ -36,7 +36,7 @@ func countByTest(msgs []structs.Message) map[string]int {
 
 // package_show.json - a "complete" publication package; all resources public.
 func TestCkanComplete(t *testing.T) {
-	m := CkanMetadataFromJSON(loadResult(t, "package_show.json"))
+	m := CkanMetadata(loadResult(t, "package_show.json"))
 	if len(m.Entities) != 21 { // 1 package + 20 resources
 		t.Fatalf("expected 21 entities, got %d", len(m.Entities))
 	}
@@ -60,7 +60,7 @@ func TestCkanComplete(t *testing.T) {
 
 // package_show_incomplete.json - an "incomplete" package with restricted resources.
 func TestCkanIncomplete(t *testing.T) {
-	m := CkanMetadataFromJSON(loadResult(t, "package_show_incomplete.json"))
+	m := CkanMetadata(loadResult(t, "package_show_incomplete.json"))
 	if len(m.Entities) != 8 { // 1 package + 7 resources
 		t.Fatalf("expected 8 entities, got %d", len(m.Entities))
 	}

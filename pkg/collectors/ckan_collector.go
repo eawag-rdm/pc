@@ -1,32 +1,20 @@
 package collectors
 
 import (
-	"context"
-	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	neturl "net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
+	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
-
-// maxCKANResponseBytes caps how much of a CKAN package_show response is read.
-// Package metadata for even very large packages is a few MB of JSON; the cap
-// only guards against a misbehaving/compromised upstream streaming unbounded
-// data into memory. A response exceeding it is treated as an unusable response
-// (mapped to ckan_unavailable), like any other unusable reply. It is a var
-// (not a const) so tests can lower it without allocating the full default.
-var maxCKANResponseBytes int64 = 50 << 20 // 50 MiB
 
 // ErrResourceUnreadable is a sentinel carried (via errors.Is) when a
 // url_type=="upload" resource's file cannot be located/read under the
@@ -48,214 +36,13 @@ type MalformedResourceError struct {
 
 func (e *MalformedResourceError) Error() string { return e.Msg }
 
-// CKANError carries the outcome of a CKAN call so the caller (the server) can
-// map the package_show one to the fixed error catalogue (spec §3, §5) WITHOUT
-// re-fetching; a freshness-probe error is logged, never mapped. It
-// distinguishes:
-//   - a transport/connection failure (Transport == true, StatusCode == 0) →
-//     mapped to ckan_unavailable;
-//   - a response that DID arrive but is unusable - malformed JSON, no "result"
-//     object, or a body past the size cap (Unusable == true) → also
-//     ckan_unavailable, but a distinct upstream condition: CKAN is reachable and
-//     speaking garbage, which is not the same fault as CKAN being down;
-//   - an HTTP status (StatusCode set), including a CKAN Action API body that
-//     reports success:false even on HTTP 200 (StatusFromBody == true) →
-//     mapped by status (404 → package_not_found, 401 → invalid_token,
-//     403 → access_denied, 5xx → ckan_unavailable).
-//
-// The error message is deliberately non-secret: it never embeds the token or
-// the package-id-carrying URL, only the status code and (for Unusable) a static
-// Detail string chosen from the unusableDetail* constants below.
-//
-// The discriminators are checked in the fixed order Transport > Unusable >
-// StatusCode (here in Error() and in the server's mapping/logging switches);
-// no constructor sets more than one of them.
-type CKANError struct {
-	StatusCode     int  // HTTP status; for a success:false body this is the effective status (e.g. 404)
-	Transport      bool // true for a transport/connection error (no HTTP response)
-	StatusFromBody bool // true when StatusCode was derived from a success:false body, not the HTTP status
-	Unusable       bool // true when a response arrived but is not usable (malformed JSON, no result, oversized)
-	// Detail is a safe, static diagnostic for the Unusable case, surfaced by
-	// Error() so the CLI (which has no server log to fall back on) still says
-	// WHAT was wrong with the response. It never carries a URL, a token or any
-	// upstream body content.
-	Detail string
-}
-
-// unusableDetail* is the closed set of CKANError.Detail values. Keeping them
-// as named constants makes the "static, nothing interpolated" guarantee
-// enumerable: a new unusable case must add a constant here, not a format call.
-const (
-	unusableDetailOversized           = "package_show response exceeded the size limit"
-	unusableDetailMalformedJSON       = "malformed JSON in package_show response"
-	unusableDetailNoResult            = "package_show response has no 'result' object"
-	unusableDetailSearchMalformedJSON = "malformed JSON in package_search response"
-	unusableDetailSearchNoResult      = "package_search response has no 'result' object"
-)
-
-func (e *CKANError) Error() string {
-	switch {
-	case e.Transport:
-		return "ckan request failed: transport error"
-	case e.Unusable:
-		return "ckan response was unusable: " + e.Detail
-	}
-	return fmt.Sprintf("ckan request failed with status %d", e.StatusCode)
-}
-
-// ckanActionErrorStatus inspects a parsed CKAN Action API body and, when it
-// reports success:false, returns the effective HTTP status implied by
-// error.__type plus that type string. CKAN may answer HTTP 200 with
-// success:false (spec §3), so the body must be parsed, not just the status.
-func ckanActionErrorStatus(body map[string]interface{}) (status int, errType string, isError bool) {
-	success, ok := body["success"].(bool)
-	if !ok || success {
-		return 0, "", false
-	}
-	if errObj, ok := body["error"].(map[string]interface{}); ok {
-		if t, ok := errObj["__type"].(string); ok {
-			errType = t
-		}
-	}
-	switch errType {
-	case "Authorization Error":
-		// CKAN uses this for both "not authorized" and "not found" under the
-		// default reveal_private_datasets=false; treat it as 404 so it maps to
-		// the combined package_not_found message (spec §3).
-		status = http.StatusNotFound
-	case "Not Found Error":
-		status = http.StatusNotFound
-	default:
-		status = http.StatusInternalServerError
-	}
-	return status, errType, true
-}
-
-// newCkanTransport builds the transport shared by all CKAN calls with the given
-// TLS verification mode. Keeping connections idle between calls avoids a fresh
-// TCP+TLS handshake per package_show, which dominates the request cost.
-func newCkanTransport(verifyTLS bool) *http.Transport {
-	return &http.Transport{
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: !verifyTLS,
-		},
-		IdleConnTimeout:     90 * time.Second,
-		MaxIdleConnsPerHost: 4,
-	}
-}
-
-// One client per TLS verification mode, shared process-wide: a per-call client
-// would discard its connection pool (and leak idle connections) on every CKAN
-// request.
-var (
-	ckanClientVerify   = &http.Client{Transport: newCkanTransport(true)}
-	ckanClientNoVerify = &http.Client{Transport: newCkanTransport(false)}
-)
-
-// Request performs a CKAN Action API GET - the package_show fetch, or the
-// freshness probe's package_search. The supplied context bounds the in-flight
-// call: when its deadline fires (the server's hard requestTimeout,
-// spec §2) or it is cancelled (client disconnect), client.Do and the subsequent
-// body read are aborted instead of blocking on a slow/hung CKAN socket. A
-// cancelled/expired context surfaces as a transport *CKANError (mapped to
-// ckan_unavailable / 504 by the server).
-func Request(ctx context.Context, url, ckanToken string, verifyTLS bool) (string, error) {
-
-	client := ckanClientNoVerify
-	if verifyTLS {
-		client = ckanClientVerify
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return "", err
-	}
-
-	if ckanToken != "" {
-		req.Header.Set("Authorization", ckanToken)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		// Transport/connection failure (including a context deadline/cancel
-		// aborting the in-flight call): no usable HTTP response. Never embed the
-		// underlying error (it can carry the package-id-carrying URL) nor the
-		// token; the server maps this to ckan_unavailable (and distinguishes a
-		// deadline as 504 via the request context).
-		output.GlobalLogger.Warning("CKAN request failed: transport error")
-		return "", &CKANError{Transport: true}
-	}
-	defer resp.Body.Close()
-
-	// Read one byte past the cap so an oversized response is detectable below.
-	bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxCKANResponseBytes+1))
-
-	if resp.StatusCode != http.StatusOK {
-		// Log a non-secret diagnostic: status code only. Never log the URL (it
-		// carries the package id query) or the token (exfiltration vector).
-		output.GlobalLogger.Warning("CKAN request failed with status code %d", resp.StatusCode)
-		return "", &CKANError{StatusCode: resp.StatusCode}
-	}
-
-	if readErr != nil {
-		// The connection died mid-body: same failure class as a failed dial - no
-		// usable response. Never embed the underlying error (URL/token hygiene,
-		// see above).
-		output.GlobalLogger.Warning("CKAN request failed: transport error reading response body")
-		return "", &CKANError{Transport: true}
-	}
-	if int64(len(bodyBytes)) > maxCKANResponseBytes {
-		// A response DID arrive - it is simply too big to use. That is an unusable
-		// body, not a transport failure (nothing failed at the socket level).
-		output.GlobalLogger.Warning("CKAN response exceeded the %d byte limit and was rejected", maxCKANResponseBytes)
-		return "", &CKANError{Unusable: true, Detail: unusableDetailOversized}
-	}
-
-	// HTTP 200 may still carry a CKAN Action API failure (success:false). Parse
-	// the body and surface it as a structured CKANError so the server maps it.
-	if parsed, perr := JSONToMap(string(bodyBytes)); perr == nil {
-		if status, errType, isErr := ckanActionErrorStatus(parsed); isErr {
-			output.GlobalLogger.Warning("CKAN request succeeded (200) but body reports failure (__type=%q)", errType)
-			return "", &CKANError{StatusCode: status, StatusFromBody: true}
-		}
-	}
-
-	return string(bodyBytes), nil
-}
-
-// JSON string to map
-func JSONToMap(jsonStr string) (map[string]interface{}, error) {
-	var result map[string]interface{}
-	err := json.Unmarshal([]byte(jsonStr), &result)
-	return result, err
-}
-
-// Check if the resource is a file
-func resourceIsFile(resource map[string]interface{}) bool {
-	if url_type, ok := resource["url_type"].(string); ok {
-		return url_type == "upload"
-	}
-	return false
-}
-
-// isEmptyField reports whether a CKAN resource field is "empty": the key is
-// absent, the value is JSON null, or it is an empty string.
-func isEmptyField(resource map[string]interface{}, key string) bool {
-	v, ok := resource[key]
-	if !ok || v == nil {
-		return true
-	}
-	s, ok := v.(string)
-	return ok && s == ""
-}
-
 // resourceDisplayLabel returns a human-readable identifier for a resource,
 // preferring its name, then its id, for use in error messages.
-func resourceDisplayLabel(resource map[string]interface{}) string {
-	if name, ok := resource["name"].(string); ok && name != "" {
+func resourceDisplayLabel(res *ckan.Resource) string {
+	if name, ok := res.Name.Str(); ok && name != "" {
 		return name
 	}
-	if id, ok := resource["id"].(string); ok && id != "" {
+	if id, ok := res.ID.Str(); ok && id != "" {
 		return id
 	}
 	return "<unknown>"
@@ -263,39 +50,30 @@ func resourceDisplayLabel(resource map[string]interface{}) string {
 
 // packageLabel returns a human-readable identifier for the package, preferring
 // its name (the slug the user requested), then its title.
-func packageLabel(result map[string]interface{}) string {
-	if name, ok := result["name"].(string); ok && name != "" {
+func packageLabel(pkg *ckan.Package) string {
+	if name, ok := pkg.Name.Str(); ok && name != "" {
 		return name
 	}
-	if title, ok := result["title"].(string); ok && title != "" {
+	if title, ok := pkg.Title.Str(); ok && title != "" {
 		return title
 	}
 	return "<unknown>"
 }
 
-// Expects parsed JSON and returns all resources of the CKAN package
-func GetCKANResources(jsonMap map[string]interface{}) ([]structs.File, error) {
+// ckanResources returns the package's upload resources as files, each still
+// carrying its CKAN download URL as Path.
+func ckanResources(pkg *ckan.Package) ([]structs.File, error) {
 	files := []structs.File{}
-	result, ok := jsonMap["result"].(map[string]interface{})
-	if !ok {
-		return files, nil
-	}
-	pkgName := packageLabel(result)
+	pkgName := packageLabel(pkg)
 
-	resources, ok := result["resources"].([]interface{})
-	if !ok {
-		return files, nil
-	}
-
-	for _, resource := range resources {
-		res, ok := resource.(map[string]interface{})
-		if !ok {
+	for _, res := range pkg.Resources {
+		if res == nil {
 			continue
 		}
 
 		// A resource missing BOTH url_type and url is malformed: stop collection
 		// and tell the user exactly which resource so they can fix it.
-		if isEmptyField(res, "url_type") && isEmptyField(res, "url") {
+		if res.URLType.Empty() && res.URL.Empty() {
 			return nil, &MalformedResourceError{Msg: fmt.Sprintf(
 				"The resource '%s' in package '%s' is malformed and can not be processed. "+
 					"The url_type is missing. Files should have a URL type 'upload', "+
@@ -305,12 +83,11 @@ func GetCKANResources(jsonMap map[string]interface{}) ([]structs.File, error) {
 			)}
 		}
 
-		if resourceIsFile(res) {
-			// An "upload" resource must carry name, url and size. Guard the type
-			// assertions so malformed uploads return a clean error instead of panicking.
-			name, okName := res["name"].(string)
-			resURL, okURL := res["url"].(string)
-			size, okSize := res["size"].(float64)
+		if urlType, _ := res.URLType.Str(); urlType == "upload" {
+			// An "upload" resource must carry name, url and size.
+			name, okName := res.Name.Str()
+			resURL, okURL := res.URL.Str()
+			size, okSize := res.Size.Num()
 			if !okName || !okURL || !okSize {
 				return nil, &MalformedResourceError{Msg: fmt.Sprintf(
 					"The resource '%s' in package '%s' is an upload but is missing required "+
@@ -450,190 +227,55 @@ func resolveLocalResource(resourceURL, displayLabel, ckanStoragePath string) (st
 	return path, nil
 }
 
-// ckanEndpoint reads the CKAN transport settings - base URL and TLS
-// verification mode - out of a config, for every call that talks to CKAN, and
-// refuses a section without url, token or verify. The server refuses an incomplete section at boot (validateCkanCollector), but the
-// CLI path never runs boot validation, so the check has to live here too.
-func ckanEndpoint(config config.Config) (url string, verify bool, err error) {
-	cc := config.CKAN
+var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
+
+// NewCkanClient returns the CKAN client for the [collector.CkanCollector]
+// settings, refusing a section without url, token or verify. The server
+// refuses an incomplete section at boot (validateCkanCollector), but the CLI
+// path never runs boot validation, so the check has to live here too.
+func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
 	if cc == nil {
-		return "", false, errCkanSectionMissing
+		return nil, errCkanSectionMissing
 	}
 	for _, k := range cc.Missing {
 		switch k {
 		case "url", "token":
-			return "", false, fmt.Errorf("%s attribute not found or not a string", k)
+			return nil, fmt.Errorf("%s attribute not found or not a string", k)
 		case "verify":
-			return "", false, fmt.Errorf("verify attribute not found or not a bool")
+			return nil, fmt.Errorf("verify attribute not found or not a bool")
 		}
 	}
-	return cc.URL, cc.Verify, nil
+	return ckan.New(cc.URL, cc.Verify), nil
 }
 
-var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
-
-// CkanPackageShow performs THE single CKAN package_show call for a package
-// (spec §5) and returns the parsed "result" object. The context bounds the
-// upstream HTTP call so a slow/hung CKAN cannot outlive the caller's deadline
-// (spec §2); CLI callers with no deadline pass context.Background(). It is the
-// sole fetch of the package document: every consumer of package data - file
-// collection (CkanFilesFromResult) and the metadata checks
-// (metadata.CkanMetadataFromJSON) - works from the returned document, so one
-// analysis fetches the package exactly once. token authenticates the call; an
-// empty one makes it anonymous.
-func CkanPackageShow(ctx context.Context, package_id, token string, config config.Config) (map[string]interface{}, error) {
-	urlAttr, verify, err := ckanEndpoint(config)
-	if err != nil {
-		return nil, err
-	}
-
-	// Always escape the package id when building the CKAN URL (spec §2): the id
-	// is validated upstream, but escaping is a defence-in-depth invariant of URL
-	// construction here.
-	url := fmt.Sprintf("%s/api/3/action/package_show?id=%s", urlAttr, neturl.QueryEscape(package_id))
-
-	jsonStr, err := Request(ctx, url, token, verify)
-	if err != nil {
-		return nil, err
-	}
-	// A 200 whose body is not the document we asked for is an UPSTREAM condition,
-	// not a fault of ours: CKAN answered, but with something unusable. Never wrap
-	// the parse error (it can quote the body) - the Detail is a fixed string.
-	jsonMap, err := JSONToMap(jsonStr)
-	if err != nil {
-		// Log what the parser objected to (an offset/single char, never body
-		// content) so the discarded cause is not lost; the returned Detail is
-		// the fixed string.
-		output.GlobalLogger.Warning("CKAN package_show response could not be parsed as JSON: %v", err)
-		return nil, &CKANError{Unusable: true, Detail: unusableDetailMalformedJSON}
-	}
-	result, ok := jsonMap["result"].(map[string]interface{})
-	if !ok {
-		output.GlobalLogger.Warning("CKAN package_show response has no 'result' object")
-		return nil, &CKANError{Unusable: true, Detail: unusableDetailNoResult}
-	}
-	return result, nil
+// Collected is a fetched CKAN package ready for the checks.
+type Collected struct {
+	Files    []structs.File     // upload resources, resolved to their FileStore paths
+	Metadata *metadata.Metadata // the package's metadata checks
 }
 
-// solrPhraseEscaper escapes the two characters that can end or reshape a quoted
-// Solr term. Everything else inside the quotes is literal to Solr, and URL
-// escaping does not help here: an embedded '"' terminates the phrase after CKAN
-// has decoded the parameter.
-var solrPhraseEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-
-// CkanPackageModifiedAt is a best-effort freshness probe: it asks package_search
-// for one package's metadata_modified instead of fetching the whole document,
-// so a caller holding a cached result can revalidate it without paying for a
-// full package_show. ok is true ONLY when the search matched exactly one
-// package, that package IS the one asked for (its id or name), and it carried a
-// non-empty metadata_modified. Every other outcome - no match, several matches,
-// a different package, a missing field - returns ok=false with a nil error, and
-// a transport/HTTP/parse failure returns ok=false with the error for logging. A
-// false ok is never an error condition for the caller: it falls back to
-// package_show, which owns the error surface. In particular a count of 0 is
-// ambiguous (an absent package and one this token may not read look identical
-// here), so it must never be mapped to a response code.
-//
-// The search runs with include_private=true: without it stock CKAN never
-// returns private datasets from search at all, which would make the probe -
-// and with it the cache - inert for every token-gated package. With it CKAN
-// applies the request token's own permission labels, so a private package
-// appears only for a token authorized to read it.
-//
-// packageID is expected to be a valid CKAN name or id; the Solr terms it goes
-// into are escaped so a stray quote or backslash cannot restructure the query,
-// not so that arbitrary text becomes a meaningful search.
-//
-// The exported signature is provisional: the freshness probe has a single
-// consumer (the server's result cache) and may grow more of the search result.
-func CkanPackageModifiedAt(ctx context.Context, packageID, token string, config config.Config) (string, bool, error) {
-	urlAttr, verify, err := ckanEndpoint(config)
-	if err != nil {
-		return "", false, err
-	}
-
-	// Both spellings, quoted: package_show accepts an id or a name, so the probe
-	// must resolve whichever the caller passed. Quoting keeps a value with Solr
-	// syntax in it from becoming query structure, and the whole term is escaped
-	// on the way into the URL. Parenthesized: CKAN silently drops an fq whose top
-	// level contains a bare OR, degrading the filter to match-all.
-	term := solrPhraseEscaper.Replace(packageID)
-	fq := neturl.QueryEscape(fmt.Sprintf(`(name:"%s" OR id:"%s")`, term, term))
-	url := fmt.Sprintf("%s/api/3/action/package_search?fq=%s&rows=1&include_private=true", urlAttr, fq)
-
-	jsonStr, err := Request(ctx, url, token, verify)
-	if err != nil {
-		return "", false, err
-	}
-	jsonMap, err := JSONToMap(jsonStr)
-	if err != nil {
-		// Same hygiene as package_show: log what the parser objected to (never
-		// body content) and return the fixed Detail.
-		output.GlobalLogger.Warning("CKAN package_search response could not be parsed as JSON: %v", err)
-		return "", false, &CKANError{Unusable: true, Detail: unusableDetailSearchMalformedJSON}
-	}
-	result, ok := jsonMap["result"].(map[string]interface{})
-	if !ok {
-		output.GlobalLogger.Warning("CKAN package_search response has no 'result' object")
-		return "", false, &CKANError{Unusable: true, Detail: unusableDetailSearchNoResult}
-	}
-
-	// Exactly one match, or the probe cannot say which package it is looking at.
-	count, ok := result["count"].(float64)
-	if !ok || count != 1 {
-		return "", false, nil
-	}
-	results, ok := result["results"].([]interface{})
-	if !ok || len(results) != 1 {
-		return "", false, nil
-	}
-	pkg, ok := results[0].(map[string]interface{})
-	if !ok {
-		return "", false, nil
-	}
-	// The filter query is a request, not a promise: a mangled query or an
-	// analysed Solr field can match a neighbouring package, whose timestamp
-	// would then be trusted as this package's freshness signal.
-	id, _ := pkg["id"].(string)
-	name, _ := pkg["name"].(string)
-	if id != packageID && name != packageID {
-		return "", false, nil
-	}
-	modified, ok := pkg["metadata_modified"].(string)
-	if !ok || modified == "" {
-		return "", false, nil
-	}
-	return modified, true, nil
-}
-
-// CkanFilesFromResult maps an already-fetched package_show result to the
-// package's upload files and resolves each to its local FileStore path. It
-// performs no network IO. Path containment and the missing-on-disk check
-// (spec §5) live in resolveLocalResource; a failure there carries
-// ErrResourceUnreadable.
-func CkanFilesFromResult(result map[string]interface{}, config config.Config) ([]structs.File, error) {
-	cc := config.CKAN
+// CollectCkan maps an already-fetched package to its upload files, resolved to
+// their local FileStore paths, and to its metadata. It performs no network IO.
+// Path containment and the missing-on-disk check (spec §5) live in
+// resolveLocalResource; a failure there carries ErrResourceUnreadable.
+func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig) (Collected, error) {
 	if cc == nil {
-		return nil, errCkanSectionMissing
+		return Collected{}, errCkanSectionMissing
 	}
 	if slices.Contains(cc.Missing, "ckan_storage_path") {
-		return nil, fmt.Errorf("ckan_storage_path attribute not found or not a string")
+		return Collected{}, fmt.Errorf("ckan_storage_path attribute not found or not a string")
 	}
-	localStoragePath := cc.StoragePath
 
-	// GetCKANResources expects the full response shape, so re-wrap the result.
-	files, err := GetCKANResources(map[string]interface{}{"result": result})
+	files, err := ckanResources(pkg)
 	if err != nil {
-		return nil, err
+		return Collected{}, err
 	}
-
 	for i, file := range files {
-		localPath, err := resolveLocalResource(file.Path, file.GetDisplayName(), localStoragePath)
+		localPath, err := resolveLocalResource(file.Path, file.GetDisplayName(), cc.StoragePath)
 		if err != nil {
-			return nil, err
+			return Collected{}, err
 		}
 		files[i].Path = localPath
 	}
-
-	return files, nil
+	return Collected{Files: files, Metadata: metadata.CkanMetadata(pkg)}, nil
 }

@@ -1684,9 +1684,9 @@ func TestHandler_Analyze_UnusableCKANBody(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
-		// wantDetail is the collector's fixed, non-secret diagnostic. It is
+		// wantDetail is the CKAN client's fixed, non-secret diagnostic. It is
 		// spelled out here because it belongs to the log contract (ops dashboards
-		// read it), not just to an internal constant in pkg/collectors.
+		// read it), not just to an internal constant in internal/ckan.
 		wantDetail string
 	}{
 		{"malformed JSON", `{"success":true,"result":{`, "malformed JSON in package_show response"},

@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/analysis"
+	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	"github.com/eawag-rdm/pc/pkg/output/report"
@@ -47,6 +47,8 @@ var packageIDPattern = regexp.MustCompile(`^[a-z0-9_-]{2,100}$`)
 type Handler struct {
 	pcConfig  *config.Config
 	serverCfg Config
+	// ckan is the client for the configured CKAN; nil without a CKAN URL.
+	ckan *ckan.Client
 
 	// logger is the slog JSON handler used for request/access and lifecycle
 	// logging. It is never used for check Messages (those stay in GlobalLogger).
@@ -181,6 +183,9 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 		allowedOrigins:   allowedOrigins,
 		alerter:          alerter,
 	}
+	if pcConfig != nil && pcConfig.CKAN != nil && pcConfig.CKAN.URL != "" {
+		h.ckan = ckan.New(pcConfig.CKAN.URL, pcConfig.CKAN.Verify)
+	}
 	h.readiness = newReadinessChecker(h)
 	return h
 }
@@ -278,7 +283,7 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	// per-request reset and the collect/check work that accumulates into the
 	// process-global GlobalLogger must be one serialized unit, or a concurrent
 	// request's reset bleeds into / races with this one (§6, §9). The double fetch is
-	// collapsed (spec §5): the collector's package_show is the only call that
+	// collapsed (spec §5): package_show is the only call that
 	// yields package data.
 	requestID := GetRequestID(r)
 	start := time.Now()
@@ -410,7 +415,7 @@ const ckanProbeTimeoutCap = 5 * time.Second
 // skipped counts. On failure it returns an empty body and a non-empty error
 // catalogue code for the caller to render. Holding analysisMu across the reset
 // and the collect/check work keeps the process-global GlobalLogger from leaking
-// or racing across concurrent requests (§6, §9). The collector's package_show is the single CKAN
+// or racing across concurrent requests (§6, §9). package_show is the single CKAN
 // call that yields package data (spec §5) and the only one whose outcome drives
 // the error mapping here; where there is a stored entry to revalidate it is
 // preceded by a package_search freshness probe that can answer the request from
@@ -434,8 +439,8 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// buffer into this request's diagnostics.
 	output.GlobalLogger.ClearMessages()
 
-	// The package data comes from ONE call: package_show via the collector. Its
-	// outcome (a MalformedResourceError, a structured collectors.CKANError, the
+	// The package data comes from ONE call: package_show. Its outcome (a
+	// MalformedResourceError, a structured ckan.Error, the
 	// ErrResourceUnreadable sentinel, or a transport error) maps to the
 	// catalogue (spec §5) - the probe above maps nothing. A genuinely absent /
 	// private-unauthorized package is a CKAN 404 surfaced here as
@@ -447,7 +452,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// probe above spent delayed the request, it did not shorten this call.
 	ckanStart := time.Now()
 	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCkanRequestTimeout(h.pcConfig))
-	result, err := collectors.CkanPackageShow(ckanCtx, packageID, token, *h.pcConfig)
+	pkg, err := h.ckan.PackageShow(ckanCtx, packageID, token)
 	ckanCancel()
 
 	// The fetched document's metadata_modified is what the entry is keyed on:
@@ -458,19 +463,19 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// cannot read the package failed the fetch above and never reaches this read.
 	var metadataModified string
 	if err == nil {
-		metadataModified, _ = result["metadata_modified"].(string)
+		metadataModified, _ = pkg.MetadataModified.Str()
 		if cachedBody, ok := h.cache.get(packageID, metadataModified); ok {
 			h.logCKANOutcome(ctx, packageID, "package_show", nil, time.Since(ckanStart))
 			return cachedBody, 0, 0, true, "", ""
 		}
 	}
 
-	var files []structs.File
+	var collected collectors.Collected
 	if err == nil {
-		// File mapping + local path resolution works from the fetched document
-		// (no further CKAN calls); its Malformed/Unreadable failures share the
-		// same catalogue mapping as fetch failures.
-		files, err = collectors.CkanFilesFromResult(result, *h.pcConfig)
+		// File mapping + local path resolution and the metadata mapping work from
+		// the fetched document (no further CKAN calls); the Malformed/Unreadable
+		// failures share the same catalogue mapping as fetch failures.
+		collected, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
@@ -483,14 +488,13 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// an error: run the checks (which yield no file issues) and return a normal
 	// result. package_not_found is reserved for the CKAN 404 above.
 
-	// Run checks: metadata first (pure mapping over the already-fetched result,
-	// cannot fail), then the file checks (accumulate into GlobalLogger; the
-	// PDF list comes back in res). ctx carries the whole-analysis deadline: the checks loop stops
-	// between files once it fires, so the spec's hard upper bound holds over the
-	// checks phase too - the handler then maps the expired context to
-	// analysis_timeout (504).
-	md := metadata.CkanMetadataFromJSON(result)
-	res := analysis.Run(ctx, *h.pcConfig, h.plan, files, md, nil)
+	// Run checks: metadata first, then the file checks (accumulate into
+	// GlobalLogger; the PDF list comes back in res). ctx carries the
+	// whole-analysis deadline: the checks loop stops between files once it
+	// fires, so the spec's hard upper bound holds over the checks phase too -
+	// the handler then maps the expired context to analysis_timeout (504).
+	files := collected.Files
+	res := analysis.Run(ctx, *h.pcConfig, h.plan, files, collected.Metadata, nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {
@@ -584,7 +588,7 @@ func (h *Handler) cachedIfFresh(ctx context.Context, packageID, token string) ([
 	}
 	start := time.Now()
 	probeCtx, probeCancel := context.WithTimeout(ctx, min(configuredCkanRequestTimeout(h.pcConfig), ckanProbeTimeoutCap))
-	modified, ok, err := collectors.CkanPackageModifiedAt(probeCtx, packageID, token, *h.pcConfig)
+	modified, ok, err := h.ckan.ModifiedAt(probeCtx, packageID, token)
 	probeCancel()
 
 	switch {
@@ -732,7 +736,7 @@ func mapCKANError(err error) (code, msg string) {
 	if errors.Is(err, collectors.ErrResourceUnreadable) {
 		return CodeResourceUnreadable, ""
 	}
-	var ckanErr *collectors.CKANError
+	var ckanErr *ckan.Error
 	if errors.As(err, &ckanErr) {
 		if ckanErr.Transport {
 			return CodeCKANUnavailable, ""
@@ -813,7 +817,7 @@ func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, 
 	case errors.Is(err, collectors.ErrResourceUnreadable):
 		attrs = append(attrs, slog.String("transport_error_class", "resource_unreadable"))
 	default:
-		var ckanErr *collectors.CKANError
+		var ckanErr *ckan.Error
 		if errors.As(err, &ckanErr) {
 			switch {
 			case ckanErr.Transport:
@@ -821,7 +825,7 @@ func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, 
 			case ckanErr.Unusable:
 				// Distinct from "transport": CKAN was reachable and answered, but
 				// the answer was garbage. Ops must be able to tell the two apart.
-				// The Detail is a fixed, non-secret string chosen by the collector.
+				// The Detail is a fixed, non-secret string chosen by the CKAN client.
 				attrs = append(attrs,
 					slog.String("transport_error_class", "unusable_body"),
 					slog.String("ckan_error_detail", ckanErr.Detail),
