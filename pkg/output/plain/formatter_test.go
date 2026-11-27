@@ -1,18 +1,41 @@
 package plain
 
 import (
+	"fmt"
+	"path"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/pkg/metadata"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {
-	formatter := NewPlainFormatter()
+// local is a collected top-level file at rel.
+func local(rel string) structs.File {
+	name := path.Base(rel)
+	return structs.File{Path: "/path/" + rel, Name: name, RelPath: rel, DisplayName: name}
+}
 
-	result := formatter.FormatResults("test/path", []structs.Message{}, 5, nil)
+// others returns n collected files no message refers to.
+func others(n int) []structs.File {
+	fs := make([]structs.File, n)
+	for i := range fs {
+		fs[i] = local(fmt.Sprintf("other%d.txt", i))
+	}
+	return fs
+}
+
+// render builds the report from msgs, diags and the collected files and
+// formats it.
+func render(location string, msgs []structs.Message, diags []structs.Diagnostic, files []structs.File) string {
+	return NewPlainFormatter().FormatResults(location, report.Build(msgs, diags, files, nil, time.Time{}))
+}
+
+func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {
+	result := render("test/path", nil, nil, others(5))
 
 	if !strings.Contains(result, "✅ No issues found!") {
 		t.Errorf("Expected no issues message, got: %s", result)
@@ -24,75 +47,78 @@ func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {
 }
 
 func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
-	formatter := NewPlainFormatter()
-
-	file1 := structs.File{Name: "test1.txt", Path: "/path/test1.txt"}
-	file2 := structs.File{Name: "test2.txt", Path: "/path/test2.txt"}
+	file1 := local("test1.txt")
+	file2 := local("sub/test2.txt")
 
 	messages := []structs.Message{
-		{
-			Content:  "Test issue 1",
-			Source:   file1,
-			TestName: "TestCheck1",
-		},
-		{
-			Content:  "Test issue 2",
-			Source:   file1,
-			TestName: "TestCheck1",
-		},
-		{
-			Content:  "Different issue",
-			Source:   file2,
-			TestName: "TestCheck2",
-		},
+		{Content: "Different issue", Source: file2, TestName: "TestCheck2"},
+		{Content: "Test issue 1", Source: file1, TestName: "TestCheck1"},
+		{Content: "Test issue 2", Source: file1, TestName: "TestCheck1"},
 	}
 
-	result := formatter.FormatResults("test/path", messages, 10, nil)
+	result := render("test/path", messages, nil, append(others(8), file1, file2))
 
-	// Check header
-	if !strings.Contains(result, "=== PC Scan Results ===") {
-		t.Errorf("Expected header, got: %s", result)
+	for _, want := range []string{
+		"=== PC Scan Results ===\n",
+		"Location: test/path\n",
+		"Files scanned: 10\n",
+		"❌ Found 3 issues:\n",
+		"📄 test1.txt (2 issues):\n  • TestCheck1 (2 occurrences):\n    - Test issue 1\n    - Test issue 2\n",
+		"📄 sub/test2.txt (1 issues):\n  • Different issue\n",
+		"=== Summary ===\nTotal issues: 3\nFiles with issues: 2/10\nFile issues: 3\nRepository issues: 0\nMetadata issues: 0\n",
+		"  • TestCheck1: 2\n  • TestCheck2: 1\n",
+	} {
+		if !strings.Contains(result, want) {
+			t.Errorf("Expected %q, got: %s", want, result)
+		}
 	}
 
-	// Check location and file count
-	if !strings.Contains(result, "Location: test/path") {
-		t.Errorf("Expected location, got: %s", result)
+	// Files come in the report's order (by path), not the messages' order.
+	if strings.Index(result, "📄 sub/test2.txt") > strings.Index(result, "📄 test1.txt") {
+		t.Errorf("Expected sub/test2.txt before test1.txt, got: %s", result)
+	}
+}
+
+// TestPlainFormatter_FormatResults_SameNameFilesStaySeparate verifies that two
+// files of one base name, and two members of one name in two archives of one
+// name, are separate blocks labelled by their paths, each archive's members
+// right after it.
+func TestPlainFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
+	zipA, zipB := local("a/data.zip"), local("b/data.zip")
+	notesA, notesB := local("a/notes.txt"), local("b/notes.txt")
+	readmeA, readmeB := structs.NewMember(zipA, "readme.txt", 1), structs.NewMember(zipB, "readme.txt", 1)
+
+	messages := []structs.Message{
+		{Content: "b notes", Source: notesB, TestName: "IsFreeOfKeywords"},
+		{Content: "a notes", Source: notesA, TestName: "IsFreeOfKeywords"},
+		{Content: "b readme", Source: readmeB, TestName: "IsFreeOfKeywords"},
+		{Content: "a readme", Source: readmeA, TestName: "IsFreeOfKeywords"},
+		{Content: "a zip", Source: zipA, TestName: "IsValidName"},
 	}
 
-	if !strings.Contains(result, "Files scanned: 10") {
-		t.Errorf("Expected files scanned count, got: %s", result)
-	}
+	result := render("test/path", messages, nil, []structs.File{zipA, notesA, zipB, notesB})
 
-	// Check issue count
-	if !strings.Contains(result, "Found 3 issues") {
-		t.Errorf("Expected 3 issues found, got: %s", result)
+	at := -1
+	for _, want := range []string{
+		"📄 a/data.zip (1 issues):\n  • a zip\n",
+		"📄 a/data.zip > readme.txt (1 issues):\n  • a readme\n",
+		"📄 a/notes.txt (1 issues):\n  • a notes\n",
+		"📄 b/data.zip > readme.txt (1 issues):\n  • b readme\n",
+		"📄 b/notes.txt (1 issues):\n  • b notes\n",
+	} {
+		i := strings.Index(result, want)
+		if i < 0 {
+			t.Fatalf("Expected %q, got: %s", want, result)
+		}
+		if i < at {
+			t.Errorf("Expected %q after the block before it, got: %s", want, result)
+		}
+		at = i
 	}
-
-	// Check file sections
-	if !strings.Contains(result, "📄 test1.txt (2 issues)") {
-		t.Errorf("Expected test1.txt section, got: %s", result)
-	}
-
-	if !strings.Contains(result, "📄 test2.txt (1 issues)") {
-		t.Errorf("Expected test2.txt section, got: %s", result)
-	}
-
-	// Check summary section
-	if !strings.Contains(result, "=== Summary ===") {
-		t.Errorf("Expected summary section, got: %s", result)
-	}
-
-	if !strings.Contains(result, "Total issues: 3") {
-		t.Errorf("Expected total issues count, got: %s", result)
-	}
-
-	// Check issue types breakdown
-	if !strings.Contains(result, "TestCheck1: 2") {
-		t.Errorf("Expected TestCheck1 breakdown, got: %s", result)
-	}
-
-	if !strings.Contains(result, "TestCheck2: 1") {
-		t.Errorf("Expected TestCheck2 breakdown, got: %s", result)
+	// A member's finding counts for its archive: a/data.zip, a/notes.txt,
+	// b/data.zip, b/notes.txt.
+	if !strings.Contains(result, "Files with issues: 4/4\n") {
+		t.Errorf("Expected 4 of 4 files with issues, got: %s", result)
 	}
 }
 
@@ -100,10 +126,9 @@ func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
 // findings are counted per configured rule rather than per check, findings
 // without a rule are not counted at all, and the lines are sorted.
 func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
-	formatter := NewPlainFormatter()
-
-	file1 := structs.File{Name: "test1.txt", Path: "/path/test1.txt"}
-	file2 := structs.File{Name: "test2.txt", Path: "/path/test2.txt"}
+	file1 := local("test1.txt")
+	file2 := local("test2.txt")
+	files := []structs.File{file1, file2}
 
 	// Same check, different rules, fed in reverse-alphabetical order.
 	messages := []structs.Message{
@@ -113,7 +138,7 @@ func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 		{Content: "no rule issue", Source: file2, TestName: "IsFreeOfKeywords"},
 	}
 
-	result := formatter.FormatResults("test/path", messages, 4, nil)
+	result := render("test/path", messages, nil, files)
 
 	if !strings.Contains(result, "\nRules:\n") {
 		t.Errorf("Expected a 'Rules:' section, got: %s", result)
@@ -145,36 +170,42 @@ func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 	}
 
 	// No rule-carrying message means no heading.
-	withoutRules := formatter.FormatResults("test/path", []structs.Message{
+	withoutRules := render("test/path", []structs.Message{
 		{Content: "no rule issue", Source: file1, TestName: "IsFreeOfKeywords"},
-	}, 1, nil)
+	}, nil, files)
 	if strings.Contains(withoutRules, "Rules:") {
 		t.Errorf("Expected no 'Rules:' section without rule-carrying messages, got: %s", withoutRules)
 	}
 }
 
-func TestPlainFormatter_FormatResults_RepositoryIssues(t *testing.T) {
-	formatter := NewPlainFormatter()
-
-	repo := structs.Repository{Files: []structs.File{}}
-
+// TestPlainFormatter_FormatResults_RepositoryAndMetadata verifies that the
+// repository and metadata findings get their own sections and their own count
+// lines, and are not counted as files.
+func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
+	repoFile := local("repository")
 	messages := []structs.Message{
-		{
-			Content:  "Repository issue",
-			Source:   repo,
-			TestName: "RepoCheck",
-		},
+		{Content: "Repository issue", Source: structs.Repository{}, TestName: "RepoCheck"},
+		{Content: "Metadata issue", Source: &metadata.Entity{Kind: "package", Name: "p"}, TestName: "Required"},
+		{Content: "File issue", Source: repoFile, TestName: "IsValidName"},
 	}
 
-	result := formatter.FormatResults("test/path", messages, 5, nil)
+	result := render("test/path", messages, nil, append(others(4), repoFile))
 
-	// Check repository section
-	if !strings.Contains(result, "📁 Repository Issues:") {
-		t.Errorf("Expected repository section, got: %s", result)
+	for _, want := range []string{
+		"❌ Found 3 issues:\n",
+		"📄 repository (1 issues):\n  • File issue\n",
+		"📁 Repository Issues:\n  • Repository issue\n",
+		"🏷  Metadata Issues:\n  • Metadata issue\n",
+		"Files with issues: 1/5\nFile issues: 1\nRepository issues: 1\nMetadata issues: 1\n",
+	} {
+		if !strings.Contains(result, want) {
+			t.Errorf("Expected %q, got: %s", want, result)
+		}
 	}
-
-	if !strings.Contains(result, "Repository issue") {
-		t.Errorf("Expected repository issue content, got: %s", result)
+	// Files first, then the repository, then metadata.
+	if !(strings.Index(result, "📄 repository") < strings.Index(result, "📁 Repository") &&
+		strings.Index(result, "📁 Repository") < strings.Index(result, "🏷  Metadata")) {
+		t.Errorf("Expected files, repository, metadata in that order, got: %s", result)
 	}
 }
 
@@ -183,20 +214,13 @@ func TestPlainFormatter_FormatResults_RepositoryIssues(t *testing.T) {
 // must render "No issues found!" plus a separate "Skipped files" section, not an
 // inflated issue count.
 func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
-	formatter := NewPlainFormatter()
-
-	huge := structs.File{Name: "huge.bin", Path: "/path/huge.bin"}
+	huge := local("huge.bin")
 	reason := "Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes)."
 	messages := []structs.Message{
-		{
-			Content:  reason,
-			Source:   huge,
-			TestName: "IsFreeOfKeywords",
-			Skipped:  true,
-		},
+		{Content: reason, Source: huge, TestName: "IsFreeOfKeywords", Skipped: true},
 	}
 
-	result := formatter.FormatResults("test/path", messages, 1, nil)
+	result := render("test/path", messages, nil, []structs.File{huge})
 
 	// Skip-only input must not be reported as issues.
 	if !strings.Contains(result, "✅ No issues found!") {
@@ -224,22 +248,20 @@ func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
 // TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues verifies that skip
 // Messages mixed with real issues do not inflate the issue count.
 func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
-	formatter := NewPlainFormatter()
-
-	huge := structs.File{Name: "huge.bin", Path: "/path/huge.bin"}
-	ok := structs.File{Name: "ok.txt", Path: "/path/ok.txt"}
+	huge := local("huge.bin")
+	ok := local("ok.txt")
 	messages := []structs.Message{
 		{Content: "skip reason", Source: huge, TestName: "IsFreeOfKeywords", Skipped: true},
 		{Content: "Found keyword 'secret'", Source: ok, TestName: "IsFreeOfKeywords"},
 	}
 
-	result := formatter.FormatResults("test/path", messages, 2, nil)
+	result := render("test/path", messages, nil, []structs.File{huge, ok})
 
-	if !strings.Contains(result, "❌ Found 1 issues in 1 files") {
+	if !strings.Contains(result, "❌ Found 1 issues:") {
 		t.Errorf("Expected exactly 1 counted issue, got: %s", result)
 	}
-	if !strings.Contains(result, "Total issues: 1") {
-		t.Errorf("Expected total issues of 1, got: %s", result)
+	if !strings.Contains(result, "Total issues: 1") || !strings.Contains(result, "Files with issues: 1/2") {
+		t.Errorf("Expected 1 issue in 1 of 2 files, got: %s", result)
 	}
 	if strings.Contains(result, "📄 huge.bin") {
 		t.Errorf("Skipped file must not be grouped as an issue file, got: %s", result)
@@ -251,84 +273,77 @@ func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
 
 // TestPlainFormatter_FormatResults_SkippedNamesItsCheck verifies that each skip
 // line names the check that skipped, so two checks skipping one file stay
-// distinguishable, and that a repository skip is labelled as such.
+// distinguishable, that a member is labelled with its archive's path, and
+// that a repository skip is labelled apart from a file named "repository".
 func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
-	formatter := NewPlainFormatter()
-
-	file := structs.File{Name: "data.pdf", Path: "/path/data.pdf"}
+	file := local("docs/data.pdf")
+	zip := local("a.zip")
+	repoFile := local("repository")
 	messages := []structs.Message{
 		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
 		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Skipped: true},
 		{Content: "no files", Source: structs.Repository{}, TestName: "HasReadme", Skipped: true},
+		{Content: "binary", Source: repoFile, TestName: "IsFreeOfKeywords", Skipped: true},
 		{Content: "unnamed", Source: file, Skipped: true},
-		{Content: "too big", Source: structs.File{Name: "x.csv", ArchiveName: "a.zip"}, TestName: "IsFreeOfKeywords", Skipped: true},
+		{Content: "too big", Source: structs.NewMember(zip, "x.csv", 1), TestName: "IsFreeOfKeywords", Skipped: true},
 	}
 
-	result := formatter.FormatResults("test/path", messages, 1, nil)
+	result := render("test/path", messages, nil, []structs.File{file, zip, repoFile})
 
-	for _, line := range []string{
-		"  • data.pdf [IsFreeOfKeywords]: too big\n",
-		"  • data.pdf [IsFreeOfSecrets]: too big\n",
-		"  • repository [HasReadme]: no files\n",
-		"  • data.pdf: unnamed\n",
-		"  • a.zip > x.csv [IsFreeOfKeywords]: too big\n",
-	} {
-		if !strings.Contains(result, line) {
-			t.Errorf("Expected skip line %q, got: %s", line, result)
-		}
+	want := "\n⏭️  Skipped files (3):\n" +
+		"  • a.zip > x.csv [IsFreeOfKeywords]: too big\n" +
+		"  • docs/data.pdf [IsFreeOfKeywords]: too big\n" +
+		"  • docs/data.pdf [IsFreeOfSecrets]: too big\n" +
+		"  • docs/data.pdf [Unknown]: unnamed\n" +
+		"  • repository [IsFreeOfKeywords]: binary\n" +
+		"  • (repository) [HasReadme]: no files\n"
+	if !strings.Contains(result, want) {
+		t.Errorf("Expected skipped section %q, got: %s", want, result)
 	}
 }
 
 // TestPlainFormatter_FormatResults_Diagnostics verifies the trailing
 // diagnostics section: errors and warnings are rendered with their level and
-// optional subject, info is not, and no diagnostics means no section.
+// their file when they have one, info is not, and no diagnostics means no
+// section.
 func TestPlainFormatter_FormatResults_Diagnostics(t *testing.T) {
-	formatter := NewPlainFormatter()
-
-	file := structs.File{Name: "ok.txt", Path: "/path/ok.txt"}
+	file := local("ok.txt")
+	broken := local("sub/broken.zip")
+	member := structs.NewMember(broken, "inner.txt", 1)
+	files := []structs.File{file, broken}
 	messages := []structs.Message{
 		{Content: "Found keyword 'secret'", Source: file, TestName: "IsFreeOfKeywords"},
 	}
 	diagnostics := []structs.Diagnostic{
 		{Level: structs.DiagWarning, Message: "rule matched no file"},
-		{Level: structs.DiagError, Message: "archive unreadable", Subject: "broken.zip"},
+		{Level: structs.DiagError, Message: "archive unreadable", Subject: "broken.zip", File: &broken},
+		{Level: structs.DiagWarning, Message: "member unreadable", Subject: "inner.txt", File: &member},
+		{Level: structs.DiagWarning, Message: "name only", Subject: "thing"},
 		{Level: structs.DiagInfo, Message: "info diagnostic text"},
 	}
 
-	result := formatter.FormatResults("test/path", messages, 1, diagnostics)
+	result := render("test/path", messages, diagnostics, files)
 
-	if !strings.Contains(result, "=== Diagnostics ===") {
-		t.Errorf("Expected diagnostics section, got: %s", result)
-	}
-	if !strings.Contains(result, "ERROR   broken.zip: archive unreadable") {
-		t.Errorf("Expected error diagnostic with subject, got: %s", result)
-	}
-	if !strings.Contains(result, "WARNING rule matched no file") {
-		t.Errorf("Expected warning diagnostic, got: %s", result)
+	want := "\n=== Diagnostics ===\n" +
+		"  ERROR   sub/broken.zip: archive unreadable\n" +
+		"  WARNING rule matched no file\n" +
+		"  WARNING sub/broken.zip > inner.txt: member unreadable\n" +
+		"  WARNING thing: name only\n"
+	if !strings.HasSuffix(result, want) {
+		t.Errorf("Expected diagnostics section %q, got: %s", want, result)
 	}
 	if strings.Contains(result, "info diagnostic text") {
 		t.Errorf("Info diagnostics must not be rendered, got: %s", result)
 	}
 
-	// Errors sort before warnings regardless of input order (the slice above is
-	// warning-first).
-	if strings.Index(result, "archive unreadable") > strings.Index(result, "rule matched no file") {
-		t.Errorf("Expected error diagnostic before warning diagnostic, got: %s", result)
-	}
-
-	// A diagnostic with a subject renders exactly one line, not one per branch.
-	if got := strings.Count(result, "archive unreadable"); got != 1 {
-		t.Errorf("Expected subject diagnostic rendered once, rendered %d times: %s", got, result)
-	}
-
-	withoutDiagnostics := formatter.FormatResults("test/path", messages, 1, nil)
+	withoutDiagnostics := render("test/path", messages, nil, files)
 	if strings.Contains(withoutDiagnostics, "=== Diagnostics ===") {
 		t.Errorf("Expected no diagnostics section without diagnostics, got: %s", withoutDiagnostics)
 	}
 
-	infoOnly := formatter.FormatResults("test/path", messages, 1, []structs.Diagnostic{
+	infoOnly := render("test/path", messages, []structs.Diagnostic{
 		{Level: structs.DiagInfo, Message: "info diagnostic text"},
-	})
+	}, files)
 	if strings.Contains(infoOnly, "=== Diagnostics ===") {
 		t.Errorf("Expected no diagnostics section for info-only diagnostics, got: %s", infoOnly)
 	}
@@ -338,13 +353,11 @@ func TestPlainFormatter_FormatResults_Diagnostics(t *testing.T) {
 // without any issue Messages still reports its diagnostics: "No issues found"
 // must not be the whole story when a diagnostic says otherwise.
 func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
-	formatter := NewPlainFormatter()
-
 	diagnostics := []structs.Diagnostic{
 		{Level: structs.DiagWarning, Message: "rule matched no file", Subject: "IsFreeOfKeywords"},
 	}
 
-	result := formatter.FormatResults("test/path", nil, 3, diagnostics)
+	result := render("test/path", nil, diagnostics, others(3))
 
 	if !strings.Contains(result, "No issues found") {
 		t.Errorf("Expected 'No issues found' for message-free input, got: %s", result)
@@ -357,9 +370,40 @@ func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
 	}
 }
 
+// TestPlainFormatter_FormatResults_Truncation verifies the 80-character cut:
+// only a check with several findings on one subject has its lines cut, to 77
+// bytes at a rune boundary plus "...".
+func TestPlainFormatter_FormatResults_Truncation(t *testing.T) {
+	file := local("long.txt")
+	// 76 ASCII bytes, then a 2-byte rune across byte 77: the cut backs off to 76.
+	long := strings.Repeat("a", 76) + "é" + strings.Repeat("b", 10)
+	exact := strings.Repeat("c", 80)
+	messages := []structs.Message{
+		{Content: long, Source: file, TestName: "Multi"},
+		{Content: exact, Source: file, TestName: "Multi"},
+		{Content: long, Source: file, TestName: "Single"},
+	}
+
+	result := render("test/path", messages, nil, []structs.File{file})
+
+	for _, want := range []string{
+		"  • Multi (2 occurrences):\n    - " + strings.Repeat("a", 76) + "...\n    - " + exact + "\n",
+		"  • " + long + "\n",
+	} {
+		if !strings.Contains(result, want) {
+			t.Errorf("Expected %q, got: %s", want, result)
+		}
+	}
+	if !utf8.ValidString(result) {
+		t.Errorf("truncated output is not valid UTF-8:\n%q", result)
+	}
+}
+
 func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T) {
-	render := func(name, location string) string {
-		file := structs.File{Name: name, Path: "/p/" + name}
+	run := func(name, location string) string {
+		file := structs.File{Name: name, Path: "/p/" + name, RelPath: name, DisplayName: name}
+		zip := local("a.zip")
+		member := structs.NewMember(zip, name, 1)
 		messages := []structs.Message{
 			{Content: "metadata " + name, Source: &metadata.Entity{Kind: "package", Name: name}, TestName: "Meta"},
 			{Content: "readme misses " + name, Source: structs.Repository{}, TestName: "ReadMeContainsTOC"},
@@ -368,16 +412,18 @@ func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T)
 			{Content: "multi again " + name, Source: file, TestName: "check " + name},
 			{Content: strings.Repeat("a", 76) + "é" + strings.Repeat("b", 10), Source: file, TestName: "check " + name},
 			{Content: "too big: " + name, Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
+			{Content: "member " + name, Source: member, TestName: "IsFreeOfKeywords"},
 		}
 		diagnostics := []structs.Diagnostic{
 			{Level: structs.DiagWarning, Subject: name, Message: "unreadable " + name},
+			{Level: structs.DiagWarning, Subject: name, Message: "unreadable " + name, File: &file},
 			{Level: structs.DiagError, Message: "failed " + name},
 		}
-		return NewPlainFormatter().FormatResults(location, messages, 1, diagnostics)
+		return render(location, messages, diagnostics, []structs.File{file, zip})
 	}
 
-	evil := render("evil\x1b]0;PWNED\x07\x1b[2J\u009b31m\xff\nLocation: forged", "loc\x1b[2J\nLocation: forged")
-	harmless := render("harmless-name.txt", "loc")
+	evil := run("evil\x1b]0;PWNED\x07\x1b[2J\u009b31m\xff\nLocation: forged", "loc\x1b[2J\nLocation: forged")
+	harmless := run("harmless-name.txt", "loc")
 
 	if strings.Contains(evil, "\x1b") {
 		t.Errorf("output contains a raw ESC byte:\n%s", evil)

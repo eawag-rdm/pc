@@ -343,8 +343,9 @@ func main() {
 			}
 			fmt.Println(string(out))
 		} else if *plainOutput {
+			rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
 			plainFormatter := plainformatter.NewPlainFormatter()
-			plainResult := plainFormatter.FormatResults(*folder_or_url, res.Messages, len(files), res.Diagnostics)
+			plainResult := plainFormatter.FormatResults(*folder_or_url, rep)
 			fmt.Print(plainResult)
 		}
 		// If only --no-tui (with or without --html), no stdout output

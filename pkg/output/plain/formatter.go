@@ -2,13 +2,11 @@ package plain
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	pcoutput "github.com/eawag-rdm/pc/pkg/output"
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 )
 
 // PlainFormatter provides plain text formatting for scan results
@@ -19,118 +17,78 @@ func NewPlainFormatter() *PlainFormatter {
 	return &PlainFormatter{}
 }
 
-// FormatResults formats scan results as a concise plain text summary.
-// Diagnostics are rendered as a trailing section, one line each: this is
-// the terse surface, so a diagnostic gets its level, its subject when it
-// has one, and its message - nothing more.
-func (f *PlainFormatter) FormatResults(location string, messages []structs.Message, totalFiles int, diagnostics []structs.Diagnostic) string {
+// FormatResults formats the report as a concise plain text summary, in the
+// report's order: files, the repository, metadata, skips, diagnostics. Every
+// count comes from the report. Diagnostics are rendered as a trailing
+// section, one line each: this is the terse surface, so a diagnostic gets its
+// level, its file when it has one, and its message - nothing more.
+func (f *PlainFormatter) FormatResults(location string, r *report.Report) string {
 	var output strings.Builder
+	s := r.Summary
 
 	// Header
 	output.WriteString("=== PC Scan Results ===\n")
 	output.WriteString(fmt.Sprintf("Location: %s\n", pcoutput.TermSafe(location)))
-	output.WriteString(fmt.Sprintf("Files scanned: %d\n", totalFiles))
+	output.WriteString(fmt.Sprintf("Files scanned: %d\n", s.Files))
 
-	// Segregate skip acknowledgements from real issues. Skip Messages describe
-	// files whose content was not scanned; per spec §6 they are surfaced in their
-	// own section but never counted as issues (mirrors processMessages in
-	// pkg/output/json/formatter.go).
-	skippedFiles := []structs.Message{}
-	issueMessages := make([]structs.Message, 0, len(messages))
-	for _, msg := range messages {
-		if msg.Skipped {
-			skippedFiles = append(skippedFiles, msg)
-			continue
-		}
-		issueMessages = append(issueMessages, msg)
-	}
-
-	if len(issueMessages) == 0 {
+	totalIssues := s.FileFindings + s.RepositoryFindings + s.MetadataFindings
+	if totalIssues == 0 {
 		output.WriteString("\n✅ No issues found!\n")
-		writeSkippedSection(&output, skippedFiles)
-		writeDiagnosticsSection(&output, diagnostics)
+		writeSkippedSection(&output, r)
+		writeDiagnosticsSection(&output, r)
 		return output.String()
 	}
 
-	// Group messages by source file (using display name with archive context)
-	fileIssues := make(map[string][]structs.Message)
-	repoIssues := []structs.Message{}
-	metaIssues := []structs.Message{}
+	output.WriteString(fmt.Sprintf("\n❌ Found %d issues:\n\n", totalIssues))
 
-	for _, msg := range issueMessages {
-		switch source := msg.Source.(type) {
-		case *metadata.Entity:
-			metaIssues = append(metaIssues, msg)
-		case structs.File:
-			// Create a key that includes archive context for proper grouping
-			displayName := source.GetDisplayName()
-			key := displayName
-			if source.ArchiveName != "" {
-				key = source.ArchiveName + " > " + displayName
+	// File issues, one block per file or archive member, grouped by check.
+	for _, file := range r.Files {
+		if len(file.Findings) == 0 {
+			continue
+		}
+		output.WriteString(fmt.Sprintf("📄 %s (%d issues):\n", pcoutput.TermSafe(label(file.Archive, file.Path)), len(file.Findings)))
+		// The findings are sorted by check: each run of one check is a group.
+		for i := 0; i < len(file.Findings); {
+			j := i + 1
+			for j < len(file.Findings) && file.Findings[j].Check == file.Findings[i].Check {
+				j++
 			}
-			fileIssues[key] = append(fileIssues[key], msg)
-		case structs.Repository:
-			repoIssues = append(repoIssues, msg)
-		}
-	}
-
-	// Summary
-	totalIssues := len(issueMessages)
-	filesWithIssues := len(fileIssues)
-	if len(repoIssues) > 0 {
-		filesWithIssues++ // Count repository as one more "file" with issues
-	}
-	if len(metaIssues) > 0 {
-		filesWithIssues++ // Count metadata as one more "subject" with issues
-	}
-
-	output.WriteString(fmt.Sprintf("\n❌ Found %d issues in %d files:\n\n", totalIssues, filesWithIssues))
-
-	// Metadata issues first (metadata checks run before file checks)
-	if len(metaIssues) > 0 {
-		output.WriteString("🏷  Metadata Issues:\n")
-		for _, msg := range metaIssues {
-			output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(msg.Content)))
-		}
-		output.WriteString("\n")
-	}
-
-	// Repository issues first
-	if len(repoIssues) > 0 {
-		output.WriteString("📁 Repository Issues:\n")
-		for _, msg := range repoIssues {
-			output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(msg.Content)))
-		}
-		output.WriteString("\n")
-	}
-
-	// File issues grouped by file
-	for filename, msgs := range fileIssues {
-		output.WriteString(fmt.Sprintf("📄 %s (%d issues):\n", pcoutput.TermSafe(filename), len(msgs)))
-
-		// Group by check type for better readability
-		checkGroups := make(map[string][]structs.Message)
-		for _, msg := range msgs {
-			checkGroups[msg.TestName] = append(checkGroups[msg.TestName], msg)
-		}
-
-		for checkName, checkMsgs := range checkGroups {
-			if len(checkMsgs) == 1 {
-				output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(checkMsgs[0].Content)))
-			} else {
-				output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", pcoutput.TermSafe(checkName), len(checkMsgs)))
-				for _, msg := range checkMsgs {
-					// Truncate long messages for readability
-					content := pcoutput.TermSafe(msg.Content)
-					if len(content) > 80 {
-						cut := 77
-						for !utf8.RuneStart(content[cut]) {
-							cut--
-						}
-						content = content[:cut] + "..."
+			group := file.Findings[i:j]
+			i = j
+			if len(group) == 1 {
+				output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(group[0].Message)))
+				continue
+			}
+			output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", pcoutput.TermSafe(group[0].Check), len(group)))
+			for _, finding := range group {
+				// Truncate long messages for readability
+				content := pcoutput.TermSafe(finding.Message)
+				if len(content) > 80 {
+					cut := 77
+					for !utf8.RuneStart(content[cut]) {
+						cut--
 					}
-					output.WriteString(fmt.Sprintf("    - %s\n", content))
+					content = content[:cut] + "..."
 				}
+				output.WriteString(fmt.Sprintf("    - %s\n", content))
+			}
+		}
+		output.WriteString("\n")
+	}
+
+	if len(r.Repository.Findings) > 0 {
+		output.WriteString("📁 Repository Issues:\n")
+		for _, finding := range r.Repository.Findings {
+			output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(finding.Message)))
+		}
+		output.WriteString("\n")
+	}
+
+	if s.MetadataFindings > 0 {
+		output.WriteString("🏷  Metadata Issues:\n")
+		for _, entity := range r.Metadata {
+			for _, finding := range entity.Findings {
+				output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(finding.Message)))
 			}
 		}
 		output.WriteString("\n")
@@ -139,103 +97,88 @@ func (f *PlainFormatter) FormatResults(location string, messages []structs.Messa
 	// Summary footer
 	output.WriteString("=== Summary ===\n")
 	output.WriteString(fmt.Sprintf("Total issues: %d\n", totalIssues))
-	output.WriteString(fmt.Sprintf("Files with issues: %d/%d\n", filesWithIssues, totalFiles))
+	output.WriteString(fmt.Sprintf("Files with issues: %d/%d\n", s.FilesWithFindings, s.Files))
+	output.WriteString(fmt.Sprintf("File issues: %d\n", s.FileFindings))
+	output.WriteString(fmt.Sprintf("Repository issues: %d\n", s.RepositoryFindings))
+	output.WriteString(fmt.Sprintf("Metadata issues: %d\n", s.MetadataFindings))
 
-	// Issue type breakdown
-	checkCounts := make(map[string]int)
-	for _, msg := range issueMessages {
-		checkCounts[msg.TestName]++
-	}
-
-	if len(checkCounts) > 0 {
+	// Issue types: file and repository findings per check.
+	if len(r.Checks) > 0 {
 		output.WriteString("\nIssue types:\n")
-		for checkName, count := range checkCounts {
-			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(checkName), count))
+		for _, c := range r.Checks {
+			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(c.Check), c.Findings))
 		}
 	}
 
-	// Rule breakdown: which CONFIGURED rules reported, as opposed to which check.
-	// A finding several rules produced counts under each. A finding with no rule
-	// of its own is not counted - no rule name explains it. That covers metadata
-	// findings and the findings of synthesized default rules, neither of which is
-	// ever tagged; unlike the JSON section, this loop does not filter by source,
-	// so it relies on that tagging invariant.
-	ruleCounts := make(map[string]int)
-	for _, msg := range issueMessages {
-		for _, rule := range msg.Rules {
-			ruleCounts[rule]++
-		}
-	}
-
-	if len(ruleCounts) > 0 {
-		// Sorted, unlike the map-ordered block above: this section is compared
-		// in tests and read by humans across runs.
-		ruleNames := make([]string, 0, len(ruleCounts))
-		for ruleName := range ruleCounts {
-			ruleNames = append(ruleNames, ruleName)
-		}
-		sort.Strings(ruleNames)
-
+	// Rule breakdown: which CONFIGURED rules reported, as opposed to which
+	// check. A finding several rules produced counts under each; a finding
+	// with no rule of its own is not counted.
+	if len(r.Rules) > 0 {
 		output.WriteString("\nRules:\n")
-		for _, ruleName := range ruleNames {
-			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(ruleName), ruleCounts[ruleName]))
+		for _, rc := range r.Rules {
+			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(rc.Rule), rc.Findings))
 		}
 	}
 
-	writeSkippedSection(&output, skippedFiles)
-	writeDiagnosticsSection(&output, diagnostics)
+	writeSkippedSection(&output, r)
+	writeDiagnosticsSection(&output, r)
 
 	return output.String()
 }
 
-// writeSkippedSection renders skip acknowledgements as a non-issue "Skipped
-// files" section. Skip Messages are never counted as issues (spec §6).
-func writeSkippedSection(output *strings.Builder, skippedFiles []structs.Message) {
-	if len(skippedFiles) == 0 {
-		return
+// label names a file or an archive member: its path, a member's after its
+// archive's path.
+func label(archive, path string) string {
+	if archive != "" {
+		return archive + " > " + path
 	}
+	return path
+}
 
-	output.WriteString(fmt.Sprintf("\n⏭️  Skipped files (%d):\n", len(skippedFiles)))
-	for _, msg := range skippedFiles {
-		var name string
-		switch source := msg.Source.(type) {
-		case structs.File:
-			name = source.QualifiedName()
-		case structs.Repository:
-			name = "repository"
+// writeSkippedSection renders the skips as a non-issue section: the files'
+// in the report's order, then the repository's. Skips are never counted as
+// issues; the count in the heading is the report's count of skipped files.
+func writeSkippedSection(output *strings.Builder, r *report.Report) {
+	rendered := false
+	line := func(name string, sk report.Skip) {
+		if !rendered {
+			output.WriteString(fmt.Sprintf("\n⏭️  Skipped files (%d):\n", r.Summary.FilesSkipped))
+			rendered = true
 		}
-		if msg.TestName != "" {
-			name += " [" + msg.TestName + "]"
+		output.WriteString(fmt.Sprintf("  • %s [%s]: %s\n", pcoutput.TermSafe(name), pcoutput.TermSafe(sk.Check), pcoutput.TermSafe(sk.Reason)))
+	}
+	for _, file := range r.Files {
+		for _, sk := range file.Skipped {
+			line(label(file.Archive, file.Path), sk)
 		}
-		output.WriteString(fmt.Sprintf("  • %s: %s\n", pcoutput.TermSafe(name), pcoutput.TermSafe(msg.Content)))
+	}
+	for _, sk := range r.Repository.Skipped {
+		line("(repository)", sk)
 	}
 }
 
 // writeDiagnosticsSection renders the run's operator-facing diagnostics.
-// Errors come before warnings so the worst news reads first. Info is
-// dropped deliberately, matching the JSON formatter's error/warning split
-// (pkg/output/json/formatter.go), and so is any unrecognised level: an
-// info-only run renders no section at all, not an empty heading.
-func writeDiagnosticsSection(output *strings.Builder, diagnostics []structs.Diagnostic) {
-	rendered := false
-	for _, level := range []structs.DiagLevel{structs.DiagError, structs.DiagWarning} {
-		prefix := "  ERROR   "
-		if level == structs.DiagWarning {
-			prefix = "  WARNING "
-		}
-		for _, d := range diagnostics {
-			if d.Level != level {
+// Errors come before warnings so the worst news reads first; the report
+// keeps no info notices, so an info-only run renders no section at all.
+func writeDiagnosticsSection(output *strings.Builder, r *report.Report) {
+	if len(r.Errors)+len(r.Warnings) == 0 {
+		return
+	}
+	output.WriteString("\n=== Diagnostics ===\n")
+	for _, level := range []struct {
+		prefix  string
+		notices []report.Notice
+	}{{"  ERROR   ", r.Errors}, {"  WARNING ", r.Warnings}} {
+		for _, n := range level.notices {
+			name := n.Name
+			if n.Path != "" {
+				name = label(n.Archive, n.Path)
+			}
+			if name != "" {
+				fmt.Fprintf(output, "%s%s: %s\n", level.prefix, pcoutput.TermSafe(name), pcoutput.TermSafe(n.Message))
 				continue
 			}
-			if !rendered {
-				output.WriteString("\n=== Diagnostics ===\n")
-				rendered = true
-			}
-			if d.Subject != "" {
-				fmt.Fprintf(output, "%s%s: %s\n", prefix, pcoutput.TermSafe(d.Subject), pcoutput.TermSafe(d.Message))
-				continue
-			}
-			fmt.Fprintf(output, "%s%s\n", prefix, pcoutput.TermSafe(d.Message))
+			fmt.Fprintf(output, "%s%s\n", level.prefix, pcoutput.TermSafe(n.Message))
 		}
 	}
 }

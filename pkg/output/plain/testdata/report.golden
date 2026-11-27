@@ -2,37 +2,29 @@
 Location: /scan
 Files scanned: 12
 
->>> KNOWN FLAW: "files" counts merged display names, plus 1 for the repository and 1 for metadata; the same count is "Files with issues" below.
-❌ Found 15 issues in 9 files:
+❌ Found 15 issues:
 
-🏷  Metadata Issues:
-  • package "pkg-one", field "author": required, but not set
-  • resource "results.csv", field "restricted_level": must be "public", got: private
+📄 a/data.zip (1 issues):
+  • File name 'data.zip' is too generic
 
-📁 Repository Issues:
-  • No ReadMe file found in the package.
+📄 a/data.zip > readme.txt (1 issues):
+  • Found keyword 'password' in line 1
 
->>> KNOWN FLAW: a/data.zip and b/data.zip are one block.
-📄 data.zip (2 issues):
-  • IsValidName (2 occurrences):
-    - File name 'data.zip' is too generic
-    - File name 'data.zip' is too generic
+📄 a/notes.txt (2 issues):
+  • Found keyword 'password' in line 3
+  • File name 'notes.txt' does not follow the naming convention
 
-📄 data.zip > config/.env (1 issues):
+📄 b/data.zip (1 issues):
+  • File name 'data.zip' is too generic
+
+📄 b/data.zip > config/.env (1 issues):
   • Possible secret(s) detected: generic-api-key (line 1)
 
->>> KNOWN FLAW: the readme.txt members of a/data.zip and b/data.zip are one block.
-📄 data.zip > readme.txt (2 issues):
-  • IsFreeOfKeywords (2 occurrences):
-    - Found keyword 'password' in line 1
-    - Found keyword 'token' in line 2
+📄 b/data.zip > readme.txt (1 issues):
+  • Found keyword 'token' in line 2
 
->>> KNOWN FLAW: a/notes.txt and b/notes.txt are one block.
-📄 notes.txt (3 issues):
-  • File name 'notes.txt' does not follow the naming convention
-  • IsFreeOfKeywords (2 occurrences):
-    - Found keyword 'password' in line 3
-    - Found keyword 'secret' in line 7
+📄 b/notes.txt (1 issues):
+  • Found keyword 'secret' in line 7
 
 📄 readme.txt (1 issues):
   • Found keyword 'todo' in line 5
@@ -40,23 +32,32 @@ Files scanned: 12
 📄 repository (1 issues):
   • File name 'repository' has no extension
 
->>> KNOWN FLAW: two CKAN resources named results.csv are one block.
-📄 results.csv (2 issues):
-  • IsFreeOfKeywords (2 occurrences):
-    - Found keyword 'confidential' in line 4
-    - Found keyword 'internal' in line 9
+>>> KNOWN FLAW: two CKAN resources named results.csv have the same label; only the order tells them apart.
+📄 results.csv (1 issues):
+  • Found keyword 'confidential' in line 4
+
+📄 results.csv (1 issues):
+  • Found keyword 'internal' in line 9
+
+📁 Repository Issues:
+  • No ReadMe file found in the package.
+
+🏷  Metadata Issues:
+  • package "pkg-one", field "author": required, but not set
+  • resource "results.csv", field "restricted_level": must be "public", got: private
 
 === Summary ===
 Total issues: 15
-Files with issues: 9/12
+Files with issues: 8/12
+File issues: 12
+Repository issues: 1
+Metadata issues: 2
 
 Issue types:
-  • Equals: 1
   • HasReadme: 1
   • IsFreeOfKeywords: 7
   • IsFreeOfSecrets: 1
   • IsValidName: 4
-  • Required: 1
 
 Rules:
   • keywords: 7
@@ -65,18 +66,17 @@ Rules:
   • readme: 1
   • secrets: 1
 
-⏭️  Skipped files (6):
-  • big.xlsx [IsFreeOfKeywords]: Skipped content scan of file: container could not be parsed.
-  • big.xlsx [IsFreeOfSecrets]: Skipped secrets scan of file: container could not be parsed.
-  • repository [IsFreeOfSecrets]: Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).
-  • data.zip > secret.txt [IsFreeOfKeywords]: Skipped content scan of archive member: member is encrypted.
-  • notes.txt [IsFreeOfKeywords]: Skipped content scan of file: file could not be read.
->>> KNOWN FLAW: the file named repository and the repository are both listed as "repository".
+⏭️  Skipped files (4):
+  • a/data.zip > secret.txt [IsFreeOfKeywords]: Skipped content scan of archive member: member is encrypted.
+  • b/notes.txt [IsFreeOfKeywords]: Skipped content scan of file: file could not be read.
   • repository [IsFreeOfKeywords]: Binary file detected
+  • tables/big.xlsx [IsFreeOfKeywords]: Skipped content scan of file: container could not be parsed.
+  • tables/big.xlsx [IsFreeOfSecrets]: Skipped secrets scan of file: container could not be parsed.
+  • (repository) [IsFreeOfSecrets]: Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).
 
 === Diagnostics ===
   ERROR   results.csv: open /store/resources/abc/def/0123456789: permission denied
   ERROR   Secrets scan could not start the scanner
-  WARNING notes.txt: a/notes.txt: invalid UTF-8, scanned as binary
-  WARNING notes.txt: b/notes.txt: invalid UTF-8, scanned as binary
+  WARNING a/notes.txt: a/notes.txt: invalid UTF-8, scanned as binary
+  WARNING b/notes.txt: b/notes.txt: invalid UTF-8, scanned as binary
   WARNING CKAN answered slowly
