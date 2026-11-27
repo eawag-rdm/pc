@@ -18,7 +18,6 @@ import (
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -656,8 +655,8 @@ func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 // TestHandler_Analyze_ConcurrentPDF_RaceClean drives many concurrent analyses of
 // a PDF-bearing package through the real handler. It must be green under
 // `go test -race`, and each response must list only its own run's PDF: the
-// list is per run (analysis.Result.PDFFiles), and the GlobalLogger reset is
-// serialized by analysisMu, so there is no cross-request data bleed (§6, §9).
+// list and the diagnostics are per run, so there is no cross-request data
+// bleed (§6, §9).
 func TestHandler_Analyze_ConcurrentPDF_RaceClean(t *testing.T) {
 	ckan, pcConfig := makePDFCKAN(t)
 	defer ckan.Close()
@@ -966,15 +965,8 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 // ckan_probe_failed, and the cache still works - the second request is served
 // from the entry the first one stored, found by the post-fetch cache read. The
 // probe's own CKAN warning must also stay out of the request's scan
-// diagnostics, which is what running the per-request reset after the probe buys.
+// diagnostics: the probe reports to no run.
 func TestHandler_Analyze_ProbeFailure_FallsThrough(t *testing.T) {
-	// Buffering mode, as the server sets it at boot: only then does a collector
-	// warning reach analysis.Run's drain at all, so only then is the leak this
-	// test guards against reachable.
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	t.Cleanup(func() { output.GlobalLogger.ClearMessages() })
-
 	var mu sync.Mutex
 	calls := newCKANCalls()
 	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -14,26 +14,25 @@ import (
 // diagnostics: one soft skip acknowledgement per distinct affected file
 // (Subject, for diagnostics that carry no File), and subject-less diagnostics log-only. It covers both
 // sources, since analysis.Run hands the handler one merged set: diagnostics the
-// engine returned by value, and diagnostics it drained from the global.
+// engine returned by value, and diagnostics it drained from the run's logger.
 func TestConvertScanDiagnostics(t *testing.T) {
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
+	var logger output.Logger
 
 	// Two diagnostics for the SAME file, one for another file, one subject-less.
 	// data.csv's File is named by its name alone, like a name-only diagnostic's.
 	dataCSV := structs.File{Path: "data.csv", Name: "data.csv", RelPath: "data.csv"}
-	output.GlobalLogger.FileWarningOf(dataCSV, "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
-	output.GlobalLogger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
-	output.GlobalLogger.Warning("CKAN request failed with status code 500")
+	logger.FileWarningOf(dataCSV, "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
+	logger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
+	logger.Warning("CKAN request failed with status code 500")
 
 	// analysis.Run hands the handler the run's WHOLE diagnostic set: what it
-	// drained from the global (the three above) plus what the check engine
+	// drained from the run's logger (the three above) plus what the check engine
 	// returned by value (the two name-only ones below). Both classes must be
 	// split the same way.
 	nameOnly := func(subject, message string) structs.Diagnostic {
 		return structs.Diagnostic{Level: structs.DiagError, Message: message, Subject: subject, Timestamp: "2026-08-13T00:00:00Z"}
 	}
-	diags := append(output.GlobalLogger.Drain(),
+	diags := append(logger.Drain(),
 		nameOnly("archive.zip", "Processing archive 'archive.zip' failed: internal error"),
 		nameOnly("broken.zip", "Check IsFreeOfKeywords on file 'broken.zip' failed: internal error"),
 	)

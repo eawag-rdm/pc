@@ -918,17 +918,15 @@ func noFilesNotice() structs.Message {
 // no work. Reporting never changes the messages. The file phase is pooled, so
 // its messages arrive in completion order and the order varies between runs.
 //
-// The second return value carries the diagnostics THIS PACKAGE emits, neither
-// of them a finding: what happened to the SCAN (an archive whose file list could
-// not be read, a check that panicked), and - on a run that was not cancelled -
-// verdicts on the rule CONFIGURATION, namely a configured rule that matched no
-// file and two rules of one check that both applied to one file. Only two of
-// the four scopes are reported that way; newRuleReport says why the other two
-// cannot be.
-// pkg/utils no longer writes any of them to a process global. It is not yet the
-// run's whole set: pkg/readers, pkg/collectors and pkg/checks still emit through
-// output.GlobalLogger, so a caller wanting everything must drain that too -
-// internal/analysis.Run does exactly that and returns the union. See
+// The second return value carries the scan's diagnostics, none of them a
+// finding: first what pkg/checks and pkg/readers reported through the run's
+// Session, then what THIS PACKAGE emits - what happened to the SCAN (an archive
+// whose file list could not be read, a check that panicked), and - on a run
+// that was not cancelled - verdicts on the rule CONFIGURATION, namely a
+// configured rule that matched no file and two rules of one check that both
+// applied to one file. Only two of the four scopes are reported that way;
+// newRuleReport says why the other two cannot be. What the collectors reported
+// before the scan is not among them: internal/analysis.Run adds it. See
 // structs.Diagnostic for who may see which.
 //
 // The third return value is the run's PDF list: top-level files named like a
@@ -941,10 +939,11 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 	var messages []structs.Message
 	sink := &diagSink{rules: newRuleReport(plan)}
 
-	// The run's own state - the secrets scan's temp directory - lives in the
-	// session. End runs once every phase has returned, and each phase joins
-	// its workers before it returns; the defer also covers a panic escaping.
-	sess := plan.Begin()
+	// The run's own state - its diagnostics, the secrets scan's temp
+	// directory - lives in the session. End runs once every phase has returned,
+	// and each phase joins its workers before it returns; the defer also covers
+	// a panic escaping.
+	sess := plan.Begin(&sink.logger)
 	defer sess.End()
 	fileChecks := sess.Scope(checks.ScopeFile)
 	listChecks := sess.Scope(checks.ScopeArchiveFileList)
@@ -1025,7 +1024,7 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 	// a drain there would race goroutines still running checks. By the time each
 	// phase has returned, every worker it started is joined - which is also what
 	// makes the rule report's folded marks complete.
-	diagnostics := sink.drain()
+	diagnostics := append(sink.logger.Drain(), sink.drain()...)
 	// A cancelled run must not accuse the configuration: the scan stopped where
 	// the deadline caught it, so "this rule matched nothing" would be a statement
 	// about the walk rather than about the config - and on a server timeout it

@@ -13,7 +13,6 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 )
 
 // makeBrokenArchiveCKAN is makePDFCKAN's sibling: it serves one uploaded
@@ -49,18 +48,11 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 // It asserts PROVENANCE, not just presence, and that is deliberate. Asserting
 // only that the response holds an acknowledgement for broken.zip pins nothing:
 // pkg/readers emits its own subject-tagged warning for the same file through
-// the global logger, so the acknowledgement appears either way. Only the
+// the run's logger, so the acknowledgement appears either way. Only the
 // engine's own text ("archive filelist checks") is unique to the value channel.
-// The logger is therefore put in the mode server.New uses in production
-// (output.GlobalLogger.SetJSONMode in New), so the global's contribution is buffered and merged exactly
-// as it is in a real run.
 func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 	ckan, pcConfig, storage := makeBrokenArchiveCKAN(t)
 	defer ckan.Close()
-
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	t.Cleanup(func() { output.GlobalLogger.ClearMessages() })
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
@@ -124,9 +116,6 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 			pcConfig.Rules[i].Message = readmeMessage
 		}
 	}
-
-	output.GlobalLogger.ClearMessages()
-	t.Cleanup(func() { output.GlobalLogger.ClearMessages() })
 
 	handler := NewHandler(pcConfig, Config{}, slog.New(slog.NewJSONHandler(io.Discard, nil)), testPlan(pcConfig))
 

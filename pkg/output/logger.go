@@ -15,41 +15,34 @@ import (
 // depositor-facing response.
 type LogMessage = structs.Diagnostic
 
-// Logger provides configurable output destinations
+// Logger buffers the diagnostics of one run: each run makes its own and hands
+// it to whatever reports during the run - collectors, checks, readers - and
+// the run's entry point drains it into its result. The zero value is ready to
+// use, and it is safe for concurrent use. A nil *Logger discards what it is
+// given: for callers that report to no run.
 type Logger struct {
-	jsonMode bool
 	messages []LogMessage
 	mu       sync.Mutex
 }
 
-var GlobalLogger = &Logger{jsonMode: false, messages: []LogMessage{}}
-
-// SetJSONMode configures logger for JSON output mode
-func (l *Logger) SetJSONMode(enabled bool) {
-	l.jsonMode = enabled
-}
-
-// log buffers (JSON mode) or prints (CLI stream mode) one message. The printed
-// text is identical with or without a subject, so tagging a call site with a
-// subject never changes CLI output.
+// log buffers one message.
 func (l *Logger) log(level structs.DiagLevel, subject string, file *structs.File, format string, args ...interface{}) {
-	message := fmt.Sprintf(format, args...)
-	if l.jsonMode {
-		l.mu.Lock()
-		l.messages = append(l.messages, LogMessage{
-			Level:     level,
-			Message:   message,
-			Timestamp: time.Now().Format(time.RFC3339),
-			Subject:   subject,
-			File:      file,
-		})
-		l.mu.Unlock()
-	} else {
-		fmt.Println(message)
+	if l == nil {
+		return
 	}
+	message := fmt.Sprintf(format, args...)
+	l.mu.Lock()
+	l.messages = append(l.messages, LogMessage{
+		Level:     level,
+		Message:   message,
+		Timestamp: time.Now().Format(time.RFC3339),
+		Subject:   subject,
+		File:      file,
+	})
+	l.mu.Unlock()
 }
 
-// Warning prints warning messages to appropriate stream
+// Warning buffers a warning.
 func (l *Logger) Warning(format string, args ...interface{}) {
 	l.log(structs.DiagWarning, "", nil, format, args...)
 }
@@ -73,11 +66,4 @@ func (l *Logger) Drain() []LogMessage {
 	messages := l.messages
 	l.messages = nil
 	return messages
-}
-
-// ClearMessages clears the captured messages
-func (l *Logger) ClearMessages() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.messages = []LogMessage{}
 }

@@ -423,7 +423,7 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	doc := zipMember{docxDocPart, []byte(docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`))}
 	path := buildMemberZip(t, map[string][]byte{"dup.docx": buildDOCX(t, doc, doc)})
 
-	nfi := newWalker(context.Background(), archiveAt(path, "members.zip"),
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 		ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
 	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
 	skips := nfi.skips

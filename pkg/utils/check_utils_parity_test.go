@@ -12,7 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -82,12 +81,6 @@ func messageMultiset(messages []structs.Message) map[string]int {
 	return counts
 }
 
-// resetGlobalScanState clears the process-global state every run accumulates
-// into, so the second run starts from the first run's starting point.
-func resetGlobalScanState() {
-	output.GlobalLogger.ClearMessages()
-}
-
 // progressCall records one ProgressCallback invocation.
 type progressCall struct {
 	current int
@@ -102,18 +95,14 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []structs.File) {
 
 	plan := compilePlan(t, cfg)
 
-	resetGlobalScanState()
 	plain, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 
 	// Ticks are emitted from the pool's collect loop, which is this goroutine,
 	// so an unguarded slice is safe here. Ticking from a worker breaks it.
 	var calls []progressCall
-	resetGlobalScanState()
 	withProgress, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(p structs.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
-
-	resetGlobalScanState()
 
 	// Anti-vacuity: the repository checks alone (HasReadme fires on any fixture)
 	// must not keep this test green - the file pipeline has to produce messages.
@@ -261,11 +250,9 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 
 	// Ticks come from the collect loop, this goroutine - see assertEngineParity.
 	var calls []progressCall
-	resetGlobalScanState()
 	ApplyAllChecks(context.Background(), cfg, plan, files, func(p structs.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
-	resetGlobalScanState()
 
 	assertProgressAccounting(t, calls)
 }

@@ -1,6 +1,6 @@
 // Package analysis is the single entry point for RUNNING the checks, shared by
 // the CLI and the server: callers collect files, call Run, and render its
-// Result. The global logger is drained HERE (see Run).
+// Result.
 //
 // internal because the signature is provisional: it changes with the
 // check-rules rework, which makes check results value-returned.
@@ -23,15 +23,10 @@ import (
 type Result struct {
 	// Messages are the findings, metadata checks first (see Run).
 	Messages []structs.Message
-	// Diagnostics are the run's operator-facing notes. It is the whole run only
-	// under the precondition below: Run drains output.GlobalLogger into it, and
-	// that buffer holds anything only while the logger is in JSON (buffering)
-	// mode. In stream mode the logger PRINTS instead of buffering, so the ~44
-	// sites in pkg/readers, pkg/collectors, pkg/checks and pkg/server that still
-	// emit there contribute nothing here - silently. Both frontends set the mode
-	// at boot (SetJSONMode in main and in server.New); a test that does not is
-	// the case to watch. Frontends route these to their operator channel; structs.Diagnostic
-	// documents which of them may also be acknowledged to a depositor.
+	// Diagnostics are the run's operator-facing notes: what the collectors
+	// reported before Run, then the scan's. Frontends route these to their
+	// operator channel; structs.Diagnostic documents which of them may also be
+	// acknowledged to a depositor.
 	Diagnostics []structs.Diagnostic
 	// PDFFiles is the run's PDF list (utils.ApplyAllChecks says in which
 	// order). It belongs to this run alone: nothing carries it across runs.
@@ -57,31 +52,22 @@ type Result struct {
 // plan carries the bound rules of every check, compiled once at startup by each
 // frontend (checks.Compile) so a bad pattern or parameter fails the boot rather
 // than a run.
-// Run is also the run's single MERGE POINT for diagnostics: it drains
-// output.GlobalLogger - which the collectors have already written to by the time
-// it is called, and which pkg/readers and pkg/checks write to during it - and
-// concatenates the engine's own returned diagnostics. Frontends therefore
-// reassemble nothing; when the remaining producers move to the value channel,
-// the drain is one line to delete. The drain is Logger.Drain (take and clear
-// under one lock), so nothing emitted meanwhile is dropped.
-//
-// NOT SAFE FOR CONCURRENT USE, and the reason is not local: the drained buffer
-// is process-global, so two Runs in flight steal each other's diagnostics. The
-// server serializes whole analyses on Handler.analysisMu (taken in
-// Handler.runAnalysis) and the CLI runs one scan per process; a third caller
-// must provide the same guarantee. Passing the logger in would remove the constraint, at the cost of
-// a parameter every caller fills with the same global - revisit when the
-// remaining producers migrate.
-func Run(ctx context.Context, cfg config.Config, plan *checks.Plan, files []structs.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
+// Run is also the run's single MERGE POINT for diagnostics: it drains logger -
+// the run's own, which the collectors have written to by the time it is
+// called - and appends the diagnostics of the scan. Frontends therefore
+// reassemble nothing. Runs with loggers of their own share no diagnostics and
+// may run concurrently; the PDF worker pool, and its once-per-process startup
+// note, stay process-wide.
+func Run(ctx context.Context, logger *output.Logger, cfg config.Config, plan *checks.Plan, files []structs.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
 	messages := metadata.RunChecks(md)
 	fileMessages, diagnostics, pdfs := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)
-	// Diagnostics are GROUPED, not chronological: everything drained from the
-	// global first, then everything the engine returned. Each item carries its
-	// own emission Timestamp for a consumer that needs the real order.
+	// Diagnostics are GROUPED, not chronological: the collectors' first, then
+	// the checks' and readers', then the engine's own. Each item carries its own
+	// emission Timestamp for a consumer that needs the real order.
 	return Result{
 		Messages:    messages,
-		Diagnostics: append(output.GlobalLogger.Drain(), diagnostics...),
+		Diagnostics: append(logger.Drain(), diagnostics...),
 		PDFFiles:    pdfs,
 		Transient:   structs.AnyTransient(messages),
 	}

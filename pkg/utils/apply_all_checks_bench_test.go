@@ -156,7 +156,6 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 			// Untimed: the sinks must not grow across iterations, but the clear
 			// and the tracker's mutex round-trips are setup, not workload.
 			b.StopTimer()
-			resetGlobalScanState()
 			b.StartTimer()
 			benchPipelineMessages = engine()
 		}

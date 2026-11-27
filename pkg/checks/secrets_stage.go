@@ -476,6 +476,7 @@ func (a *archiveStage) end(ctx context.Context, skips []readers.Skip) {
 // copies written to the run's spool, in the order the scan staged them.
 type scanInput struct {
 	run    *Session
+	logger *output.Logger // the run's diagnostics
 	files  []structs.File // the rule's files, in repository order: stagedItem.file indexes them
 	inputs []stagedItem   // what the scanner is handed, in order
 	index  map[string]int // the path of each input -> its position in inputs
@@ -501,7 +502,7 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 	if sp.err != nil {
 		cause, err = "no temporary directory could be created", sp.err
 	}
-	output.GlobalLogger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(in.lost), err)
+	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(in.lost), err)
 	verb := "were"
 	if in.lost == 1 {
 		verb = "was"

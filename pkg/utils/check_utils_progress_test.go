@@ -113,7 +113,6 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	files := buildParityFixture(t) // >= 2 files: the file phase takes the pool
 	plan := compilePlan(t, *cfg)
 
-	resetGlobalScanState()
 	want, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(structs.Progress) {})
 
 	// Only the tick is guarded - the phase announcements run unguarded on this
@@ -121,14 +120,12 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	// behind them, not the one that opens it. It ticks on this goroutine too, so
 	// the counter needs no synchronisation.
 	panics := 0
-	resetGlobalScanState()
 	got, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(p structs.Progress) {
 		if p.Phase == structs.PhaseFileChecks && !p.Start {
 			panics++
 			panic("boom: simulated progress callback bug")
 		}
 	})
-	resetGlobalScanState()
 
 	if panics == 0 {
 		t.Fatal("the tick never fired - the guard went untested (did the tick's phase change?)")

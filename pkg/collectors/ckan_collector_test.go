@@ -100,7 +100,7 @@ func TestCkanCollectorRelPath(t *testing.T) {
 		{"url_type": "upload", "name": "data file.csv", "url": resURL(namedID, "data%20file.csv"), "size": float64(5)},
 		{"url_type": "upload", "name": "", "url": resURL(unnamedID, "blob.csv"), "size": float64(5)},
 	})
-	collected, err := CollectCkan(pkg, &config.CKANConfig{StoragePath: root})
+	collected, err := CollectCkan(pkg, &config.CKANConfig{StoragePath: root}, nil)
 	files := collected.Files
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -288,7 +288,7 @@ func TestCkanCollectorMissingAttrsNoPanic(t *testing.T) {
 	}
 
 	t.Run("ckan_storage_path missing", func(t *testing.T) {
-		_, err := CollectCkan(&ckan.Package{}, &config.CKANConfig{Missing: []string{"ckan_storage_path"}})
+		_, err := CollectCkan(&ckan.Package{}, &config.CKANConfig{Missing: []string{"ckan_storage_path"}}, nil)
 		if err == nil || err.Error() != "ckan_storage_path attribute not found or not a string" {
 			t.Errorf("err = %v, want the missing ckan_storage_path named", err)
 		}
@@ -312,7 +312,7 @@ func TestCkanCollectorMissingAttrsNoPanic(t *testing.T) {
 // dereference.
 func TestCkanCollectorMissingSectionNoPanic(t *testing.T) {
 	_, clientErr := NewCkanClient(nil)
-	_, collectErr := CollectCkan(&ckan.Package{}, nil)
+	_, collectErr := CollectCkan(&ckan.Package{}, nil, nil)
 	for _, err := range []error{clientErr, collectErr} {
 		if err == nil || !strings.Contains(err.Error(), "CkanCollector configuration is missing") {
 			t.Errorf("err = %v, want the missing configuration named", err)
@@ -356,7 +356,7 @@ func TestGetLocalResourcePath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := getLocalResourcePath(tt.resourceURL, tt.ckanStoragePath)
+			got, err := getLocalResourcePath(tt.resourceURL, tt.ckanStoragePath, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -431,7 +431,7 @@ func TestGetLocalResourcePathContainment(t *testing.T) {
 	const root = "/srv/ckan/storage"
 
 	url := "https://opendata.eawag.ch/dataset/d/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md"
-	got, err := getLocalResourcePath(url, root)
+	got, err := getLocalResourcePath(url, root, nil)
 	if err != nil {
 		if errors.Is(err, ErrResourceUnreadable) {
 			t.Fatalf("normal path was wrongly rejected as escaping: %v", err)
@@ -461,7 +461,7 @@ func TestResolveLocalResourceMissingOnDisk(t *testing.T) {
 	url := "https://opendata.eawag.ch/dataset/d/resource/" + resID + "/download/readme.md"
 
 	t.Run("missing file yields resource_unreadable sentinel", func(t *testing.T) {
-		got, err := resolveLocalResource(url, "readme.md", root)
+		got, err := resolveLocalResource(url, "readme.md", root, nil)
 		if err == nil {
 			t.Fatalf("expected an error for a missing file, got nil (path=%q)", got)
 		}
@@ -483,7 +483,7 @@ func TestResolveLocalResourceMissingOnDisk(t *testing.T) {
 			t.Fatalf("failed to write file: %v", err)
 		}
 
-		got, err := resolveLocalResource(url, "readme.md", root)
+		got, err := resolveLocalResource(url, "readme.md", root, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

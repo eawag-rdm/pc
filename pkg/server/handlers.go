@@ -51,7 +51,7 @@ type Handler struct {
 	ckan *ckan.Client
 
 	// logger is the slog JSON handler used for request/access and lifecycle
-	// logging. It is never used for check Messages (those stay in GlobalLogger).
+	// logging. It is never used for check Messages.
 	logger *slog.Logger
 	// contactMsg is the contact suffix shown in error envelopes, sourced once
 	// from the PC config's [server] section.
@@ -67,13 +67,10 @@ type Handler struct {
 	// handler; Build only reads it.
 	rules map[string]report.RuleInfo
 
-	// analysisMu is the single serialization gate (concurrency = 1, §4/§9). It
-	// serializes the part of Analyze that touches process-global state
-	// (output.GlobalLogger): the per-request reset and the analysis that
-	// accumulates into, then drains, that global. Without it, one request's
-	// reset can wipe (or race with) another in-flight request's accumulated
-	// diagnostics, bleeding data across responses. The Concurrency middleware's gate channel (sem) is the
-	// front door to this same single slot: it lets a request WAIT up to
+	// analysisMu is the single serialization gate (concurrency = 1, §4/§9): it
+	// serializes the CKAN fetch and the analysis of Analyze. The Concurrency
+	// middleware's gate channel (sem) is the front door to this same single
+	// slot: it lets a request WAIT up to
 	// analysisBusyWait for the slot and rejects with service_busy on timeout, so
 	// the middleware gate and analysisMu are one coherent concurrency=1 gate
 	// rather than two overlapping ones.
@@ -145,8 +142,7 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 	var sem chan struct{}
 	var allowedOrigins []string
 	var alerter *alerter
-	// The analysis gate is ALWAYS concurrency = 1 for race-safety: only one
-	// analysis may touch the process-global GlobalLogger at a time
+	// The analysis gate is ALWAYS concurrency = 1: one analysis at a time
 	// (§4/§9). The busy-wait duration is configurable; the capacity is not.
 	busyWait := time.Duration(config.DefaultServerAnalysisBusyWaitSeconds) * time.Second
 	if pcConfig != nil && pcConfig.Server != nil {
@@ -279,11 +275,8 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), configuredRequestTimeout(h.pcConfig))
 	defer cancel()
 
-	// 6-9. Run the CKAN package_show + analysis under analysisMu: the
-	// per-request reset and the collect/check work that accumulates into the
-	// process-global GlobalLogger must be one serialized unit, or a concurrent
-	// request's reset bleeds into / races with this one (§6, §9). The double fetch is
-	// collapsed (spec §5): package_show is the only call that
+	// 6-9. Run the CKAN package_show + analysis under analysisMu (§9). The
+	// double fetch is collapsed (spec §5): package_show is the only call that
 	// yields package data.
 	requestID := GetRequestID(r)
 	start := time.Now()
@@ -410,12 +403,11 @@ func configuredCkanRequestTimeout(pcConfig *config.Config) time.Duration {
 // latency, waited out while holding the single analysis slot.
 const ckanProbeTimeoutCap = 5 * time.Second
 
-// runAnalysis performs the global-state-touching part of an analysis under
-// analysisMu and returns the formatted JSON body plus the analyzed-file and
-// skipped counts. On failure it returns an empty body and a non-empty error
-// catalogue code for the caller to render. Holding analysisMu across the reset
-// and the collect/check work keeps the process-global GlobalLogger from leaking
-// or racing across concurrent requests (§6, §9). package_show is the single CKAN
+// runAnalysis performs an analysis under analysisMu and returns the formatted
+// JSON body plus the analyzed-file and skipped counts. On failure it returns an
+// empty body and a non-empty error catalogue code for the caller to render. The
+// run's diagnostics are its own (scanLog), so nothing of one request reaches
+// another's response (§6, §9). package_show is the single CKAN
 // call that yields package data (spec §5) and the only one whose outcome drives
 // the error mapping here; where there is a stored entry to revalidate it is
 // preceded by a package_search freshness probe that can answer the request from
@@ -432,12 +424,9 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		return cachedBody, 0, 0, true, "", ""
 	}
 
-	// Per-request reset of process-global state. GlobalLogger buffers check
-	// Messages, which leak/race across requests if not cleared at the start of
-	// each analysis (§6, §9). It has to happen AFTER the probe: the probe's
-	// transport warnings go to GlobalLogger too, and analysis.Run drains that
-	// buffer into this request's diagnostics.
-	output.GlobalLogger.ClearMessages()
+	// The run's diagnostics, from package_show on. The probe above reports to
+	// none: it maps nothing, and logs its own outcome.
+	scanLog := &output.Logger{}
 
 	// The package data comes from ONE call: package_show. Its outcome (a
 	// MalformedResourceError, a structured ckan.Error, the
@@ -452,7 +441,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// probe above spent delayed the request, it did not shorten this call.
 	ckanStart := time.Now()
 	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCkanRequestTimeout(h.pcConfig))
-	pkg, err := h.ckan.PackageShow(ckanCtx, packageID, token)
+	pkg, err := h.ckan.PackageShow(ckanCtx, scanLog, packageID, token)
 	ckanCancel()
 
 	// The fetched document's metadata_modified is what the entry is keyed on:
@@ -475,7 +464,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		// File mapping + local path resolution and the metadata mapping work from
 		// the fetched document (no further CKAN calls); the Malformed/Unreadable
 		// failures share the same catalogue mapping as fetch failures.
-		collected, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN)
+		collected, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN, scanLog)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
@@ -488,13 +477,13 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// an error: run the checks (which yield no file issues) and return a normal
 	// result. package_not_found is reserved for the CKAN 404 above.
 
-	// Run checks: metadata first, then the file checks (accumulate into
-	// GlobalLogger; the PDF list comes back in res). ctx carries the
+	// Run checks: metadata first, then the file checks (the diagnostics and
+	// the PDF list come back in res). ctx carries the
 	// whole-analysis deadline: the checks loop stops between files once it
 	// fires, so the spec's hard upper bound holds over the checks phase too -
 	// the handler then maps the expired context to analysis_timeout (504).
 	files := collected.Files
-	res := analysis.Run(ctx, *h.pcConfig, h.plan, files, collected.Metadata, nil)
+	res := analysis.Run(ctx, scanLog, *h.pcConfig, h.plan, files, collected.Metadata, nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {
@@ -503,8 +492,8 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 
 	// Server-mode response discipline (spec §3/§8: no internal paths, no raw
 	// diagnostics). analysis.Run returns the run's whole diagnostic set - what
-	// the engine produced plus what it drained from the buffered GlobalLogger -
-	// and it is split here by audience: the full raw detail (paths, causes) goes
+	// the collectors reported plus what the scan did - and it is split here by
+	// audience: the full raw detail (paths, causes) goes
 	// to the server log keyed by request_id, and the response instead gets ONE
 	// soft skip acknowledgement per affected file. The report is then built with
 	// NO diagnostics, so its warnings[]/errors[] arrays are always empty in
@@ -647,10 +636,7 @@ const unscannedReason = "The file could not be fully scanned."
 // (CKAN/transport/config notes) are log-only - see structs.Diagnostic for that
 // protocol.
 //
-// diags comes from analysis.Run, which has already drained the buffered
-// GlobalLogger into it, so both the engine's own diagnostics and those of the
-// packages still writing to the global arrive here. Must be called under
-// analysisMu.
+// diags comes from analysis.Run: the run's whole diagnostic set.
 func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, diags []structs.Diagnostic) []structs.Message {
 	if len(diags) == 0 {
 		return nil

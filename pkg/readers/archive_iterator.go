@@ -92,9 +92,10 @@ func (c *countingReader) Read(p []byte) (int, error) {
 //
 // ctx must be non-nil: it bounds PDF member extraction and, once cancelled,
 // ends the walk before the next PDF or OOXML member is extracted, while the
-// member walk at large is the caller's to stop.
-func WalkArchive(ctx context.Context, archive structs.File, lim ArchiveLimits, admit *selector.Selector, names *structs.ArchiveNameCollector, yield func(Member) bool) []Skip {
-	w := newWalker(ctx, archive, lim, admit)
+// member walk at large is the caller's to stop. The walk's diagnostics go to
+// logger.
+func WalkArchive(ctx context.Context, logger *output.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector, names *structs.ArchiveNameCollector, yield func(Member) bool) []Skip {
+	w := newWalker(ctx, logger, archive, lim, admit)
 	w.walk(names, yield)
 	return w.skips
 }
@@ -102,7 +103,8 @@ func WalkArchive(ctx context.Context, archive structs.File, lim ArchiveLimits, a
 // walker is one walk over one archive, on one goroutine.
 type walker struct {
 	ctx     context.Context
-	archive structs.File // as collected; the walk's diagnostics name it
+	logger  *output.Logger // the run's diagnostics
+	archive structs.File   // as collected; the walk's diagnostics name it
 	lim     ArchiveLimits
 	yield   func(Member) bool
 	stop    bool // yield returned false, or a cancelled ctx was seen
@@ -142,11 +144,11 @@ type walker struct {
 	sniffLen int
 }
 
-func newWalker(ctx context.Context, archive structs.File, lim ArchiveLimits, admit *selector.Selector) *walker {
+func newWalker(ctx context.Context, logger *output.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector) *walker {
 	if admit != nil && admit.Unfiltered() {
 		admit = nil
 	}
-	return &walker{ctx: ctx, archive: archive, lim: lim, admit: admit,
+	return &walker{ctx: ctx, logger: logger, archive: archive, lim: lim, admit: admit,
 		baseName: admit != nil && admit.Subject() == selector.SubjectName}
 }
 
@@ -182,7 +184,7 @@ func (w *walker) walk(names *structs.ArchiveNameCollector, yield func(Member) bo
 
 // warn reports a diagnostic about the archive.
 func (w *walker) warn(format string, args ...interface{}) {
-	output.GlobalLogger.FileWarningOf(w.archive, format, args...)
+	w.logger.FileWarningOf(w.archive, format, args...)
 }
 
 // openFailed reports and records an archive that could not be opened.
@@ -693,7 +695,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	// worker, and charging it here would let a busy pool silently consume
 	// this archive's scan budget. A crash retry's worker wait is the one
 	// exception, bounded like a timed-out document: its timeout plus the grace.
-	pageBlocks, truncated, extractTime, err := readPDF(w.ctx, data, limits)
+	pageBlocks, truncated, extractTime, err := readPDF(w.ctx, w.logger, data, limits)
 	w.pdfTime += extractTime
 
 	switch {

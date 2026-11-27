@@ -11,8 +11,9 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// read all files from a local directory
-func LocalCollector(path string, attrs config.LocalConfig) ([]structs.File, error) {
+// LocalCollector reads all files from a local directory; what it cannot read
+// it reports to logger.
+func LocalCollector(path string, attrs config.LocalConfig, logger *output.Logger) ([]structs.File, error) {
 	// Clean the path
 	cleanPath := filepath.Clean(path)
 
@@ -40,7 +41,7 @@ func LocalCollector(path string, attrs config.LocalConfig) ([]structs.File, erro
 
 	err := filepath.WalkDir(cleanPath, func(currentPath string, d os.DirEntry, err error) error {
 		if err != nil {
-			output.GlobalLogger.Warning("Warning: error accessing %s: %v", currentPath, err)
+			logger.Warning("Warning: error accessing %s: %v", currentPath, err)
 			return nil // Continue walking despite errors
 		}
 
@@ -51,7 +52,7 @@ func LocalCollector(path string, attrs config.LocalConfig) ([]structs.File, erro
 
 		// SkipAll (not a no-op continue) so the cap bounds worst-case I/O.
 		if attrs.MaxFileCount > 0 && int64(len(foundFiles)) >= attrs.MaxFileCount {
-			output.GlobalLogger.Warning("LocalCollector: maxFileCount (%d) reached; remaining entries under '%s' are not collected", attrs.MaxFileCount, cleanPath)
+			logger.Warning("LocalCollector: maxFileCount (%d) reached; remaining entries under '%s' are not collected", attrs.MaxFileCount, cleanPath)
 			return filepath.SkipAll
 		}
 
@@ -74,7 +75,7 @@ func LocalCollector(path string, attrs config.LocalConfig) ([]structs.File, erro
 			// Add regular files
 			info, err := d.Info()
 			if err != nil {
-				output.GlobalLogger.Warning("Warning: could not get info for file %s: %v", currentPath, err)
+				logger.Warning("Warning: could not get info for file %s: %v", currentPath, err)
 				return nil
 			}
 			file := structs.ToFile(currentPath, d.Name(), info.Size(), "")

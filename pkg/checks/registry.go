@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -135,7 +136,18 @@ type Batch struct {
 	// scan's temp directory. It is nil in the Plan, and in a Session that runs
 	// no secrets scan; only the batch copies such a Session serves carry it.
 	run *Session
+
+	// logger is the diagnostics of the run the batch serves: every batch copy
+	// a Session serves carries it. It is nil in the Plan, which discards.
+	logger *output.Logger
 }
+
+// Logger returns the diagnostics of the run the batch serves; nil (which
+// discards) outside a Session. The checks of this package read the field. It
+// is exported only for a check defined outside the package, which has no other
+// way to reach the run's logger: today that is the fixture check of
+// pkg/server's contract test, which reports the fixture's diagnostics.
+func (b *Batch) Logger() *output.Logger { return b.logger }
 
 // newBatch resolves the scan bounds every rule of one plan entry shares.
 func newBatch(general *config.GeneralConfig) *Batch {

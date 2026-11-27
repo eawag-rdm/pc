@@ -81,8 +81,8 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 	return &BoundRule{
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
-		applyRepo: func(_ context.Context, repository structs.Repository, _ *Batch, _ *selector.Selector) []structs.Message {
-			return readMeContainsTOC(repository, names)
+		applyRepo: func(_ context.Context, repository structs.Repository, batch *Batch, _ *selector.Selector) []structs.Message {
+			return readMeContainsTOC(repository, names, batch.logger)
 		},
 	}, nil
 }
@@ -122,8 +122,9 @@ func hasReadme(repository structs.Repository, names []string) []structs.Message 
 	return []structs.Message{{Content: "No ReadMe file at the top level of the repository.", Source: repository}}
 }
 
-// readMeContainsTOC reports the package files whose names the top-level readme does not mention.
-func readMeContainsTOC(repository structs.Repository, names []string) []structs.Message {
+// readMeContainsTOC reports the package files whose names the top-level readme
+// does not mention; a readme it cannot read is reported to logger.
+func readMeContainsTOC(repository structs.Repository, names []string, logger *output.Logger) []structs.Message {
 	// if no readme, the check is not applicable
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {
@@ -134,7 +135,7 @@ func readMeContainsTOC(repository structs.Repository, names []string) []structs.
 	content, err := os.ReadFile(readmeFile.Path)
 
 	if err != nil {
-		output.GlobalLogger.FileWarningOf(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
+		logger.FileWarningOf(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
 		reason := "Skipped table-of-contents check: the ReadMe could not be read."
 		skip := structs.Skip(readmeFile, reason)
 		skip.Transient = readers.IsTransientReadError(err)

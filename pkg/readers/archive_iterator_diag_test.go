@@ -11,17 +11,12 @@ import (
 // TestIteratorDiagnosticCarriesArchive: the walk's diagnostics carry the
 // archive's File.
 func TestIteratorDiagnosticCarriesArchive(t *testing.T) {
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	t.Cleanup(func() {
-		output.GlobalLogger.ClearMessages()
-		output.GlobalLogger.SetJSONMode(false)
-	})
 	archive := structs.File{Path: "/scan/a/x.rar", Name: "x.rar", RelPath: "a/x.rar", DisplayName: "x.rar"}
 
-	WalkArchive(context.Background(), archive, testMemberLimits, nil, nil, func(Member) bool { return true })
+	var logger output.Logger
+	WalkArchive(context.Background(), &logger, archive, testMemberLimits, nil, nil, func(Member) bool { return true })
 
-	diags := output.GlobalLogger.Drain()
+	diags := logger.Drain()
 	if len(diags) != 1 {
 		t.Fatalf("want 1 diagnostic, got %+v", diags)
 	}

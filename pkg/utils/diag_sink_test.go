@@ -14,51 +14,12 @@ import (
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// bufferedGlobal puts the process logger in buffering mode and empties it, so a
-// test can assert where a diagnostic did NOT go. Without this the logger
-// defaults to stream mode, where log() prints and buffers nothing - and any
-// "it is not in the global" assertion would hold even if the diagnostic had
-// gone there. Not parallel-safe: SetJSONMode has no lock, and the buffer is
-// process-wide.
-func bufferedGlobal(t *testing.T) {
-	t.Helper()
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	t.Cleanup(func() { output.GlobalLogger.ClearMessages() })
-}
-
-// assertNotInGlobal fails if any buffered diagnostic contains substr.
-//
-// It matches on CONTENT rather than asserting the buffer is empty, and that is
-// not fussiness: sibling tests in this package deliberately leave a cancelled
-// scan running in a background goroutine (check_utils_ctx_test.go), and those
-// stragglers write to this process-global buffer at unpredictable moments. An
-// emptiness assertion is therefore flaky by construction - it was, and it
-// failed in full-package runs while passing in isolation. Content matching
-// still fails if the emission under test goes to the global.
-func assertNotInGlobal(t *testing.T, substr string) {
-	t.Helper()
-	for _, d := range output.GlobalLogger.Drain() {
-		if strings.Contains(d.Message, substr) {
-			t.Errorf("pkg/utils wrote this diagnostic to the global logger: %+v", d)
-		}
-	}
-}
-
 // TestResultValueEquivalence pins the whole point of the diagnostics return:
-// an unreadable archive is reported to the CALLER, by value, and nothing about
-// it is written to the process global.
-//
-// The plan is deliberately restricted to the archive-file-list scope: a
-// member-scope check would drive the archive iterator, which does still write
-// to the global, and the assertion would then fail for an unrelated reason.
+// an unreadable archive is reported to the CALLER, by value.
 func TestResultValueEquivalence(t *testing.T) {
-	bufferedGlobal(t)
-
 	dir := t.TempDir()
 	broken := filepath.Join(dir, "broken.zip")
 	testkit.WriteFile(t, broken, []byte("this is not a zip file"))
@@ -84,7 +45,6 @@ func TestResultValueEquivalence(t *testing.T) {
 	if !found {
 		t.Fatalf("unreadable archive produced no returned diagnostic, got %v", diags)
 	}
-	assertNotInGlobal(t, "reading archive file list")
 }
 
 // TestDiagnosticsSurviveCancellation covers the one behaviour the value channel
@@ -94,8 +54,6 @@ func TestResultValueEquivalence(t *testing.T) {
 // It does NOT pin where the drain sits: that rests on the join order (the
 // deferred stop runs wg.Wait before the phase returns), not on this test.
 func TestDiagnosticsSurviveCancellation(t *testing.T) {
-	bufferedGlobal(t)
-
 	files := writeTempFiles(t, 8)
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -118,7 +76,6 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 			t.Errorf("unexpected diagnostic: %+v", d)
 		}
 	}
-	assertNotInGlobal(t, "internal error")
 }
 
 // TestDiagSinkDrainTransfersOwnership pins that drain TAKES the diagnostics
@@ -179,7 +136,6 @@ func TestDiagnosticsFromParallelArchives(t *testing.T) {
 	if runtime.GOMAXPROCS(0) < 2 {
 		t.Skip("the parallel archive branch is gated on GOMAXPROCS > 1; this run would silently take the sequential one")
 	}
-	bufferedGlobal(t)
 
 	dir := t.TempDir()
 	var files []structs.File
@@ -252,22 +208,17 @@ func panickingPlan(scope checks.Scope) *checks.Plan {
 // progress callback: the run must return its diagnostics there too, not only
 // on the nil-progress path pinned above.
 func TestProgressReturnsDiagnostics(t *testing.T) {
-	bufferedGlobal(t)
-
 	files := writeTempFiles(t, 3)
 	_, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
 		panickingPlan(checks.ScopeFile), files, func(structs.Progress) {})
 
 	assertPanicDiagnostic(t, diags)
-	assertNotInGlobal(t, "internal error")
 }
 
 // TestRepositoryPhaseReturnsDiagnostics pins the sink threading of the
 // repository phase: shadowing its sink used to leave every test green. The
 // panicking check is acknowledged as skipped on the repository.
 func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
-	bufferedGlobal(t)
-
 	def := checks.CheckDef{
 		Name:   "panickingRepo",
 		Scopes: checks.ScopesOf(checks.ScopeRepository),
@@ -284,7 +235,6 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	files := writeTempFiles(t, 1)
 	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, files, nil)
 	assertPanicDiagnostic(t, diags)
-	assertNotInGlobal(t, "internal error")
 	skips := panicSkips(messages)
 	if len(skips) != 1 {
 		t.Fatalf("expected one skip of the panicking repository check, got %v", messages)
@@ -296,8 +246,6 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 // archive-member phase, unpinned for the same reason. That phase hands the
 // check the archive itself, so its skip is sourced there.
 func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
-	bufferedGlobal(t)
-
 	dir := t.TempDir()
 	path := filepath.Join(dir, "member.zip")
 	testkit.WriteFile(t, path, []byte("not a zip"))
@@ -306,7 +254,6 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
 		panickingPlan(checks.ScopeArchiveMember), files, nil)
 	assertPanicDiagnostic(t, diags)
-	assertNotInGlobal(t, "internal error")
 	var skips []structs.Message
 	for _, m := range panicSkips(messages) {
 		if m.TestName == "panicking" {
@@ -323,8 +270,6 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 // check panicking on every member of an archive is acknowledged once, on the
 // archive, while its healthy sibling still runs on every member.
 func TestArchiveFileListPanicSkipsOncePerCheck(t *testing.T) {
-	bufferedGlobal(t)
-
 	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
 		panic("boom: simulated check bug")
 	})
@@ -358,8 +303,6 @@ func TestArchiveFileListPanicSkipsOncePerCheck(t *testing.T) {
 // the panic still leaves the folded skip: the member walk stops, it does not
 // drop what it has collected.
 func TestArchiveFileListPanicSkipSurvivesCancel(t *testing.T) {
-	bufferedGlobal(t)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
@@ -379,8 +322,6 @@ func TestArchiveFileListPanicSkipSurvivesCancel(t *testing.T) {
 // into its recover path. Every check of the pass is acknowledged once on the
 // archive, including one listed in both entry lists of the fused walk.
 func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
-	bufferedGlobal(t)
-
 	// A nil rule panics in (*checks.BoundRule).Match, called by matchRules
 	// while archiveFileListMemberChecks selects the checks for a member -
 	// before safeRunCheck runs, so only the whole-archive guard can recover it.

@@ -17,7 +17,6 @@ import (
 
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -483,7 +482,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	// This prevents conflicting behavior where archive is listed as "skipped" but contents still scanned
 	fileInfo, err := os.Stat(file.Path)
 	if err != nil {
-		output.GlobalLogger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
+		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
 		// One of a format this pass does not handle is acknowledged at file scope.
 		if !readers.IsSupportedArchive(file.Name) {
 			return messages
@@ -524,7 +523,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every
 	// caller but the one dispatch routine that fuses the two walks.
-	skips := readers.WalkArchive(ctx, file, batch.limits, batch.admit, file.MemberNames, func(m readers.Member) bool {
+	skips := readers.WalkArchive(ctx, batch.logger, file, batch.limits, batch.admit, file.MemberNames, func(m readers.Member) bool {
 		// Cancellation is observed per MEMBER: the member in progress finishes,
 		// the walk stops, and the messages (plus the walk's acknowledgements
 		// below) stand as partial results.
@@ -604,7 +603,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 	// Check file size limit for content scanning
 	fileInfo, err := os.Stat(file.Path)
 	if err != nil {
-		output.GlobalLogger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
+		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
 		return append(messages, fileReadSkip(file, err)...)
 	}
 	// Collectors list directories and special files too; only a regular file has
@@ -632,7 +631,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 	// text, BEFORE the text sniff. One that is not really a zip or a PDF falls
 	// through (ok = false), so a text file misnamed .xlsx keeps being scanned as
 	// text below. The run's secrets scan, if any, is handed the same text.
-	text, skips, ok := extractFileText(ctx, file, batch.limits)
+	text, skips, ok := extractFileText(ctx, batch.logger, file, batch.limits)
 	batch.run.offerText(ctx, batch, file, text, skips, ok)
 	if ok {
 		notes := acks(contentScan, file, skips)
@@ -650,7 +649,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 
 	isText, err := isTextFile(file.Path, file.Name)
 	if err != nil {
-		output.GlobalLogger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
+		batch.logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
 		return append(messages, fileReadSkip(file, err)...)
 	}
 
@@ -662,7 +661,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 		// Use regular reading for smaller files
 		content, err := os.ReadFile(file.Path)
 		if err != nil {
-			output.GlobalLogger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
+			batch.logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
 			return append(messages, fileReadSkip(file, err)...)
 		}
 		body := [][]byte{content}
@@ -752,7 +751,7 @@ func streamKeywords(ctx context.Context, file structs.File, size int64, batch *B
 		}
 	})
 	if err != nil {
-		output.GlobalLogger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
+		batch.logger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
 		if errors.Is(err, errStreamTooLarge) {
 			// As at the content-scan gate: an archive is left to the archive pass.
 			if file.IsArchive {

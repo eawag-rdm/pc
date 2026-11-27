@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
@@ -78,12 +79,6 @@ func planFor(t *testing.T, cfg config.Config) *checks.Plan {
 	return plan
 }
 
-// resetGlobalScanState clears the process-global state the checks accumulate
-// into, so each Run starts from the same point.
-func resetGlobalScanState() {
-	output.GlobalLogger.ClearMessages()
-}
-
 func isMetadataMessage(m structs.Message) bool {
 	_, ok := m.Source.(*metadata.Entity)
 	return ok
@@ -105,9 +100,7 @@ func TestRun_NilMetadata(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
 
-	resetGlobalScanState()
-	messages := Run(context.Background(), cfg, planFor(t, cfg), files, nil, nil).Messages
-	resetGlobalScanState()
+	messages := Run(context.Background(), &output.Logger{}, cfg, planFor(t, cfg), files, nil, nil).Messages
 
 	if countFileMessages(messages) == 0 {
 		t.Fatal("no File-sourced messages - the file pipeline did not run")
@@ -131,9 +124,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}
 
-	resetGlobalScanState()
-	messages := Run(context.Background(), cfg, planFor(t, cfg), files, md, nil).Messages
-	resetGlobalScanState()
+	messages := Run(context.Background(), &output.Logger{}, cfg, planFor(t, cfg), files, md, nil).Messages
 
 	if len(messages) <= len(want) {
 		t.Fatalf("got %d messages, want more than the %d metadata ones", len(messages), len(want))
@@ -166,11 +157,9 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	// safe here.
 	var calls []structs.Progress
 
-	resetGlobalScanState()
-	messages := Run(context.Background(), cfg, planFor(t, cfg), files, nil, func(p structs.Progress) {
+	messages := Run(context.Background(), &output.Logger{}, cfg, planFor(t, cfg), files, nil, func(p structs.Progress) {
 		calls = append(calls, p)
 	}).Messages
-	resetGlobalScanState()
 
 	if len(calls) == 0 {
 		t.Fatal("progress callback never fired - Run did not hand it to ApplyAllChecks")
@@ -187,51 +176,84 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	}
 }
 
-// TestRun_MergesGlobalAndEngineDiagnostics pins Run as the run's single merge
-// point: what other packages still write to output.GlobalLogger and what the
-// engine returns by value both come back in one Result.Diagnostics, and the
-// buffer is left empty so a second run cannot inherit the first one's notes.
-func TestRun_MergesGlobalAndEngineDiagnostics(t *testing.T) {
+// runWithDiagnostics runs the pipeline over buildFiles plus an archive named
+// name whose bytes are not a zip, with logger holding a collector's warning
+// about collected - what a collector emits before Run. It returns the indexes
+// in the result's diagnostics of the collector's warning, of the archive walk's
+// (pkg/readers, through the run's Session) and of the engine's own about the
+// archive's file list, -1 for one that is missing.
+func runWithDiagnostics(t *testing.T, logger *output.Logger, collected, name string) (res Result, fromCollector, fromWalk, fromEngine int) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
-
-	resetGlobalScanState()
-	output.GlobalLogger.SetJSONMode(true)
-	t.Cleanup(resetGlobalScanState)
-
-	// Stands in for the packages that still emit through the global (readers,
-	// collectors, checks): emitted before Run, exactly as a collector's would be.
-	output.GlobalLogger.FileWarningOf(structs.File{Path: "/collected/data.csv", Name: "data.csv"}, "planted by a collector")
-
-	// And a file the ENGINE itself will report on: bytes that are not the
-	// archive the name claims, so the archive-file-list phase emits into the
-	// sink and that diagnostic comes back by value. Both halves of the merge
-	// must be present - asserting only the global half leaves "Run drops
-	// everything the engine returned" green.
-	dir := t.TempDir()
-	broken := filepath.Join(dir, "broken.zip")
+	logger.FileWarningOf(structs.File{Path: "/collected/" + collected, Name: collected}, "planted by a collector")
+	broken := filepath.Join(t.TempDir(), name)
 	testkit.WriteFile(t, broken, []byte("not a zip at all"))
 	files = append(files, structs.ToFile(broken, "", -1, ""))
 
-	res := Run(context.Background(), cfg, planFor(t, cfg), files, nil, nil)
+	res = Run(context.Background(), logger, cfg, planFor(t, cfg), files, nil, nil)
 
-	var fromGlobal, fromEngine bool
-	for _, d := range res.Diagnostics {
-		if d.Message == "planted by a collector" && d.Subject == "data.csv" {
-			fromGlobal = true
+	fromCollector, fromWalk, fromEngine = -1, -1, -1
+	for i, d := range res.Diagnostics {
+		switch {
+		case d.Message == "planted by a collector" && d.Subject == collected:
+			fromCollector = i
+		case strings.Contains(d.Message, "archive content checks") && d.Subject == name:
+			fromWalk = i
+		case strings.Contains(d.Message, "archive filelist checks") && d.Subject == name:
+			fromEngine = i
 		}
-		if strings.Contains(d.Message, "archive filelist checks") && d.Subject == "broken.zip" {
-			fromEngine = true
+	}
+	return res, fromCollector, fromWalk, fromEngine
+}
+
+// TestRun_MergesDiagnostics pins Run as the run's single merge point: what the
+// collectors wrote to the run's logger, what checks and readers reported
+// during the scan and what the engine returns by value all come back in one
+// Result.Diagnostics, in that order, and the logger is left empty.
+func TestRun_MergesDiagnostics(t *testing.T) {
+	var logger output.Logger
+	res, fromCollector, fromWalk, fromEngine := runWithDiagnostics(t, &logger, "data.csv", "broken.zip")
+	if fromCollector < 0 || fromWalk < 0 || fromEngine < 0 {
+		t.Fatalf("collector %d, walk %d, engine %d: one is missing from %v", fromCollector, fromWalk, fromEngine, res.Diagnostics)
+	}
+	if fromCollector > fromWalk || fromWalk > fromEngine {
+		t.Errorf("collector %d, walk %d, engine %d: want them in that order", fromCollector, fromWalk, fromEngine)
+	}
+	if buffered := logger.Drain(); len(buffered) != 0 {
+		t.Errorf("Run must drain the logger, it still holds %v", buffered)
+	}
+}
+
+// TestRun_ConcurrentRunsKeepTheirDiagnostics pins that runs with loggers of
+// their own share no diagnostics: two runs at once each get exactly their own.
+func TestRun_ConcurrentRunsKeepTheirDiagnostics(t *testing.T) {
+	type outcome struct {
+		res                             Result
+		fromCollector, fromWalk, engine int
+	}
+	names := [2][2]string{{"one.csv", "one.zip"}, {"two.csv", "two.zip"}}
+	var got [2]outcome
+	var wg sync.WaitGroup
+	for i, n := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var o outcome
+			o.res, o.fromCollector, o.fromWalk, o.engine = runWithDiagnostics(t, &output.Logger{}, n[0], n[1])
+			got[i] = o
+		}()
+	}
+	wg.Wait()
+	for i, o := range got {
+		if o.fromCollector < 0 || o.fromWalk < 0 || o.engine < 0 {
+			t.Errorf("run %d lost its own diagnostics: %v", i, o.res.Diagnostics)
 		}
-	}
-	if !fromGlobal {
-		t.Errorf("Run did not merge the buffered global diagnostics, got %v", res.Diagnostics)
-	}
-	if !fromEngine {
-		t.Errorf("Run did not merge the diagnostics the engine returned, got %v", res.Diagnostics)
-	}
-	if buffered := output.GlobalLogger.Drain(); len(buffered) != 0 {
-		t.Errorf("Run must drain the buffer, it still holds %v", buffered)
+		other := names[1-i]
+		for _, d := range o.res.Diagnostics {
+			if d.Subject == other[0] || d.Subject == other[1] {
+				t.Errorf("run %d got the other run's diagnostic %+v", i, d)
+			}
+		}
 	}
 }
 
@@ -245,7 +267,7 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 			{Name: name, Path: "/nowhere/" + name, Suffix: ".pdf"},
 			{Name: "notes.txt", Path: "/nowhere/notes.txt", Suffix: ".txt"},
 		}
-		res := Run(context.Background(), config.Config{}, plan, files, nil, nil)
+		res := Run(context.Background(), &output.Logger{}, config.Config{}, plan, files, nil, nil)
 		if len(res.PDFFiles) != 1 || res.PDFFiles[0].Name != name {
 			t.Errorf("run over %s: PDFFiles = %+v, want [%q]", name, res.PDFFiles, name)
 		}
@@ -269,7 +291,7 @@ func TestRun_Transient(t *testing.T) {
 			Rules: []*checks.BoundRule{{Rule: "skipRepo"}},
 		}}})
 		files := []structs.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
-		res := Run(context.Background(), config.Config{}, plan, files, buildMetadata(), nil)
+		res := Run(context.Background(), &output.Logger{}, config.Config{}, plan, files, buildMetadata(), nil)
 		if res.Transient != transient {
 			t.Errorf("a run whose skip has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}

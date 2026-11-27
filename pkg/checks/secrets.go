@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -168,7 +167,7 @@ func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secre
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
-	in := scanInput{run: batch.run}
+	in := scanInput{run: batch.run, logger: batch.logger}
 	return runSecretsScan(ctx, &in, repo, scanner, attrs, batch.limits, batch.maxContentScan, memberFilter)
 }
 
@@ -277,7 +276,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 		}
 		// The error can carry the scanner's stderr, which names server paths:
 		// it goes to the log, and the acknowledgement gets a fixed text.
-		output.GlobalLogger.Warning("IsFreeOfSecrets: %v", err)
+		in.logger.Warning("IsFreeOfSecrets: %v", err)
 		reason := scannerFailedReason
 		if scanCtx.Err() == context.DeadlineExceeded {
 			reason = scannerTimedOutReason
@@ -320,7 +319,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
-		output.GlobalLogger.FileWarningOf(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
+		in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
 		skip := structs.Skip(f, fileStatFailedReason)
 		skip.Transient = readers.IsTransientReadError(err)
 		return []structs.Message{skip}
@@ -332,10 +331,10 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 		in.lost++
 		return nil
 	}
-	text, skips, ok := extractFileText(ctx, f, limits)
+	text, skips, ok := extractFileText(ctx, in.logger, f, limits)
 	if !ok {
 		if err := in.addFile(i); err != nil {
-			output.GlobalLogger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
+			in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
 			skip := structs.Skip(f, fileStatFailedReason)
 			skip.Transient = readers.IsTransientReadError(err)
 			return []structs.Message{skip}
@@ -373,7 +372,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.Archi
 	} else {
 		in.run.walks.Add(1)
 		a := in.run.newArchiveStage(&rec)
-		skips := readers.WalkArchive(ctx, archive, limits, memberFilter, nil, func(m readers.Member) bool {
+		skips := readers.WalkArchive(ctx, in.logger, archive, limits, memberFilter, nil, func(m readers.Member) bool {
 			if ctx.Err() != nil {
 				return false
 			}
@@ -421,7 +420,7 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.M
 			} else {
 				// Never name the path: it may be a temp copy, which means
 				// nothing to the reader and is gone once the run ends.
-				output.GlobalLogger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
+				in.logger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
 				hits.pos, hits.source = len(in.inputs), structs.Repository{}
 			}
 			perFile[fd.Path] = hits

@@ -118,7 +118,7 @@ func scan7z(path string, limit uint64) (map[string][]byte, []Skip) {
 	if limit != 0 {
 		limits.MaxTotalMemory = int64(limit)
 	}
-	u := newWalker(context.Background(), archiveAt(path, "dict.7z"), limits, nil)
+	u := newWalker(context.Background(), nil, archiveAt(path, "dict.7z"), limits, nil)
 	return drainMembers(u), u.skips
 }
 

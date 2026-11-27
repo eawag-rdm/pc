@@ -10,6 +10,7 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -120,13 +121,13 @@ func runRule(t testing.TB, name string, cfg config.Config, scope Scope, file str
 // the file set before the check sees it.
 func runRepoRule(t testing.TB, name string, cfg config.Config, repository structs.Repository) []structs.Message {
 	t.Helper()
-	return runRepoRuleIn(t, context.Background(), NewRegistry(), name, cfg, repository)
+	return runRepoRuleIn(t, context.Background(), NewRegistry(), name, cfg, repository, nil)
 }
 
 // runRepoRuleIn is runRepoRule against registry and under ctx, in a run of
 // its own - Begin before, End after - as the engine runs it: the secrets
 // check runs only in one.
-func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository structs.Repository) []structs.Message {
+func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository structs.Repository, logger *output.Logger) []structs.Message {
 	t.Helper()
 	bindTestRuleIn(t, registry, name, cfg, ScopeRepository) // fails a fixture that plans no such rule, naming why
 	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
@@ -137,7 +138,7 @@ func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name st
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
 	}
-	sess := plan.Begin()
+	sess := plan.Begin(logger)
 	defer sess.End()
 	for _, entry := range sess.Scope(ScopeRepository) {
 		if entry.Def.Name == name {

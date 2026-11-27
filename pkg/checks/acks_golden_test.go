@@ -170,7 +170,7 @@ func allSkipKinds() []readers.SkipKind {
 // words what it could not read.
 func extractAcks(t *testing.T, file structs.File, limits readers.ArchiveLimits) ackRun {
 	t.Helper()
-	_, skips, ok := extractFileText(context.Background(), file, limits)
+	_, skips, ok := extractFileText(context.Background(), nil, file, limits)
 	if !ok {
 		t.Fatalf("%s was not taken as a container", file.Name)
 	}

@@ -97,7 +97,7 @@ func fakeSecretsRegistry(fake *goScanner) Registry {
 // after, as the engine runs it.
 func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, repository structs.Repository, fake *goScanner) []structs.Message {
 	t.Helper()
-	return runRepoRuleIn(t, ctx, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, repository)
+	return runRepoRuleIn(t, ctx, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, repository, nil)
 }
 
 // testRun is a run for the tests that drive the secrets staging below the
@@ -660,22 +660,16 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 // can carry its stderr and name server paths - goes to the log; the fixed
 // acknowledgement text is pinned in acks.golden.
 func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	defer func() {
-		output.GlobalLogger.ClearMessages()
-		output.GlobalLogger.SetJSONMode(false)
-	}()
-
 	const serverPath = "/var/lib/ckan/resources/abc/def/0123456789"
 	content := tempFile([]byte("nothing\n"))
 	defer os.Remove(content)
 	file := structs.File{Path: content, Name: "data.txt", Size: 8}
 	fake := &goScanner{err: fmt.Errorf("betterleaks: exit status 2 (stderr: open %s: permission denied)", serverPath)}
-	runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
+	var logger output.Logger
+	runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake), "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, &logger)
 
 	logged := false
-	for _, d := range output.GlobalLogger.Drain() {
+	for _, d := range logger.Drain() {
 		logged = logged || strings.Contains(d.Message, serverPath)
 	}
 	if !logged {
@@ -1534,12 +1528,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 	plainFile := structs.File{Path: plain, Name: "plain.txt", Size: 8}
 
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	defer func() {
-		output.GlobalLogger.ClearMessages()
-		output.GlobalLogger.SetJSONMode(false)
-	}()
+	var logger output.Logger
 
 	tests := []struct {
 		name     string
@@ -1556,7 +1545,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")})}
+			in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), logger: &logger}
 			fake := &goScanner{}
 			limits := ackLimits
 			limits.MaxTotalMemory = 1 << 20 // room for the docx members under the OOXML budget
@@ -1586,7 +1575,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 		})
 	}
 	logged := false
-	for _, d := range output.GlobalLogger.Drain() {
+	for _, d := range logger.Drain() {
 		if strings.Contains(d.Message, "not scanned") {
 			logged = true
 			if d.Subject != "" {
@@ -1802,7 +1791,7 @@ func beginRun(t *testing.T, cfg config.Config, fake *goScanner) *Session {
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
 	}
-	sess := plan.Begin()
+	sess := plan.Begin(nil)
 	t.Cleanup(sess.End)
 	return sess
 }

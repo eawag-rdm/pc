@@ -11,7 +11,6 @@ import (
 
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 )
 
 // writeTimeoutMargin is added to the configured request timeout to derive the
@@ -88,12 +87,10 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
-	// slog JSON handler to stdout for request/access logging (§8). Check
-	// Messages are NOT routed through this; they stay in GlobalLogger, which is
-	// switched to JSON mode so per-request messages are buffered (and cleared at
-	// the top of each request) instead of printed to stdout.
+	// slog JSON handler to stdout for request/access logging (§8). A run's
+	// diagnostics are buffered per request and reach it as scan_diagnostic
+	// records (convertScanDiagnostics).
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	output.GlobalLogger.SetJSONMode(true)
 
 	// The TOML collector token is CLI-only. Blank it so the server can never
 	// authenticate upstream with it: per-request Bearer tokens (or anonymous

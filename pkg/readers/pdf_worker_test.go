@@ -221,7 +221,7 @@ func TestPDFWorkerDyingMidJobIsACrash(t *testing.T) {
 	// the corpse must not stay in the pool for the next file to trip over.
 	pool := stubWorkerPool(t, stubDieMidJob)
 
-	pages, truncated, err := ReadPDF(context.Background(), testkit.PDF("lost page"), testPDFLimits)
+	pages, truncated, err := ReadPDF(context.Background(), nil, testkit.PDF("lost page"), testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFWorkerCrashed, "a worker that died mid-job is a crash, not a parse failure")
 	assert.NotErrorIs(t, err, ErrPDFRuntime, "a crash on the document must not read as an unavailable engine")
 	assert.Nil(t, pages)
@@ -237,7 +237,7 @@ func TestPDFWorkerCrashIsRetriedOnAnotherWorker(t *testing.T) {
 	t.Setenv(pdfStubMarkerEnv, filepath.Join(t.TempDir(), "died"))
 	pool := stubWorkerPool(t, stubDieOnce)
 
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("retried page"), testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, testkit.PDF("retried page"), testPDFLimits)
 	require.NoError(t, err, "the retry on another worker must answer for the crashed one")
 	require.Len(t, pages, 1)
 	assert.Equal(t, "stub page", string(pages[0]))
@@ -261,7 +261,7 @@ func TestPDFWorkerCrashRetryGetsOnlyTheRemainingTime(t *testing.T) {
 	// binary before the retry's acquire deadline would let the crash stand.
 	limits.Timeout = stubSlowDie + timings.grace + 2*stubSlowHello
 
-	pages, _, extractTime, err := readPDF(context.Background(), testkit.PDF("hung page"), limits)
+	pages, _, extractTime, err := readPDF(context.Background(), nil, testkit.PDF("hung page"), limits)
 	assert.ErrorIs(t, err, ErrPDFTimeout, "the retry that never answers times out")
 	assert.Nil(t, pages)
 	raw, err := os.ReadFile(marker + stubTimeoutSuffix)
@@ -296,7 +296,7 @@ func TestPDFWorkerCrashRetryWaitsOnlyForTheRemainingTime(t *testing.T) {
 	// first attempt may overrun stubSlowDie by before no retry is tried at all.
 	limits.Timeout = stubSlowDie + timings.grace + stubSlowHello/2
 
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("late page"), limits)
+	pages, _, err := ReadPDF(context.Background(), nil, testkit.PDF("late page"), limits)
 	assert.ErrorIs(t, err, ErrPDFWorkerCrashed, "a retry that could not get a worker in time must leave the crash standing")
 	assert.Nil(t, pages)
 }
@@ -311,7 +311,7 @@ func TestPDFWorkerCrashWithoutTimeLeftIsNotRetried(t *testing.T) {
 	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 2, timings))
 	workers := make([]*pdfWorker, 0, 2)
 	for i := 0; i < 2; i++ {
-		w, err := pool.acquire(context.Background())
+		w, err := pool.acquire(context.Background(), nil)
 		require.NoError(t, err)
 		workers = append(workers, w)
 	}
@@ -321,7 +321,7 @@ func TestPDFWorkerCrashWithoutTimeLeftIsNotRetried(t *testing.T) {
 	limits := testPDFLimits
 	limits.Timeout = stubSlowDie + timings.grace/2
 
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("late page"), limits)
+	pages, _, err := ReadPDF(context.Background(), nil, testkit.PDF("late page"), limits)
 	assert.ErrorIs(t, err, ErrPDFWorkerCrashed, "the crash must stand when no retry fits in the timeout")
 	assert.Nil(t, pages)
 }
@@ -331,7 +331,7 @@ func TestPDFWorkerRefusingTheJobIsARuntimeError(t *testing.T) {
 	// reached it: that is the engine failing, not the document.
 	pool := stubWorkerPool(t, stubRefuseJob)
 
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("unsent page"), testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, testkit.PDF("unsent page"), testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime, "a job that never reached the worker is an engine failure")
 	assert.NotErrorIs(t, err, ErrPDFWorkerCrashed, "the document never reached the worker, so it cannot have crashed it")
 	assert.Nil(t, pages)
@@ -345,7 +345,7 @@ func TestPDFWorkerGarbledAnswerIsARuntimeError(t *testing.T) {
 	// job: that is the engine failing, not a crash the document caused.
 	pool := stubWorkerPool(t, stubGarbleAnswer)
 
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("garbled page"), testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, testkit.PDF("garbled page"), testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime, "an unreadable answer from a live worker is an engine failure")
 	assert.NotErrorIs(t, err, ErrPDFWorkerCrashed, "a worker that answered did not crash")
 	assert.Nil(t, pages)
@@ -360,7 +360,7 @@ func TestPDFWorkerDeadWhileIdleIsReplaced(t *testing.T) {
 	pool := singleWorkerPool(t)
 	data := testkit.PDF("worker crash page")
 
-	pages, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 
@@ -369,7 +369,7 @@ func TestPDFWorkerDeadWhileIdleIsReplaced(t *testing.T) {
 	<-w.exited
 	pool.idle <- w
 
-	pages, _, err = ReadPDF(context.Background(), data, testPDFLimits)
+	pages, _, err = ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.NoError(t, err, "a worker that died while idle must be replaced, not dispatched to")
 	assert.Len(t, pages, 1)
 }
@@ -379,15 +379,10 @@ func TestPDFWorkerReportingEngineFailureIsDiscarded(t *testing.T) {
 	// so the worker that reported it must not be handed the next document.
 	pool := stubWorkerPool(t, stubEngineFailure)
 	// The one warning a discarded worker leaves is the only place a failure
-	// inside a child process is ever visible, so it is captured, not printed.
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	t.Cleanup(func() {
-		output.GlobalLogger.ClearMessages()
-		output.GlobalLogger.SetJSONMode(false)
-	})
+	// inside a child process is ever visible: it goes to the job's run.
+	var logger output.Logger
 
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("engine failure page"), testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), &logger, testkit.PDF("engine failure page"), testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime)
 	assert.ErrorContains(t, err, "stub engine failure", "the worker's own cause must reach the caller")
 	assert.Nil(t, pages)
@@ -395,7 +390,7 @@ func TestPDFWorkerReportingEngineFailureIsDiscarded(t *testing.T) {
 	assert.Empty(t, pool.idle, "a worker that reported a broken engine must not go back into the pool")
 	assert.Len(t, pool.spawn, 1, "its permit must come back, or the pool shrinks on every failure")
 
-	msgs := output.GlobalLogger.Drain()
+	msgs := logger.Drain()
 	require.Len(t, msgs, 1, "a discarded worker must be reported exactly once")
 	assert.Contains(t, msgs[0].Message, "PDF worker")
 }
@@ -408,7 +403,7 @@ func TestPDFWorkerRetiredWhenIdleTooLong(t *testing.T) {
 	timings.sweep = 10 * time.Millisecond
 	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 1, timings))
 
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("idle page"), testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, testkit.PDF("idle page"), testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	require.Len(t, pool.idle, 1)
@@ -436,7 +431,7 @@ func TestPDFWorkerWithoutHelloIsRefusedAndSuppressed(t *testing.T) {
 
 	data := testkit.PDF("never extracted")
 	start := time.Now()
-	_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+	_, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime)
 	assert.GreaterOrEqual(t, time.Since(start), timings.hello, "the handshake must be waited out once")
 	assert.Less(t, time.Since(start), 5*time.Second, "and only once - the deadline must end it")
@@ -444,7 +439,7 @@ func TestPDFWorkerWithoutHelloIsRefusedAndSuppressed(t *testing.T) {
 
 	// Inside the backoff window: the same cause, without starting anything.
 	start = time.Now()
-	_, _, again := ReadPDF(context.Background(), data, testPDFLimits)
+	_, _, again := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.ErrorIs(t, again, ErrPDFRuntime)
 	assert.Less(t, time.Since(start), timings.hello, "a suppressed start must not repeat the handshake wait")
 }
@@ -465,7 +460,7 @@ func TestPDFWorkerColdStartFailureIsSharedWithQueuedCallers(t *testing.T) {
 	start := time.Now()
 	for i := 0; i < callers; i++ {
 		go func() {
-			_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+			_, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 			done <- err
 		}()
 	}
@@ -498,7 +493,7 @@ func TestPDFWorkerStartAbandonedByItsCallerIsNotABackoff(t *testing.T) {
 	time.AfterFunc(50*time.Millisecond, cancel)
 
 	start := time.Now()
-	_, _, err := ReadPDF(ctx, data, testPDFLimits)
+	_, _, err := ReadPDF(ctx, nil, data, testPDFLimits)
 	assert.ErrorIs(t, err, context.Canceled, "the caller's own cause, not the handshake's")
 	assert.Less(t, time.Since(start), timings.hello, "the cancellation must end the wait, not its deadline")
 	assert.Len(t, pool.spawn, 1, "the permit must come back for the next caller")
@@ -511,7 +506,7 @@ func TestPDFWorkerStartAbandonedByItsCallerIsNotABackoff(t *testing.T) {
 	// What that is worth: the next caller still gets a worker, where a memoized
 	// failure would refuse it for the whole backoff window.
 	t.Setenv(pdfStubEnv, stubStopMidJob) // greets, answers its first job
-	pages, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.NoError(t, err, "a start the pool never refused must not be replayed as one")
 	assert.Len(t, pages, 1)
 }
@@ -541,7 +536,7 @@ func TestPDFWorkerCallersQueuedBehindAnAbandonedStartDoNotSpin(t *testing.T) {
 	done := make(chan error, callers)
 	cpuStart, start := cpu(), time.Now()
 	go func() {
-		_, _, err := ReadPDF(ctx, data, testPDFLimits)
+		_, _, err := ReadPDF(ctx, nil, data, testPDFLimits)
 		done <- err
 	}()
 	require.Eventually(t, func() bool { return len(pool.spawn) == 0 }, time.Second, time.Millisecond,
@@ -549,7 +544,7 @@ func TestPDFWorkerCallersQueuedBehindAnAbandonedStartDoNotSpin(t *testing.T) {
 	time.AfterFunc(100*time.Millisecond, cancel)
 	for i := 1; i < callers; i++ {
 		go func() {
-			_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+			_, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 			done <- err
 		}()
 	}
@@ -577,13 +572,13 @@ func TestPDFWorkerSpawnRefusalEndsWithItsWindow(t *testing.T) {
 	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 1, timings))
 
 	data := testkit.PDF("never extracted")
-	_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+	_, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	require.ErrorIs(t, err, ErrPDFRuntime)
 
 	// Inside the window even a worker that would greet is not started: the
 	// caller is refused with the recorded failure.
 	t.Setenv(pdfStubEnv, stubStopMidJob) // greets, answers its first job
-	_, _, again := ReadPDF(context.Background(), data, testPDFLimits)
+	_, _, again := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.EqualError(t, again, err.Error(), "inside the window the recorded failure is the answer")
 
 	pool.mu.Lock()
@@ -593,7 +588,7 @@ func TestPDFWorkerSpawnRefusalEndsWithItsWindow(t *testing.T) {
 
 	// And a worker that greets now is served, not answered with what the last
 	// one did.
-	pages, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.NoError(t, err, "a start refused only by a window that has passed must be retried")
 	assert.Len(t, pages, 1)
 }
@@ -604,7 +599,7 @@ func TestPDFWorkerProtocolMismatchIsRefused(t *testing.T) {
 	// parent does not have.
 	stubWorkerPool(t, stubBadVersion)
 
-	_, _, err := ReadPDF(context.Background(), testkit.PDF("never extracted"), testPDFLimits)
+	_, _, err := ReadPDF(context.Background(), nil, testkit.PDF("never extracted"), testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime)
 	assert.ErrorContains(t, err, "protocol", "the refusal must name its cause")
 }
@@ -613,7 +608,7 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	pool := singleWorkerPool(t)
 	data := testkit.PDF("wedged worker page")
 
-	pages, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 
@@ -636,7 +631,7 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 		t.Fatal("ReadPDF never returned: the wedged worker was not killed")
 	}
 
-	pages, _, err = ReadPDF(context.Background(), data, testPDFLimits)
+	pages, _, err = ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.NoError(t, err)
 	assert.Len(t, pages, 1)
 }
@@ -663,7 +658,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 
 	// A warm pool first, so the process that reads the outsized document below
 	// is one this test holds and can watch afterwards.
-	pages, _, err := ReadPDF(context.Background(), testkit.PDF("recycle page"), limits)
+	pages, _, err := ReadPDF(context.Background(), nil, testkit.PDF("recycle page"), limits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w := <-pool.idle
@@ -671,7 +666,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 
 	big := outsizedPDF()
 	require.Greater(t, len(big), pdfRecycleInputBytes, "the fixture must cross the recycle gate")
-	pages, _, err = ReadPDF(context.Background(), big, limits)
+	pages, _, err = ReadPDF(context.Background(), nil, big, limits)
 	require.NoError(t, err, "an outsized document is still extracted in full; only the worker is replaced")
 	require.NotEmpty(t, pages)
 
@@ -685,12 +680,12 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 
 	// The extracted text is the other way a worker grows past what it should
 	// keep: a dense document is small on the wire in, large on the wire out.
-	pages, _, err = ReadPDF(context.Background(), testkit.PDF("recycle page"), testPDFLimits)
+	pages, _, err = ReadPDF(context.Background(), nil, testkit.PDF("recycle page"), testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w = <-pool.idle
 	dense := pdfExchange{res: pdfResult{Pages: [][]byte{make([]byte, pdfRecycleTextBytes+1)}}}
-	pool.handBack(w, dense, 0)
+	pool.handBack(w, dense, 0, nil)
 	assert.Empty(t, pool.idle, "the worker that extracted an outsized text must not be kept either")
 	assert.Len(t, pool.spawn, 1)
 }
@@ -714,7 +709,7 @@ func TestSpawnPDFWorkerRefusesWithoutAHandover(t *testing.T) {
 			test.flag.Store(test.value)
 			t.Cleanup(func() { test.flag.Store(saved) })
 
-			w, err := spawnPDFWorker(context.Background(), exe, time.Second)
+			w, err := spawnPDFWorker(context.Background(), nil, exe, time.Second)
 			assert.Nil(t, w)
 			assert.ErrorContains(t, err, test.want)
 		})
@@ -728,7 +723,7 @@ func TestPDFWorkerSpawnFailureReturnsItsPermit(t *testing.T) {
 	resetPDFRuntime()
 	pool := installPDFPool(t, newPDFWorkerPool(filepath.Join(t.TempDir(), "no-such-binary"), 1, testPDFPoolTimings()))
 
-	_, _, err := ReadPDF(context.Background(), testkit.PDF("never extracted"), testPDFLimits)
+	_, _, err := ReadPDF(context.Background(), nil, testkit.PDF("never extracted"), testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime)
 	assert.Len(t, pool.spawn, 1, "a failed start must hand its permit back")
 }
@@ -741,7 +736,7 @@ func TestReadPDFReportsBothCausesWhenCancelledAroundAFailedStart(t *testing.T) {
 
 	// The pre-pool gate passes; the context ends while the start is failing, so
 	// both causes exist at the same moment.
-	_, _, err := ReadPDF(&errAfter{Context: context.Background(), limit: 1}, testkit.PDF("never extracted"), testPDFLimits)
+	_, _, err := ReadPDF(&errAfter{Context: context.Background(), limit: 1}, nil, testkit.PDF("never extracted"), testPDFLimits)
 	assert.ErrorIs(t, err, context.Canceled, "the caller's own cause outranks the engine's")
 	assert.ErrorContains(t, err, "worker:", "the failed start must stay visible beside it")
 	assert.Len(t, pool.spawn, 1)
@@ -752,7 +747,7 @@ func TestClosedPDFWorkerPoolRefusesJobs(t *testing.T) {
 	// processes the shutdown just ended.
 	pool := singleWorkerPool(t)
 	data := testkit.PDF("closed pool page")
-	pages, _, err := ReadPDF(context.Background(), data, testPDFLimits)
+	pages, _, err := ReadPDF(context.Background(), nil, data, testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w := <-pool.idle
@@ -767,7 +762,7 @@ func TestClosedPDFWorkerPoolRefusesJobs(t *testing.T) {
 
 	ClosePDFWorkers() // second close must be safe
 
-	_, _, err = ReadPDF(context.Background(), data, testPDFLimits)
+	_, _, err = ReadPDF(context.Background(), nil, data, testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime, "a job after the shutdown must be refused, not served by a new process")
 	assert.Empty(t, pool.idle, "a closed pool must start nothing")
 }
@@ -777,7 +772,7 @@ func TestPDFWorkerReleasedIntoAClosedPoolIsKilled(t *testing.T) {
 	// shutdown runs comes back through release afterwards, and re-idling it
 	// would hand the next caller a process the shutdown already disowned.
 	pool := singleWorkerPool(t)
-	w, err := pool.acquire(context.Background())
+	w, err := pool.acquire(context.Background(), nil)
 	require.NoError(t, err)
 
 	pool.Close()

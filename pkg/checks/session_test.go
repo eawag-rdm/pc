@@ -10,7 +10,6 @@ import (
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/eawag-rdm/pc/pkg/utils"
 )
@@ -204,12 +203,6 @@ func TestSessionLifetimeCheckPanic(t *testing.T) {
 // the directory goes at once, the run ends without an error message or a
 // warning, and the second secrets rule writes nothing and runs no scanner.
 func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	defer func() {
-		output.GlobalLogger.ClearMessages()
-		output.GlobalLogger.SetJSONMode(false)
-	}()
 	t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
 	runs := 0
 	var r lifetimeRun
@@ -218,7 +211,7 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 		checks.RemoveScanTempDirs()
 		assertNoSpool(t, r.tmp)
 	})
-	messages := r.run(context.Background(), nil)
+	messages, diagnostics, _ := utils.ApplyAllChecks(context.Background(), r.cfg, r.plan, r.files, nil)
 	if runs != 1 {
 		t.Errorf("no scanner may run after the removal, got %d runs", runs)
 	}
@@ -227,7 +220,7 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 			t.Errorf("unexpected message after the removal: %+v", m)
 		}
 	}
-	for _, d := range output.GlobalLogger.Drain() {
+	for _, d := range diagnostics {
 		if strings.Contains(d.Message, "IsFreeOfSecrets") {
 			t.Errorf("unexpected warning after the removal: %+v", d)
 		}
@@ -265,17 +258,10 @@ func TestSessionLifetimeBeginAfterRemove(t *testing.T) {
 }
 
 // TestSessionSecretsOffCreatesNothing pins that with no secrets rule a run
-// creates no directory at any point, and the session serves the plan's own
-// entries.
+// creates no directory at any point.
 func TestSessionSecretsOffCreatesNothing(t *testing.T) {
 	r := newLifetimeRun(t, 0, nil)
-	sess := r.plan.Begin()
-	for sc := checks.Scope(0); sc < checks.NumScopes; sc++ {
-		got, want := sess.Scope(sc), r.plan.Scope(sc)
-		if len(got) != len(want) || (len(got) > 0 && &got[0] != &want[0]) {
-			t.Errorf("scope %v: the session must serve the plan's own entries", sc)
-		}
-	}
+	sess := r.plan.Begin(nil)
 	assertNoSpool(t, r.tmp)
 	sess.End()
 

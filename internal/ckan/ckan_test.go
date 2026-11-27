@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	neturl "net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +25,7 @@ func TestPackageShow_SuccessAndEscaping(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pkg, err := New(srv.URL, false).PackageShow(context.Background(), "a&evil=1", "")
+	pkg, err := New(srv.URL, false).PackageShow(context.Background(), nil, "a&evil=1", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -229,7 +228,7 @@ func TestModifiedAt_Failures(t *testing.T) {
 
 // TestCallNeverLeaksToken is a regression test for a token print once
 // deleted from the request code. On a non-200 response the collector must not emit the
-// token (or the query-carrying URL) to any output stream.
+// token (or the query-carrying URL) in its error or its diagnostics.
 func TestCallNeverLeaksToken(t *testing.T) {
 	const secretToken = "super-secret-ckan-token-DO-NOT-LEAK"
 
@@ -241,46 +240,22 @@ func TestCallNeverLeaksToken(t *testing.T) {
 
 	client := New(srv.URL, true)
 
-	// Capture both stdout (non-JSON GlobalLogger path) and the JSON message
-	// buffer to be sure the token cannot leak through either channel.
-	output.GlobalLogger.SetJSONMode(false)
-	defer output.GlobalLogger.SetJSONMode(false)
-
-	origStdout := os.Stdout
-	rPipe, wPipe, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create pipe: %v", err)
-	}
-	os.Stdout = wPipe
-
-	_, reqErr := client.PackageShow(context.Background(), "secret-package", secretToken)
-
-	wPipe.Close()
-	os.Stdout = origStdout
-
-	captured, _ := io.ReadAll(rPipe)
-	stdout := string(captured)
+	var logger output.Logger
+	_, reqErr := client.PackageShow(context.Background(), &logger, "secret-package", secretToken)
 
 	if reqErr == nil {
 		t.Fatalf("expected an error from non-200 response, got nil")
 	}
-	if strings.Contains(stdout, secretToken) {
-		t.Errorf("stdout leaked the token: %q", stdout)
+	if strings.Contains(reqErr.Error(), secretToken) || strings.Contains(reqErr.Error(), "secret-package") {
+		t.Errorf("error message leaked a secret/URL: %q", reqErr.Error())
 	}
-	if strings.Contains(reqErr.Error(), secretToken) {
-		t.Errorf("error message leaked the token: %q", reqErr.Error())
+	logged := logger.Drain()
+	if len(logged) == 0 {
+		t.Fatal("the failed call left no diagnostic")
 	}
-	if strings.Contains(stdout, "secret-package") || strings.Contains(reqErr.Error(), "secret-package") {
-		t.Errorf("output leaked the query-carrying URL: stdout=%q err=%q", stdout, reqErr.Error())
-	}
-
-	// Repeat with the JSON-mode buffer to cover the structured-message path.
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	_, _ = client.PackageShow(context.Background(), "secret-package", secretToken)
-	for _, m := range output.GlobalLogger.Drain() {
+	for _, m := range logged {
 		if strings.Contains(m.Message, secretToken) || strings.Contains(m.Message, "secret-package") {
-			t.Errorf("JSON log message leaked a secret/URL: %q", m.Message)
+			t.Errorf("diagnostic leaked a secret/URL: %q", m.Message)
 		}
 	}
 }
@@ -337,7 +312,7 @@ func TestCallReturnsError(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+			_, err := New(srv.URL, false).PackageShow(context.Background(), nil, "secret-pkg", "secret-token")
 			if err == nil {
 				t.Fatalf("expected an error, got nil")
 			}
@@ -365,7 +340,7 @@ func TestCallTransportError(t *testing.T) {
 	client := New(srv.URL, false)
 	srv.Close() // close so the connection is refused
 
-	_, err := client.PackageShow(context.Background(), "secret-pkg", "secret-token")
+	_, err := client.PackageShow(context.Background(), nil, "secret-pkg", "secret-token")
 	if err == nil {
 		t.Fatalf("expected a transport error, got nil")
 	}
@@ -395,7 +370,7 @@ func TestCallBodyReadFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+	_, err := New(srv.URL, false).PackageShow(context.Background(), nil, "secret-pkg", "secret-token")
 	if err == nil {
 		t.Fatalf("expected a transport error, got nil")
 	}
@@ -427,7 +402,7 @@ func TestCallOversizedBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+	_, err := New(srv.URL, false).PackageShow(context.Background(), nil, "secret-pkg", "secret-token")
 	if err == nil {
 		t.Fatalf("expected an error, got nil")
 	}
@@ -475,7 +450,7 @@ func TestPackageShowUnusableBody(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+			_, err := New(srv.URL, false).PackageShow(context.Background(), nil, "secret-pkg", "secret-token")
 			if err == nil {
 				t.Fatalf("expected an error for an unusable body, got nil")
 			}
@@ -525,7 +500,7 @@ func TestCallContextDeadlineAborts(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := New(srv.URL, false).PackageShow(ctx, "hang-pkg", "secret-token")
+	_, err := New(srv.URL, false).PackageShow(ctx, nil, "hang-pkg", "secret-token")
 	elapsed := time.Since(start)
 
 	if err == nil {
@@ -560,7 +535,7 @@ func TestCallReusesConnection(t *testing.T) {
 		ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
 			GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
 		})
-		if _, err := New(srv.URL, false).PackageShow(ctx, "pkg", ""); err != nil {
+		if _, err := New(srv.URL, false).PackageShow(ctx, nil, "pkg", ""); err != nil {
 			t.Fatalf("PackageShow failed: %v", err)
 		}
 		return reused
@@ -585,13 +560,13 @@ func TestCallVerifyTLSSelectsVerifyingClient(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, true).PackageShow(context.Background(), "pkg", "")
+	_, err := New(srv.URL, true).PackageShow(context.Background(), nil, "pkg", "")
 	var ckanErr *Error
 	if !errors.As(err, &ckanErr) || !ckanErr.Transport {
 		t.Fatalf("verifyTLS=true against a self-signed cert: want transport Error, got %v", err)
 	}
 
-	if _, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", ""); err != nil {
+	if _, err := New(srv.URL, false).PackageShow(context.Background(), nil, "pkg", ""); err != nil {
 		t.Fatalf("verifyTLS=false against a self-signed cert: want success, got %v", err)
 	}
 }
@@ -607,7 +582,7 @@ func TestPackageShowDecodesLeniently(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pkg, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", "")
+	pkg, err := New(srv.URL, false).PackageShow(context.Background(), nil, "pkg", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -652,7 +627,7 @@ func TestPackageShowExactKeys(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pkg, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", "")
+	pkg, err := New(srv.URL, false).PackageShow(context.Background(), nil, "pkg", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -701,7 +676,7 @@ func TestPackageShowEnvelope(t *testing.T) {
 				io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
-			pkg, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", "")
+			pkg, err := New(srv.URL, false).PackageShow(context.Background(), nil, "pkg", "")
 			if tc.want == (Error{}) {
 				if err != nil || pkg == nil || pkg.Resources != nil {
 					t.Fatalf("want a package without resources, got %+v, %v", pkg, err)

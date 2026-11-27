@@ -298,7 +298,7 @@ func newPDFWorkerPool(exe string, size int, timings pdfPoolTimings) *pdfWorkerPo
 // gives up. The wait is backpressure, not extraction time - a queue must not
 // surface as a spurious "timed out" ack - but a caller that has given up, and
 // one whose pool has shut down, must stop queueing.
-func (p *pdfWorkerPool) acquire(ctx context.Context) (*pdfWorker, error) {
+func (p *pdfWorkerPool) acquire(ctx context.Context, logger *output.Logger) (*pdfWorker, error) {
 	for {
 		if p.isClosed() {
 			return nil, errPDFPoolClosed
@@ -325,7 +325,7 @@ func (p *pdfWorkerPool) acquire(ctx context.Context) (*pdfWorker, error) {
 			}
 			return w, nil
 		case <-p.spawn:
-			w, err := p.startWorker(ctx)
+			w, err := p.startWorker(ctx, logger)
 			if err != nil {
 				p.spawn <- struct{}{} // the permit outlives the failed start
 				return nil, err
@@ -344,7 +344,7 @@ func (p *pdfWorkerPool) acquire(ctx context.Context) (*pdfWorker, error) {
 // before the permit goes back, so the next holder is refused with it. The
 // caller's context bounds the start itself, so a scan that ends does not wait
 // out a handshake.
-func (p *pdfWorkerPool) startWorker(ctx context.Context) (*pdfWorker, error) {
+func (p *pdfWorkerPool) startWorker(ctx context.Context, logger *output.Logger) (*pdfWorker, error) {
 	p.mu.Lock()
 	switch {
 	case p.closed:
@@ -357,7 +357,7 @@ func (p *pdfWorkerPool) startWorker(ctx context.Context) (*pdfWorker, error) {
 	}
 	p.mu.Unlock()
 
-	w, err := spawnPDFWorker(ctx, p.exe, p.timings.hello)
+	w, err := spawnPDFWorker(ctx, logger, p.exe, p.timings.hello)
 
 	p.mu.Lock()
 	switch {
@@ -421,24 +421,25 @@ func (p *pdfWorkerPool) retire(w *pdfWorker) {
 
 // discard retires a worker that FAILED and says so once, with its exit status
 // and the tail of its stderr: otherwise a wasm compile failure, an OOM kill or
-// a race report inside the child would leave no trace anywhere.
-func (p *pdfWorkerPool) discard(w *pdfWorker, cause string) {
+// a race report inside the child would leave no trace anywhere. It says so to
+// logger, the diagnostics of the run whose job the worker was on.
+func (p *pdfWorkerPool) discard(w *pdfWorker, cause string, logger *output.Logger) {
 	w.kill()
-	output.GlobalLogger.Warning("PDF worker %s%s", cause, w.epitaph())
+	logger.Warning("PDF worker %s%s", cause, w.epitaph())
 	p.spawn <- struct{}{}
 }
 
 // handBack decides a worker's fate from its answer: a broken engine or a lost
 // stream is discarded, a document big enough to have grown the process retires
 // it, and everything else goes back warm.
-func (p *pdfWorkerPool) handBack(w *pdfWorker, ex pdfExchange, dataLen int) {
+func (p *pdfWorkerPool) handBack(w *pdfWorker, ex pdfExchange, dataLen int, logger *output.Logger) {
 	switch {
 	case errors.Is(ex.err, ErrPDFWorkerCrashed):
-		p.discard(w, "died on the job")
+		p.discard(w, "died on the job", logger)
 	case ex.err != nil:
-		p.discard(w, "failed the exchange")
+		p.discard(w, "failed the exchange", logger)
 	case ex.res.ErrCode == pdfErrRuntime:
-		p.discard(w, "reported an engine failure")
+		p.discard(w, "reported an engine failure", logger)
 	case int64(dataLen) > pdfRecycleInputBytes || totalPageBytes(ex.res.Pages) > pdfRecycleTextBytes:
 		p.retire(w)
 	default:
@@ -559,7 +560,7 @@ type pdfWorker struct {
 	idleSince time.Time
 }
 
-func spawnPDFWorker(ctx context.Context, exe string, helloTimeout time.Duration) (*pdfWorker, error) {
+func spawnPDFWorker(ctx context.Context, logger *output.Logger, exe string, helloTimeout time.Duration) (*pdfWorker, error) {
 	// A binary that never installed the sentinel would re-run its own program
 	// instead of extracting, and one already running as a worker would fork a
 	// tree of them. Both are the same mistake seen from two sides, and both are
@@ -620,7 +621,7 @@ func spawnPDFWorker(ctx context.Context, exe string, helloTimeout time.Duration)
 	// too: a worker still compiling must not hold a scan that has ended for the
 	// rest of the hello timeout. Killing the worker is what ends the decode.
 	hello := make(chan error, 1)
-	go func() { hello <- w.waitHello(helloTimeout) }()
+	go func() { hello <- w.waitHello(helloTimeout, logger) }()
 	select {
 	case err := <-hello:
 		if err != nil {
@@ -641,8 +642,9 @@ var pdfCacheNoteOnce sync.Once
 
 // waitHello blocks until the worker reports a runtime it can extract with. A
 // worker is not usable before it: dispatching to a process still compiling
-// would spend the job's own timeout on the compile.
-func (w *pdfWorker) waitHello(timeout time.Duration) error {
+// would spend the job's own timeout on the compile. A startup note goes to
+// logger.
+func (w *pdfWorker) waitHello(timeout time.Duration, logger *output.Logger) error {
 	if err := w.res.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		return fmt.Errorf("pdf worker handshake: %v", err)
 	}
@@ -662,7 +664,7 @@ func (w *pdfWorker) waitHello(timeout time.Duration) error {
 	// A worker that started, but not on the terms it wanted: usable, and this
 	// is the only place an operator hears what it settled for.
 	if hello.Note != "" {
-		pdfCacheNoteOnce.Do(func() { output.GlobalLogger.Warning("PDF worker: %s", hello.Note) })
+		pdfCacheNoteOnce.Do(func() { logger.Warning("PDF worker: %s", hello.Note) })
 	}
 	return nil
 }
@@ -759,9 +761,9 @@ func totalPageBytes(pages [][]byte) int64 {
 // aborts the scan at the next checkpoint, with no content and ctx.Err(). With
 // both bounds tripped the cancellation is what is reported - a scan nobody
 // waits for must not be filed as a document that timed out. ctx must be
-// non-nil.
-func ReadPDF(ctx context.Context, data []byte, limits PDFLimits) (pages [][]byte, truncated bool, err error) {
-	pages, truncated, _, err = readPDF(ctx, data, limits)
+// non-nil. A worker that fails on the way is reported to logger.
+func ReadPDF(ctx context.Context, logger *output.Logger, data []byte, limits PDFLimits) (pages [][]byte, truncated bool, err error) {
+	pages, truncated, _, err = readPDF(ctx, logger, data, limits)
 	return pages, truncated, err
 }
 
@@ -786,7 +788,7 @@ type pdfExchange struct {
 // whenever it did not (timeout, crash) and for a retry - a killed or abandoned
 // job has no self-reported time, and reporting zero would make a wedged
 // document look free to the budget that exists to bound it.
-func readPDF(ctx context.Context, data []byte, limits PDFLimits) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
+func readPDF(ctx context.Context, logger *output.Logger, data []byte, limits PDFLimits) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
 	if limits.MaxPages <= 0 || limits.MaxTextBytes <= 0 || limits.MaxFileBytes <= 0 {
 		return nil, false, 0, fmt.Errorf("pdf limits must be positive")
 	}
@@ -811,7 +813,7 @@ func readPDF(ctx context.Context, data []byte, limits PDFLimits) (pages [][]byte
 		timeout = DefaultPDFTimeout
 	}
 
-	pages, truncated, extractTime, err = readPDFOnce(ctx, pool, data, limits, timeout, time.Time{})
+	pages, truncated, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, timeout, time.Time{})
 	// One dead worker proves less than two: the document gets one more on
 	// another worker, within what is left of its timeout after the first
 	// attempt. A retry with less than the grace left is not worth another
@@ -819,7 +821,7 @@ func readPDF(ctx context.Context, data []byte, limits PDFLimits) (pages [][]byte
 	if errors.Is(err, ErrPDFWorkerCrashed) {
 		if remaining := timeout - extractTime; remaining > pool.timings.grace {
 			retryStart := time.Now()
-			retryPages, retryTruncated, _, retryErr := readPDFOnce(ctx, pool, data, limits, remaining, retryStart)
+			retryPages, retryTruncated, _, retryErr := readPDFOnce(ctx, logger, pool, data, limits, remaining, retryStart)
 			extractTime += time.Since(retryStart)
 			// A retry that found no worker in its time leaves the crash as the
 			// verdict, unless the caller's context has ended: that outranks both.
@@ -839,12 +841,12 @@ func readPDF(ctx context.Context, data []byte, limits PDFLimits) (pages [][]byte
 // set, so the wait for the worker is paid out of it, and an attempt that cannot
 // get one with the grace still left ends in context.DeadlineExceeded while ctx
 // is live.
-func readPDFOnce(ctx context.Context, pool *pdfWorkerPool, data []byte, limits PDFLimits, timeout time.Duration, since time.Time) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
+func readPDFOnce(ctx context.Context, logger *output.Logger, pool *pdfWorkerPool, data []byte, limits PDFLimits, timeout time.Duration, since time.Time) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
 	acquireCtx, cancel := ctx, func() {}
 	if !since.IsZero() {
 		acquireCtx, cancel = context.WithDeadline(ctx, since.Add(timeout-pool.timings.grace))
 	}
-	w, err := pool.acquire(acquireCtx)
+	w, err := pool.acquire(acquireCtx, logger)
 	cancel()
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
@@ -914,7 +916,7 @@ func readPDFOnce(ctx context.Context, pool *pdfWorkerPool, data []byte, limits P
 
 	select {
 	case ex := <-done:
-		pool.handBack(w, ex, len(data))
+		pool.handBack(w, ex, len(data), logger)
 		// The answer and the cancellation can both be ready here, and the select
 		// above would report either: the cancellation outranks the extraction's
 		// own outcome, so it is decided here rather than by scheduling.
@@ -932,7 +934,7 @@ func readPDFOnce(ctx context.Context, pool *pdfWorkerPool, data []byte, limits P
 		// process. Only a worker still silent after the grace is killed.
 		select {
 		case ex := <-done:
-			pool.handBack(w, ex, len(data))
+			pool.handBack(w, ex, len(data), logger)
 		case <-time.After(pool.timings.grace):
 			pool.retire(w)
 			<-done
@@ -941,7 +943,7 @@ func readPDFOnce(ctx context.Context, pool *pdfWorkerPool, data []byte, limits P
 	case <-timer.C:
 		// Past its own deadline plus the grace, the worker is not extracting
 		// any more, it is stuck: nothing but the signal ends it.
-		pool.discard(w, "killed: no answer within the job timeout")
+		pool.discard(w, "killed: no answer within the job timeout", logger)
 		<-done
 		return nil, false, time.Since(start), ErrPDFTimeout
 	}

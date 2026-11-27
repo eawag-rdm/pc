@@ -25,7 +25,7 @@ type fileText struct {
 // caller words them through acks.
 // ok == false: not a container pc extracts (an .xlsx/.docx that is not a zip,
 // a .pdf without PDF magic, any other name): the caller treats it as an
-// ordinary file.
+// ordinary file. What it cannot read it also reports to logger.
 //
 // Only the PDF path observes ctx: once the file is known to be a PDF, a
 // cancelled ctx yields ok with neither text nor skips - the request they would
@@ -35,14 +35,14 @@ type fileText struct {
 // deterministic, and a container that happens to pass the printable heuristic
 // is never raw-scanned. A text file misnamed .xlsx is not a zip, so it falls
 // through to the caller's ordinary flow.
-func extractFileText(ctx context.Context, file structs.File, limits readers.ArchiveLimits) (text fileText, skips []readers.Skip, ok bool) {
+func extractFileText(ctx context.Context, logger *output.Logger, file structs.File, limits readers.ArchiveLimits) (text fileText, skips []readers.Skip, ok bool) {
 	if kind := readers.OOXMLKind(file.Name); kind != "" {
-		if text, skips, ok := extractOOXML(file, limits, kind); ok {
+		if text, skips, ok := extractOOXML(logger, file, limits, kind); ok {
 			return text, skips, true
 		}
 	}
 	if strings.EqualFold(filepath.Ext(file.Name), ".pdf") {
-		return extractPDF(ctx, file, limits)
+		return extractPDF(ctx, logger, file, limits)
 	}
 	return fileText{}, nil, false
 }
@@ -56,7 +56,7 @@ func extractsText(name string) bool {
 
 // extractOOXML reads a top-level xlsx/docx. ok = false means the file did not
 // open as a zip container at all.
-func extractOOXML(file structs.File, limits readers.ArchiveLimits, kind string) (fileText, []readers.Skip, bool) {
+func extractOOXML(logger *output.Logger, file structs.File, limits readers.ArchiveLimits, kind string) (fileText, []readers.Skip, bool) {
 	var content [][]byte
 	var truncated, incomplete bool
 	var err error
@@ -73,7 +73,7 @@ func extractOOXML(file structs.File, limits readers.ArchiveLimits, kind string) 
 		return fileText{}, []readers.Skip{{Kind: readers.SkipOOXMLDeclared, Limit: limits.MaxMemberSize, Limit2: limits.MaxTotalMemory}}, true
 	}
 	if err != nil {
-		output.GlobalLogger.FileWarningOf(file, "Error reading %s file '%s': %v", kind, file.Path, err)
+		logger.FileWarningOf(file, "Error reading %s file '%s': %v", kind, file.Path, err)
 		if readers.IsTransientReadError(err) {
 			return fileText{}, []readers.Skip{{Kind: readers.SkipUnreadable, Transient: true}}, true
 		}
@@ -121,14 +121,14 @@ func totalTextLen(pages [][]byte) int {
 // first 1028 bytes (1024 + the 4 magic bytes) BEFORE the whole-file read, so a
 // large non-PDF named .pdf costs ~1 KiB of I/O here instead of a full read that
 // gets discarded.
-func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits) (fileText, []readers.Skip, bool) {
+func extractPDF(ctx context.Context, logger *output.Logger, file structs.File, al readers.ArchiveLimits) (fileText, []readers.Skip, bool) {
 	limits := pdfLimits(al)
 	// The one skip a PDF that is not read gets.
 	skip := func(kind readers.SkipKind, limit int64) []readers.Skip {
 		return []readers.Skip{{Kind: kind, Limit: limit}}
 	}
 	readAck := func(err error) []readers.Skip {
-		output.GlobalLogger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
+		logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
 		return []readers.Skip{{Kind: readers.SkipUnreadable, Transient: readers.IsTransientReadError(err)}}
 	}
 
@@ -178,7 +178,7 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 		data = data[:len(head)+rest] // file shrank between stat and read
 	}
 
-	pages, truncated, err := readers.ReadPDF(ctx, data, limits)
+	pages, truncated, err := readers.ReadPDF(ctx, logger, data, limits)
 
 	switch {
 	case errors.Is(err, readers.ErrPDFTooLarge):
@@ -186,7 +186,7 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 	case errors.Is(err, readers.ErrPDFTooManyPages):
 		return fileText{}, skip(readers.SkipPDFPages, int64(limits.MaxPages)), true
 	case errors.Is(err, readers.ErrPDFRuntime):
-		output.GlobalLogger.FileWarningOf(file, "PDF engine unavailable: %v", err)
+		logger.FileWarningOf(file, "PDF engine unavailable: %v", err)
 		return fileText{}, []readers.Skip{{Kind: readers.SkipPDFEngine, Transient: true}}, true
 	case errors.Is(err, readers.ErrPDFPassword):
 		return fileText{}, skip(readers.SkipPDFPassword, 0), true
@@ -199,7 +199,7 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 		// request it would appear in is already dead.
 		return fileText{}, nil, true
 	case err != nil:
-		output.GlobalLogger.FileWarningOf(file, "Error reading PDF '%s': %v", file.Path, err)
+		logger.FileWarningOf(file, "Error reading PDF '%s': %v", file.Path, err)
 		return fileText{}, skip(readers.SkipPDFUnparsable, 0), true
 	}
 	if totalTextLen(pages) == 0 {

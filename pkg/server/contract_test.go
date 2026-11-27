@@ -11,7 +11,6 @@ import (
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -48,7 +47,7 @@ func contractCKAN(t *testing.T) (*httptest.Server, string) {
 // fixturePlan hands the fixture's file and repository messages to the engine:
 // one repository entry per check name, since the engine stamps each message
 // with its entry's name. The first entry also emits the fixture's diagnostics
-// through the buffered GlobalLogger, the way pkg/readers and pkg/checks do.
+// through the run's logger, the way pkg/readers and pkg/checks do.
 // Metadata messages are left out: the server makes its own from the package.
 func fixturePlan(f outputtest.Fixture) *checks.Plan {
 	var order []string
@@ -69,15 +68,15 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 		def := &checks.CheckDef{
 			Name:   name,
 			Scopes: checks.ScopesOf(checks.ScopeRepository),
-			RunRepository: func(context.Context, structs.Repository, *checks.Batch, []*checks.BoundRule) []structs.Message {
+			RunRepository: func(_ context.Context, _ structs.Repository, batch *checks.Batch, _ []*checks.BoundRule) []structs.Message {
 				if emitDiags {
 					for _, d := range f.Diagnostics {
-						// The global logger carries only warnings; the
-						// response does not show the level.
+						// The logger carries only warnings; the response
+						// does not show the level.
 						if d.File != nil {
-							output.GlobalLogger.FileWarningOf(*d.File, "%s", d.Message)
+							batch.Logger().FileWarningOf(*d.File, "%s", d.Message)
 						} else {
-							output.GlobalLogger.Warning("%s", d.Message)
+							batch.Logger().Warning("%s", d.Message)
 						}
 					}
 				}
@@ -100,9 +99,6 @@ func contractHandler(t *testing.T, cacheable bool) (h *Handler, storage string) 
 			f.Messages[i].Transient = false
 		}
 	}
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-	t.Cleanup(output.GlobalLogger.ClearMessages)
 	ckan, storage := contractCKAN(t)
 	cfg := ckanPCConfig(ckan.URL)
 	cfg.CKAN.StoragePath = storage

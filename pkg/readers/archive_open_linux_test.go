@@ -50,7 +50,7 @@ func TestArchiveMemberOpenErrorIsTransient(t *testing.T) {
 
 			// Opened here, so the reads can fail after the index is read and
 			// before the first member is opened.
-			u := newWalker(context.Background(), archiveAt(path, "open"+ext), testMemberLimits, nil)
+			u := newWalker(context.Background(), nil, archiveAt(path, "open"+ext), testMemberLimits, nil)
 			yielded := 0
 			u.yield = func(Member) bool { yielded++; return true }
 			if ext == ".zip" {

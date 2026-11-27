@@ -35,7 +35,7 @@ func TestLocalCollector(t *testing.T) {
 	}
 
 	// Call the LocalCollector function
-	collectedFiles, err := LocalCollector(tempDir, config.LocalConfig{})
+	collectedFiles, err := LocalCollector(tempDir, config.LocalConfig{}, nil)
 	if err != nil {
 		t.Fatalf("LocalCollector returned an error: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 	root := depthTestTree(t)
 
 	t.Run("depth 0 is top-level only", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 0})
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 0}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 	})
 
 	t.Run("depth 1 lists boundary dir but does not descend", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1})
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 	})
 
 	t.Run("depth -1 is unlimited", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1})
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	}
 
 	t.Run("unlimited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1})
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -182,7 +182,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	})
 
 	t.Run("depth-limited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1})
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,7 +202,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(dir)
-		files, err := LocalCollector(".", config.LocalConfig{})
+		files, err := LocalCollector(".", config.LocalConfig{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +212,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 
 func TestLocalCollectorMaxFileCount(t *testing.T) {
 	root := depthTestTree(t)
-	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2})
+	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

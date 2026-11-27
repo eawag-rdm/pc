@@ -86,8 +86,8 @@ func pairSeenIn(t *testing.T, marks *ruleMarks, entries []checks.PlanEntry, chec
 }
 
 // ruleReportFiles writes one file per name into a fresh temp dir. The files are
-// real because the file phase acquires content: a missing file logs into the
-// process-global logger, which these tests must leave untouched.
+// real because the file phase acquires content: a missing file would add a
+// diagnostic of its own.
 func ruleReportFiles(t *testing.T, names ...string) []structs.File {
 	t.Helper()
 	dir := t.TempDir()

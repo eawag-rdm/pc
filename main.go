@@ -73,9 +73,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Configure logger for JSON mode by default
-	output.GlobalLogger.SetJSONMode(true)
-
 	// Enable CPU profiling if requested. The error paths below exit without
 	// running these defers, so profiling a run that dies on a bad config, an
 	// unreachable location or an unwritable report leaves a truncated profile
@@ -141,6 +138,9 @@ func main() {
 		files          []structs.File
 		filesErr       error
 		metadataResult *metadata.Metadata
+		// scanLog holds the run's diagnostics, from the collectors on;
+		// analysis.Run drains it into the result.
+		scanLog = &output.Logger{}
 	)
 
 	// A missing [operation.main] section leaves a nil *OperationConfig in the
@@ -153,7 +153,7 @@ func main() {
 
 	// Decide which collector to use
 	if op.Collector == "LocalCollector" {
-		files, filesErr = collectors.LocalCollector(*folder_or_url, generalConfig.Local)
+		files, filesErr = collectors.LocalCollector(*folder_or_url, generalConfig.Local, scanLog)
 		if filesErr != nil {
 			outputError("collector_error", filesErr.Error())
 			os.Exit(1)
@@ -172,12 +172,12 @@ func main() {
 		// Single package_show call; files and metadata both derive from it. The
 		// CLI has no deadline of its own, so the call runs under Background, and
 		// it authenticates with the config's token.
-		pkg, err := client.PackageShow(context.Background(), *folder_or_url, generalConfig.CKAN.Token)
+		pkg, err := client.PackageShow(context.Background(), scanLog, *folder_or_url, generalConfig.CKAN.Token)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		collected, err := collectors.CollectCkan(pkg, generalConfig.CKAN)
+		collected, err := collectors.CollectCkan(pkg, generalConfig.CKAN, scanLog)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
@@ -238,7 +238,7 @@ func main() {
 				app.UpdateProgress(0, 1, "Starting scan...")
 
 				// Run scanning with progress updates
-				res := analysis.Run(ctx, *generalConfig, plan, files, metadataResult, app.UpdateScanProgress)
+				res := analysis.Run(ctx, scanLog, *generalConfig, plan, files, metadataResult, app.UpdateScanProgress)
 				if ctx.Err() != nil {
 					// Partial: never shown or written as a result.
 					scanErrors <- errScanInterrupted
@@ -292,7 +292,7 @@ func main() {
 		}
 	} else {
 		// Non-TUI mode: run regular scan
-		res := analysis.Run(ctx, *generalConfig, plan, files, metadataResult, nil)
+		res := analysis.Run(ctx, scanLog, *generalConfig, plan, files, metadataResult, nil)
 		interrupted := ctx.Err() != nil
 		// The scan is over: a signal from here on gets the default handling
 		// instead of cancelling a context nothing reads.

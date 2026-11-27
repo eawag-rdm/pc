@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -228,9 +227,6 @@ func TestWorkerPool_CancelReleasesBlockedSubmit(t *testing.T) {
 // acknowledged as skipped on that file, and the process stays alive.
 // Without safeRunCheck this test would crash the whole test binary.
 func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
-	output.GlobalLogger.SetJSONMode(true)
-	output.GlobalLogger.ClearMessages()
-
 	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
 		panic("boom: simulated check bug")
 	})
@@ -255,8 +251,7 @@ func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	assertPanicSkip(t, result.Messages[0], "panicking", file, checkPanicReason)
 
 	// The failure must be acknowledged as a short, path-free error diagnostic on
-	// the RUN's sink - not silently swallowed, and not written to the process
-	// global, which pkg/utils no longer touches.
+	// the RUN's sink - not silently swallowed.
 	found := false
 	for _, d := range sink.drain() {
 		if d.Level == structs.DiagError && strings.Contains(d.Message, "internal error") {
@@ -272,5 +267,4 @@ func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	if !found {
 		t.Error("expected an error-level diagnostic acknowledging the failed check")
 	}
-	assertNotInGlobal(t, "internal error")
 }

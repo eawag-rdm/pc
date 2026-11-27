@@ -31,7 +31,7 @@ func TestForceExitRemovesScanTempDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sess := plan.Begin() // a run in flight
+	sess := plan.Begin(nil) // a run in flight
 	defer sess.End()
 	if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*")); len(dirs) != 1 {
 		t.Fatalf("the fixture must hold one live directory, got %v", dirs)

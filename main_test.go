@@ -456,7 +456,7 @@ func TestScanContextSignals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess := plan.Begin() // a run in flight
+	sess := plan.Begin(nil) // a run in flight
 	defer sess.End()
 	live := func() int {
 		dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*"))

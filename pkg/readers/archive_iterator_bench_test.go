@@ -106,7 +106,7 @@ func benchMemberFilter(b *testing.B, include, exclude []string) *selector.Select
 // would move these numbers off their baseline.
 func BenchmarkMemberNameFilter1000(b *testing.B) {
 	names := benchMemberNames(1000)
-	u := newWalker(context.Background(), archiveAt("bench.zip", "bench.zip"), ArchiveLimits{}, benchMemberFilter(b, benchMemberLists, nil))
+	u := newWalker(context.Background(), nil, archiveAt("bench.zip", "bench.zip"), ArchiveLimits{}, benchMemberFilter(b, benchMemberLists, nil))
 	admitted := 0
 
 	b.ReportAllocs()
@@ -129,7 +129,7 @@ func BenchmarkMemberNameFilter1000(b *testing.B) {
 // pattern. No shipped config carries either shape.
 func BenchmarkMemberNameFilterExclude1000(b *testing.B) {
 	names := benchMemberNames(1000)
-	u := newWalker(context.Background(), archiveAt("bench.zip", "bench.zip"), ArchiveLimits{}, benchMemberFilter(b, nil, benchMemberLists))
+	u := newWalker(context.Background(), nil, archiveAt("bench.zip", "bench.zip"), ArchiveLimits{}, benchMemberFilter(b, nil, benchMemberLists))
 	admitted := 0
 
 	b.ReportAllocs()
@@ -161,7 +161,7 @@ func BenchmarkArchiveIterationFiltered(b *testing.B) {
 			b.Fatalf("compile member filter: %v", err)
 		}
 		scanned := 0
-		WalkArchive(context.Background(), archiveAt(path, "walk1000.zip"),
+		WalkArchive(context.Background(), nil, archiveAt(path, "walk1000.zip"),
 			ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 10000}, &filter, nil,
 			func(Member) bool { scanned++; return true })
 		if scanned == 0 {
@@ -212,7 +212,7 @@ func BenchmarkArchiveContentWalkTarGz1000(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		scanned := 0
-		WalkArchive(context.Background(), archiveAt(path, "walk1000.tar.gz"),
+		WalkArchive(context.Background(), nil, archiveAt(path, "walk1000.tar.gz"),
 			ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 10000}, nil, nil,
 			func(Member) bool { scanned++; return true })
 		if scanned != len(names) {

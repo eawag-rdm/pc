@@ -7,24 +7,15 @@ import (
 	"time"
 )
 
-// TestLogger_SetJSONMode pins what the mode decides: only a message logged in
-// JSON mode is buffered; outside it the message is printed and not kept.
-func TestLogger_SetJSONMode(t *testing.T) {
-	logger := &Logger{}
-
-	logger.SetJSONMode(true)
-	logger.Warning("buffered")
-	logger.SetJSONMode(false)
-	logger.Warning("printed")
-	logger.FileWarningOf(structs.File{Name: "a.txt"}, "printed too")
-
-	if got := logger.Drain(); len(got) != 1 || got[0].Message != "buffered" {
-		t.Errorf("buffered %v, want only the JSON-mode message", got)
-	}
+// TestLogger_Nil pins that a nil Logger discards instead of panicking.
+func TestLogger_Nil(t *testing.T) {
+	var logger *Logger
+	logger.Warning("discarded")
+	logger.FileWarningOf(structs.File{Name: "a.txt"}, "discarded too")
 }
 
 func TestLogger_Warning_JSONMode(t *testing.T) {
-	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
+	logger := &Logger{}
 
 	logger.Warning("Test warning: %s", "example")
 
@@ -54,7 +45,7 @@ func TestLogger_Warning_JSONMode(t *testing.T) {
 }
 
 func TestLogger_MultipleMessages(t *testing.T) {
-	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
+	logger := &Logger{}
 
 	logger.Warning("Warning 1")
 	logger.FileWarningOf(structs.File{Name: "a.txt"}, "Warning 2")
@@ -72,25 +63,8 @@ func TestLogger_MultipleMessages(t *testing.T) {
 	}
 }
 
-func TestLogger_ClearMessages(t *testing.T) {
-	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
-
-	logger.Warning("Test message")
-	logger.Warning("Test warning")
-
-	if len(logger.messages) != 2 {
-		t.Fatalf("Expected 2 messages before clear, got %d", len(logger.messages))
-	}
-
-	logger.ClearMessages()
-
-	if len(logger.messages) != 0 {
-		t.Fatalf("Expected 0 messages after clear, got %d", len(logger.messages))
-	}
-}
-
 func TestLogger_ConcurrentAccess(t *testing.T) {
-	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
+	logger := &Logger{}
 	var wg sync.WaitGroup
 	numGoroutines := 100
 
@@ -115,7 +89,7 @@ func TestLogger_ConcurrentAccess(t *testing.T) {
 // message text as Warning but tagged with a subject, and that a plain
 // Warning stays subject-less (the omitempty JSON contract).
 func TestFileWarning_SubjectTagging(t *testing.T) {
-	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
+	logger := &Logger{}
 
 	logger.FileWarningOf(structs.File{Path: "/some/path", Name: "data.csv"}, "Error reading file '%s': %v", "/some/path", "boom")
 	logger.Warning("plain warning")
@@ -136,7 +110,7 @@ func TestFileWarning_SubjectTagging(t *testing.T) {
 // buffered AND empties the buffer in one critical section, so a second Drain
 // cannot re-report the same diagnostic into another run's results.
 func TestDrain_TakesAndClearsAtomically(t *testing.T) {
-	logger := &Logger{jsonMode: true}
+	logger := &Logger{}
 	logger.Warning("first run")
 
 	drained := logger.Drain()
@@ -162,7 +136,7 @@ func TestDrain_TakesAndClearsAtomically(t *testing.T) {
 // TestFileWarningOf_CarriesFile asserts FileWarningOf tags the display name
 // as the subject and carries a copy of the File without its MemberNames.
 func TestFileWarningOf_CarriesFile(t *testing.T) {
-	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
+	logger := &Logger{}
 	file := structs.File{Path: "/scan/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
 	withNames := file
 	withNames.MemberNames = structs.NewArchiveNameCollector(1)
