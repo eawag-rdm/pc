@@ -119,6 +119,8 @@ include = ["^notebooks/"]
 - `enabled = false` - the rule does not run (a check with another enabled rule
   still does). It is validated at load all the same, so a config the checks
   could not honour fails now rather than on the day someone re-enables the rule.
+- `message` - optional text that explains the rule's findings; every output
+  shows it with them. Empty means none.
 - `[[rule.params]]` - the check's own parameters, type-checked at load by the
   check itself; an unknown parameter key fails the load. Repeating the table
   declares several parameter sets on one rule - each keyword group above reports
@@ -515,7 +517,7 @@ are left out when empty.
 | `repository` | the repository checks' own `findings[]` and `skipped[]` |
 | `metadata[]` | CKAN only: `kind` (`package`/`resource`), `name`, `findings[]` |
 | `checks[]` | `check`, `findings` (count over files, members and repository) |
-| `rules[]` | `rule`, `check`, `findings` (count of findings that name the rule) |
+| `rules[]` | `rule`, `check`, `findings` (count of findings that name the rule), `message` (optional: the rule's `message`) |
 | `pdf_files[]` | `name`, `path`, `archive` (optional) |
 | `errors[]`, `warnings[]` | `message`, `timestamp`; `name`, `path`, `archive` (optional) when the notice is about one file |
 

@@ -94,6 +94,23 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 		output.WriteString("\n")
 	}
 
+	// The messages of the rules that found something (r.Rules holds only
+	// those), in rule order.
+	header := false
+	for _, rc := range r.Rules {
+		if rc.Message == "" {
+			continue
+		}
+		if !header {
+			output.WriteString("What the rules mean:\n")
+			header = true
+		}
+		output.WriteString(fmt.Sprintf("  • %s: %s\n", pcoutput.TermSafe(rc.Rule), pcoutput.TermSafe(rc.Message)))
+	}
+	if header {
+		output.WriteString("\n")
+	}
+
 	// Summary footer
 	output.WriteString("=== Summary ===\n")
 	output.WriteString(fmt.Sprintf("Total issues: %d\n", totalIssues))

@@ -29,7 +29,7 @@ var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 func fixtureJSON(t *testing.T) []byte {
 	t.Helper()
 	f := outputtest.Build()
-	out, err := jsonformatter.Render(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, now))
+	out, err := jsonformatter.Render(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, report.RuleMessages(f.RuleMessages), now))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestJSONGolden(t *testing.T) {
 // TestRenderCompact pins that the compact form is the same document.
 func TestRenderCompact(t *testing.T) {
 	f := outputtest.Build()
-	compact, err := jsonformatter.RenderCompact(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, now))
+	compact, err := jsonformatter.RenderCompact(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, report.RuleMessages(f.RuleMessages), now))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +141,7 @@ func TestJSONSchema(t *testing.T) {
 		".rules: array",
 		".rules[].check: string",
 		".rules[].findings: number",
+		".rules[].message: string (omitempty)",
 		".rules[].rule: string",
 		".rules[]: object",
 		".summary.file_findings: number",
@@ -168,7 +169,7 @@ func TestJSONSchema(t *testing.T) {
 // diagnostics, which is what both frontends pass for an empty run - and
 // leaves out the omitempty keys.
 func TestJSONEmptyArraysNotNull(t *testing.T) {
-	out, err := jsonformatter.Render(report.Build(nil, nil, nil, nil, now))
+	out, err := jsonformatter.Render(report.Build(nil, nil, nil, nil, nil, now))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestJSONEmptyArraysNotNull(t *testing.T) {
 func TestJSONEmptyFileLists(t *testing.T) {
 	file := structs.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
 	msgs := []structs.Message{{Source: file, TestName: "IsValidName", Content: "bad"}}
-	out, err := jsonformatter.RenderCompact(report.Build(msgs, nil, []structs.File{file}, nil, now))
+	out, err := jsonformatter.RenderCompact(report.Build(msgs, nil, []structs.File{file}, nil, nil, now))
 	if err != nil {
 		t.Fatal(err)
 	}

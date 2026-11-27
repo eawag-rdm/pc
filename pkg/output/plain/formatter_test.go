@@ -31,7 +31,7 @@ func others(n int) []structs.File {
 // render builds the report from msgs, diags and the collected files and
 // formats it.
 func render(location string, msgs []structs.Message, diags []structs.Diagnostic, files []structs.File) string {
-	return NewPlainFormatter().FormatResults(location, report.Build(msgs, diags, files, nil, time.Time{}))
+	return NewPlainFormatter().FormatResults(location, report.Build(msgs, diags, files, nil, nil, time.Time{}))
 }
 
 func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {

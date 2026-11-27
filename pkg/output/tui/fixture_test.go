@@ -52,5 +52,5 @@ func buildReport(msgs []structs.Message, extra ...structs.File) *report.Report {
 		}
 	}
 	files = append(files, extra...)
-	return report.Build(msgs, nil, files, nil, testTime)
+	return report.Build(msgs, nil, files, nil, nil, testTime)
 }

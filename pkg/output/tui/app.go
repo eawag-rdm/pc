@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -606,14 +607,40 @@ func (a *App) showSubjectDetails() {
 
 	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", len(findings)))
 
+	// A rule's message is shown under the first finding that names the rule.
+	var shown map[string]bool
 	for i, issue := range findings {
 		sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, safeText(issue.Check)))
 		sb.WriteString("   ")
 		sb.WriteString(safeText(issue.Message))
 		sb.WriteString("\n")
+		for _, rule := range issue.Rules {
+			msg := a.ruleMessage(rule)
+			if msg == "" || shown[rule] {
+				continue
+			}
+			if shown == nil {
+				shown = make(map[string]bool)
+			}
+			shown[rule] = true
+			sb.WriteString("   [dim]")
+			sb.WriteString(safeText(rule + ": " + msg))
+			sb.WriteString("[white]\n")
+		}
 	}
 
 	a.detailsContent.SetText(sb.String())
+}
+
+// ruleMessage is the message of the rule named name, "" when it has none.
+func (a *App) ruleMessage(name string) string {
+	i, ok := slices.BinarySearchFunc(a.data.Rules, name, func(rc report.RuleCount, name string) int {
+		return strings.Compare(rc.Rule, name)
+	})
+	if !ok {
+		return ""
+	}
+	return a.data.Rules[i].Message
 }
 
 func (a *App) showCheckDetails() {
@@ -948,6 +975,10 @@ func (a *App) getRulesContent() string {
 
 	for _, rule := range a.data.Rules {
 		sb.WriteString(fmt.Sprintf("\n[green]%s (%d)[white]\n", safeText(rule.Rule), rule.Findings))
+		if rule.Message != "" {
+			sb.WriteString(safeText(rule.Message))
+			sb.WriteString("\n")
+		}
 		sb.WriteString("[dim]Check: ")
 		sb.WriteString(safeText(rule.Check))
 		sb.WriteString("[white]\n")

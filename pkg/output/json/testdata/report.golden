@@ -274,22 +274,26 @@
     {
       "rule": "keywords",
       "check": "IsFreeOfKeywords",
-      "findings": 7
+      "findings": 7,
+      "message": "Sensitive words were found. Remove or anonymise them before you publish."
     },
     {
       "rule": "keywords-strict",
       "check": "IsFreeOfKeywords",
-      "findings": 1
+      "findings": 1,
+      "message": "These words must never appear in a published file."
     },
     {
       "rule": "names",
       "check": "IsValidName",
-      "findings": 4
+      "findings": 4,
+      "message": "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv."
     },
     {
       "rule": "readme",
       "check": "HasReadme",
-      "findings": 1
+      "findings": 1,
+      "message": "Every package needs a readme at the top level that explains its files."
     },
     {
       "rule": "secrets",

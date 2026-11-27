@@ -27,7 +27,7 @@ var summaryNotes = []outputtest.Note{
 // fixtureReport is what main.go hands the TUI: the fixture's report.
 func fixtureReport() *report.Report {
 	f := outputtest.Build()
-	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, testTime)
+	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, report.RuleMessages(f.RuleMessages), testTime)
 }
 
 // TestTUIGolden pins the texts the screen shows for the fixture: the info

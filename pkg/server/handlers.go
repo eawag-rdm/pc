@@ -61,6 +61,9 @@ type Handler struct {
 	// constructor argument: a nil plan dispatches nothing, so every package
 	// would be reported - and cached as - clean.
 	plan *checks.Plan
+	// rules is the plan's rule data for the report, built once with the
+	// handler; Build only reads it.
+	rules map[string]report.RuleInfo
 
 	// analysisMu is the single serialization gate (concurrency = 1, §4/§9). It
 	// serializes the part of Analyze that touches process-global state
@@ -176,6 +179,7 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 		serverCfg:        serverCfg,
 		logger:           logger,
 		plan:             plan,
+		rules:            report.RuleMessages(plan.RuleMessages()),
 		contactMsg:       contact,
 		logClientIP:      logClientIP,
 		limiter:          limiter,
@@ -527,7 +531,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// the cache gate correct if one ever does.
 	transient := res.Transient || structs.AnyTransient(soft)
 
-	rep := report.Build(messages, nil, files, res.PDFFiles, time.Now())
+	rep := report.Build(messages, nil, files, res.PDFFiles, h.rules, time.Now())
 	jsonResult, err := jsonformatter.RenderCompact(rep)
 	if err != nil {
 		return nil, 0, 0, false, CodeInternalError, ""

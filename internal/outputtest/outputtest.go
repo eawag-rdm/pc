@@ -34,6 +34,9 @@ type Fixture struct {
 	Files []structs.File
 	// PDFs is the run's PDF list: a top-level file and an archive member.
 	PDFs []structs.File
+	// RuleMessages is the rules' messages by rule name, as the compiled plan
+	// gives them: every rule of the fixture but "secrets" has one.
+	RuleMessages map[string]string
 }
 
 // TotalFiles is the number of collected files without directories, the count
@@ -157,6 +160,12 @@ func Build() Fixture {
 			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,
 		},
 		PDFs: []structs.File{manualPDF, structs.NewMember(zipA, "docs/guide.pdf", 100)},
+		RuleMessages: map[string]string{
+			"keywords":        "Sensitive words were found. Remove or anonymise them before you publish.",
+			"keywords-strict": "These words must never appear in a published file.",
+			"names":           "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.",
+			"readme":          "Every package needs a readme at the top level that explains its files.",
+		},
 	}
 }
 

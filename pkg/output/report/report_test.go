@@ -18,7 +18,7 @@ var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
 func buildFixture() *Report {
 	f := outputtest.Build()
-	return Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, now)
+	return Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, RuleMessages(f.RuleMessages), now)
 }
 
 // line is a subject in one line: archive, path, name, then the checks of its
@@ -72,7 +72,7 @@ func TestBuildFixtureFiles(t *testing.T) {
 	}
 	// Rules is the report's copy, one per distinct slice, never the message's.
 	f := outputtest.Build()
-	r = Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, now)
+	r = Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, RuleMessages(f.RuleMessages), now)
 	var src *string
 	for _, m := range f.Messages {
 		if len(m.Rules) == 2 {
@@ -123,13 +123,17 @@ func TestBuildFixtureRest(t *testing.T) {
 		t.Errorf("checks = %+v", r.Checks)
 	}
 	// keywords-strict comes only from the two-rule finding, which also counts
-	// under keywords.
+	// under keywords. Each rule carries its message; secrets has none.
+	msg := outputtest.Build().RuleMessages
 	wantRules := []RuleCount{
-		{"keywords", "IsFreeOfKeywords", 7},
-		{"keywords-strict", "IsFreeOfKeywords", 1},
-		{"names", "IsValidName", 4},
-		{"readme", "HasReadme", 1},
-		{"secrets", "IsFreeOfSecrets", 1},
+		{"keywords", "IsFreeOfKeywords", 7, msg["keywords"]},
+		{"keywords-strict", "IsFreeOfKeywords", 1, msg["keywords-strict"]},
+		{"names", "IsValidName", 4, msg["names"]},
+		{"readme", "HasReadme", 1, msg["readme"]},
+		{"secrets", "IsFreeOfSecrets", 1, ""},
+	}
+	if msg["keywords"] == "" || msg["secrets"] != "" {
+		t.Fatalf("fixture messages = %q", msg)
 	}
 	if !slices.Equal(r.Rules, wantRules) {
 		t.Errorf("rules = %+v", r.Rules)
@@ -164,7 +168,7 @@ func TestBuildFixtureRest(t *testing.T) {
 // listed in first-seen order, and the metadata checks run before the engine.
 func TestBuildOrderIndependent(t *testing.T) {
 	f := outputtest.Build()
-	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, now)
+	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, RuleMessages(f.RuleMessages), now)
 	md := 0
 	for md < len(f.Messages) {
 		if _, ok := f.Messages[md].Source.(*metadata.Entity); !ok {
@@ -184,7 +188,7 @@ func TestBuildOrderIndependent(t *testing.T) {
 		rng.Shuffle(len(engine), func(a, b int) { engine[a], engine[b] = engine[b], engine[a] })
 		rng.Shuffle(len(files), func(a, b int) { files[a], files[b] = files[b], files[a] })
 		rng.Shuffle(len(pdfs), func(a, b int) { pdfs[a], pdfs[b] = pdfs[b], pdfs[a] })
-		if got := Build(msgs, f.Diagnostics, files, pdfs, now); !reflect.DeepEqual(got, want) {
+		if got := Build(msgs, f.Diagnostics, files, pdfs, RuleMessages(f.RuleMessages), now); !reflect.DeepEqual(got, want) {
 			t.Fatalf("shuffle %d: report differs", i)
 		}
 	}
@@ -217,7 +221,7 @@ func TestBuildOrder(t *testing.T) {
 		hit(structs.NewMember(zip, "a", 1), "B", "x"),
 		hit(structs.NewMember(zip, "a", 1), "C", "first"),
 	}
-	r := Build(msgs, nil, files, nil, now)
+	r := Build(msgs, nil, files, nil, nil, now)
 	var got []string
 	for _, s := range r.Files {
 		got = append(got, s.Archive+">"+s.Path)
@@ -247,7 +251,7 @@ func TestBuildFindingOrder(t *testing.T) {
 	for i := range 40 {
 		msgs = append(msgs, hit(file, []string{"C", "B", "A"}[i%3], fmt.Sprint(i)))
 	}
-	r := Build(msgs, nil, []structs.File{file}, nil, now)
+	r := Build(msgs, nil, []structs.File{file}, nil, nil, now)
 	last := map[string]int{}
 	for _, f := range r.Files[0].Findings {
 		var n int
@@ -274,7 +278,7 @@ func TestBuildArchivePath(t *testing.T) {
 		hit(structs.NewMember(zip, "a", 1), "C", "x"),
 		hit(r1, "C", "x"),
 	}
-	r := Build(msgs, nil, []structs.File{r1, zip, t1}, nil, now)
+	r := Build(msgs, nil, []structs.File{r1, zip, t1}, nil, nil, now)
 	var got []string
 	for _, s := range r.Files {
 		got = append(got, s.Archive+">"+s.Path)
@@ -292,7 +296,7 @@ func TestBuildArchiveFallback(t *testing.T) {
 		hit(zip, "C", "x"),
 		hit(structs.NewMember(zip, "m", 1), "C", "x"),
 	}
-	r := Build(msgs, nil, nil, nil, now)
+	r := Build(msgs, nil, nil, nil, nil, now)
 	var got []string
 	for _, s := range r.Files {
 		got = append(got, s.Archive+">"+s.Path)
@@ -313,7 +317,7 @@ func TestBuildSkipOrder(t *testing.T) {
 		{Source: file, TestName: "", Content: "b", Skipped: true},
 		{Source: file, TestName: "C", Content: "a", Skipped: true},
 	}
-	r := Build(msgs, nil, []structs.File{file}, nil, now)
+	r := Build(msgs, nil, []structs.File{file}, nil, nil, now)
 	want := []Skip{{Check: "C", Reason: "a"}, {Check: "C", Reason: "z"}, {Check: "Unknown", Reason: "b"}}
 	if !slices.Equal(r.Files[0].Skipped, want) {
 		t.Errorf("skips = %+v, want %+v", r.Files[0].Skipped, want)
@@ -322,7 +326,7 @@ func TestBuildSkipOrder(t *testing.T) {
 
 // TestBuildEmpty: every slice of an empty report is nil.
 func TestBuildEmpty(t *testing.T) {
-	if r := Build(nil, nil, nil, nil, now); !reflect.DeepEqual(r, &Report{Timestamp: now}) {
+	if r := Build(nil, nil, nil, nil, nil, now); !reflect.DeepEqual(r, &Report{Timestamp: now}) {
 		t.Errorf("empty report = %+v", r)
 	}
 }
@@ -336,7 +340,7 @@ func TestBuildRulesCopy(t *testing.T) {
 		{Source: a, TestName: "C", Content: "x", Rules: rules},
 		{Source: c, TestName: "C", Content: "x", Rules: rules},
 	}
-	r := Build(msgs, nil, []structs.File{a, c}, nil, now)
+	r := Build(msgs, nil, []structs.File{a, c}, nil, nil, now)
 	first, second := r.Files[0].Findings[0].Rules, r.Files[1].Findings[0].Rules
 	if &first[0] == &rules[0] {
 		t.Error("Finding.Rules aliases the message's slice")
@@ -354,7 +358,7 @@ func TestBuildRepositoryFile(t *testing.T) {
 		hit(file, "", "file"),
 		{Source: structs.Repository{}, TestName: "HasReadme", Content: "repo"},
 	}
-	r := Build(msgs, nil, []structs.File{file}, nil, now)
+	r := Build(msgs, nil, []structs.File{file}, nil, nil, now)
 	if len(r.Files) != 1 || r.Files[0].Findings[0].Check != "Unknown" || r.Files[0].Findings[0].Message != "file" {
 		t.Errorf("files = %+v", r.Files)
 	}
@@ -396,7 +400,7 @@ func BenchmarkBuild(b *testing.B) {
 	rand.New(rand.NewPCG(1, 2)).Shuffle(len(msgs), func(a, c int) { msgs[a], msgs[c] = msgs[c], msgs[a] })
 	b.ReportAllocs()
 	for b.Loop() {
-		Build(msgs, nil, files, nil, now)
+		Build(msgs, nil, files, nil, nil, now)
 	}
 }
 
@@ -409,7 +413,7 @@ func TestBuildNoticeNames(t *testing.T) {
 		{Level: structs.DiagWarning, Message: "m", Subject: member.GetDisplayName(), File: &member},
 		{Level: structs.DiagError, Message: "n", Subject: "only.txt"},
 	}
-	r := Build(nil, diags, []structs.File{archive}, nil, now)
+	r := Build(nil, diags, []structs.File{archive}, nil, nil, now)
 	if want := []Notice{{Message: "m", Name: "x.txt", Path: "docs/x.txt", Archive: "a/data.zip"}}; !slices.Equal(r.Warnings, want) {
 		t.Errorf("warnings = %+v, want %+v", r.Warnings, want)
 	}

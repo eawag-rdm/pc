@@ -76,10 +76,32 @@ type Count struct {
 	Findings int
 }
 
-// RuleCount is the number of findings that name a rule.
+// RuleCount is the number of findings that name a rule, with the rule's own
+// data from RuleInfo.
 type RuleCount struct {
 	Rule, Check string
 	Findings    int
+	Message     string
+}
+
+// RuleInfo is a rule's own data from the config, which Build copies onto the
+// rule's RuleCount. Message is the text that explains the rule's findings;
+// empty means none. (A rule's priority will come here later.)
+type RuleInfo struct {
+	Message string
+}
+
+// RuleMessages is the rules argument of Build for rule messages by rule name
+// (the compiled plan's RuleMessages); nil when there are none.
+func RuleMessages(messages map[string]string) map[string]RuleInfo {
+	if len(messages) == 0 {
+		return nil
+	}
+	rules := make(map[string]RuleInfo, len(messages))
+	for name, msg := range messages {
+		rules[name] = RuleInfo{Message: msg}
+	}
+	return rules
 }
 
 // Ref names a file the way Subject does, without findings.
@@ -163,8 +185,9 @@ type builder struct {
 }
 
 // Build makes the report. files is the collected file list; pdfs the PDFs the
-// run saw. now is the report's timestamp.
-func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.File, pdfs []structs.File, now time.Time) *Report {
+// run saw; rules the rules' own data by rule name (nil: none). Build only
+// reads rules. now is the report's timestamp.
+func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.File, pdfs []structs.File, rules map[string]RuleInfo, now time.Time) *Report {
 	r := &Report{Timestamp: now}
 	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files))}
@@ -212,15 +235,15 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 	slices.SortFunc(order, func(x, y int) int { return b.entries[x].compare(&b.entries[y].place) })
 
 	checks := make(map[string]int)
-	rules := make(map[string]*RuleCount)
+	ruleCounts := make(map[string]*RuleCount)
 	count := func(fs []Finding) {
 		for _, f := range fs {
 			checks[f.Check]++
 			for _, name := range f.Rules {
-				rc := rules[name]
+				rc := ruleCounts[name]
 				if rc == nil {
-					rc = &RuleCount{Rule: name, Check: f.Check}
-					rules[name] = rc
+					rc = &RuleCount{Rule: name, Check: f.Check, Message: rules[name].Message}
+					ruleCounts[name] = rc
 				}
 				rc.Findings++
 			}
@@ -263,7 +286,7 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 		r.Checks = append(r.Checks, Count{Check: name, Findings: n})
 	}
 	slices.SortFunc(r.Checks, func(x, y Count) int { return cmp.Compare(x.Check, y.Check) })
-	for _, rc := range rules {
+	for _, rc := range ruleCounts {
 		r.Rules = append(r.Rules, *rc)
 	}
 	slices.SortFunc(r.Rules, func(x, y RuleCount) int { return cmp.Compare(x.Rule, y.Rule) })

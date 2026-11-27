@@ -28,6 +28,7 @@
 #   exclude    regex patterns; matching files are skipped (exclude wins)
 #   ignoreCase true = case-insensitive patterns (default false)
 #   enabled    false = the rule does not run (default true)
+#   message    text shown with the rule's findings in every output (default none)
 #
 # Patterns are RE2 regexes, matched unanchored and case-sensitively unless
 # ignoreCase is set. keywords/disallowed_names/readme_names are literal
@@ -184,8 +185,9 @@ check = "IsFileNameTooLong"
 [[rule]]
 # A top-level readme must be present; which filenames count is the check's
 # built-in default list (readme_names overrides it). ReadMeContainsTOC reads this rule.
-name  = "readme-present"
-check = "HasReadme"
+name    = "readme-present"
+check   = "HasReadme"
+message = "Every package needs a readme at the top level that explains its files."
 
 [[rule]]
 # Disallowed file/folder names (literal strings, exact or suffix match)

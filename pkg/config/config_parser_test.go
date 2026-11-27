@@ -899,6 +899,7 @@ enabled    = false
 ignoreCase = true
 include    = ["\\.csv$"]
 exclude    = ["^raw/"]
+message    = "Remove credentials before you publish."
   [rule.params]
   keywords = ["password", "api_key"]
   info     = "Possible credentials"
@@ -917,7 +918,8 @@ check = "HasOnlyASCII"
 	}
 	full := cfg.Rules[0]
 	if full.Name != "credentials" || full.Check != "IsFreeOfKeywords" ||
-		full.Subject != "path" || full.Enabled || !full.IgnoreCase {
+		full.Subject != "path" || full.Enabled || !full.IgnoreCase ||
+		full.Message != "Remove credentials before you publish." {
 		t.Errorf("rule fields decoded wrong: %+v", full)
 	}
 	if len(full.Scope) != 2 || full.Scope[0] != "file" || full.Scope[1] != "archive-member" {
@@ -937,7 +939,7 @@ check = "HasOnlyASCII"
 		t.Errorf("scalar params decoded wrong: %v", set)
 	}
 	minimal := cfg.Rules[1]
-	if !minimal.Enabled || minimal.IgnoreCase || minimal.Subject != "" || minimal.Params != nil {
+	if !minimal.Enabled || minimal.IgnoreCase || minimal.Subject != "" || minimal.Message != "" || minimal.Params != nil {
 		t.Errorf("defaults decoded wrong: %+v", minimal)
 	}
 
@@ -951,6 +953,7 @@ check = "HasOnlyASCII"
 		{"reserved default prefix", "[[rule]]\nname = \"default:HasReadme\"\ncheck = \"HasOnlyASCII\"\n", "reserved for synthesized default rules"},
 		{"unknown key", "[[rule]]\nname = \"x\"\ncheck = \"C\"\nincludes = []\n", `unknown key "includes"`},
 		{"wrong-typed enabled", "[[rule]]\nname = \"x\"\ncheck = \"C\"\nenabled = \"yes\"\n", "must be a boolean"},
+		{"wrong-typed message", "[[rule]]\nname = \"x\"\ncheck = \"C\"\nmessage = [\"a\"]\n", "message must be a string"},
 		{"wrong-typed include", "[[rule]]\nname = \"x\"\ncheck = \"C\"\ninclude = [1]\n", "array of strings"},
 		{"nested params table", "[[rule]]\nname = \"x\"\ncheck = \"C\"\n[rule.params]\nnested = {a = 1}\n", "unsupported type"},
 		{"mixed params list", "[[rule]]\nname = \"x\"\ncheck = \"C\"\n[rule.params]\nlist = [\"a\", 1]\n", "array of strings"},

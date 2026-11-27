@@ -29,7 +29,7 @@ func generate(t *testing.T, r *report.Report) string {
 
 func fixtureReport() *report.Report {
 	f := outputtest.Build()
-	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, time.Time{})
+	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, report.RuleMessages(f.RuleMessages), time.Time{})
 }
 
 func TestNewHTMLFormatter(t *testing.T) {

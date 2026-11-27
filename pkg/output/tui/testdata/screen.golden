@@ -29,6 +29,7 @@ Path: a/data.zip
 
 [cyan]1. IsValidName[white]
    File name 'data.zip' is too generic
+   [dim]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[white]
 == subject 1: a/data.zip > readme.txt (1) ==
 [yellow]Subject: readme.txt[white]
 Archive: a/data.zip
@@ -38,6 +39,7 @@ Path: readme.txt
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'password' in line 1
+   [dim]keywords: Sensitive words were found. Remove or anonymise them before you publish.[white]
 == subject 2: a/notes.txt (2) ==
 [yellow]Subject: notes.txt[white]
 Path: a/notes.txt
@@ -46,9 +48,11 @@ Path: a/notes.txt
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'password' in line 3
+   [dim]keywords: Sensitive words were found. Remove or anonymise them before you publish.[white]
 
 [cyan]2. IsValidName[white]
    File name 'notes.txt' does not follow the naming convention
+   [dim]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[white]
 == subject 3: b/data.zip (1) ==
 [yellow]Subject: data.zip[white]
 Path: b/data.zip
@@ -57,6 +61,7 @@ Path: b/data.zip
 
 [cyan]1. IsValidName[white]
    File name 'data.zip' is too generic
+   [dim]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[white]
 == subject 4: b/data.zip > config/.env (1) ==
 [yellow]Subject: .env[white]
 Archive: b/data.zip
@@ -75,6 +80,8 @@ Path: readme.txt
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'token' in line 2
+   [dim]keywords: Sensitive words were found. Remove or anonymise them before you publish.[white]
+   [dim]keywords-strict: These words must never appear in a published file.[white]
 == subject 6: b/notes.txt (1) ==
 [yellow]Subject: notes.txt[white]
 Path: b/notes.txt
@@ -83,6 +90,7 @@ Path: b/notes.txt
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'secret' in line 7
+   [dim]keywords: Sensitive words were found. Remove or anonymise them before you publish.[white]
 == subject 7: readme.txt (1) ==
 [yellow]Subject: readme.txt[white]
 Path: readme.txt
@@ -91,6 +99,7 @@ Path: readme.txt
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'todo' in line 5
+   [dim]keywords: Sensitive words were found. Remove or anonymise them before you publish.[white]
 == subject 8: repository (1) ==
 [yellow]Subject: repository[white]
 Path: repository
@@ -99,6 +108,7 @@ Path: repository
 
 [cyan]1. IsValidName[white]
    File name 'repository' has no extension
+   [dim]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[white]
 == subject 9: results.csv (1) ==
 [yellow]Subject: results.csv[white]
 Path: results.csv
@@ -107,6 +117,7 @@ Path: results.csv
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'confidential' in line 4
+   [dim]keywords: Sensitive words were found. Remove or anonymise them before you publish.[white]
 == subject 10: results.csv (1) ==
 [yellow]Subject: results.csv[white]
 Path: results.csv
@@ -115,6 +126,7 @@ Path: results.csv
 
 [cyan]1. IsFreeOfKeywords[white]
    Found keyword 'internal' in line 9
+   [dim]keywords: Sensitive words were found. Remove or anonymise them before you publish.[white]
 == subject 11: Repository (1) ==
 [yellow]Subject: Repository[white]
 
@@ -122,6 +134,7 @@ Path: results.csv
 
 [cyan]1. HasReadme[white]
    No ReadMe file found in the package.
+   [dim]readme: Every package needs a readme at the top level that explains its files.[white]
 == checks ==
 HasReadme (1)
 IsFreeOfKeywords (7)
@@ -238,6 +251,7 @@ IsValidName (4)
 [yellow]Rule Issues (14):[white]
 
 [green]keywords (7)[white]
+Sensitive words were found. Remove or anonymise them before you publish.
 [dim]Check: IsFreeOfKeywords[white]
 [cyan]1.[white] a/data.zip > readme.txt [dim](1)[white]
 [cyan]2.[white] a/notes.txt [dim](1)[white]
@@ -248,10 +262,12 @@ IsValidName (4)
 [cyan]7.[white] results.csv [dim](1)[white]
 
 [green]keywords-strict (1)[white]
+These words must never appear in a published file.
 [dim]Check: IsFreeOfKeywords[white]
 [cyan]1.[white] b/data.zip > readme.txt [dim](1)[white]
 
 [green]names (4)[white]
+Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.
 [dim]Check: IsValidName[white]
 [cyan]1.[white] a/data.zip [dim](1)[white]
 [cyan]2.[white] a/notes.txt [dim](1)[white]
@@ -259,6 +275,7 @@ IsValidName (4)
 [cyan]4.[white] repository [dim](1)[white]
 
 [green]readme (1)[white]
+Every package needs a readme at the top level that explains its files.
 [dim]Check: HasReadme[white]
 [cyan]1.[white] Repository [dim](1)[white]
 

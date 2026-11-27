@@ -271,6 +271,27 @@ func TestCompileSkipsDisabledSecretScan(t *testing.T) {
 	}
 }
 
+// TestPlanRuleMessages pins that the plan gives the messages of its enabled
+// declared rules only - not of a disabled rule, an anchor without one or a
+// synthesized default - and a fresh map on every call.
+func TestPlanRuleMessages(t *testing.T) {
+	if got := compileAnchored(t, anchoredConfig(nil)).RuleMessages(); got != nil {
+		t.Errorf("no rule has a message: got %q, want nil", got)
+	}
+	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{
+		{Name: "ascii", Check: "HasOnlyASCII", Enabled: true, Message: "Use ASCII names."},
+		{Name: "spaces", Check: "HasNoWhiteSpace", Enabled: false, Message: "No spaces."},
+	}))
+	got := plan.RuleMessages()
+	if len(got) != 1 || got["ascii"] != "Use ASCII names." {
+		t.Errorf("RuleMessages() = %q, want only ascii's", got)
+	}
+	got["ascii"] = "changed"
+	if plan.RuleMessages()["ascii"] != "Use ASCII names." {
+		t.Error("RuleMessages() hands out the plan's own map")
+	}
+}
+
 // TestCompileRejectsMissingGeneral pins that the scan bounds are never
 // fabricated: a zero GeneralConfig means maxContentScanFileSize = 0, i.e. every
 // file skipped as oversized, which must be a load error rather than a silent

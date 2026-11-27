@@ -21,7 +21,7 @@ var plainNotes = []outputtest.Note{
 // is fixed, so the output is compared as it is.
 func TestPlainGolden(t *testing.T) {
 	f := outputtest.Build()
-	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, time.Time{})
+	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, report.RuleMessages(f.RuleMessages), time.Time{})
 	out := NewPlainFormatter().FormatResults("/scan", r)
 	outputtest.Golden(t, "testdata/report.golden", out, plainNotes)
 }

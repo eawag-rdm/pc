@@ -153,7 +153,9 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"b", "Found keyword &#39;token&#39; in line 2", "password"},
 		{"nav", `data-id="repository"`, "undefined"},
 		{"stats", `<span class="stat-number scanned">12</span><span>Files</span>`, "undefined"},
+		{"b", "keywords-strict: These words must never appear in a published file.", "undefined"},
 		{"rules", "b/data.zip &gt; readme.txt:", "undefined"},
+		{"rules", "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.", "undefined"},
 		{"skipped", "Repository", "undefined"},
 		{"skippedCount", "4", "undefined"}, // files_skipped, not the skip notices
 		{"pdfs", "a/data.zip &gt; docs/guide.pdf", "undefined"},

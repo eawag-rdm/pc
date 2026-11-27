@@ -536,6 +536,14 @@ const htmlTemplate = `<!DOCTYPE html>
         const repository = scanData.repository || {};
         const summary = scanData.summary || {};
 
+        // Each rule's message by rule name; rules without one are absent
+        const ruleMessages = new Map();
+        list(scanData.rules).forEach(rule => {
+            if (rule.message) {
+                ruleMessages.set(rule.rule, rule.message);
+            }
+        });
+
         // A file's label: its path, a member's "<archive> > <path>"
         function fileLabel(file) {
             return file.archive ? file.archive + ' > ' + file.path : file.path;
@@ -900,6 +908,11 @@ const htmlTemplate = `<!DOCTYPE html>
                 html += '<div class="detail-path">' + escapeHtml('Rules: ' + finding.rules.join(', ')) + '</div>';
             }
             html += '<div class="detail-content">' + escapeHtml(finding.message) + '</div>';
+            list(finding.rules).forEach(rule => {
+                if (ruleMessages.has(rule)) {
+                    html += '<div class="detail-path">' + escapeHtml(rule + ': ' + ruleMessages.get(rule)) + '</div>';
+                }
+            });
             html += '</div>';
             return html;
         }
@@ -1026,6 +1039,9 @@ const htmlTemplate = `<!DOCTYPE html>
                 html += '<div class="detail-item">';
                 html += '<div class="detail-header">' + escapeHtml(rule.rule) + '</div>';
                 html += '<div class="detail-path">' + escapeHtml(rule.check) + '</div>';
+                if (rule.message) {
+                    html += '<div class="detail-content">' + escapeHtml(rule.message) + '</div>';
+                }
                 html += '<div class="detail-content">' + rule.findings + ' findings</div>';
                 findings.forEach(entry => {
                     if (list(entry.finding.rules).includes(rule.rule)) {

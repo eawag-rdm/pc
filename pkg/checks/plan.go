@@ -3,6 +3,7 @@ package checks
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/bits"
 	"slices"
 	"strings"
@@ -61,6 +62,10 @@ func (e PlanEntry) PairScansDiffer(a, b int) bool {
 type Plan struct {
 	scopes [NumScopes][]PlanEntry
 
+	// messages is each enabled declared rule's message, by rule name; rules
+	// without one are absent.
+	messages map[string]string
+
 	// onBegin, when set, is handed every Session Begin starts: a test seam
 	// (export_test.go), set before the plan's first run.
 	onBegin func(*Session)
@@ -95,6 +100,17 @@ func (p *Plan) add(scope Scope, def CheckDef, general *config.GeneralConfig, rul
 		Batch: newBatch(general),
 		Rules: []*BoundRule{rule},
 	})
+}
+
+// RuleMessages returns the message of each enabled rule that declares one, by
+// rule name: the text the outputs show with the rule's findings. A
+// synthesized default rule has none. The map is a fresh copy, nil when no
+// rule has a message.
+func (p *Plan) RuleMessages() map[string]string {
+	if len(p.messages) == 0 {
+		return nil
+	}
+	return maps.Clone(p.messages)
 }
 
 // Scope returns the bound rules of one dispatch scope, grouped by check. It is
@@ -186,6 +202,12 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
 			continue
+		}
+		if spec.Enabled && spec.Message != "" {
+			if plan.messages == nil {
+				plan.messages = make(map[string]string)
+			}
+			plan.messages[spec.Name] = spec.Message
 		}
 		for i, scope := range scopes {
 			// Validated like any other rule, but a disabled rule stays out of

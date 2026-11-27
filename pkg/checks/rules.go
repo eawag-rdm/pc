@@ -156,8 +156,9 @@ func duplicateRuleErrors(rules []config.RuleSpec, def CheckDef) []error {
 
 // ruleIdentity is what makes two rules of one check the SAME rule: every
 // declared field that does work, under the readings the rest of the load gives
-// it. Name is not among them - it is the one field a twin may differ in, and
-// leaving it out is the whole statement of that. The key is EXPLICIT rather
+// it. Name is not among them - a twin differs in its name, and leaving it out
+// is the whole statement of that. Nor is Message: it is shown with the
+// findings and changes nothing a rule scans. The key is EXPLICIT rather
 // than the whole config.RuleSpec so that a field added in pkg/config joins the
 // identity relation only when someone decides it belongs here.
 type ruleIdentity struct {

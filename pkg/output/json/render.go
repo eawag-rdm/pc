@@ -9,8 +9,8 @@ import (
 )
 
 // The JSON document: a 1:1 copy of report.Report. Every list is written as
-// [], never null; only archive, a finding's rules and a notice's name, path
-// and archive are left out when empty. docs/usage.md documents the shape.
+// [], never null; only archive, a finding's rules, a rule's message and a
+// notice's name, path and archive are left out when empty. docs/usage.md documents the shape.
 
 type document struct {
 	Timestamp  string   `json:"timestamp"`
@@ -73,6 +73,7 @@ type rule struct {
 	Rule     string `json:"rule"`
 	Check    string `json:"check"`
 	Findings int    `json:"findings"`
+	Message  string `json:"message,omitempty"`
 }
 
 type ref struct {
@@ -135,7 +136,7 @@ func newDocument(r *report.Report) document {
 		d.Checks[i] = count{Check: c.Check, Findings: c.Findings}
 	}
 	for i, rc := range r.Rules {
-		d.Rules[i] = rule{Rule: rc.Rule, Check: rc.Check, Findings: rc.Findings}
+		d.Rules[i] = rule{Rule: rc.Rule, Check: rc.Check, Findings: rc.Findings, Message: rc.Message}
 	}
 	for i, p := range r.PDFFiles {
 		d.PDFFiles[i] = ref{Name: p.Name, Path: p.Path, Archive: p.Archive}

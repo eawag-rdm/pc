@@ -29,6 +29,7 @@ type RuleSpec struct {
 	IgnoreCase bool     // selector case folding
 	Include    []string // selector include patterns
 	Exclude    []string // selector exclude patterns
+	Message    string   // shown with the rule's findings in every output; empty: none
 	// Params holds the check-specific parameter sets, type-checked by the
 	// check's Bind: each [rule.params] table is one set and the repeated
 	// [[rule.params]] form carries several.
@@ -476,7 +477,7 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	known := map[string]bool{
 		"name": true, "check": true, "scope": true, "subject": true,
 		"enabled": true, "ignoreCase": true, "include": true, "exclude": true,
-		"params": true,
+		"message": true, "params": true,
 	}
 	keys := make([]string, 0, len(table))
 	for key := range table {
@@ -531,6 +532,7 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	// wrong-typed keys reports all of them in one load.
 	if err := errors.Join(
 		str("name", &spec.Name), str("check", &spec.Check), str("subject", &spec.Subject),
+		str("message", &spec.Message),
 		boolean("enabled", &spec.Enabled), boolean("ignoreCase", &spec.IgnoreCase),
 		strs("scope", &spec.Scope), strs("include", &spec.Include), strs("exclude", &spec.Exclude),
 	); err != nil {

@@ -46,6 +46,12 @@ Files scanned: 12
   • package "pkg-one", field "author": required, but not set
   • resource "results.csv", field "restricted_level": must be "public", got: private
 
+What the rules mean:
+  • keywords: Sensitive words were found. Remove or anonymise them before you publish.
+  • keywords-strict: These words must never appear in a published file.
+  • names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.
+  • readme: Every package needs a readme at the top level that explains its files.
+
 === Summary ===
 Total issues: 15
 Files with issues: 8/12

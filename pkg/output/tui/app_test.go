@@ -184,7 +184,7 @@ func TestNewApp(t *testing.T) {
 	}, []structs.Diagnostic{
 		{Level: structs.DiagError, Message: "Test error", Timestamp: testStamp},
 		{Level: structs.DiagWarning, Message: "Test warning", Timestamp: testStamp},
-	}, []structs.File{localFile("test.go"), localFile("binary.bin")}, nil, testTime)
+	}, []structs.File{localFile("test.go"), localFile("binary.bin")}, nil, nil, testTime)
 
 	// Create app
 	app := NewScanningApp()
@@ -256,6 +256,24 @@ func TestAppWithNilData(t *testing.T) {
 	}
 }
 
+// TestSubjectDetailsRuleMessage pins that a subject's details show a rule's
+// message once, under the first finding that names the rule, and nothing for
+// a rule without one.
+func TestSubjectDetailsRuleMessage(t *testing.T) {
+	file := localFile("notes.txt")
+	app := NewApp(report.Build([]structs.Message{
+		found(file, "IsFreeOfKeywords", "hit 1", "words"),
+		found(file, "IsFreeOfKeywords", "hit 2", "words", "plain"),
+	}, nil, []structs.File{file}, nil, map[string]report.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
+	app.current = 0
+	app.showSubjectDetails()
+	got := app.detailsContent.GetText(false)
+	want := "   hit 1\n   [dim]words: " + safeText("Mean [it]") + "[white]\n"
+	if !strings.Contains(got, want) || strings.Count(got, "words: ") != 1 || strings.Contains(got, "plain: ") {
+		t.Errorf("details = %q, want the words message once after hit 1", got)
+	}
+}
+
 func TestGetSkippedContent_NamesCheck(t *testing.T) {
 	app := NewScanningApp()
 	app.data = buildReport([]structs.Message{
@@ -290,7 +308,7 @@ func TestAppDataCounting(t *testing.T) {
 		{Level: structs.DiagError, Message: "Error 1", Timestamp: testStamp},
 		{Level: structs.DiagError, Message: "Error 2", Timestamp: testStamp},
 		{Level: structs.DiagWarning, Message: "Warning 1", Timestamp: testStamp},
-	}, []structs.File{file1, file2, localFile("binary1.bin"), localFile("binary2.exe"), localFile("clean.txt")}, nil, testTime)
+	}, []structs.File{file1, file2, localFile("binary1.bin"), localFile("binary2.exe"), localFile("clean.txt")}, nil, nil, testTime)
 
 	app := NewApp(data)
 
@@ -391,7 +409,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 		{Level: structs.DiagError, Message: taggedName, Timestamp: testStamp},
 		{Level: structs.DiagWarning, Message: taggedName, Timestamp: testStamp},
 	}
-	app := NewApp(report.Build(msgs, diags, []structs.File{archive}, []structs.File{member}, testTime))
+	app := NewApp(report.Build(msgs, diags, []structs.File{archive}, []structs.File{member}, nil, testTime))
 
 	tests := []struct {
 		name   string

@@ -131,10 +131,17 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 // the check name, and telling rule from check is the entire reason it exists.
 // "zip-pkg" ships no readme, and testdata/test_config.toml binds rule
 // "readme-present" to check "HasReadme", so the pair is unambiguous: a
-// rule-name regression shows up as "HasReadme" in both fields.
+// rule-name regression shows up as "HasReadme" in both fields. The rule's
+// message from the config reaches its rules entry too.
 func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 	ckan, pcConfig, _ := makeBrokenArchiveCKAN(t)
 	defer ckan.Close()
+	const readmeMessage = "Every package needs a readme at the top level."
+	for i := range pcConfig.Rules {
+		if pcConfig.Rules[i].Name == "readme-present" {
+			pcConfig.Rules[i].Message = readmeMessage
+		}
+	}
 
 	output.GlobalLogger.ClearMessages()
 	t.Cleanup(func() { output.GlobalLogger.ClearMessages() })
@@ -162,6 +169,7 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 			Rule     string `json:"rule"`
 			Check    string `json:"check"`
 			Findings int    `json:"findings"`
+			Message  string `json:"message"`
 		} `json:"rules"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
@@ -177,8 +185,8 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 			continue
 		}
 		found = true
-		if entry.Check != "HasReadme" || entry.Findings != 1 {
-			t.Errorf("rule %q: check = %q, findings = %d, want HasReadme, 1", entry.Rule, entry.Check, entry.Findings)
+		if entry.Check != "HasReadme" || entry.Findings != 1 || entry.Message != readmeMessage {
+			t.Errorf("rule %q: check = %q, findings = %d, message = %q, want HasReadme, 1, %q", entry.Rule, entry.Check, entry.Findings, entry.Message, readmeMessage)
 		}
 	}
 	if !found {
