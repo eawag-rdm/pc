@@ -759,8 +759,8 @@ func TestRuleReportFoldAccumulatesAcrossArchives(t *testing.T) {
 // buffer to each archive's worker goroutine, so two calls must share neither the
 // struct nor a backing array with each other or with the folded total. Handing
 // back the total instead would be a data race the fold's assertions can only
-// catch by luck. The entry-count panic is pinned here too: a mark is identified
-// by its POSITION in the entry slice, so a caller matching against a different
+// catch by luck. The mismatch guard is pinned here too: a mark is identified by
+// its POSITION in the entry slice, so a caller matching against a different
 // slice than it declared would file one rule's marks under another rule's name.
 func TestRuleReportLocalBuffersArePrivate(t *testing.T) {
 	cfg := planConfig(nil)
@@ -809,12 +809,26 @@ func TestRuleReportLocalBuffersArePrivate(t *testing.T) {
 	if got := report.local(checks.ScopeArchiveFileList, entries[:len(entries)-1]); got != nil {
 		t.Error("a shortened entry slice must switch reporting off, not hand out a mis-shaped buffer")
 	}
-	// Same LENGTH, different backing array. A length test alone cannot tell this
-	// from the plan's own slice, and a reordered copy would file one rule's marks
-	// under another rule's name.
+	// A faithful copy - what Session.Begin serves a run with a secrets rule on -
+	// is the plan's entries and must be reported.
 	copied := append([]checks.PlanEntry(nil), entries...)
+	if got := report.local(checks.ScopeArchiveFileList, copied); got == nil {
+		t.Error("a copy of the plan's entries must be reported")
+	}
+	// Same LENGTH, rules reordered. A length test alone cannot tell this from the
+	// plan's own slice, and it would file one rule's marks under another rule's
+	// name.
+	for i := range copied {
+		if len(copied[i].Rules) < 2 {
+			continue
+		}
+		swapped := slices.Clone(copied[i].Rules)
+		swapped[0], swapped[1] = swapped[1], swapped[0]
+		copied[i].Rules = swapped
+		break
+	}
 	if got := report.local(checks.ScopeArchiveFileList, copied); got != nil {
-		t.Error("an entry slice that is not the plan's own must switch reporting off")
+		t.Error("an entry slice whose rules are reordered must switch reporting off")
 	}
 }
 
@@ -969,4 +983,61 @@ func BenchmarkRuleCollisionAnalysis(b *testing.B) {
 			b.Run(fmt.Sprintf("Rules%d/on%s", ruleCount, suffix), func(b *testing.B) { run(b, plan, true) })
 		}
 	}
+}
+
+// withSecretsRule adds an enabled secrets rule to cfg, its scanner a stand-in
+// script that reports no finding. With it on, Session.Begin serves the phases
+// copies of the plan's entries, and the report must still recognise them.
+func withSecretsRule(t *testing.T, cfg config.Config) config.Config {
+	t.Helper()
+	scanner := filepath.Join(t.TempDir(), "fake-betterleaks")
+	if err := os.WriteFile(scanner, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
+		t.Fatalf("write fake scanner: %v", err)
+	}
+	cfg.Rules = append(slices.Clone(cfg.Rules), config.RuleSpec{
+		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
+		Params: []map[string]interface{}{{"binary": scanner}},
+	})
+	return cfg
+}
+
+// TestRuleReportDeadRuleWithSecretsScan pins the dead-rule warning on a run
+// with the secrets scan on, whose phases get copies of the plan's entries.
+func TestRuleReportDeadRuleWithSecretsScan(t *testing.T) {
+	files := ruleReportFiles(t, "alpha.csv", "beta.csv", "gamma.txt")
+	cfg := planConfig(nil)
+	cfg.Rules = []config.RuleSpec{
+		asciiRule("csv-only", []string{"file"}, `\.csv$`),
+		foldedAsciiRule("tar-only", []string{"file"}, `\.tar$`),
+	}
+	cfg = withSecretsRule(t, cfg)
+	plan := compilePlan(t, cfg)
+
+	msgs, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+
+	// Anti-vacuity: the secrets scan ran, so the run took the copied entries.
+	for _, m := range msgs {
+		if strings.Contains(m.Content, "did not run") || strings.Contains(m.Content, "did not finish") {
+			t.Fatalf("the secrets scan did not run: %s", m.Content)
+		}
+	}
+	assertRuleDiags(t, diags, structs.DiagWarning, 1, "tar-only")
+	assertNoDeadRule(t, diags, "csv-only")
+}
+
+// TestRuleReportOverlapWithSecretsScan pins the overlap notice on a run with
+// the secrets scan on: the fixture of TestRuleReportOverlapFollowsTheUnits.
+func TestRuleReportOverlapWithSecretsScan(t *testing.T) {
+	files := ruleReportFiles(t, "alpha.csv", "alpha_two.csv", "beta.csv", "gamma.txt")
+	cfg := planConfig(nil)
+	cfg.Rules = []config.RuleSpec{
+		keywordRule("csv-secrets", []string{"password"}, `\.csv$`),
+		keywordRule("alpha-tokens", []string{"token"}, `^alpha`),
+	}
+	cfg = withSecretsRule(t, cfg)
+	plan := compilePlan(t, cfg)
+
+	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+
+	assertRuleDiags(t, diags, structs.DiagWarning, 1, "csv-secrets", "alpha-tokens")
 }

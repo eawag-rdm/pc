@@ -172,11 +172,14 @@ func newRuleReport(plan *checks.Plan) *ruleReport {
 // at file scope but once per ARCHIVE on the file-list path, and nothing per file
 // thereafter.
 //
-// entries must be the very slice the caller then hands to matchRules: a mark is
-// identified by its position in it, so a shortened or reordered subset would
-// attribute one rule's marks to another rule's name - which a length test alone
-// does not catch, hence the backing-array identity, every real caller passing
-// the plan's own slice.
+// entries must be the plan's entries of the scope, in the plan's order - the
+// slice the caller then hands to matchRules: a mark is identified by its
+// position in it, so a shortened or reordered subset would attribute one rule's
+// marks to another rule's name, which a length test alone does not catch. The
+// slice itself need not be the plan's: with a secrets rule on, Session.Begin
+// serves a copy of every entry (its batch points at the run), so local checks
+// entry by entry that each carries the same check and the very same bound
+// rules, in the same order. That is once per phase, never per file.
 //
 // A mismatch is a wiring bug, and the answer to it is to switch reporting off
 // for that phase, not to panic: one caller (archiveFileListMemberChecks) runs
@@ -188,10 +191,24 @@ func (r *ruleReport) local(scope checks.Scope, entries []checks.PlanEntry) *rule
 		return nil
 	}
 	planned := r.plan.Scope(scope)
-	if len(entries) != len(planned) || (len(entries) > 0 && &entries[0] != &planned[0]) {
+	if !samePlanEntries(entries, planned) {
 		return nil
 	}
 	return newRuleMarks(planned)
+}
+
+// samePlanEntries reports whether entries are planned or a copy of them: the
+// same check and the same bound rules (by pointer), in the same order.
+func samePlanEntries(entries, planned []checks.PlanEntry) bool {
+	if len(entries) != len(planned) {
+		return false
+	}
+	for i := range entries {
+		if entries[i].Def != planned[i].Def || !slices.Equal(entries[i].Rules, planned[i].Rules) {
+			return false
+		}
+	}
+	return true
 }
 
 // fold ORs one buffer into the scope's totals and records whether the phase that
