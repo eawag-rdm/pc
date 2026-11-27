@@ -559,6 +559,31 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 	}
 }
 
+// TestArchiveFileListNamelessMemberIsNotTheArchive drives the real file-list
+// walk over a zip holding a nameless member, in an archive whose own name
+// carries a space: the member must not be checked under the archive's name,
+// so the whitespace check, which reads only member names, reports nothing.
+func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "field data.zip")
+	if err := os.Rename(buildNamedZip(t, []string{"ok.txt", ""}), path); err != nil {
+		t.Fatal(err)
+	}
+	archive := structs.File{Path: path, Name: "field data.zip", DisplayName: "field data.zip", IsArchive: true}
+	var nameChecks []checks.PlanEntry
+	for _, entry := range compilePlan(t, config.Config{}).Scope(checks.ScopeArchiveFileList) {
+		if entry.Def.Name == "HasNoWhiteSpace" {
+			nameChecks = append(nameChecks, entry)
+		}
+	}
+	if len(nameChecks) == 0 {
+		t.Fatal("no HasNoWhiteSpace entry at archive-file-list scope - the test checks nothing")
+	}
+	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, config.Config{}, nameChecks, []structs.File{archive})
+	if len(msgs) != 0 {
+		t.Errorf("the nameless member must not be checked as %q, got %v", archive.Name, msgs)
+	}
+}
+
 // TestArchiveReadSkipMessage_DictionaryTooLarge pins the file-list
 // acknowledgement of a 7z refused for its dictionary: specific and cacheable.
 func TestArchiveReadSkipMessage_DictionaryTooLarge(t *testing.T) {

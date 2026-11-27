@@ -75,8 +75,8 @@ func TestNewFile(t *testing.T) {
 // TestNewMemberMatchesHandBuiltMember pins NewMember to the hand-built member:
 // ToFileWithDisplay with the member path as name and display name, the
 // container's path and display name, and RelPath copied from the constructed
-// Name. The content-walk sites set RelPath = memberName instead; that differs
-// only for an empty member name, which today ends the walk (audit A1).
+// Name. The nameless member is the one exception, see
+// TestNewMemberNamelessStaysNameless.
 func TestNewMemberMatchesHandBuiltMember(t *testing.T) {
 	legacy := func(container File, memberPath string, size int64) File {
 		f := ToFileWithDisplay(container.Path, memberPath, memberPath, size, "", container.GetDisplayName())
@@ -102,7 +102,6 @@ func TestNewMemberMatchesHandBuiltMember(t *testing.T) {
 		{"sub/inner.Tgz", 7},
 		{"README", 0},
 		{"dir/", 0},
-		{"", 3}, // the nameless member a crafted archive can hold
 	}
 	for cname, c := range containers {
 		for _, m := range members {
@@ -112,6 +111,17 @@ func TestNewMemberMatchesHandBuiltMember(t *testing.T) {
 				t.Errorf("%s container, member %q:\n got %+v\nwant %+v", cname, m.path, got, want)
 			}
 		}
+	}
+}
+
+// TestNewMemberNamelessStaysNameless: the nameless member a crafted archive
+// can hold keeps its empty name, so the name checks never run on the
+// archive's own name in its place.
+func TestNewMemberNamelessStaysNameless(t *testing.T) {
+	container := File{Path: "/data/sub/a.zip", Name: "a.zip", DisplayName: "Field data"}
+	want := File{Path: "/data/sub/a.zip", Size: 3, ArchiveName: "Field data"}
+	if got := NewMember(container, "", 3); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 

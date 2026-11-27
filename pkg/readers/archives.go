@@ -271,9 +271,8 @@ func IsStreamListArchive(filePath string) bool {
 // Every listed member carries the member path VERBATIM in Name and in RelPath -
 // a directory member keeps its trailing slash, and no reader normalizes it, so
 // one selector never sees two conventions. Every member is built by
-// structs.NewMember, which sets RelPath from the CONSTRUCTED Name: for the
-// nameless member a crafted archive can hold that is the archive's own base
-// name, not "".
+// structs.NewMember, so the nameless member a crafted archive can hold is
+// listed with an empty Name and RelPath, never under the archive's own name.
 func ReadArchiveFileList(file structs.File, maxMembers int, maxTotalMemory int64) ([]structs.File, bool, error) {
 	// Use DisplayName for archive reference (CKAN resource name or filename)
 	archiveDisplayName := file.GetDisplayName()

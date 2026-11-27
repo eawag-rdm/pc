@@ -74,17 +74,13 @@ func ToFileWithDisplay(fpath string, name string, displayName string, size int64
 	}
 }
 
-// NewMember builds the File for the archive member memberPath inside
+// NewMember builds the File for the archive member at path name inside
 // container. Path stays the container's path (a member has no standalone
-// path); Name, DisplayName and RelPath are the member path verbatim, or the
-// container's base name for the nameless member a crafted archive can hold;
-// ArchiveName is the container's display name. It never touches the
-// filesystem: size is taken as given.
-func NewMember(container File, memberPath string, size int64) File {
-	name := memberPath
-	if name == "" {
-		name = path.Base(container.Path)
-	}
+// path); Name, DisplayName and RelPath are the member path verbatim - empty
+// for the nameless member a crafted archive can hold, which must not pass for
+// the container itself; ArchiveName is the container's display name. It never
+// touches the filesystem: size is taken as given.
+func NewMember(container File, name string, size int64) File {
 	return File{
 		Path:        container.Path,
 		Name:        name,
