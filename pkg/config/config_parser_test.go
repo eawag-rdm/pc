@@ -1,27 +1,24 @@
 package config
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
+// createTempConfigFile writes content as a config file in a test-owned
+// directory and returns its path.
 func createTempConfigFile(t *testing.T, content string) string {
-	tmpfile, err := os.CreateTemp("", "config-*.toml")
-	if err != nil {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	if _, err := tmpfile.Write([]byte(content)); err != nil {
-		t.Fatal(err)
-	}
-	if err := tmpfile.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	return tmpfile.Name()
+	return path
 }
 
 func TestConfigFile(t *testing.T) {
@@ -109,7 +106,6 @@ func TestParseSummaryIntroText(t *testing.T) {
 		summaryIntroText = "Custom intro text for testing."
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -122,7 +118,6 @@ func TestParseSummaryIntroText(t *testing.T) {
 		summaryIntroText = ""
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -135,7 +130,6 @@ func TestParseSummaryIntroText(t *testing.T) {
 		maxArchiveFileSize = 1000
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -145,7 +139,6 @@ func TestParseSummaryIntroText(t *testing.T) {
 	t.Run("NoGeneralSection", func(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -161,7 +154,6 @@ func TestParseSummaryTruncationSettings(t *testing.T) {
 		summaryMinGroupSizeForTruncation = 5
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -175,7 +167,6 @@ func TestParseSummaryTruncationSettings(t *testing.T) {
 		maxArchiveFileSize = 1000
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -186,7 +177,6 @@ func TestParseSummaryTruncationSettings(t *testing.T) {
 	t.Run("NoGeneralSection", func(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -199,7 +189,6 @@ func TestParseServerConfig(t *testing.T) {
 	t.Run("DefaultsWhenAbsent", func(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -231,7 +220,6 @@ func TestParseServerConfig(t *testing.T) {
 		requestTimeoutSeconds = 120
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -250,7 +238,6 @@ func TestParseServerConfig(t *testing.T) {
 	t.Run("SMTPDefaultsWhenAbsent", func(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -271,7 +258,6 @@ func TestParseServerConfig(t *testing.T) {
 		to   = ["admin1@example.org", "admin2@example.org"]
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -288,7 +274,6 @@ func TestParseCollectorAttrTypes(t *testing.T) {
 		[collector.LocalCollector]
 		attrs = {maxFolderDepth = 3, maxFileCount = 500, includeFolders = true}
 		`)
-		defer os.Remove(configFile)
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
 		attrs := config.Collectors["LocalCollector"].Attrs
@@ -302,190 +287,63 @@ func TestParseCollectorAttrTypes(t *testing.T) {
 		[collector.LocalCollector]
 		attrs = {maxFolderDepth = 1.5}
 		`)
-		defer os.Remove(configFile)
 		_, err := ParseConfig(configFile)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "maxFolderDepth")
 	})
 }
 
-func TestParseMaxArchiveMemberCount(t *testing.T) {
-	t.Run("Configured", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxArchiveMemberCount = 250
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, 250, config.General.MaxArchiveMemberCount)
-	})
-
-	t.Run("MissingUsesDefault", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, DefaultMaxArchiveMemberCount, config.General.MaxArchiveMemberCount)
-	})
-
-	t.Run("WrongTypeFailsFast", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxArchiveMemberCount = "many"
-		`)
-		defer os.Remove(configFile)
-		_, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "maxArchiveMemberCount")
-	})
-
-	t.Run("NegativeFailsFast", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxArchiveMemberCount = -5
-		`)
-		defer os.Remove(configFile)
-		_, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "maxArchiveMemberCount")
-	})
-}
-
-func TestParseMaxCores(t *testing.T) {
-	t.Run("Configured", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxCores = 2
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, 2, config.General.MaxCores)
-	})
-	t.Run("MissingUsesDefault", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, DefaultMaxCores, config.General.MaxCores)
-	})
-	t.Run("NegativeFailsFast", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxCores = -1
-		`)
-		defer os.Remove(configFile)
-		_, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "must be >= 0")
-	})
-	t.Run("WrongTypeFailsFast", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxCores = "2"
-		`)
-		defer os.Remove(configFile)
-		_, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "maxCores")
-	})
-	t.Run("EffectiveZeroDefaults", func(t *testing.T) {
-		g := &GeneralConfig{}
-		assert.Equal(t, DefaultMaxCores, g.EffectiveMaxCores())
-		g.MaxCores = 3
-		assert.Equal(t, 3, g.EffectiveMaxCores())
-	})
-}
-
-func TestParseMaxPDFPages(t *testing.T) {
-	t.Run("Configured", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxPDFPages = 42
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, 42, config.General.MaxPDFPages)
-	})
-	t.Run("MissingUsesDefault", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, DefaultMaxPDFPages, config.General.MaxPDFPages)
-	})
-	t.Run("NegativeFailsFast", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxPDFPages = -1
-		`)
-		defer os.Remove(configFile)
-		_, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "maxPDFPages")
-	})
-	t.Run("EffectiveZeroDefaults", func(t *testing.T) {
-		g := &GeneralConfig{}
-		assert.Equal(t, DefaultMaxPDFPages, g.EffectiveMaxPDFPages())
-		g.MaxPDFPages = 7
-		assert.Equal(t, 7, g.EffectiveMaxPDFPages())
-	})
-}
-
-func TestParseMaxPDFFileSize(t *testing.T) {
-	t.Run("Configured", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxPDFFileSize = 1234567
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, int64(1234567), config.General.MaxPDFFileSize)
-	})
-	t.Run("MissingUsesDefault", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		`)
-		defer os.Remove(configFile)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, int64(DefaultMaxPDFFileSize), config.General.MaxPDFFileSize)
-	})
-	t.Run("NegativeFailsFast", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxPDFFileSize = -1
-		`)
-		defer os.Remove(configFile)
-		_, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "maxPDFFileSize")
-	})
-	t.Run("WrongTypeFailsFast", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[general]
-		maxPDFFileSize = "5MB"
-		`)
-		defer os.Remove(configFile)
-		_, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "maxPDFFileSize")
-	})
-	t.Run("EffectiveZeroDefaults", func(t *testing.T) {
-		g := &GeneralConfig{}
-		assert.Equal(t, int64(DefaultMaxPDFFileSize), g.EffectiveMaxPDFFileSize())
-		g.MaxPDFFileSize = 99
-		assert.Equal(t, int64(99), g.EffectiveMaxPDFFileSize())
-	})
+// TestParseGeneralCountKeys pins the [general] count and size keys alike: a
+// configured value is kept, a missing one takes the default, and a negative
+// or wrongly typed value fails the load naming the key. Where the key has an
+// Effective accessor, zero reads as the default.
+func TestParseGeneralCountKeys(t *testing.T) {
+	for _, tc := range []struct {
+		key       string
+		value     int64
+		def       int64
+		get       func(*GeneralConfig) int64
+		effective func(*GeneralConfig) int64
+	}{
+		{"maxArchiveMemberCount", 250, DefaultMaxArchiveMemberCount,
+			func(g *GeneralConfig) int64 { return int64(g.MaxArchiveMemberCount) }, nil},
+		{"maxCores", 2, DefaultMaxCores,
+			func(g *GeneralConfig) int64 { return int64(g.MaxCores) },
+			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxCores()) }},
+		{"maxPDFPages", 42, DefaultMaxPDFPages,
+			func(g *GeneralConfig) int64 { return int64(g.MaxPDFPages) },
+			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxPDFPages()) }},
+		{"maxPDFFileSize", 1234567, DefaultMaxPDFFileSize,
+			func(g *GeneralConfig) int64 { return g.MaxPDFFileSize },
+			func(g *GeneralConfig) int64 { return g.EffectiveMaxPDFFileSize() }},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			load := func(line string) (*Config, error) {
+				return ParseConfig(createTempConfigFile(t, "[general]\n"+line+"\n"))
+			}
+			cfg, err := load(fmt.Sprintf("%s = %d", tc.key, tc.value))
+			if assert.NoError(t, err) {
+				assert.Equal(t, tc.value, tc.get(cfg.General))
+				if tc.effective != nil {
+					assert.Equal(t, tc.value, tc.effective(cfg.General), "a set value is used as set")
+				}
+			}
+			cfg, err = load("")
+			if assert.NoError(t, err) {
+				assert.Equal(t, tc.def, tc.get(cfg.General))
+			}
+			for _, bad := range []string{tc.key + " = -1", tc.key + ` = "5"`} {
+				_, err := load(bad)
+				if assert.Error(t, err, bad) {
+					assert.Contains(t, err.Error(), tc.key)
+				}
+			}
+			if tc.effective != nil {
+				var g GeneralConfig
+				assert.Equal(t, tc.def, tc.effective(&g), "zero means the default")
+			}
+		})
+	}
 }
 
 // TestMaxContentScanFileSizeZeroIsDefault: 0 means the default, as for the
@@ -495,7 +353,6 @@ func TestMaxContentScanFileSizeZeroIsDefault(t *testing.T) {
 	[general]
 	maxContentScanFileSize = 0
 	`)
-	defer os.Remove(configFile)
 	cfg, err := ParseConfig(configFile)
 	if err != nil {
 		t.Fatal(err)
@@ -656,7 +513,6 @@ func TestParseServerConfigWrongType(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			configFile := createTempConfigFile(t, tt.toml)
-			defer os.Remove(configFile)
 
 			// ParseConfig must reject the wrong-typed key.
 			config, err := ParseConfig(configFile)
@@ -685,7 +541,6 @@ func TestParseServerConfigSliceElementType(t *testing.T) {
 		trustedProxies = [1, 2]
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.Error(t, err)
@@ -708,7 +563,6 @@ func TestParseServerConfigSliceElementType(t *testing.T) {
 		allowedOrigins = ["ok", 5]
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.Error(t, err)
@@ -731,7 +585,6 @@ func TestParseServerConfigSliceElementType(t *testing.T) {
 		to = ["a@b.c", 7]
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.Error(t, err)
@@ -758,7 +611,6 @@ func TestParseServerConfigSliceElementType(t *testing.T) {
 		to = ["admin1@example.org", "admin2@example.org"]
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -774,7 +626,6 @@ func TestParseServerConfigSliceElementType(t *testing.T) {
 		listenAddress = "0.0.0.0:9090"
 		`
 		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
@@ -795,7 +646,6 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 	listenAddress = "0.0.0.0:9090"
 	`
 	configFile := createTempConfigFile(t, tomlContent)
-	defer os.Remove(configFile)
 
 	config, err := ParseConfig(configFile)
 	assert.NoError(t, err)

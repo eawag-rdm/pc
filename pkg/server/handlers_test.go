@@ -1838,38 +1838,6 @@ func TestHandler_Analyze_BodyTooLarge(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_Timeout asserts a request whose hard timeout fires while
-// the analysis is still running returns a clean 504 envelope carrying the
-// analysis_timeout code (spec §2) - NOT ckan_unavailable, since the deadline
-// bounds the whole analysis rather than indicating CKAN is unreachable. It uses
-// a CKAN that parks until released rather than a fixed wall-clock sleep, so the
-// test does not burn real time and the 504 is driven purely by the 1s
-// requestTimeoutSeconds firing on the in-flight call.
-// (TestHandler_Analyze_Timeout_HungUpstream additionally bounds the elapsed time.)
-func TestHandler_Analyze_Timeout(t *testing.T) {
-	release := make(chan struct{})
-	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-release // park until released, well past the 1s timeout
-	}))
-	// LIFO defers: release the parked handler BEFORE Close() so Close does not
-	// block waiting on the still-parked goroutine.
-	defer ckan.Close()
-	defer close(release)
-
-	cfg := ckanPCConfig(ckan.URL)
-	cfg.Server.RequestTimeoutSeconds = 1
-	handler := NewHandler(cfg, Config{}, discardLogger(), testPlan(cfg))
-
-	rr := analyzeWithToken(handler, "slow-pkg", "tok")
-	if rr.Code != http.StatusGatewayTimeout {
-		t.Errorf("expected 504 on timeout, got %d (body: %s)", rr.Code, rr.Body.String())
-	}
-	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeAnalysisTimeout {
-		t.Errorf("expected %q on timeout, got %q", CodeAnalysisTimeout, resp.Error.Code)
-	}
-}
-
 // TestHandler_Analyze_Timeout_HungUpstream is the case the timeout exists for:
 // CKAN accepts the TCP connection but NEVER responds. The hard requestTimeout
 // must abort the in-flight call and return a clean 504 envelope within ~the

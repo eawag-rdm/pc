@@ -76,25 +76,6 @@ check = "HasNoWhiteSpace"
 `, "twice", "duplicate rule name")
 }
 
-func TestRuleUnknownCheck(t *testing.T) {
-	mustFail(t, `
-[[rule]]
-name  = "typo"
-check = "HasOnlyAscii"
-`, "typo", "unknown check")
-}
-
-func TestRuleInvalidRegex(t *testing.T) {
-	// The error must carry the selector fault's own wording - the faulty list
-	// position and the regexp engine's diagnosis - not just any substring.
-	mustFail(t, `
-[[rule]]
-name    = "bad-pattern"
-check   = "HasOnlyASCII"
-include = ["("]
-`, "bad-pattern", "include[0]", "missing closing")
-}
-
 func TestRuleEmptyPatternRejected(t *testing.T) {
 	mustFail(t, `
 [[rule]]
@@ -102,22 +83,6 @@ name    = "empty-pattern"
 check   = "HasOnlyASCII"
 exclude = [""]
 `, "empty-pattern", "empty pattern")
-}
-
-func TestRuleUnsupportedScope(t *testing.T) {
-	mustFail(t, `
-[[rule]]
-name  = "wrong-scope"
-check = "IsFreeOfKeywords"
-scope = ["repository"]
-`, "wrong-scope", "does not support scope")
-
-	mustFail(t, `
-[[rule]]
-name  = "no-such-scope"
-check = "IsFreeOfKeywords"
-scope = ["nonsense"]
-`, "no-such-scope", "unknown scope")
 }
 
 func TestRuleUnknownParamKey(t *testing.T) {
@@ -160,36 +125,6 @@ check   = "HasOnlyASCII"
 exclude = [".*"]
 `); err != nil {
 		t.Fatalf("an exclude-all pattern is the operator's business: %v", err)
-	}
-}
-
-// TestRuleExcludeWinsPrecedence pins the one defined precedence of the new
-// surface: exclude beats include, against the declared subject.
-func TestRuleExcludeWinsPrecedence(t *testing.T) {
-	plan, err := loadAndCompile(t, anchors()+`
-[[rule]]
-name    = "csv-outside-raw"
-check   = "HasOnlyASCII"
-subject = "path"
-include = ["\\.csv$"]
-exclude = ["^raw/"]
-`)
-	if err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-	rule := planRule(t, plan, "HasOnlyASCII", checks.ScopeFile)
-	var subjects checks.Subjects
-	subjects.Set(structs.File{Name: "a.csv", RelPath: "raw/a.csv"})
-	if rule.Match(&subjects) {
-		t.Error("exclude must win over include")
-	}
-	subjects.Set(structs.File{Name: "b.csv", RelPath: "docs/b.csv"})
-	if !rule.Match(&subjects) {
-		t.Error("an included, non-excluded path must be admitted")
-	}
-	subjects.Set(structs.File{Name: "c.txt", RelPath: "docs/c.txt"})
-	if rule.Match(&subjects) {
-		t.Error("a path no include pattern matches must be refused")
 	}
 }
 

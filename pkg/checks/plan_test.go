@@ -54,14 +54,18 @@ func planEntry(t *testing.T, plan *Plan, name string, scope Scope) PlanEntry {
 func TestCompileRejectsUnknownCheck(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true},
-		{Name: "IsFreeOfKeywordsXX", Check: "IsFreeOfKeywordsXX", Enabled: true},
+		{Name: "typo", Check: "IsFreeOfKeywordsXX", Enabled: true},
 	})
 	_, err := Compile(&cfg, NewRegistry())
 	if err == nil {
 		t.Fatal("a declaration naming no known check must fail the compile")
 	}
-	if want := "IsFreeOfKeywordsXX"; !strings.Contains(err.Error(), want) {
-		t.Errorf("error must name the orphan %q: %v", want, err)
+	// The rule's own name and the check it asks for, so the author finds the
+	// declaration.
+	for _, want := range []string{`"typo"`, `"IsFreeOfKeywordsXX"`, "unknown check"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error must say %q: %v", want, err)
+		}
 	}
 }
 
@@ -151,12 +155,12 @@ func TestCompileRejectsUnsupportedScope(t *testing.T) {
 	keywords, _ := NewRegistry().Lookup("IsFreeOfKeywords")
 
 	// A scope the check does not serve.
-	if _, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"repository"}}, keywords); err == nil {
-		t.Error("a scope the check does not support must be a load error")
+	if _, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"repository"}}, keywords); err == nil || !strings.Contains(err.Error(), "does not support scope") {
+		t.Errorf("a scope the check does not support must be a load error, got %v", err)
 	}
 	// A scope that does not exist at all.
-	if _, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"nonsense"}}, keywords); err == nil {
-		t.Error("an unknown scope name must be a load error")
+	if _, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"nonsense"}}, keywords); err == nil || !strings.Contains(err.Error(), "unknown scope") {
+		t.Errorf("an unknown scope name must be a load error, got %v", err)
 	}
 	// The scopes it does serve resolve.
 	scopes, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"file", "archive-member"}}, keywords)
@@ -342,6 +346,13 @@ func TestCompileErrorExposesSelectorFault(t *testing.T) {
 	}
 	if compileErr.Rule != "HasOnlyASCII" || len(compileErr.Faults) == 0 {
 		t.Errorf("the fault must name its rule and its patterns: %+v", compileErr)
+	}
+	// The message carries the faulty list position and the regexp engine's own
+	// diagnosis, not just the pattern.
+	for _, want := range []string{"include[0]", "missing closing"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error must say %q: %v", want, err)
+		}
 	}
 }
 

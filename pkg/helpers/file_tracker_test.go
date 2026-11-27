@@ -24,27 +24,32 @@ func TestFileTracker_ZeroValueEmpty(t *testing.T) {
 	}
 }
 
-func TestFileTracker_AddFileIfPDF_WithSuffix(t *testing.T) {
+// TestFileTracker_AddFileIfPDF pins which files count as PDFs: a name or a
+// suffix ending in ".pdf", in any case, and nothing else. The tracker keeps
+// them as added, in order.
+func TestFileTracker_AddFileIfPDF(t *testing.T) {
 	var tracker FileTracker
-	pdfFile := structs.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}
-
-	tracker.AddFileIfPDF(pdfFile)
+	for _, file := range []structs.File{
+		{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"},
+		{Name: "named.pdf", Path: "/path/named.pdf"}, // no Suffix field
+		{Name: "document.txt", Suffix: ".txt"},
+		{Name: "document.PDF", Suffix: ".PDF"},
+		{Name: "scan.Pdf", Suffix: ".Pdf"},
+		{Name: "docs/report.PDF"}, // a member name, no Suffix set
+		{Name: "doc4.doc", Suffix: ".doc"},
+		{Name: "", Suffix: ".pdf"},                   // the suffix alone decides
+		{Name: "mypdf"},                              // "pdf" without the dot
+		{Name: "file.pdf.backup", Suffix: ".backup"}, // ".pdf" not at the end
+	} {
+		tracker.AddFileIfPDF(file)
+	}
 
 	got := tracker.SnapshotFiles()
-	if len(got) != 1 || got[0] != pdfFile {
-		t.Errorf("Expected [%+v], got %+v", pdfFile, got)
+	if want := []string{"document.pdf", "named.pdf", "document.PDF", "scan.Pdf", "docs/report.PDF", ""}; !slices.Equal(names(got), want) {
+		t.Errorf("tracked %q, want %q", names(got), want)
 	}
-}
-
-func TestFileTracker_AddFileIfPDF_WithoutSuffix(t *testing.T) {
-	var tracker FileTracker
-	// .pdf in the name but no suffix field
-	pdfFile := structs.File{Name: "document.pdf", Path: "/path/document.pdf"}
-
-	tracker.AddFileIfPDF(pdfFile)
-
-	if got := names(tracker.SnapshotFiles()); !slices.Equal(got, []string{"document.pdf"}) {
-		t.Errorf("Expected [document.pdf], got %q", got)
+	if want := (structs.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}); len(got) == 0 || got[0] != want {
+		t.Errorf("the file must be kept as added, got %+v", got)
 	}
 }
 
@@ -58,69 +63,6 @@ func TestFileTracker_AddFileIfPDF_Member(t *testing.T) {
 	got := tracker.SnapshotFiles()
 	if len(got) != 1 || got[0] != member {
 		t.Errorf("Expected the member as built, got %+v", got)
-	}
-}
-
-func TestFileTracker_AddFileIfPDF_NonPDF(t *testing.T) {
-	var tracker FileTracker
-	tracker.AddFileIfPDF(structs.File{Name: "document.txt", Path: "/path/document.txt", Suffix: ".txt"})
-
-	if got := tracker.SnapshotFiles(); len(got) != 0 {
-		t.Errorf("Expected 0 files for non-PDF, got %d", len(got))
-	}
-}
-
-func TestFileTracker_AddFileIfPDF_CaseInsensitive(t *testing.T) {
-	var tracker FileTracker
-	for _, file := range []structs.File{
-		{Name: "document.PDF", Path: "/path/document.PDF", Suffix: ".PDF"},
-		{Name: "scan.Pdf", Path: "/path/scan.Pdf", Suffix: ".Pdf"},
-		{Name: "docs/report.PDF"}, // a member name, no Suffix set
-	} {
-		tracker.AddFileIfPDF(file)
-	}
-
-	if got := names(tracker.SnapshotFiles()); !slices.Equal(got, []string{"document.PDF", "scan.Pdf", "docs/report.PDF"}) {
-		t.Errorf("Expected every PDF whatever its case, got %q", got)
-	}
-}
-
-func TestFileTracker_AddFileIfPDF_MultipleFiles(t *testing.T) {
-	var tracker FileTracker
-	for _, file := range []structs.File{
-		{Name: "doc1.pdf", Suffix: ".pdf"},
-		{Name: "doc2.txt", Suffix: ".txt"},
-		{Name: "doc3.pdf", Suffix: ".pdf"},
-		{Name: "doc4.doc", Suffix: ".doc"},
-	} {
-		tracker.AddFileIfPDF(file)
-	}
-
-	if got := names(tracker.SnapshotFiles()); !slices.Equal(got, []string{"doc1.pdf", "doc3.pdf"}) {
-		t.Errorf("Expected [doc1.pdf doc3.pdf], got %q", got)
-	}
-}
-
-func TestFileTracker_EdgeCases(t *testing.T) {
-	// Empty file name with a .pdf suffix
-	var tracker FileTracker
-	tracker.AddFileIfPDF(structs.File{Name: "", Suffix: ".pdf"})
-	if got := tracker.SnapshotFiles(); len(got) != 1 {
-		t.Errorf("Expected 1 file even with empty name, got %d", len(got))
-	}
-
-	// A name ending in 'pdf' but not '.pdf'
-	var tracker2 FileTracker
-	tracker2.AddFileIfPDF(structs.File{Name: "mypdf"})
-	if got := tracker2.SnapshotFiles(); len(got) != 0 {
-		t.Errorf("Expected 0 files for name ending in 'pdf' but not '.pdf', got %d", len(got))
-	}
-
-	// A name containing .pdf but not ending with it
-	var tracker3 FileTracker
-	tracker3.AddFileIfPDF(structs.File{Name: "file.pdf.backup", Suffix: ".backup"})
-	if got := tracker3.SnapshotFiles(); len(got) != 0 {
-		t.Errorf("Expected 0 files for name containing '.pdf' but not ending with it, got %d", len(got))
 	}
 }
 
