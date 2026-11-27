@@ -16,7 +16,6 @@ import (
 
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
-	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 )
 
 // makeBrokenArchiveCKAN is makePDFCKAN's sibling: it serves one uploaded
@@ -108,10 +107,13 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 		t.Errorf("FileStore path leaked into the response: %s", body)
 	}
 
-	// The response carries NO raw diagnostics: the formatter is handed nil, so
+	// The response carries NO raw diagnostics: the report is built with none, so
 	// the arrays are empty as a property of the wiring. Asserting the arrays
 	// rather than the absence of one substring is what pins that.
-	var result jsonformatter.ScanResult
+	var result struct {
+		Errors   []json.RawMessage `json:"errors"`
+		Warnings []json.RawMessage `json:"warnings"`
+	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
@@ -121,15 +123,15 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 }
 
 // TestHandler_Analyze_RuleFocusedInResponse pins the SERVER WIRING of the
-// details_rule_focused section: the CONFIGURED RULE that produced a finding must
-// reach the response, not just the check that implements it.
+// rules: the CONFIGURED RULE that produced a finding must reach the response,
+// on the finding and in the rules list, not just the check that implements it.
 //
-// The assertion is on the RULE NAME on purpose. Asserting only that the section
-// exists and is non-empty would still pass if the field were populated from the
-// check name, and telling rule from check is the entire reason this section
-// exists. "zip-pkg" ships no readme, and testdata/test_config.toml binds rule
-// "readme-present" to check "HasReadme", so the pair is unambiguous: a rule-name
-// regression shows up as "HasReadme" in both fields.
+// The assertion is on the RULE NAME on purpose. Asserting only that the list
+// exists and is non-empty would still pass if the field were populated from
+// the check name, and telling rule from check is the entire reason it exists.
+// "zip-pkg" ships no readme, and testdata/test_config.toml binds rule
+// "readme-present" to check "HasReadme", so the pair is unambiguous: a
+// rule-name regression shows up as "HasReadme" in both fields.
 func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 	ckan, pcConfig, _ := makeBrokenArchiveCKAN(t)
 	defer ckan.Close()
@@ -150,37 +152,40 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 	}
 
 	var response struct {
-		DetailsRuleFocused []struct {
-			Rule       string `json:"rule"`
-			CheckName  string `json:"checkname"`
-			IssueCount int    `json:"issue_count"`
-			Subjects   []struct {
-				Subject    string `json:"subject"`
-				IssueCount int    `json:"issue_count"`
-			} `json:"subjects"`
-		} `json:"details_rule_focused"`
+		Repository struct {
+			Findings []struct {
+				Check string   `json:"check"`
+				Rules []string `json:"rules"`
+			} `json:"findings"`
+		} `json:"repository"`
+		Rules []struct {
+			Rule     string `json:"rule"`
+			Check    string `json:"check"`
+			Findings int    `json:"findings"`
+		} `json:"rules"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if len(response.DetailsRuleFocused) == 0 {
-		t.Fatalf("details_rule_focused is empty: %s", rec.Body.String())
+	if len(response.Rules) == 0 {
+		t.Fatalf("rules is empty: %s", rec.Body.String())
 	}
 
 	found := false
-	for _, entry := range response.DetailsRuleFocused {
+	for _, entry := range response.Rules {
 		if entry.Rule != "readme-present" {
 			continue
 		}
 		found = true
-		if entry.CheckName != "HasReadme" {
-			t.Errorf("rule %q: checkname = %q, want HasReadme", entry.Rule, entry.CheckName)
-		}
-		if got := entry.Subjects[0].Subject; got != "repository" {
-			t.Errorf("rule %q: first subject = %q, want repository", entry.Rule, got)
+		if entry.Check != "HasReadme" || entry.Findings != 1 {
+			t.Errorf("rule %q: check = %q, findings = %d, want HasReadme, 1", entry.Rule, entry.Check, entry.Findings)
 		}
 	}
 	if !found {
-		t.Errorf("no details_rule_focused entry for rule \"readme-present\": %s", rec.Body.String())
+		t.Errorf("no rules entry for rule \"readme-present\": %s", rec.Body.String())
+	}
+	// The finding names its rule in the repository block.
+	if fs := response.Repository.Findings; len(fs) != 1 || fs[0].Check != "HasReadme" || len(fs[0].Rules) != 1 || fs[0].Rules[0] != "readme-present" {
+		t.Errorf("repository findings = %+v, want one HasReadme finding of rule readme-present", fs)
 	}
 }

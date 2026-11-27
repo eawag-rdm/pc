@@ -50,7 +50,7 @@ var summaryNotes = []outputtest.Note{
 func fixtureScanResult(t *testing.T) *ScanResult {
 	t.Helper()
 	f := outputtest.Build()
-	out, err := jsonformatter.NewJSONFormatter().FormatResults("/scan", "LocalCollector", f.Messages, f.TotalFiles, f.PDFFiles, f.Diagnostics)
+	out, err := jsonformatter.NewJSONFormatter().FormatResults("/scan", "LocalCollector", f.Messages, f.TotalFiles(), jsonformatter.PDFNames(f.PDFs), f.Diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}

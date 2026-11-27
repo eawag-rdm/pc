@@ -24,6 +24,7 @@ import (
 	htmlformatter "github.com/eawag-rdm/pc/pkg/output/html"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	plainformatter "github.com/eawag-rdm/pc/pkg/output/plain"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/output/tui"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -316,16 +317,14 @@ func main() {
 		// Get collector name from config
 		collectorName := generalConfig.Operation["main"].Collector
 
-		// Generate JSON result (needed for HTML and JSON output)
-		formatter := jsonformatter.NewJSONFormatter()
-		jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
-		if err != nil {
-			outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
-			os.Exit(1)
-		}
-
-		// Generate HTML if requested
+		// Generate HTML if requested; it embeds the legacy JSON shape.
 		if generateHtml {
+			formatter := jsonformatter.NewJSONFormatter()
+			jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
+			if err != nil {
+				outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
+				os.Exit(1)
+			}
 			htmlFormatter := htmlformatter.NewHTMLFormatter()
 			if err := htmlFormatter.GenerateReport(jsonResult, *htmlOutput); err != nil {
 				outputError("html_error", fmt.Sprintf("Error generating HTML report: %v", err))
@@ -336,7 +335,13 @@ func main() {
 
 		// Output to stdout based on flags
 		if *jsonOutput {
-			fmt.Println(jsonResult)
+			rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
+			out, err := jsonformatter.Render(rep)
+			if err != nil {
+				outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
+				os.Exit(1)
+			}
+			fmt.Println(string(out))
 		} else if *plainOutput {
 			plainFormatter := plainformatter.NewPlainFormatter()
 			plainResult := plainFormatter.FormatResults(*folder_or_url, res.Messages, len(files), res.Diagnostics)

@@ -238,7 +238,7 @@ func TestJSONOutput(t *testing.T) {
 	}
 
 	// Verify JSON structure contains expected fields
-	expectedFields := []string{"timestamp", "scanned", "skipped", "details_subject_focused", "details_check_focused", "errors", "warnings"}
+	expectedFields := []string{"timestamp", "summary", "files", "repository", "metadata", "checks", "rules", "pdf_files", "errors", "warnings"}
 	for _, field := range expectedFields {
 		if _, exists := result[field]; !exists {
 			t.Errorf("JSON output missing field: %s", field)
@@ -601,8 +601,10 @@ func TestEmptyDirectory(t *testing.T) {
 		t.Errorf("empty directory must not produce an error result anymore. Output: %s", string(output))
 	}
 
-	// It must clearly state there were no files to analyse, as a skip-style notice.
-	skipped, ok := result["skipped"].([]interface{})
+	// It must clearly state there were no files to analyse, as a skip-style
+	// notice of the repository.
+	repository, _ := result["repository"].(map[string]interface{})
+	skipped, ok := repository["skipped"].([]interface{})
 	if !ok || len(skipped) == 0 {
 		t.Fatalf("expected a 'skipped' notice for an empty directory. Output: %s", string(output))
 	}

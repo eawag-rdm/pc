@@ -500,31 +500,44 @@ whose message gives the cause. Two cases print a message on stderr instead of
 the envelope: a usage error - an unknown flag or an unexpected argument - exits
 **2**, and `-json` combined with `-plain` exits **1**.
 
-### Result sections
+### Result document
 
-`-json` writes the result document, `-html` renders it and the TUI browses it
-(`-plain` prints a summary of the same findings). Beside `scanned`, `skipped`,
-`pdf_files`, `warnings` and `errors`, the document carries four detail sections -
-the same findings, indexed by four different questions:
+`-json` writes the result document; the server returns the same document
+(compact, plus `request_id`). This is the only place its layout is described.
+Every list is written as `[]` when empty, never `null`; keys marked *optional*
+are left out when empty.
 
-| Section | Answers |
+| Key | Content |
 |---|---|
-| `details_subject_focused` | what is wrong with this file? |
-| `details_check_focused` | which files failed this check? |
-| `details_rule_focused` | which configured rule reported this? |
-| `details_metadata` | what is wrong with the package metadata? (CKAN only) |
+| `timestamp` | RFC 3339, UTC |
+| `summary` | `files` (collected files, no directories), `files_with_findings`, `file_findings`, `repository_findings`, `metadata_findings`, `files_skipped` |
+| `files[]` | each file and archive member once: `name`, `path`, `archive` (optional), `findings[]`, `skipped[]` |
+| `repository` | the repository checks' own `findings[]` and `skipped[]` |
+| `metadata[]` | CKAN only: `kind` (`package`/`resource`), `name`, `findings[]` |
+| `checks[]` | `check`, `findings` (count over files, members and repository) |
+| `rules[]` | `rule`, `check`, `findings` (count of findings that name the rule) |
+| `pdf_files[]` | `name`, `path`, `archive` (optional) |
+| `errors[]`, `warnings[]` | `message`, `timestamp`; `name`, `path`, `archive` (optional) when the notice is about one file |
 
-`details_rule_focused` holds one entry per rule that found something - its total
-and one line per affected subject, the message text staying in the two sections
-above. A rule that found nothing does not appear, and neither does a finding that
-no configured rule owns: a skip acknowledgement, a CKAN metadata finding, or a
-finding of a synthesized `default:` rule. It counts **attributions, not
-findings**: a finding that names several rules is counted under every one of
-them, so for a check with declared rules its rule totals sum to at least that
-check's finding count - and a check running on its synthesized `default:` rule
-contributes no entry at all, because those findings carry no rule name.
-`details_check_focused` stays the authoritative count. The section earns its
-place when a check carries several rules.
+A finding is `check`, `rules` (optional: the rules it matched) and `message`;
+a skip is `check` and `reason`. A metadata finding has no `rules`.
+
+- **Naming:** `path` is relative - to the scanned folder (local) or the
+  resource name (CKAN); for a member it is the path inside the archive and
+  `archive` is the archive's `path`. No name or path field is ever absolute.
+  Message and reason texts are as the checks wrote them.
+- **Order:** files by path (case-insensitive, then exact), each archive's
+  members right after it, sorted the same way; findings by check, then in the
+  order the check reported them; `checks` and `rules` by name; notices in the
+  order they were emitted.
+- **Counts:** `files_with_findings` and `files_skipped` count top-level files,
+  a member counting for its archive. A finding that names several rules counts
+  under each of them in `rules`; `checks` is the authoritative finding count.
+  A rule that found nothing, and the synthesized `default:` rules, do not
+  appear.
+
+The TUI and `-html` still read an older internal layout; they move to this
+document in later steps.
 
 ### Using the CLI against CKAN
 
@@ -644,7 +657,7 @@ probes are exempt from rate limiting and the analysis gate.
 There is no `ckan_url` field - the CKAN base URL is server-side only (it was
 an SSRF / token-exfiltration vector). The response is the same JSON structure
 as `pc -json`, plus a `request_id` field (also in the `X-Request-Id` header).
-It includes a `details_metadata` section with the Eawag publication-metadata
+It includes a `metadata` section with the Eawag publication-metadata
 findings (title/author format, status, review fields, embargo, resource
 restriction), derived from the same single `package_show` call as the file
 analysis.
@@ -721,15 +734,15 @@ Notes:
   links) is **not** an error: the analysis runs and returns `200` with a normal
   result and a "no files to analyse" notice.
 - **Server responses carry no internal detail:** the `warnings`/`errors` arrays
-  in the `200` body are always empty, and all `path` fields are blank (files are
-  identified by name). A file that could not be read/scanned appears as a
-  `skipped[]` entry with the soft reason *"The file could not be fully
-  scanned."* - the technical cause (full path, OS error) goes to the server log
-  as a `scan_diagnostic` record keyed by `request_id`. CLI output is unaffected:
-  its JSON/HTML/TUI keep full paths and the raw warnings.
-- **Each `skipped[]` entry carries `checkname`** - the check that could not
-  finish (empty when the producer named none); a repository-level skip has
-  `filename` `"repository"`.
+  in the `200` body are always empty, and no `path` is a FileStore path (a file
+  is named by its resource name). A file that could not be read/scanned gets one
+  `skipped[]` entry with check `Readability` and the soft reason *"The file
+  could not be fully scanned."* - the technical cause (full path, OS error)
+  goes to the server log as a `scan_diagnostic` record keyed by `request_id`.
+  CLI output is unaffected: it keeps the raw warnings and errors.
+- **Each skip carries `check`** - the check that could not finish (`Unknown`
+  when the producer named none); the repository's own skips are in
+  `repository.skipped`.
 
 ### `[server]` configuration reference
 

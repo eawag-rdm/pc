@@ -34,7 +34,7 @@ var plainNotes = []outputtest.Note{
 // compared in place.
 func TestPlainGolden(t *testing.T) {
 	f := outputtest.Build()
-	out := NewPlainFormatter().FormatResults("/scan", f.Messages, f.TotalFiles, f.Diagnostics)
+	out := NewPlainFormatter().FormatResults("/scan", f.Messages, f.TotalFiles(), f.Diagnostics)
 	outputtest.Golden(t, "testdata/report.golden", canonicalPlain(out), plainNotes)
 }
 

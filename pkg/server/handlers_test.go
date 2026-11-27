@@ -224,20 +224,6 @@ func TestErrorCatalogue_Complete(t *testing.T) {
 	}
 }
 
-// TestCountSkipped_ExcludesRepositoryNotice asserts skipped_count reflects only
-// per-file skips: the repository-scoped "no files to analyse" notice (also
-// Skipped-flagged) must not inflate the count.
-func TestCountSkipped_ExcludesRepositoryNotice(t *testing.T) {
-	msgs := []structs.Message{
-		{Skipped: true, Source: structs.File{Name: "big.csv"}}, // a real per-file skip
-		{Skipped: true, Source: structs.Repository{}},          // the no-files notice
-		{Skipped: false, Source: structs.File{Name: "ok.csv"}}, // not a skip
-	}
-	if got := countSkipped(msgs); got != 1 {
-		t.Errorf("countSkipped = %d, want 1 (only the file skip, not the repository notice)", got)
-	}
-}
-
 func TestErrorCatalogue_StatusAndMessage(t *testing.T) {
 	const contact = "Custom contact suffix."
 
@@ -415,14 +401,14 @@ func TestHandler_Analyze_NoUploadResources_OK(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200 for a package with no upload resources, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
-	// The success body is the scan result (typed ScanResult shape) with
+	// The success body is the scan result (the report document) with
 	// request_id injected. Assert the stable top-level keys are present so the
 	// success response model is pinned, not just that it's some JSON object.
 	var obj map[string]json.RawMessage
 	if err := json.NewDecoder(rr.Body).Decode(&obj); err != nil {
 		t.Fatalf("failed to decode success body: %v", err)
 	}
-	for _, key := range []string{"request_id", "timestamp", "scanned", "skipped"} {
+	for _, key := range []string{"request_id", "timestamp", "summary", "files", "repository"} {
 		if _, ok := obj[key]; !ok {
 			t.Errorf("success body missing expected key %q; got keys %v", key, mapKeys(obj))
 		}
@@ -447,13 +433,17 @@ func TestHandler_Analyze_NoUploadResources_OK(t *testing.T) {
 	}
 
 	// The result must clearly state there were no files to analyse, surfaced as a
-	// skip-style notice (same treatment the CLI gives an empty location).
-	var skipped []struct {
-		Reason string `json:"reason"`
+	// skip-style notice of the repository (same treatment the CLI gives an
+	// empty location).
+	var repository struct {
+		Skipped []struct {
+			Reason string `json:"reason"`
+		} `json:"skipped"`
 	}
-	if err := json.Unmarshal(obj["skipped"], &skipped); err != nil {
-		t.Fatalf("skipped not decodable: %v", err)
+	if err := json.Unmarshal(obj["repository"], &repository); err != nil {
+		t.Fatalf("repository not decodable: %v", err)
 	}
+	skipped := repository.Skipped
 	found := false
 	for _, s := range skipped {
 		if strings.Contains(s.Reason, "No files were found to analyse") {
@@ -748,7 +738,9 @@ func TestHandler_Analyze_ConcurrentPDF_RaceClean(t *testing.T) {
 				t.Errorf("unmarshal response: %v", err)
 				return
 			}
-			var pdfs []string
+			var pdfs []struct {
+				Name string `json:"name"`
+			}
 			if err := json.Unmarshal(obj["pdf_files"], &pdfs); err != nil {
 				t.Errorf("unmarshal pdf_files: %v", err)
 				return
@@ -872,12 +864,17 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 	if string(b1["request_id"]) == string(b2["request_id"]) {
 		t.Error("cached response must carry the SECOND request's id, not the stored one")
 	}
-	// Compares scanned, details_metadata and details_rule_focused only - the
-	// sections whose content a cache regression would silently change. Other
-	// sections (skipped, the detail views, pdf_files, errors, warnings,
-	// timestamp) are NOT covered here, so a new section is added to this
-	// comparison deliberately rather than assumed covered.
-	if string(b1["scanned"]) != string(b2["scanned"]) || string(b1["details_metadata"]) != string(b2["details_metadata"]) || string(b1["details_rule_focused"]) != string(b2["details_rule_focused"]) {
+	// Compares summary, files, metadata and rules only - the sections whose
+	// content a cache regression would silently change. Other sections
+	// (repository, checks, pdf_files, errors, warnings, timestamp) are NOT
+	// covered here, so a new section is added to this comparison deliberately
+	// rather than assumed covered.
+	for _, key := range []string{"summary", "files", "metadata", "rules"} {
+		if len(b1[key]) == 0 {
+			t.Errorf("first response has no %q", key)
+		}
+	}
+	if string(b1["summary"]) != string(b2["summary"]) || string(b1["files"]) != string(b2["files"]) || string(b1["metadata"]) != string(b2["metadata"]) || string(b1["rules"]) != string(b2["rules"]) {
 		t.Error("cached response content must equal the original analysis")
 	}
 
@@ -1458,7 +1455,7 @@ func TestHandler_Analyze_TokenForwarding(t *testing.T) {
 }
 
 // TestHandler_Analyze_MetadataInResponse asserts the analyze response carries
-// the details_metadata section, populated from the SAME package_show fetch the
+// the metadata section, populated from the SAME package_show fetch the
 // file collection uses (no second CKAN call): a package with a non-conforming
 // title and missing review fields yields package-entity metadata findings.
 func TestHandler_Analyze_MetadataInResponse(t *testing.T) {
@@ -1477,27 +1474,27 @@ func TestHandler_Analyze_MetadataInResponse(t *testing.T) {
 	}
 
 	var obj struct {
-		DetailsMetadata []struct {
-			Kind   string `json:"kind"`
-			Name   string `json:"name"`
-			Issues []struct {
-				Checkname string `json:"checkname"`
-			} `json:"issues"`
-		} `json:"details_metadata"`
+		Metadata []struct {
+			Kind     string `json:"kind"`
+			Name     string `json:"name"`
+			Findings []struct {
+				Check string `json:"check"`
+			} `json:"findings"`
+		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &obj); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if len(obj.DetailsMetadata) == 0 {
-		t.Fatal("expected details_metadata entries, got none")
+	if len(obj.Metadata) == 0 {
+		t.Fatal("expected metadata entries, got none")
 	}
-	ent := obj.DetailsMetadata[0]
+	ent := obj.Metadata[0]
 	if ent.Kind != "package" || ent.Name != "meta-pkg" {
 		t.Errorf("expected package entity 'meta-pkg', got %s %q", ent.Kind, ent.Name)
 	}
 	found := map[string]bool{}
-	for _, iss := range ent.Issues {
-		found[iss.Checkname] = true
+	for _, f := range ent.Findings {
+		found[f.Check] = true
 	}
 	if !found["TitleFormat"] || !found["Required"] {
 		t.Errorf("expected TitleFormat and Required findings, got %v", found)

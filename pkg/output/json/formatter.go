@@ -11,7 +11,8 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// ScanResult represents the complete output of a package check scan
+// ScanResult represents the complete output of a package check scan.
+// Legacy shape, read by the TUI and HTML until they read the model.
 type ScanResult struct {
 	Timestamp             string              `json:"timestamp"`
 	Scanned               []ScannedFile       `json:"scanned"`
@@ -136,7 +137,8 @@ func NewJSONFormatter() *JSONFormatter {
 	return &JSONFormatter{}
 }
 
-// FormatResults converts messages to structured JSON output. diagnostics are
+// FormatResults renders the legacy shape, read by the TUI and HTML until they
+// read the model. It converts messages to structured JSON output. diagnostics are
 // the run's operator-facing notes, classified into errors[]/warnings[] here;
 // the formatter reads no process state, so what it renders is exactly what it
 // was handed.
@@ -151,7 +153,8 @@ func (jf *JSONFormatter) FormatResults(location, collector string, messages []st
 	return string(jsonBytes), nil
 }
 
-// FormatResultsCompact renders the same document as FormatResults, without the
+// FormatResultsCompact renders the legacy shape, read by the TUI and HTML until
+// they read the model: the same document as FormatResults, without the
 // indentation: for machine consumers the whitespace is only bytes on the wire.
 // The marshaled bytes are handed back as they are - the server caches and
 // splices them, and a copy of a multi-megabyte body buys nothing.

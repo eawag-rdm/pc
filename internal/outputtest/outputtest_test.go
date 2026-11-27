@@ -43,6 +43,32 @@ func TestCanonicalJSON(t *testing.T) {
 	}
 }
 
+// TestOrderedJSON pins the ordered form: indented, every array in its own
+// order, only the top-level timestamp masked.
+func TestOrderedJSON(t *testing.T) {
+	in := `{"timestamp":"2026-01-01T00:00:00Z","b":[3,1,2],"a":{"timestamp":"kept","z":"b>c"}}`
+	got, err := OrderedJSON([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "timestamp": "<masked>",
+  "b": [
+    3,
+    1,
+    2
+  ],
+  "a": {
+    "timestamp": "kept",
+    "z": "b\u003ec"
+  }
+}
+`
+	if string(got) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // TestAnnotate pins where a note goes, and that a note whose line is gone is
 // an error rather than silently dropped.
 func TestAnnotate(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -510,24 +511,24 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// the engine produced plus what it drained from the buffered GlobalLogger -
 	// and it is split here by audience: the full raw detail (paths, causes) goes
 	// to the server log keyed by request_id, and the response instead gets ONE
-	// soft, path-free skip acknowledgement per affected file. The formatter is
-	// then handed NO diagnostics, so its warnings[]/errors[] arrays are always
-	// empty in server responses - a property of what it is given, not of the
-	// buffer having been cleared in time. Then any remaining absolute FileStore
-	// paths are blanked from the outgoing messages. The CLI shares none of this:
-	// its JSON, HTML and TUI outputs render the same diagnostics with full paths
-	// (--plain renders errors and warnings; info-level diagnostics reach no CLI
-	// surface at all).
+	// soft skip acknowledgement per affected file. The report is then built with
+	// NO diagnostics, so its warnings[]/errors[] arrays are always empty in
+	// server responses - a property of what it is given, not of the buffer
+	// having been cleared in time. No absolute FileStore path reaches the body:
+	// the report names a file by its resource name or its path inside an
+	// archive, never by its Path. The CLI shares none of this: its JSON, HTML
+	// and TUI outputs render the same diagnostics with full paths (--plain
+	// renders errors and warnings; info-level diagnostics reach no CLI surface
+	// at all).
 	soft := h.convertScanDiagnostics(ctx, packageID, res.Diagnostics)
 	messages = append(messages, soft...)
-	scrubMessagePaths(messages)
 	// res.Transient covers the run's messages. The acknowledgements above are
 	// built with structs.Skip, which never sets Transient today; the OR keeps
 	// the cache gate correct if one ever does.
 	transient := res.Transient || structs.AnyTransient(soft)
 
-	formatter := jsonformatter.NewJSONFormatter()
-	jsonResult, err := formatter.FormatResultsCompact(messages, jsonformatter.PDFNames(res.PDFFiles), nil)
+	rep := report.Build(messages, nil, files, res.PDFFiles, time.Now())
+	jsonResult, err := jsonformatter.RenderCompact(rep)
 	if err != nil {
 		return nil, 0, 0, false, CodeInternalError, ""
 	}
@@ -556,7 +557,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 			}
 		}
 	}
-	return jsonResult, len(files), countSkipped(messages), false, "", ""
+	return jsonResult, len(files), rep.Summary.FilesSkipped, false, "", ""
 }
 
 // cachedIfFresh returns the stored analysis of packageID when a package_search
@@ -679,7 +680,9 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 		if d.Subject == "" {
 			continue
 		}
-		id, source := fileID{name: d.Subject}, structs.File{Name: d.Subject}
+		// A file known by its display name alone: the name stands in for its
+		// path too, which keeps two such files apart in the report.
+		id, source := fileID{name: d.Subject}, structs.File{Path: d.Subject, Name: d.Subject, RelPath: d.Subject}
 		if d.File != nil {
 			id, source = fileID{path: d.File.Path}, *d.File
 			if d.File.ArchiveName != "" {
@@ -695,36 +698,6 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 		soft = append(soft, skip)
 	}
 	return soft
-}
-
-// scrubMessagePaths blanks the local FileStore path on every outgoing message's
-// File source. The response identifies files by display name; absolute
-// container paths are internal (spec §3). Message values are updated in place;
-// the CLI never calls this.
-func scrubMessagePaths(messages []structs.Message) {
-	for i := range messages {
-		if f, ok := messages[i].Source.(structs.File); ok && f.Path != "" {
-			f.Path = ""
-			messages[i].Source = f
-		}
-	}
-}
-
-// countSkipped counts the check Messages that report a per-FILE skip (spec §6)
-// so the analysis_done lifecycle event can record how many files were skipped.
-// The repository-scoped "no files to analyse" notice is also Skipped-flagged but
-// is not a file skip, so it is excluded from this count.
-func countSkipped(messages []structs.Message) int {
-	n := 0
-	for _, m := range messages {
-		if !m.Skipped {
-			continue
-		}
-		if _, isFile := m.Source.(structs.File); isFile {
-			n++
-		}
-	}
-	return n
 }
 
 // mapCKANError maps the package_show outcome to a catalogue code and an

@@ -18,7 +18,7 @@ import (
 // embedded verbatim, the title, and the generation stamp's format.
 func TestHTMLGolden(t *testing.T) {
 	f := outputtest.Build()
-	jsonData, err := jsonformatter.NewJSONFormatter().FormatResults("/scan", "LocalCollector", f.Messages, f.TotalFiles, f.PDFFiles, f.Diagnostics)
+	jsonData, err := jsonformatter.NewJSONFormatter().FormatResults("/scan", "LocalCollector", f.Messages, f.TotalFiles(), jsonformatter.PDFNames(f.PDFs), f.Diagnostics)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,74 +1,75 @@
 package json_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
+	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// The JSON contract as it is today: the goldens pin it, known flaws included,
-// before the output model replaces the code that builds it. Rewrite the golden
-// with `go test ./pkg/output/json -run TestJSONGolden -update`.
+// The JSON contract: the goldens pin the report document for the fixture.
+// Rewrite the golden with `go test ./pkg/output/json -run TestJSONGolden -update`.
 
-// jsonNotes name today's known flaws where the golden shows them. Each is
-// fixed by grouping subjects by identity, not by display name.
+// jsonNotes name the known flaws where the golden shows them.
 var jsonNotes = []outputtest.Note{
-	{After: `"scanned": [`, Contains: `"filename": "notes.txt"`,
-		Text: "a/notes.txt and b/notes.txt are one entry; their counts are summed."},
-	{After: `"scanned": [`, Contains: `"filename": "data.zip \u003e readme.txt"`,
-		Text: "the readme.txt members of a/data.zip and b/data.zip are one entry."},
-	{After: `"scanned": [`, Contains: `"filename": "data.zip"`,
-		Text: "a/data.zip and b/data.zip are one entry; their counts are summed."},
-	{After: `"scanned": [`, Contains: `"filename": "results.csv"`,
-		Text: "two CKAN resources named results.csv are one entry."},
-	{After: `"skipped": [`, Contains: `"filename": "repository"`,
-		Text: "a file named repository and the repository itself share the filename \"repository\"; only path tells them apart."},
-	{After: `"details_subject_focused": [`, Contains: `"subject": "data.zip"`,
-		Text: "the two data.zip archives are one subject with the path of the last one seen."},
-	{After: `"details_subject_focused": [`, Contains: `"subject": "notes.txt"`,
-		Text: "a/notes.txt and b/notes.txt are one subject with the path of the last one seen."},
-	{After: `"details_subject_focused": [`, Contains: `"subject": "readme.txt"`,
-		Text: "the readme.txt members of a/data.zip and b/data.zip are one subject with the container path of the last one seen."},
-	{After: `"details_subject_focused": [`, Contains: `"subject": "repository"`,
-		Text: "the file named repository and the repository are one subject; its path is the last one seen (here the repository's, empty)."},
-	{After: `"details_subject_focused": [`, Contains: `"subject": "results.csv"`,
-		Text: "two CKAN resources named results.csv are one subject with the path of the last one seen."},
-	{After: `"rule": "keywords",`, Contains: `"subject": "notes.txt"`,
-		Text: "rule subjects are merged by display name as in the subject view: notes.txt, readme.txt (two archives) and results.csv each count 2 under the path of the last one seen."},
-	{After: `"rule": "names",`, Contains: `"subject": "data.zip"`,
-		Text: "the two data.zip archives are one rule subject; the file named repository is the subject \"repository\" with an empty path."},
+	{After: `"files": [`, Contains: `"name": "results.csv"`,
+		Text: "two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1)."},
 }
 
-func fixtureJSON(t *testing.T) string {
+var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+
+func fixtureJSON(t *testing.T) []byte {
 	t.Helper()
 	f := outputtest.Build()
-	out, err := jsonformatter.NewJSONFormatter().FormatResults("/scan", "LocalCollector", f.Messages, f.TotalFiles, f.PDFFiles, f.Diagnostics)
+	out, err := jsonformatter.Render(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, now))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-// TestJSONGolden pins the CLI's JSON document for the fixture, arrays sorted
-// canonically and the timestamp masked.
+// TestJSONGolden pins the CLI's JSON document for the fixture, in its own
+// order, the timestamp masked.
 func TestJSONGolden(t *testing.T) {
-	canon, err := outputtest.CanonicalJSON([]byte(fixtureJSON(t)))
+	ordered, err := outputtest.OrderedJSON(fixtureJSON(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	outputtest.Golden(t, "testdata/report.golden", string(canon), jsonNotes)
+	outputtest.Golden(t, "testdata/report.golden", string(ordered), jsonNotes)
+}
+
+// TestRenderCompact pins that the compact form is the same document.
+func TestRenderCompact(t *testing.T) {
+	f := outputtest.Build()
+	compact, err := jsonformatter.RenderCompact(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, compact, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	if indented.String() != string(fixtureJSON(t)) {
+		t.Errorf("compact and indented documents differ")
+	}
+	if bytes.ContainsAny(compact, "\n") {
+		t.Errorf("compact document is indented")
+	}
 }
 
 // TestJSONSchema pins every key path of the document with its JSON type. A
 // key that only some elements carry is marked omitempty.
 func TestJSONSchema(t *testing.T) {
 	var doc any
-	if err := json.Unmarshal([]byte(fixtureJSON(t)), &doc); err != nil {
+	if err := json.Unmarshal(fixtureJSON(t), &doc); err != nil {
 		t.Fatal(err)
 	}
 	s := schema{types: map[string]map[string]bool{}, objects: map[string]int{}, present: map[string]int{}}
@@ -88,69 +89,72 @@ func TestJSONSchema(t *testing.T) {
 	}
 	slices.Sort(got)
 	want := []string{
-		".details_check_focused: array",
-		".details_check_focused[].checkname: string",
-		".details_check_focused[].issues: array",
-		".details_check_focused[].issues[].archive_name: string (omitempty)",
-		".details_check_focused[].issues[].message: string",
-		".details_check_focused[].issues[].path: string",
-		".details_check_focused[].issues[].subject: string",
-		".details_check_focused[].issues[]: object",
-		".details_check_focused[]: object",
-		".details_metadata: array",
-		".details_metadata[].issues: array",
-		".details_metadata[].issues[].checkname: string",
-		".details_metadata[].issues[].message: string",
-		".details_metadata[].issues[]: object",
-		".details_metadata[].kind: string",
-		".details_metadata[].name: string",
-		".details_metadata[]: object",
-		".details_rule_focused: array",
-		".details_rule_focused[].checkname: string",
-		".details_rule_focused[].issue_count: number",
-		".details_rule_focused[].rule: string",
-		".details_rule_focused[].subjects: array",
-		".details_rule_focused[].subjects[].archive_name: string (omitempty)",
-		".details_rule_focused[].subjects[].issue_count: number",
-		".details_rule_focused[].subjects[].path: string",
-		".details_rule_focused[].subjects[].subject: string",
-		".details_rule_focused[].subjects[]: object",
-		".details_rule_focused[]: object",
-		".details_subject_focused: array",
-		".details_subject_focused[].archive_name: string (omitempty)",
-		".details_subject_focused[].issues: array",
-		".details_subject_focused[].issues[].checkname: string",
-		".details_subject_focused[].issues[].message: string",
-		".details_subject_focused[].issues[]: object",
-		".details_subject_focused[].path: string",
-		".details_subject_focused[].subject: string",
-		".details_subject_focused[]: object",
+		".checks: array",
+		".checks[].check: string",
+		".checks[].findings: number",
+		".checks[]: object",
 		".errors: array",
-		".errors[].level: string",
 		".errors[].message: string",
-		".errors[].subject: string (omitempty)",
+		".errors[].name: string (omitempty)",
+		".errors[].path: string (omitempty)",
 		".errors[].timestamp: string",
 		".errors[]: object",
+		".files: array",
+		".files[].archive: string (omitempty)",
+		".files[].findings: array",
+		".files[].findings[].check: string",
+		".files[].findings[].message: string",
+		".files[].findings[].rules: array",
+		".files[].findings[].rules[]: string",
+		".files[].findings[]: object",
+		".files[].name: string",
+		".files[].path: string",
+		".files[].skipped: array",
+		".files[].skipped[].check: string",
+		".files[].skipped[].reason: string",
+		".files[].skipped[]: object",
+		".files[]: object",
+		".metadata: array",
+		".metadata[].findings: array",
+		".metadata[].findings[].check: string",
+		".metadata[].findings[].message: string",
+		".metadata[].findings[]: object",
+		".metadata[].kind: string",
+		".metadata[].name: string",
+		".metadata[]: object",
 		".pdf_files: array",
-		".pdf_files[]: string",
-		".scanned: array",
-		".scanned[].filename: string",
-		".scanned[].issues: array",
-		".scanned[].issues[].checkname: string",
-		".scanned[].issues[].issue_count: number",
-		".scanned[].issues[]: object",
-		".scanned[]: object",
-		".skipped: array",
-		".skipped[].checkname: string",
-		".skipped[].filename: string",
-		".skipped[].path: string",
-		".skipped[].reason: string",
-		".skipped[]: object",
+		".pdf_files[].archive: string (omitempty)",
+		".pdf_files[].name: string",
+		".pdf_files[].path: string",
+		".pdf_files[]: object",
+		".repository.findings: array",
+		".repository.findings[].check: string",
+		".repository.findings[].message: string",
+		".repository.findings[].rules: array",
+		".repository.findings[].rules[]: string",
+		".repository.findings[]: object",
+		".repository.skipped: array",
+		".repository.skipped[].check: string",
+		".repository.skipped[].reason: string",
+		".repository.skipped[]: object",
+		".repository: object",
+		".rules: array",
+		".rules[].check: string",
+		".rules[].findings: number",
+		".rules[].rule: string",
+		".rules[]: object",
+		".summary.file_findings: number",
+		".summary.files: number",
+		".summary.files_skipped: number",
+		".summary.files_with_findings: number",
+		".summary.metadata_findings: number",
+		".summary.repository_findings: number",
+		".summary: object",
 		".timestamp: string",
 		".warnings: array",
-		".warnings[].level: string",
 		".warnings[].message: string",
-		".warnings[].subject: string (omitempty)",
+		".warnings[].name: string (omitempty)",
+		".warnings[].path: string (omitempty)",
 		".warnings[].timestamp: string",
 		".warnings[]: object",
 	}
@@ -160,24 +164,48 @@ func TestJSONSchema(t *testing.T) {
 }
 
 // TestJSONEmptyArraysNotNull pins that a run with nothing in it serializes
-// every array as [], never null - including a nil PDF list and nil
-// diagnostics, which is what both frontends pass for an empty run.
+// every list as [], never null - including a nil PDF list and nil
+// diagnostics, which is what both frontends pass for an empty run - and
+// leaves out the omitempty keys.
 func TestJSONEmptyArraysNotNull(t *testing.T) {
-	out, err := jsonformatter.NewJSONFormatter().FormatResults("", "", nil, 0, nil, nil)
+	out, err := jsonformatter.Render(report.Build(nil, nil, nil, nil, now))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var doc map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+	if err := json.Unmarshal(out, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"scanned", "skipped", "details_subject_focused", "details_check_focused", "details_rule_focused", "details_metadata", "pdf_files", "errors", "warnings"} {
+	for _, key := range []string{"files", "metadata", "checks", "rules", "pdf_files", "errors", "warnings"} {
 		if got := string(doc[key]); got != "[]" {
 			t.Errorf("%s = %s, want []", key, got)
 		}
 	}
+	var repo map[string]json.RawMessage
+	if err := json.Unmarshal(doc["repository"], &repo); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"findings", "skipped"} {
+		if got := string(repo[key]); got != "[]" {
+			t.Errorf("repository.%s = %s, want []", key, got)
+		}
+	}
 	if len(doc) != 10 {
-		t.Errorf("empty document has %d keys, want 10 (the nine arrays and timestamp)", len(doc))
+		t.Errorf("empty document has %d keys, want 10", len(doc))
+	}
+}
+
+// TestJSONEmptyFileLists pins [] for a file's empty findings and skips, and
+// that a finding without rules leaves the key out.
+func TestJSONEmptyFileLists(t *testing.T) {
+	file := structs.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
+	msgs := []structs.Message{{Source: file, TestName: "IsValidName", Content: "bad"}}
+	out, err := jsonformatter.RenderCompact(report.Build(msgs, nil, []structs.File{file}, nil, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"files":[{"name":"a.txt","path":"a.txt","findings":[{"check":"IsValidName","message":"bad"}],"skipped":[]}]`; !bytes.Contains(out, []byte(want)) {
+		t.Errorf("got %s, want it to contain %s", out, want)
 	}
 }
 

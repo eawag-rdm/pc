@@ -1,438 +1,281 @@
 {
   "request_id": "REQ-golden-pkg",
   "timestamp": "<masked>",
-  "scanned": [
+  "summary": {
+    "files": 1,
+    "files_with_findings": 8,
+    "file_findings": 12,
+    "repository_findings": 1,
+    "metadata_findings": 8,
+    "files_skipped": 6
+  },
+  "files": [
     {
-      "filename": "data.zip \u003e config/.env",
-      "issues": [
+      "name": "data.zip",
+      "path": "a/data.zip",
+      "findings": [
         {
-          "checkname": "IsFreeOfSecrets",
-          "issue_count": 1
-        }
-      ]
-    },
-    {
-      "filename": "data.zip \u003e readme.txt",
-      "issues": [
-        {
-          "checkname": "IsFreeOfKeywords",
-          "issue_count": 2
-        }
-      ]
-    },
-    {
-      "filename": "data.zip",
-      "issues": [
-        {
-          "checkname": "IsValidName",
-          "issue_count": 2
-        }
-      ]
-    },
-    {
->>> KNOWN FLAW: a/notes.txt and b/notes.txt are one entry; their counts are summed (as in the CLI).
-      "filename": "notes.txt",
-      "issues": [
-        {
-          "checkname": "IsFreeOfKeywords",
-          "issue_count": 2
-        },
-        {
-          "checkname": "IsValidName",
-          "issue_count": 1
-        }
-      ]
-    },
-    {
-      "filename": "readme.txt",
-      "issues": [
-        {
-          "checkname": "IsFreeOfKeywords",
-          "issue_count": 1
-        }
-      ]
-    },
-    {
-      "filename": "repository",
-      "issues": [
-        {
-          "checkname": "IsValidName",
-          "issue_count": 1
-        }
-      ]
-    },
-    {
-      "filename": "results.csv",
-      "issues": [
-        {
-          "checkname": "IsFreeOfKeywords",
-          "issue_count": 2
-        }
-      ]
-    }
-  ],
-  "skipped": [
-    {
-      "filename": "big.xlsx",
-      "path": "",
-      "reason": "Skipped content scan of file: container could not be parsed.",
-      "checkname": "IsFreeOfKeywords"
-    },
-    {
-      "filename": "big.xlsx",
-      "path": "",
-      "reason": "Skipped secrets scan of file: container could not be parsed.",
-      "checkname": "IsFreeOfSecrets"
-    },
-    {
-      "filename": "data.zip \u003e secret.txt",
-      "path": "",
-      "reason": "Skipped content scan of archive member: member is encrypted.",
-      "checkname": "IsFreeOfKeywords"
-    },
-    {
-      "filename": "notes.txt",
-      "path": "",
-      "reason": "Skipped content scan of file: file could not be read.",
-      "checkname": "IsFreeOfKeywords"
-    },
-    {
-      "filename": "notes.txt",
-      "path": "",
->>> KNOWN FLAW: two diagnostics about different files both named notes.txt give ONE Readability acknowledgement: the notices are de-duplicated by display name.
-      "reason": "The file could not be fully scanned.",
-      "checkname": "Readability"
-    },
-    {
->>> KNOWN FLAW: the file named repository and the repository share the filename "repository", and with the paths blanked nothing tells them apart.
-      "filename": "repository",
-      "path": "",
-      "reason": "Binary file detected",
-      "checkname": "IsFreeOfKeywords"
-    },
-    {
-      "filename": "repository",
-      "path": "",
-      "reason": "Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).",
-      "checkname": "IsFreeOfSecrets"
-    },
-    {
-      "filename": "results.csv",
-      "path": "",
-      "reason": "The file could not be fully scanned.",
-      "checkname": "Readability"
-    }
-  ],
-  "details_subject_focused": [
-    {
-      "subject": "config/.env",
-      "path": "",
-      "archive_name": "data.zip",
-      "issues": [
-        {
-          "checkname": "IsFreeOfSecrets",
-          "message": "Possible secret(s) detected: generic-api-key (line 1)"
-        }
-      ]
-    },
-    {
->>> KNOWN FLAW: the two data.zip archives are one subject (as in the CLI); every path is blank, so a consumer cannot split them either.
-      "subject": "data.zip",
-      "path": "",
-      "issues": [
-        {
-          "checkname": "IsValidName",
-          "message": "File name 'data.zip' is too generic"
-        },
-        {
-          "checkname": "IsValidName",
+          "check": "IsValidName",
+          "rules": [
+            "names"
+          ],
           "message": "File name 'data.zip' is too generic"
         }
-      ]
+      ],
+      "skipped": []
     },
     {
-      "subject": "notes.txt",
-      "path": "",
-      "issues": [
+      "name": "notes.txt",
+      "path": "a/notes.txt",
+      "findings": [
         {
-          "checkname": "IsFreeOfKeywords",
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "keywords"
+          ],
           "message": "Found keyword 'password' in line 3"
         },
         {
-          "checkname": "IsFreeOfKeywords",
-          "message": "Found keyword 'secret' in line 7"
-        },
-        {
-          "checkname": "IsValidName",
+          "check": "IsValidName",
+          "rules": [
+            "names"
+          ],
           "message": "File name 'notes.txt' does not follow the naming convention"
         }
-      ]
-    },
-    {
-      "subject": "readme.txt",
-      "path": "",
-      "archive_name": "data.zip",
-      "issues": [
+      ],
+      "skipped": [
         {
-          "checkname": "IsFreeOfKeywords",
-          "message": "Found keyword 'password' in line 1"
-        },
-        {
-          "checkname": "IsFreeOfKeywords",
-          "message": "Found keyword 'token' in line 2"
+          "check": "Readability",
+          "reason": "The file could not be fully scanned."
         }
       ]
     },
     {
-      "subject": "readme.txt",
-      "path": "",
-      "issues": [
+      "name": "data.zip",
+      "path": "b/data.zip",
+      "findings": [
         {
-          "checkname": "IsFreeOfKeywords",
-          "message": "Found keyword 'todo' in line 5"
+          "check": "IsValidName",
+          "rules": [
+            "names"
+          ],
+          "message": "File name 'data.zip' is too generic"
         }
-      ]
+      ],
+      "skipped": []
     },
     {
-      "subject": "repository",
-      "path": "",
-      "issues": [
+      "name": "notes.txt",
+      "path": "b/notes.txt",
+      "findings": [
         {
-          "checkname": "HasReadme",
-          "message": "No ReadMe file found in the package."
-        },
-        {
-          "checkname": "IsValidName",
-          "message": "File name 'repository' has no extension"
-        }
-      ]
-    },
-    {
-      "subject": "results.csv",
-      "path": "",
-      "issues": [
-        {
-          "checkname": "IsFreeOfKeywords",
-          "message": "Found keyword 'confidential' in line 4"
-        },
-        {
-          "checkname": "IsFreeOfKeywords",
-          "message": "Found keyword 'internal' in line 9"
-        }
-      ]
-    }
-  ],
-  "details_check_focused": [
-    {
-      "checkname": "HasReadme",
-      "issues": [
-        {
-          "subject": "repository",
-          "path": "",
-          "message": "No ReadMe file found in the package."
-        }
-      ]
-    },
-    {
-      "checkname": "IsFreeOfKeywords",
-      "issues": [
-        {
-          "subject": "notes.txt",
-          "path": "",
-          "message": "Found keyword 'password' in line 3"
-        },
-        {
-          "subject": "notes.txt",
-          "path": "",
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "keywords"
+          ],
           "message": "Found keyword 'secret' in line 7"
+        }
+      ],
+      "skipped": [
+        {
+          "check": "IsFreeOfKeywords",
+          "reason": "Skipped content scan of file: file could not be read."
         },
         {
-          "subject": "readme.txt",
-          "path": "",
-          "archive_name": "data.zip",
-          "message": "Found keyword 'password' in line 1"
-        },
-        {
-          "subject": "readme.txt",
-          "path": "",
-          "archive_name": "data.zip",
-          "message": "Found keyword 'token' in line 2"
-        },
-        {
-          "subject": "readme.txt",
-          "path": "",
-          "message": "Found keyword 'todo' in line 5"
-        },
-        {
-          "subject": "results.csv",
-          "path": "",
-          "message": "Found keyword 'confidential' in line 4"
-        },
-        {
-          "subject": "results.csv",
-          "path": "",
-          "message": "Found keyword 'internal' in line 9"
+          "check": "Readability",
+          "reason": "The file could not be fully scanned."
         }
       ]
     },
     {
-      "checkname": "IsFreeOfSecrets",
-      "issues": [
+      "name": "readme.txt",
+      "path": "readme.txt",
+      "archive": "data.zip",
+      "findings": [
         {
-          "subject": "config/.env",
-          "path": "",
-          "archive_name": "data.zip",
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "keywords"
+          ],
+          "message": "Found keyword 'password' in line 1"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "secret.txt",
+      "path": "secret.txt",
+      "archive": "data.zip",
+      "findings": [],
+      "skipped": [
+        {
+          "check": "IsFreeOfKeywords",
+          "reason": "Skipped content scan of archive member: member is encrypted."
+        }
+      ]
+    },
+    {
+      "name": ".env",
+      "path": "config/.env",
+      "archive": "data.zip",
+      "findings": [
+        {
+          "check": "IsFreeOfSecrets",
+          "rules": [
+            "secrets"
+          ],
           "message": "Possible secret(s) detected: generic-api-key (line 1)"
         }
-      ]
+      ],
+      "skipped": []
     },
     {
-      "checkname": "IsValidName",
-      "issues": [
+      "name": "readme.txt",
+      "path": "readme.txt",
+      "archive": "data.zip",
+      "findings": [
         {
-          "subject": "data.zip",
-          "path": "",
-          "message": "File name 'data.zip' is too generic"
-        },
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "keywords",
+            "keywords-strict"
+          ],
+          "message": "Found keyword 'token' in line 2"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "readme.txt",
+      "path": "readme.txt",
+      "findings": [
         {
-          "subject": "data.zip",
-          "path": "",
-          "message": "File name 'data.zip' is too generic"
-        },
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "keywords"
+          ],
+          "message": "Found keyword 'todo' in line 5"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "repository",
+      "path": "repository",
+      "findings": [
         {
-          "subject": "notes.txt",
-          "path": "",
-          "message": "File name 'notes.txt' does not follow the naming convention"
-        },
-        {
-          "subject": "repository",
-          "path": "",
+          "check": "IsValidName",
+          "rules": [
+            "names"
+          ],
           "message": "File name 'repository' has no extension"
         }
-      ]
-    }
-  ],
-  "details_rule_focused": [
-    {
-      "rule": "keywords",
-      "checkname": "IsFreeOfKeywords",
-      "issue_count": 7,
-      "subjects": [
+      ],
+      "skipped": [
         {
-          "subject": "notes.txt",
-          "path": "",
-          "issue_count": 2
-        },
-        {
-          "subject": "readme.txt",
-          "path": "",
-          "archive_name": "data.zip",
-          "issue_count": 2
-        },
-        {
-          "subject": "readme.txt",
-          "path": "",
-          "issue_count": 1
-        },
-        {
-          "subject": "results.csv",
-          "path": "",
-          "issue_count": 2
+          "check": "IsFreeOfKeywords",
+          "reason": "Binary file detected"
         }
       ]
     },
     {
-      "rule": "keywords-strict",
-      "checkname": "IsFreeOfKeywords",
-      "issue_count": 1,
-      "subjects": [
+>>> KNOWN FLAW: two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1).
+      "name": "results.csv",
+      "path": "results.csv",
+      "findings": [
         {
-          "subject": "readme.txt",
-          "path": "",
-          "archive_name": "data.zip",
-          "issue_count": 1
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "keywords"
+          ],
+          "message": "Found keyword 'confidential' in line 4"
+        }
+      ],
+      "skipped": [
+        {
+          "check": "Readability",
+          "reason": "The file could not be fully scanned."
         }
       ]
     },
     {
-      "rule": "names",
-      "checkname": "IsValidName",
-      "issue_count": 4,
-      "subjects": [
+      "name": "results.csv",
+      "path": "results.csv",
+      "findings": [
         {
-          "subject": "data.zip",
-          "path": "",
-          "issue_count": 2
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "keywords"
+          ],
+          "message": "Found keyword 'internal' in line 9"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "big.xlsx",
+      "path": "tables/big.xlsx",
+      "findings": [],
+      "skipped": [
+        {
+          "check": "IsFreeOfKeywords",
+          "reason": "Skipped content scan of file: container could not be parsed."
         },
         {
-          "subject": "notes.txt",
-          "path": "",
-          "issue_count": 1
-        },
-        {
-          "subject": "repository",
-          "path": "",
-          "issue_count": 1
-        }
-      ]
-    },
-    {
-      "rule": "readme",
-      "checkname": "HasReadme",
-      "issue_count": 1,
-      "subjects": [
-        {
-          "subject": "repository",
-          "path": "",
-          "issue_count": 1
-        }
-      ]
-    },
-    {
-      "rule": "secrets",
-      "checkname": "IsFreeOfSecrets",
-      "issue_count": 1,
-      "subjects": [
-        {
-          "subject": "config/.env",
-          "path": "",
-          "archive_name": "data.zip",
-          "issue_count": 1
+          "check": "IsFreeOfSecrets",
+          "reason": "Skipped secrets scan of file: container could not be parsed."
         }
       ]
     }
   ],
-  "details_metadata": [
+  "repository": {
+    "findings": [
+      {
+        "check": "HasReadme",
+        "rules": [
+          "readme"
+        ],
+        "message": "No ReadMe file found in the package."
+      }
+    ],
+    "skipped": [
+      {
+        "check": "IsFreeOfSecrets",
+        "reason": "Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes)."
+      }
+    ]
+  },
+  "metadata": [
     {
       "kind": "package",
       "name": "golden-pkg",
-      "issues": [
+      "findings": [
         {
-          "checkname": "Required",
-          "message": "package \"golden-pkg\", field \"author\": required, but not set"
-        },
-        {
-          "checkname": "Required",
-          "message": "package \"golden-pkg\", field \"private\": required, but not set"
-        },
-        {
-          "checkname": "Required",
-          "message": "package \"golden-pkg\", field \"review_level\": required, but not set"
-        },
-        {
-          "checkname": "Required",
-          "message": "package \"golden-pkg\", field \"reviewed_by\": required, but not set"
-        },
-        {
-          "checkname": "Required",
-          "message": "package \"golden-pkg\", field \"status\": required, but not set"
-        },
-        {
-          "checkname": "Required",
+          "check": "Required",
           "message": "package \"golden-pkg\", field \"title\": required, but not set"
         },
         {
-          "checkname": "Required",
+          "check": "Required",
+          "message": "package \"golden-pkg\", field \"author\": required, but not set"
+        },
+        {
+          "check": "Required",
+          "message": "package \"golden-pkg\", field \"private\": required, but not set"
+        },
+        {
+          "check": "Required",
+          "message": "package \"golden-pkg\", field \"status\": required, but not set"
+        },
+        {
+          "check": "Required",
+          "message": "package \"golden-pkg\", field \"review_level\": required, but not set"
+        },
+        {
+          "check": "Required",
+          "message": "package \"golden-pkg\", field \"reviewed_by\": required, but not set"
+        },
+        {
+          "check": "Required",
           "message": "package \"golden-pkg\", field \"usage_contact\": required, but not set"
         }
       ]
@@ -440,16 +283,64 @@
     {
       "kind": "resource",
       "name": "report.pdf",
-      "issues": [
+      "findings": [
         {
-          "checkname": "Required",
+          "check": "Required",
           "message": "resource \"report.pdf\", field \"restricted_level\": required, but not set"
         }
       ]
     }
   ],
+  "checks": [
+    {
+      "check": "HasReadme",
+      "findings": 1
+    },
+    {
+      "check": "IsFreeOfKeywords",
+      "findings": 7
+    },
+    {
+      "check": "IsFreeOfSecrets",
+      "findings": 1
+    },
+    {
+      "check": "IsValidName",
+      "findings": 4
+    }
+  ],
+  "rules": [
+    {
+      "rule": "keywords",
+      "check": "IsFreeOfKeywords",
+      "findings": 7
+    },
+    {
+      "rule": "keywords-strict",
+      "check": "IsFreeOfKeywords",
+      "findings": 1
+    },
+    {
+      "rule": "names",
+      "check": "IsValidName",
+      "findings": 4
+    },
+    {
+      "rule": "readme",
+      "check": "HasReadme",
+      "findings": 1
+    },
+    {
+      "rule": "secrets",
+      "check": "IsFreeOfSecrets",
+      "findings": 1
+    }
+  ],
   "pdf_files": [
-    "report.pdf"
+    {
+      "name": "report.pdf",
+      "path": "report.pdf"
+    }
   ],
   "errors": [],
   "warnings": []

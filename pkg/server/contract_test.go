@@ -18,20 +18,17 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// The server's response body as it is today, pinned before the output model
-// replaces the code that builds it. Rewrite the golden with
-// `go test ./pkg/server -run TestServerBodyGolden -update`.
+// The server's response body: the report document, compact. Rewrite the
+// golden with `go test ./pkg/server -run TestServerBodyGolden -update`.
+//
+// The fixture's files are not the package's (its file list is report.pdf
+// alone), so its archive members name their archive by display name: the
+// report's fallback for an archive it was not handed. No real run has that.
 
-// serverNotes name today's known flaws where the server golden shows them.
+// serverNotes name the known flaws where the server golden shows them.
 var serverNotes = []outputtest.Note{
-	{After: `"scanned": [`, Contains: `"filename": "notes.txt"`,
-		Text: "a/notes.txt and b/notes.txt are one entry; their counts are summed (as in the CLI)."},
-	{After: `"skipped": [`, Contains: `"reason": "The file could not be fully scanned."`,
-		Text: "two diagnostics about different files both named notes.txt give ONE Readability acknowledgement: the notices are de-duplicated by display name."},
-	{After: `"skipped": [`, Contains: `"filename": "repository"`,
-		Text: "the file named repository and the repository share the filename \"repository\", and with the paths blanked nothing tells them apart."},
-	{After: `"details_subject_focused": [`, Contains: `"subject": "data.zip"`,
-		Text: "the two data.zip archives are one subject (as in the CLI); every path is blank, so a consumer cannot split them either."},
+	{After: `"files": [`, Contains: `"name": "results.csv"`,
+		Text: "two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1)."},
 }
 
 // contractCKAN serves one package whose only upload resource is a file named
@@ -91,10 +88,14 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 			RunRepository: func(context.Context, structs.Repository, *checks.Batch, []*checks.BoundRule) []structs.Message {
 				if emitDiags {
 					for _, d := range f.Diagnostics {
-						switch d.Level {
-						case structs.DiagError:
+						switch {
+						case d.Level == structs.DiagError && d.File != nil:
+							output.GlobalLogger.FileErrorOf(*d.File, "%s", d.Message)
+						case d.Level == structs.DiagError:
 							output.GlobalLogger.FileError(d.Subject, "%s", d.Message)
-						case structs.DiagWarning:
+						case d.Level == structs.DiagWarning && d.File != nil:
+							output.GlobalLogger.FileWarningOf(*d.File, "%s", d.Message)
+						case d.Level == structs.DiagWarning:
 							output.GlobalLogger.FileWarning(d.Subject, "%s", d.Message)
 						default:
 							output.GlobalLogger.Info("%s", d.Message)
@@ -128,22 +129,24 @@ func contractHandler(t *testing.T, cacheable bool) *Handler {
 	return NewHandler(cfg, Config{}, discardLogger(), fixturePlan(f))
 }
 
-// TestServerBodyGolden pins the response body for the fixture: arrays sorted
-// canonically, the timestamp masked. Every path is blank, errors and warnings
-// are empty, and each diagnostic with a subject became a Readability skip.
+// TestServerBodyGolden pins the response body for the fixture, in its own
+// order, the timestamp masked. No path is absolute, errors and warnings are
+// empty, and each file a diagnostic named got one Readability skip.
 func TestServerBodyGolden(t *testing.T) {
 	rr := analyzeWithToken(contractHandler(t, false), "golden-pkg", "tok")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d, body %s", rr.Code, rr.Body.String())
 	}
-	if bytes.Contains(rr.Body.Bytes(), []byte(`"path":"/`)) {
-		t.Errorf("a path reached the response: %s", rr.Body.String())
+	for _, abs := range []string{`"path":"/`, `"archive":"/`, "/scan/", "/store/"} {
+		if bytes.Contains(rr.Body.Bytes(), []byte(abs)) {
+			t.Errorf("an absolute path (%s) reached the response: %s", abs, rr.Body.String())
+		}
 	}
-	canon, err := outputtest.CanonicalJSON(rr.Body.Bytes())
+	ordered, err := outputtest.OrderedJSON(rr.Body.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	outputtest.Golden(t, "testdata/body.golden", string(canon), serverNotes)
+	outputtest.Golden(t, "testdata/body.golden", string(ordered), serverNotes)
 }
 
 // TestServerCacheHitByteIdentical pins that a cache hit serves the very bytes

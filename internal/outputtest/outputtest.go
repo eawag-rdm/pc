@@ -1,6 +1,7 @@
 // Package outputtest holds what the output goldens share: one fixture message
-// set, a canonical form for today's map-ordered JSON, and the golden file
-// helper. Only _test.go files import it.
+// set, a canonical form for the legacy map-ordered JSON, an ordered form for
+// the report document, and the golden file helper. Only _test.go files import
+// it.
 //
 // The goldens pin TODAY's output, known flaws included; each flaw is named in
 // the golden by a Note, so the diff that fixes one shows the note going with
@@ -28,14 +29,23 @@ var update = flag.Bool("update", false, "rewrite the golden files instead of com
 type Fixture struct {
 	Messages    []structs.Message
 	Diagnostics []structs.Diagnostic
-	PDFFiles    []string
-	// TotalFiles is what the CLI passes as len(files).
-	TotalFiles int
-	// Files is the collected file list the messages refer to: TotalFiles
+	// Files is the collected file list the messages refer to: TotalFiles()
 	// files plus the directory entries the local collector lists beside them.
 	Files []structs.File
-	// PDFs is PDFFiles as Files: a top-level file and an archive member.
+	// PDFs is the run's PDF list: a top-level file and an archive member.
 	PDFs []structs.File
+}
+
+// TotalFiles is the number of collected files without directories, the count
+// the legacy outputs are handed.
+func (f Fixture) TotalFiles() int {
+	n := 0
+	for _, file := range f.Files {
+		if !file.IsDir {
+			n++
+		}
+	}
+	return n
 }
 
 // The fixture's files. Local files live under /scan, CKAN resources under
@@ -142,8 +152,6 @@ func Build() Fixture {
 			{Level: structs.DiagWarning, Message: "CKAN answered slowly", Timestamp: "2026-11-26T10:00:03Z"},
 			{Level: structs.DiagInfo, Message: "PDF pool started", Timestamp: "2026-11-26T10:00:04Z"},
 		},
-		PDFFiles:   []string{"manual.pdf", "data.zip -> docs/guide.pdf"},
-		TotalFiles: 12,
 		Files: []structs.File{
 			dir("a"), notesA, zipA, dir("b"), notesB, zipB, repoFile, readmeTop,
 			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,
@@ -255,6 +263,32 @@ func CanonicalJSON(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	maskTimestamp(root)
+	canon(root, "")
+	var buf bytes.Buffer
+	write(&buf, root, "")
+	buf.WriteByte('\n')
+	return buf.Bytes(), nil
+}
+
+// OrderedJSON returns data indented, in its own order, with the top-level
+// "timestamp" masked: the stable form of a document whose order is fixed by
+// the code (the report document).
+func OrderedJSON(data []byte) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	root, err := parse(dec)
+	if err != nil {
+		return nil, err
+	}
+	maskTimestamp(root)
+	var buf bytes.Buffer
+	write(&buf, root, "")
+	buf.WriteByte('\n')
+	return buf.Bytes(), nil
+}
+
+func maskTimestamp(root *node) {
 	if root.kind == '{' {
 		for i, k := range root.keys {
 			if k == "timestamp" {
@@ -262,11 +296,6 @@ func CanonicalJSON(data []byte) ([]byte, error) {
 			}
 		}
 	}
-	canon(root, "")
-	var buf bytes.Buffer
-	write(&buf, root, "")
-	buf.WriteByte('\n')
-	return buf.Bytes(), nil
 }
 
 func parse(dec *json.Decoder) (*node, error) {

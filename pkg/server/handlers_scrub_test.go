@@ -11,8 +11,8 @@ import (
 )
 
 // TestConvertScanDiagnostics asserts the server-mode split of raw scan
-// diagnostics: one soft, path-free skip acknowledgement per distinct affected
-// file (Subject), and subject-less diagnostics log-only. It covers both
+// diagnostics: one soft skip acknowledgement per distinct affected file
+// (Subject, for diagnostics that carry no File), and subject-less diagnostics log-only. It covers both
 // sources, since analysis.Run hands the handler one merged set: diagnostics the
 // engine returned by value, and diagnostics it drained from the global.
 func TestConvertScanDiagnostics(t *testing.T) {
@@ -53,8 +53,10 @@ func TestConvertScanDiagnostics(t *testing.T) {
 		if !ok {
 			t.Fatalf("soft acknowledgement source must be a File, got %T", m.Source)
 		}
-		if f.Path != "" {
-			t.Errorf("soft acknowledgement must carry no path, got %q", f.Path)
+		// Known by name only: the name is its path too (the report shows the
+		// path relative, never Path).
+		if f.Path != f.Name || f.RelPath != f.Name {
+			t.Errorf("name-only acknowledgement must be named by its name alone, got %+v", f)
 		}
 		if strings.Contains(m.Content, "/nfsmount") || strings.Contains(m.Content, "Error") {
 			t.Errorf("soft acknowledgement leaks raw diagnostic text: %+v", m)
@@ -102,26 +104,5 @@ func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 	want := []string{"|a/notes.txt", "|b/notes.txt", "|data.zip", "data.zip|data.zip"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("acknowledgements = %q, want %q", got, want)
-	}
-}
-
-// TestScrubMessagePaths asserts absolute FileStore paths are blanked on
-// outgoing messages while non-file sources are untouched.
-func TestScrubMessagePaths(t *testing.T) {
-	messages := []structs.Message{
-		{Content: "issue", Source: structs.File{Name: "a.txt", Path: "/nfsmount/ckan/default/resources/a"}},
-		{Content: "repo notice", Source: structs.Repository{}},
-	}
-	scrubMessagePaths(messages)
-
-	f := messages[0].Source.(structs.File)
-	if f.Path != "" {
-		t.Errorf("path must be blanked, got %q", f.Path)
-	}
-	if f.Name != "a.txt" {
-		t.Errorf("display identity must survive scrubbing, got %q", f.Name)
-	}
-	if _, ok := messages[1].Source.(structs.Repository); !ok {
-		t.Errorf("non-file source must be untouched, got %T", messages[1].Source)
 	}
 }
