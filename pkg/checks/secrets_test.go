@@ -673,6 +673,33 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	}
 }
 
+// TestIsFreeOfSecretsScannerFailureText pins that the scanner's error - which
+// can carry its stderr and name server paths - goes to the log; the fixed
+// acknowledgement text is pinned in acks.golden.
+func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
+	output.GlobalLogger.SetJSONMode(true)
+	output.GlobalLogger.ClearMessages()
+	defer func() {
+		output.GlobalLogger.ClearMessages()
+		output.GlobalLogger.SetJSONMode(false)
+	}()
+
+	const serverPath = "/var/lib/ckan/resources/abc/def/0123456789"
+	content := tempFile([]byte("nothing\n"))
+	defer os.Remove(content)
+	file := structs.File{Path: content, Name: "data.txt", Size: 8}
+	fake := &goScanner{err: fmt.Errorf("betterleaks: exit status 2 (stderr: open %s: permission denied)", serverPath)}
+	runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
+
+	logged := false
+	for _, d := range output.GlobalLogger.GetMessages() {
+		logged = logged || strings.Contains(d.Message, serverPath)
+	}
+	if !logged {
+		t.Error("the scanner's error is not in the log")
+	}
+}
+
 // TestStageFileTempCopyFailure pins that extracted text the scan could not
 // write is counted as lost, and that its extraction notes are dropped: they
 // would speak of text that was never scanned.

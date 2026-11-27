@@ -275,10 +275,16 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 			// the messages collected so far stand, like every other ctx exit.
 			return messages
 		}
+		// The error can carry the scanner's stderr, which names server paths:
+		// it goes to the log, and the acknowledgement gets a fixed text.
 		output.GlobalLogger.Warning("IsFreeOfSecrets: %v", err)
+		reason := scannerFailedReason
+		if scanCtx.Err() == context.DeadlineExceeded {
+			reason = scannerTimedOutReason
+		}
 		// Transient for every failure - a timeout, a crash, a bad exit: a run
 		// that scanned nothing must not be cached as clean.
-		skip := structs.Skip(structs.Repository{}, "Secrets scan did not run: "+err.Error())
+		skip := structs.Skip(structs.Repository{}, reason)
 		skip.Transient = true
 		return append(messages, skip)
 	}
@@ -286,6 +292,12 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 	messages = append(messages, condenseSecretFindings(findings, in)...)
 	return messages
 }
+
+// scannerTimedOutReason acknowledges a scan stopped by its own timeoutSeconds.
+const scannerTimedOutReason = "Secrets scan did not finish: the scanner exceeded its time limit."
+
+// scannerFailedReason acknowledges any other scanner failure (crash, bad exit, bad report).
+const scannerFailedReason = "Secrets scan did not run: the scanner failed."
 
 // fileStatFailedReason acknowledges a file the secrets scan could not stat.
 // The scanner is not handed it: betterleaks reports a missing path as clean.

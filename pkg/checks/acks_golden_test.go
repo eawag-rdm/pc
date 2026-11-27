@@ -230,6 +230,14 @@ type failingScanner struct{ err error }
 
 func (s failingScanner) Scan(context.Context, []string) ([]secretFinding, error) { return nil, s.err }
 
+// ctxScanner is a secretScanner whose run blocks until its context is done.
+type ctxScanner struct{}
+
+func (ctxScanner) Scan(ctx context.Context, _ []string) ([]secretFinding, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
 // secretsAcks runs the secrets check over files. Its scanner fails with
 // scanErr, or finds nothing when scanErr is nil.
 func secretsAcks(t *testing.T, files []structs.File, maxFileSize, maxContentScan int64, scanErr error) ackRun {
@@ -402,6 +410,13 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"secrets-did-not-run": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.txt", []byte("text\n"))
 		return secretsAcks(t, []structs.File{file}, 0, 1<<30, errors.New("scanner exited with status 2"))
+	},
+	"secrets-timed-out": func(t *testing.T) ackRun {
+		// timeoutSeconds is whole seconds, at least 1: this row takes a second.
+		file := writeAckFile(t, "a.txt", []byte("text\n"))
+		attrs := secretAttrs{binary: "unused", timeoutSeconds: 1, maxProcs: 1}
+		batch := &Batch{limits: ackLimits, maxContentScan: 1 << 30, run: testRun(t, newSpool())}
+		return ackRun{msgs: isFreeOfSecrets(context.Background(), structs.Repository{Files: []structs.File{file}}, ctxScanner{}, attrs, batch, nil)}
 	},
 	// What the readers could not read, as the secrets check words it.
 	"secrets-file-ooxml-unparsable": func(t *testing.T) ackRun {

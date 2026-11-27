@@ -67,7 +67,7 @@ keyword-oversize-archive	file	cached	Skipped content scan of archive: file size 
 keyword-oversize-file	file	cached	Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes).
 
 # The secrets check.
-secrets-did-not-run	repository	transient	Secrets scan did not run: scanner exited with status 2
+secrets-did-not-run	repository	transient	Secrets scan did not run: the scanner failed.
 secrets-file-ooxml-unparsable	file	cached	Skipped secrets scan of file: container could not be parsed.
 secrets-file-unreadable	file	transient	Skipped secrets scan of file: file could not be read.
 secrets-file-unreadable-cached	file	cached	Skipped secrets scan of file: file could not be read.
@@ -76,6 +76,7 @@ secrets-oversize	repository	cached	Skipped secrets scan of 1 file(s): file size 
 secrets-oversize-rule	repository	cached	Skipped secrets scan of 1 file(s): file size exceeds the rule's maxFileSize (500 bytes).
 secrets-temp-dir	repository	transient	Secrets scan incomplete: no temporary directory could be created; 1 file(s) were not scanned.
 secrets-temp-write	repository	transient	Secrets scan incomplete: a temporary copy could not be written; 1 file(s) were not scanned.
+secrets-timed-out	repository	transient	Secrets scan did not finish: the scanner exceeded its time limit.
 
 # The table-of-contents check.
 readme-unreadable	file	cached	Skipped table-of-contents check: the ReadMe could not be read.

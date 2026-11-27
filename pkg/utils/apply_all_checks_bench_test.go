@@ -203,7 +203,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		})
 		// A scan that did not run measures staging without the scanner.
 		for _, m := range benchPipelineMessages {
-			if strings.Contains(m.Content, "did not run") {
+			if strings.Contains(m.Content, "did not run") || strings.Contains(m.Content, "did not finish") {
 				b.Fatalf("the secrets scan did not run: %s", m.Content)
 			}
 		}
