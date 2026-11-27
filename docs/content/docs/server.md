@@ -144,7 +144,7 @@ Only `malformed_resource` has a message that changes from case to case. All othe
 
 ## One analysis at a time
 
-The server runs one analysis at a time. A second request waits up to `analysisBusyWaitSeconds` (default 2) for the first to finish. If it does not, the second request gets `503 service_busy`. The server does not queue requests. The caller should try again after the time in `Retry-After`.
+The server runs one analysis at a time. A second request waits up to `analysisBusyWaitSeconds` (default 2), and never past its `requestTimeoutSeconds`, for the first to finish. If it does not, the second request gets `503 service_busy`. The server does not queue requests. The caller should try again after the time in `Retry-After`. A request answered from the [result cache](#result-cache) does not wait: it is answered while an analysis runs.
 
 Two time limits apply to each analysis:
 

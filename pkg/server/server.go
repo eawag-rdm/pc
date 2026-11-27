@@ -151,16 +151,16 @@ func New(cfg Config) (*Server, error) {
 	// Also exempt from the limiter and semaphore so health-check polling is free.
 	mux.HandleFunc("GET /ready", handler.Ready)
 
-	// Analyze endpoint. The allow-list, draining, rate-limit and concurrency
-	// gates wrap THIS route only (§4/§9): outer -> inner the analyze chain is
-	// client allow-list (only when configured) -> draining -> rate limit ->
-	// concurrency-gate (single slot, 2s busy-wait) -> token extraction
-	// (optional) -> handler. /health and /ready bypass it entirely (a draining
-	// server must still answer healthchecks). The two client-address gates
+	// Analyze endpoint. The allow-list, draining and rate-limit gates wrap
+	// THIS route only (§4/§9): outer -> inner the analyze chain is client
+	// allow-list (only when configured) -> draining -> rate limit -> token
+	// extraction (optional) -> handler, which answers a cache hit at once and
+	// takes the single analysis slot (2s busy-wait) for anything else. /health
+	// and /ready bypass it entirely (a draining server must still answer
+	// healthchecks). The two client-address gates
 	// resolve DIFFERENT addresses: the allow-list matches the connection peer,
 	// the limiter keys on its header-aware derived IP.
 	analyze := http.Handler(ExtractToken(handler.Analyze))
-	analyze = handler.Concurrency(analyze)
 	analyze = handler.RateLimit(analyze)
 	analyze = handler.Draining(analyze)
 	if len(handler.allowedClients) > 0 {

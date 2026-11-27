@@ -561,6 +561,19 @@ func TestClientIPKey_MappedIPv4RealIP(t *testing.T) {
 	}
 }
 
+// inAnalysisSlot runs inner in the analysis slot, the way Analyze runs an
+// analysis.
+func inAnalysisSlot(h *Handler, inner http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		release, ok := h.enterAnalysisSlot(r.Context(), w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		inner.ServeHTTP(w, r)
+	})
+}
+
 // TestRateLimit_BusyAndAbandonedCostNothing: a request the analysis slot turns
 // away (503 service_busy) or whose client leaves while waiting is refunded.
 func TestRateLimit_BusyAndAbandonedCostNothing(t *testing.T) {
@@ -574,7 +587,7 @@ func TestRateLimit_BusyAndAbandonedCostNothing(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mw := h.RateLimit(h.Concurrency(inner))
+	mw := h.RateLimit(inAnalysisSlot(h, inner))
 
 	done := make(chan struct{})
 	go func() {
@@ -646,6 +659,143 @@ func TestRateLimit_CacheHitIsFree(t *testing.T) {
 	}
 }
 
+// TestHandler_Analyze_CacheHitSkipsTheSlot pins that a cache hit is answered
+// while an analysis holds the single analysis slot, and that a request the
+// cache cannot answer still waits for the slot.
+func TestHandler_Analyze_CacheHitSkipsTheSlot(t *testing.T) {
+	h, _ := contractHandler(t, true)
+	cache, err := newResultCache(t.TempDir(), 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cache = cache
+	h.sem = make(chan struct{}, 1)
+	h.analysisBusyWait = 20 * time.Millisecond
+
+	do := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{"package_id":"golden-pkg"}`))
+		req = withRequestContext(req, "REQ-SLOT", DefaultContactMessage)
+		req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+		rr := httptest.NewRecorder()
+		h.Analyze(rr, req)
+		return rr
+	}
+	if rr := do(); rr.Code != http.StatusOK || rr.Header().Get("X-PC-Cache") != "miss" {
+		t.Fatalf("first request: status %d, X-PC-Cache %q, want 200 miss", rr.Code, rr.Header().Get("X-PC-Cache"))
+	}
+
+	h.sem <- struct{}{} // an analysis holds the slot
+	defer func() { <-h.sem }()
+	if rr := do(); rr.Code != http.StatusOK || rr.Header().Get("X-PC-Cache") != "hit" {
+		t.Errorf("cache hit while the slot is held: status %d, X-PC-Cache %q, want 200 hit", rr.Code, rr.Header().Get("X-PC-Cache"))
+	}
+	h.cache = nil
+	if rr := do(); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("request the cache cannot answer while the slot is held: status %d, want 503", rr.Code)
+	}
+}
+
+// slotTestHandler is the contract handler with its single analysis slot and
+// its lifecycle log captured.
+func slotTestHandler(t *testing.T) (h *Handler, logged func() string) {
+	t.Helper()
+	h, _ = contractHandler(t, false)
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	h.logger = slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
+	h.sem = make(chan struct{}, 1)
+	return h, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.String()
+	}
+}
+
+// analyzeVia sends one analyze request with body through mw.
+func analyzeVia(mw http.Handler, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(body))
+	req = withRequestContext(req, "REQ-SLOT", DefaultContactMessage)
+	rr := httptest.NewRecorder()
+	mw.ServeHTTP(rr, req)
+	return rr
+}
+
+// TestHandler_Analyze_BusyLogsNoStart: a request the analysis slot turns away
+// ran nothing, so it logs no analysis_start; the same request served once the
+// slot is free does.
+func TestHandler_Analyze_BusyLogsNoStart(t *testing.T) {
+	h, logged := slotTestHandler(t)
+	h.analysisBusyWait = 20 * time.Millisecond
+	mw := http.HandlerFunc(h.Analyze)
+
+	h.sem <- struct{}{} // an analysis holds the slot
+	if rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("busy request: status %d, want 503", rr.Code)
+	}
+	if strings.Contains(logged(), `"analysis_start"`) {
+		t.Errorf("a busy 503 logged analysis_start:\n%s", logged())
+	}
+	<-h.sem
+	if rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`); rr.Code != http.StatusOK {
+		t.Fatalf("request with the slot free: status %d, want 200", rr.Code)
+	}
+	if !strings.Contains(logged(), `"analysis_start"`) {
+		t.Errorf("a served request logged no analysis_start:\n%s", logged())
+	}
+}
+
+// TestHandler_Analyze_DeadlineDuringSlotWait: a request whose deadline falls
+// while it waits for the slot is turned away like the end of the busy wait -
+// 503 service_busy with Retry-After, refunded - even when the busy wait is
+// longer and the slot frees after the deadline, instead of analyzing with no
+// time left.
+func TestHandler_Analyze_DeadlineDuringSlotWait(t *testing.T) {
+	h, logged := slotTestHandler(t)
+	h.pcConfig.Server.RequestTimeoutSeconds = 1
+	h.analysisBusyWait = time.Minute
+	h.limiter = newRateLimiter(1, 1, 100)
+	mw := h.RateLimit(http.HandlerFunc(h.Analyze))
+
+	h.sem <- struct{}{} // an analysis holds the slot past the deadline
+	freed := make(chan struct{})
+	time.AfterFunc(1500*time.Millisecond, func() { <-h.sem; close(freed) })
+
+	rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`)
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("deadline during the wait: status %d, want 503", rr.Code)
+	}
+	if got := decodeEnvelope(t, rr).Error.Code; got != CodeServiceBusy {
+		t.Errorf("code %q, want %q", got, CodeServiceBusy)
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Error("no Retry-After on the busy answer")
+	}
+	for _, event := range []string{`"analysis_start"`, `"analysis_cancelled"`, "CKAN"} {
+		if strings.Contains(logged(), event) {
+			t.Errorf("a request turned away at its deadline logged %s:\n%s", event, logged())
+		}
+	}
+
+	<-freed
+	if rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`); rr.Code != http.StatusOK {
+		t.Errorf("request after the refunded one: status %d, want 200", rr.Code)
+	}
+}
+
+// TestHandler_Analyze_MalformedWhenBusy pins that a busy server still
+// validates first: a malformed request gets its 400, not 503.
+func TestHandler_Analyze_MalformedWhenBusy(t *testing.T) {
+	h, _ := slotTestHandler(t)
+	h.analysisBusyWait = 20 * time.Millisecond
+	h.sem <- struct{}{} // an analysis holds the slot
+	defer func() { <-h.sem }()
+	for _, body := range []string{`not json`, `{"package_id":"Not A Name!"}`} {
+		if rr := analyzeVia(http.HandlerFunc(h.Analyze), body); rr.Code != http.StatusBadRequest {
+			t.Errorf("malformed request %s on a busy server: status %d, want 400", body, rr.Code)
+		}
+	}
+}
+
 // TestConcurrency_ServiceBusyNoQueueing exercises the single serialization gate
 // (concurrency = 1) and its bounded busy-wait (§4/§9):
 //
@@ -669,7 +819,7 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 			<-release // hold the single slot until the test releases it
 			w.WriteHeader(http.StatusOK)
 		})
-		mw := h.Concurrency(inner)
+		mw := inAnalysisSlot(h, inner)
 
 		// Occupy the single slot with a blocked holder.
 		var wg sync.WaitGroup
@@ -730,7 +880,7 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 			<-release // hold the single slot past the busy-wait window
 			w.WriteHeader(http.StatusOK)
 		})
-		mw := h.Concurrency(inner)
+		mw := inAnalysisSlot(h, inner)
 
 		// Occupy the single slot and keep it occupied past the grace period.
 		var wg sync.WaitGroup

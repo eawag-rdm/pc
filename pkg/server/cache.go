@@ -42,10 +42,12 @@ import (
 // wipe the first one's entries at its boot; this is a single-instance service.
 //
 // Writes happen only after a completed analysis and go through a same-dir
-// temp file + rename, so a crash can never leave a torn entry. Every call
-// except the boot-time clearEntriesDir is made in the handler's analysis gate,
-// so there is no concurrent access; the methods are nil-safe so a nil
-// *resultCache simply disables caching.
+// temp file + rename, so a crash can never leave a torn entry. Writes and the
+// reads around them are made in the handler's analysis gate, one at a time;
+// the freshness probe's reads (has, get) run outside it, beside each other and
+// beside that writer: an entry is replaced by a rename and removed by an
+// unlink, so a read finds a whole file or none - a miss, never a torn body.
+// The methods are nil-safe so a nil *resultCache simply disables caching.
 type resultCache struct {
 	dir        string        // <resultCacheDir>/entries, owned wholesale by the cache
 	maxEntries int           // evict oldest (mtime) beyond this; <= 0 disables the bound

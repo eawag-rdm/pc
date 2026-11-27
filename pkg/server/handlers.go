@@ -71,12 +71,12 @@ type Handler struct {
 	// the rate-limit middleware.
 	limiter *rateLimiter
 	// sem is the single analysis gate (concurrency = 1, §4/§9): a buffered
-	// channel of capacity 1. The Concurrency middleware acquires it (waiting up
-	// to analysisBusyWait, then rejecting with service_busy) before the handler
-	// runs and releases it when the handler returns. A nil channel disables the
-	// gate (used by handler-isolation tests).
+	// channel of capacity 1. Analyze takes it (enterAnalysisSlot: waiting up to
+	// analysisBusyWait, then rejecting with service_busy) for every request the
+	// cache does not answer, and holds it until the response is written. A nil
+	// channel disables the gate (used by handler-isolation tests).
 	sem chan struct{}
-	// analysisBusyWait is how long the Concurrency middleware waits for the gate
+	// analysisBusyWait is how long enterAnalysisSlot waits for the gate
 	// slot before rejecting with service_busy (503). Sourced from
 	// [server] analysisBusyWaitSeconds (default 2s).
 	analysisBusyWait time.Duration
@@ -100,7 +100,8 @@ type Handler struct {
 	draining atomic.Bool
 
 	// cache is the per-package on-disk result cache (nil = caching disabled).
-	// It is read and written only inside runAnalysis.
+	// The freshness probe reads it outside the analysis gate; runAnalysis reads
+	// and writes it inside.
 	cache *resultCache
 
 	// alerter emails the admin list when the server returns a server-fault
@@ -265,17 +266,37 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), configuredRequestTimeout(h.pcConfig))
 	defer cancel()
 
-	// 6-9. Run the CKAN package_show + analysis (§9). The double fetch is
-	// collapsed (spec §5): package_show is the only call that yields package
-	// data.
+	// 6-9. Answer from the cache, or run the CKAN package_show + analysis in
+	// the single analysis slot (§9). The double fetch is collapsed (spec §5):
+	// package_show is the only call that yields package data.
 	requestID := GetRequestID(r)
 	start := time.Now()
-	h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_start",
-		slog.String("request_id", requestID),
-		slog.String("package_id", req.PackageID),
-	)
+	// analysis_start is logged once the request is served, by the cache or in
+	// the analysis slot: a request the slot turns away ran nothing.
+	logStart := func() {
+		h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_start",
+			slog.String("request_id", requestID),
+			slog.String("package_id", req.PackageID),
+		)
+	}
 
-	jsonResult, fileCount, skippedCount, cached, errCode, errMsg := h.runAnalysis(ctx, req.PackageID, token)
+	// A cached result that the freshness probe still vouches for answers the
+	// request without the document fetch or the checks phase, and without the
+	// analysis slot: a hit never waits behind a running analysis.
+	jsonResult, cached := h.cachedIfFresh(ctx, req.PackageID, token)
+	var fileCount, skippedCount int
+	var errCode, errMsg string
+	if cached {
+		logStart()
+	} else {
+		release, ok := h.enterAnalysisSlot(ctx, w, r)
+		if !ok {
+			return
+		}
+		defer release()
+		logStart()
+		jsonResult, fileCount, skippedCount, cached, errCode, errMsg = h.runAnalysis(ctx, req.PackageID, token)
+	}
 
 	// A cancelled/expired context means the client went away or the hard
 	// timeout fired. Distinguish a deadline (the whole-analysis timeout) from a
@@ -390,7 +411,7 @@ func configuredCkanRequestTimeout(pcConfig *config.Config) time.Duration {
 // of the (never longer) package_show budget: a probe slower than this cannot
 // pay for itself. What it would eat is not the package_show that answers the
 // request - that call opens a deadline of its own - but the request's own
-// latency, waited out while holding the single analysis slot.
+// latency.
 const ckanProbeTimeoutCap = 5 * time.Second
 
 // runAnalysis performs an analysis and returns the formatted JSON body plus
@@ -399,19 +420,11 @@ const ckanProbeTimeoutCap = 5 * time.Second
 // run's diagnostics are its own (scanLog), so nothing of one request reaches
 // another's response (§6, §9). package_show is the single CKAN
 // call that yields package data (spec §5) and the only one whose outcome drives
-// the error mapping here; where there is a stored entry to revalidate it is
-// preceded by a package_search freshness probe that can answer the request from
-// the cache.
+// the error mapping here; the caller has run the freshness probe
+// (cachedIfFresh) first.
 func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount int, cached bool, errCode, errMsg string) {
-	// A cached result that the freshness probe still vouches for answers the
-	// request without the document fetch or the checks phase. The probe runs
-	// in the Concurrency middleware's single slot with everything else here.
-	if cachedBody, hit := h.cachedIfFresh(ctx, packageID, token); hit {
-		return cachedBody, 0, 0, true, "", ""
-	}
-
-	// The run's diagnostics, from package_show on. The probe above reports to
-	// none: it maps nothing, and logs its own outcome.
+	// The run's diagnostics, from package_show on. The probe reports to none:
+	// it maps nothing, and logs its own outcome.
 	scanLog := &output.Logger{}
 
 	// The package data comes from ONE call: package_show. Its outcome (a
@@ -540,9 +553,8 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 //
 // A probe is made only when it could save something. Without a cache, or with
 // no live entry stored for this package, package_show is unavoidable and a search
-// ahead of it would just add latency to a request that already holds the single
-// analysis slot - so the first request for a package after the startup wipe
-// makes no probe at all.
+// ahead of it would just add latency to the request - so the first request for
+// a package after the startup wipe makes no probe at all.
 //
 // Two invariants live here. The probe is capped at 5s of the whole-analysis
 // budget (ckanProbeTimeoutCap), so a slow search index can delay a request by

@@ -309,47 +309,52 @@ func (h *Handler) clientAllowed(r *http.Request) bool {
 	return containsAddr(h.allowedClients, hostIP(r.RemoteAddr))
 }
 
-// Concurrency is the single analysis serialization gate (concurrency = 1,
-// §4/§9): one analysis at a time. When the slot is busy, a request WAITS up to
+// enterAnalysisSlot takes the single analysis slot (concurrency = 1, §4/§9):
+// one analysis at a time. When the slot is busy, a request WAITS up to
 // analysisBusyWait (default 2s, from [server] analysisBusyWaitSeconds) for it
 // to free; if it frees in time the request proceeds, otherwise it is rejected
 // with the service_busy envelope (503) plus a Retry-After header so the
-// frontend can render a busy state and clients can back off. The slot is
-// released when the handler returns. There is no unbounded queue - the wait is
-// capped.
-func (h *Handler) Concurrency(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.sem == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// Fast path: slot free right now.
-		select {
-		case h.sem <- struct{}{}:
-			defer func() { <-h.sem }()
-			next.ServeHTTP(w, r)
-			return
-		default:
-		}
-		// Busy: wait up to analysisBusyWait for the slot, honouring client
-		// cancellation. The timer is always stopped so it cannot leak.
-		timer := time.NewTimer(h.analysisBusyWait)
-		defer timer.Stop()
-		select {
-		case h.sem <- struct{}{}:
-			defer func() { <-h.sem }()
-			next.ServeHTTP(w, r)
-		case <-r.Context().Done():
+// frontend can render a busy state and clients can back off. There is no
+// unbounded queue - the wait is capped, and by ctx too: ctx is the request's
+// context with its deadline, and a deadline that falls during the wait is
+// answered like the end of the grace period. On ok the caller holds the slot
+// until it calls release; otherwise the rejection is written.
+func (h *Handler) enterAnalysisSlot(ctx context.Context, w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+	if h.sem == nil {
+		return func() {}, true
+	}
+	release = func() { <-h.sem }
+	// Fast path: slot free right now.
+	select {
+	case h.sem <- struct{}{}:
+		return release, true
+	default:
+	}
+	// Busy: wait up to analysisBusyWait for the slot, honouring client
+	// cancellation and the deadline. The timer is always stopped so it cannot
+	// leak.
+	timer := time.NewTimer(h.analysisBusyWait)
+	defer timer.Stop()
+	select {
+	case h.sem <- struct{}{}:
+		return release, true
+	case <-ctx.Done():
+		h.limiter.refund(rateChargeFrom(r))
+		if r.Context().Err() != nil {
 			// Client went away while waiting: nothing to serve, nothing charged.
-			h.limiter.refund(rateChargeFrom(r))
 			writeError(w, r, CodeServiceBusy)
-		case <-timer.C:
-			// Still busy after the grace period: reject with a backoff hint, and
-			// refund the rate-limit charge as no analysis ran.
-			h.limiter.refund(rateChargeFrom(r))
+		} else {
+			// The request's deadline fell during the wait: no time is left to
+			// analyze in, so it is turned away as busy, as below.
 			writeServiceBusy(w, r)
 		}
-	})
+	case <-timer.C:
+		// Still busy after the grace period: reject with a backoff hint, and
+		// refund the rate-limit charge as no analysis ran.
+		h.limiter.refund(rateChargeFrom(r))
+		writeServiceBusy(w, r)
+	}
+	return nil, false
 }
 
 // busyRetryAfterSeconds is the Retry-After advertised on a service_busy
