@@ -295,7 +295,7 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 	r.PDFFiles = b.refs(pdfs)
 
 	for _, d := range diags {
-		n := Notice{Message: d.Message, Timestamp: d.Timestamp, Name: d.Subject}
+		n := Notice{Message: d.Message, Timestamp: d.Timestamp, Name: relative(d.Subject)}
 		if d.File != nil {
 			_, n.Name, n.Path, n.Archive = b.locate(*d.File)
 		}
@@ -372,12 +372,23 @@ func (b *builder) locate(f structs.File) (p place, name, rel, arch string) {
 	p.abs = f.Path
 	if f.ArchiveName == "" {
 		p.top, p.topFold = f.RelPath, strings.ToLower(f.RelPath)
-		return p, f.GetDisplayName(), f.RelPath, ""
+		return p, relative(f.GetDisplayName()), relative(f.RelPath), ""
 	}
 	a := b.archive(f)
 	p.top, p.topFold = a.rel, a.fold
 	p.inArchive, p.member, p.fold = true, f.RelPath, strings.ToLower(f.RelPath)
-	return p, path.Base(f.RelPath), f.RelPath, a.rel
+	return p, relative(path.Base(f.RelPath)), relative(f.RelPath), a.rel
+}
+
+// relative is name as a naming field holds it. A relative path or name is
+// untrusted text (a CKAN resource name, an archive member path) and can be
+// absolute; that would expose where a file lives, so it is cut to its base
+// name.
+func relative(name string) string {
+	if !path.IsAbs(name) {
+		return name
+	}
+	return strings.TrimPrefix(path.Base(name), "/")
 }
 
 // archive is member m's archive: its RelPath among the collected files.
@@ -386,7 +397,7 @@ func (b *builder) archive(m structs.File) *archive {
 		b.archives = make(map[string]*archive)
 		for _, f := range b.files {
 			if f.ArchiveName == "" {
-				b.archives[f.Path] = &archive{rel: f.RelPath}
+				b.archives[f.Path] = &archive{rel: relative(f.RelPath)}
 			}
 		}
 	}
@@ -395,7 +406,7 @@ func (b *builder) archive(m structs.File) *archive {
 		// The archive is not among the collected files: only a caller that
 		// passes an incomplete file list gets here. Its display name is the
 		// best relative name left, and it is never a path.
-		a = &archive{rel: m.ArchiveName}
+		a = &archive{rel: relative(m.ArchiveName)}
 		b.archives[m.Path] = a
 	}
 	if a.fold == "" {

@@ -456,3 +456,36 @@ func TestBuildMetadataFinding(t *testing.T) {
 		t.Errorf("metadata = %+v", r.Metadata)
 	}
 }
+
+// TestBuildNoAbsoluteNames: a relative path that is absolute (an untrusted
+// CKAN resource name, an archive member path) is shown by its base name in
+// subjects, archives, PDFs and notices.
+func TestBuildNoAbsoluteNames(t *testing.T) {
+	res := structs.File{Path: "/store/resources/abc", Name: "/etc/passwd", RelPath: "/etc/passwd", DisplayName: "/etc/passwd"}
+	member := structs.NewMember(res, "/home/u/secret.txt", 1)
+	diags := []structs.Diagnostic{{Level: structs.DiagWarning, Message: "m", File: &member}}
+	r := Build([]structs.Message{hit(res, "C", "x"), hit(member, "C", "x")}, diags, []structs.File{res}, []structs.File{member}, nil, now)
+	want := []Subject{
+		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x"}}},
+		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x"}}},
+	}
+	if !reflect.DeepEqual(r.Files, want) {
+		t.Errorf("files = %+v, want %+v", r.Files, want)
+	}
+	if want := []Ref{{Name: "secret.txt", Path: "secret.txt", Archive: "passwd"}}; !slices.Equal(r.PDFFiles, want) {
+		t.Errorf("pdfs = %+v", r.PDFFiles)
+	}
+	if want := []Notice{{Message: "m", Name: "secret.txt", Path: "secret.txt", Archive: "passwd"}}; !slices.Equal(r.Warnings, want) {
+		t.Errorf("warnings = %+v", r.Warnings)
+	}
+	// The fallback archive name (the archive is not among the files) and a
+	// name-only notice too.
+	diags = []structs.Diagnostic{{Level: structs.DiagError, Message: "n", Subject: "/etc/shadow"}}
+	r = Build([]structs.Message{hit(member, "C", "x")}, diags, nil, nil, nil, now)
+	if got := r.Files[0].Archive; got != "passwd" {
+		t.Errorf("fallback archive = %q", got)
+	}
+	if got := r.Errors[0].Name; got != "shadow" {
+		t.Errorf("name-only notice = %q", got)
+	}
+}

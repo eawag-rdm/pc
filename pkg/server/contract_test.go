@@ -31,6 +31,9 @@ var serverNotes = []outputtest.Note{
 		Text: "two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1)."},
 }
 
+// contractResourceID is the id of the contract package's one resource.
+const contractResourceID = "abcdef0123456789"
+
 // contractCKAN serves one package whose only upload resource is a file named
 // report.pdf in a temp FileStore, and a search index that vouches for it. The
 // package has no metadata fields set, so its metadata findings are the
@@ -38,7 +41,7 @@ var serverNotes = []outputtest.Note{
 func contractCKAN(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	storage := t.TempDir()
-	const resourceID = "abcdef0123456789"
+	const resourceID = contractResourceID
 	dir := filepath.Join(storage, "resources", resourceID[:3], resourceID[3:6])
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -110,9 +113,10 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 	return checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: entries})
 }
 
-// contractHandler serves the fixture. cacheable clears its one Transient
-// skip, which would otherwise keep the result out of the cache.
-func contractHandler(t *testing.T, cacheable bool) *Handler {
+// contractHandler serves the fixture from the CKAN FileStore at storage.
+// cacheable clears its one Transient skip, which would otherwise keep the
+// result out of the cache.
+func contractHandler(t *testing.T, cacheable bool) (h *Handler, storage string) {
 	t.Helper()
 	f := outputtest.Build()
 	if cacheable {
@@ -126,20 +130,48 @@ func contractHandler(t *testing.T, cacheable bool) *Handler {
 	ckan, storage := contractCKAN(t)
 	cfg := ckanPCConfig(ckan.URL)
 	cfg.Collectors["CkanCollector"].Attrs["ckan_storage_path"] = storage
-	return NewHandler(cfg, Config{}, discardLogger(), fixturePlan(f))
+	return NewHandler(cfg, Config{}, discardLogger(), fixturePlan(f)), storage
+}
+
+// fixturePaths is every File.Path the fixture hands the server: its files,
+// PDFs, message sources and diagnostic files.
+func fixturePaths(f outputtest.Fixture) []string {
+	var paths []string
+	add := func(file structs.File) { paths = append(paths, file.Path) }
+	for _, file := range f.Files {
+		add(file)
+	}
+	for _, file := range f.PDFs {
+		add(file)
+	}
+	for _, m := range f.Messages {
+		if file, ok := m.Source.(structs.File); ok {
+			add(file)
+		}
+	}
+	for _, d := range f.Diagnostics {
+		if d.File != nil {
+			add(*d.File)
+		}
+	}
+	return paths
 }
 
 // TestServerBodyGolden pins the response body for the fixture, in its own
 // order, the timestamp masked. No path is absolute, errors and warnings are
 // empty, and each file a diagnostic named got one Readability skip.
 func TestServerBodyGolden(t *testing.T) {
-	rr := analyzeWithToken(contractHandler(t, false), "golden-pkg", "tok")
+	handler, storage := contractHandler(t, false)
+	rr := analyzeWithToken(handler, "golden-pkg", "tok")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status %d, body %s", rr.Code, rr.Body.String())
 	}
-	for _, abs := range []string{`"path":"/`, `"archive":"/`, "/scan/", "/store/"} {
-		if bytes.Contains(rr.Body.Bytes(), []byte(abs)) {
-			t.Errorf("an absolute path (%s) reached the response: %s", abs, rr.Body.String())
+	// Anywhere in the body, texts included: no input path, no FileStore
+	// path, no resource id.
+	leaks := append(fixturePaths(outputtest.Build()), storage, contractResourceID, "/scan/", "/store/", `"path":"/`, `"archive":"/`)
+	for _, leak := range leaks {
+		if bytes.Contains(rr.Body.Bytes(), []byte(leak)) {
+			t.Errorf("%q reached the response: %s", leak, rr.Body.String())
 		}
 	}
 	ordered, err := outputtest.OrderedJSON(rr.Body.Bytes())
@@ -153,7 +185,7 @@ func TestServerBodyGolden(t *testing.T) {
 // of the analysis that stored them: same request id, so the bodies must be
 // equal byte for byte, timestamp and array order included.
 func TestServerCacheHitByteIdentical(t *testing.T) {
-	handler := contractHandler(t, true)
+	handler, _ := contractHandler(t, true)
 	cache, err := newResultCache(t.TempDir(), 10, 0)
 	if err != nil {
 		t.Fatal(err)
