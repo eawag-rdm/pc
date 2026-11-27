@@ -241,16 +241,16 @@ func validateCkanCollector(pcConfig *config.Config) error {
 	return nil
 }
 
-// scrubConfigToken blanks the CkanCollector token attr in the server's loaded
-// PC config. The TOML token exists for the CLI only: the server authenticates
+// scrubConfigToken blanks the CkanCollector token in the server's loaded PC
+// config. The TOML token exists for the CLI only: the server authenticates
 // every upstream CKAN call with the request's Bearer token (or anonymously
 // when none is sent) and must NEVER fall back to the operator token. The
-// analyze path already overrides the attr per request
-// (deepCopyConfigForRequest) and the readiness probe is deliberately
-// tokenless; blanking the value at boot makes the guarantee structural - no
-// present or future server code path can send a token that is no longer in
-// memory. Called by New after validateCkanCollector (which only requires the
-// key to EXIST as a string; "" stays valid).
+// analyze path passes the request's token to every CKAN call and the
+// readiness probe is deliberately tokenless; blanking the value at boot makes
+// the guarantee structural - no present or future server code path can send
+// a token that is no longer in memory. Called by New after
+// validateCkanCollector (which only requires the key to be present; "" stays
+// valid).
 func scrubConfigToken(pcConfig *config.Config) {
 	if pcConfig.CKAN != nil {
 		pcConfig.CKAN.Token = ""

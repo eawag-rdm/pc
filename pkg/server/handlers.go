@@ -419,15 +419,11 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	h.analysisMu.Lock()
 	defer h.analysisMu.Unlock()
 
-	// Deep-copy the PC config (and the CkanCollector Attrs map) per request so
-	// one request's token can never bleed into another's analysis (§9).
-	pcConfigCopy := deepCopyConfigForRequest(h.pcConfig, token)
-
 	// A cached result that the freshness probe still vouches for answers the
 	// request without the document fetch or the checks phase. The probe runs
 	// under analysisMu with everything else here, which costs nothing: the
 	// Concurrency middleware's single slot already serializes whole requests.
-	if cachedBody, hit := h.cachedIfFresh(ctx, packageID, pcConfigCopy); hit {
+	if cachedBody, hit := h.cachedIfFresh(ctx, packageID, token); hit {
 		return cachedBody, 0, 0, true, "", ""
 	}
 
@@ -451,7 +447,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// probe above spent delayed the request, it did not shorten this call.
 	ckanStart := time.Now()
 	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCkanRequestTimeout(h.pcConfig))
-	result, err := collectors.CkanPackageShow(ckanCtx, packageID, pcConfigCopy)
+	result, err := collectors.CkanPackageShow(ckanCtx, packageID, token, *h.pcConfig)
 	ckanCancel()
 
 	// The fetched document's metadata_modified is what the entry is keyed on:
@@ -474,7 +470,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		// File mapping + local path resolution works from the fetched document
 		// (no further CKAN calls); its Malformed/Unreadable failures share the
 		// same catalogue mapping as fetch failures.
-		files, err = collectors.CkanFilesFromResult(result, pcConfigCopy)
+		files, err = collectors.CkanFilesFromResult(result, *h.pcConfig)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
@@ -494,7 +490,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// checks phase too - the handler then maps the expired context to
 	// analysis_timeout (504).
 	md := metadata.CkanMetadataFromJSON(result)
-	res := analysis.Run(ctx, pcConfigCopy, h.plan, files, md, nil)
+	res := analysis.Run(ctx, *h.pcConfig, h.plan, files, md, nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {
@@ -579,7 +575,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 //
 // Every probe is logged with the probe_result it ended in, because the outcome
 // that costs the most is the one that looks healthiest (probeResultStale).
-func (h *Handler) cachedIfFresh(ctx context.Context, packageID string, pcConfig config.Config) ([]byte, bool) {
+func (h *Handler) cachedIfFresh(ctx context.Context, packageID, token string) ([]byte, bool) {
 	if h.cache == nil {
 		return nil, false
 	}
@@ -588,7 +584,7 @@ func (h *Handler) cachedIfFresh(ctx context.Context, packageID string, pcConfig 
 	}
 	start := time.Now()
 	probeCtx, probeCancel := context.WithTimeout(ctx, min(configuredCkanRequestTimeout(h.pcConfig), ckanProbeTimeoutCap))
-	modified, ok, err := collectors.CkanPackageModifiedAt(probeCtx, packageID, pcConfig)
+	modified, ok, err := collectors.CkanPackageModifiedAt(probeCtx, packageID, token, *h.pcConfig)
 	probeCancel()
 
 	switch {
@@ -838,19 +834,6 @@ func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, 
 		}
 	}
 	return attrs
-}
-
-// deepCopyConfigForRequest returns a copy of pcConfig safe for concurrent use
-// by a single request: the CKAN settings are duplicated so the per-request
-// token override never mutates shared state.
-func deepCopyConfigForRequest(pcConfig *config.Config, token string) config.Config {
-	cfgCopy := *pcConfig
-	if pcConfig.CKAN != nil {
-		ckan := *pcConfig.CKAN
-		ckan.Token = token
-		cfgCopy.CKAN = &ckan
-	}
-	return cfgCopy
 }
 
 // withRequestID injects request_id into an already-formatted JSON object,

@@ -165,8 +165,13 @@ func main() {
 			os.Exit(1)
 		}
 		// Single package_show call; files and metadata both derive from it. The
-		// CLI has no deadline of its own, so the call runs under Background.
-		result, err := collectors.CkanPackageShow(context.Background(), *folder_or_url, *generalConfig)
+		// CLI has no deadline of its own, so the call runs under Background. The
+		// CLI authenticates with the config's token.
+		var token string
+		if generalConfig.CKAN != nil {
+			token = generalConfig.CKAN.Token
+		}
+		result, err := collectors.CkanPackageShow(context.Background(), *folder_or_url, token, *generalConfig)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)

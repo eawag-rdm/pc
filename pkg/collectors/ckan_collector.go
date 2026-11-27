@@ -450,24 +450,24 @@ func resolveLocalResource(resourceURL, displayLabel, ckanStoragePath string) (st
 	return path, nil
 }
 
-// ckanEndpoint reads the CKAN transport settings - base URL, token and TLS
-// verification mode - out of a config, for every call that talks to CKAN. The
-// server refuses an incomplete section at boot (validateCkanCollector), but the
+// ckanEndpoint reads the CKAN transport settings - base URL and TLS
+// verification mode - out of a config, for every call that talks to CKAN, and
+// refuses a section without url, token or verify. The server refuses an incomplete section at boot (validateCkanCollector), but the
 // CLI path never runs boot validation, so the check has to live here too.
-func ckanEndpoint(config config.Config) (url, token string, verify bool, err error) {
+func ckanEndpoint(config config.Config) (url string, verify bool, err error) {
 	cc := config.CKAN
 	if cc == nil {
-		return "", "", false, errCkanSectionMissing
+		return "", false, errCkanSectionMissing
 	}
 	for _, k := range cc.Missing {
 		switch k {
 		case "url", "token":
-			return "", "", false, fmt.Errorf("%s attribute not found or not a string", k)
+			return "", false, fmt.Errorf("%s attribute not found or not a string", k)
 		case "verify":
-			return "", "", false, fmt.Errorf("verify attribute not found or not a bool")
+			return "", false, fmt.Errorf("verify attribute not found or not a bool")
 		}
 	}
-	return cc.URL, cc.Token, cc.Verify, nil
+	return cc.URL, cc.Verify, nil
 }
 
 var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
@@ -479,9 +479,10 @@ var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: 
 // sole fetch of the package document: every consumer of package data - file
 // collection (CkanFilesFromResult) and the metadata checks
 // (metadata.CkanMetadataFromJSON) - works from the returned document, so one
-// analysis fetches the package exactly once.
-func CkanPackageShow(ctx context.Context, package_id string, config config.Config) (map[string]interface{}, error) {
-	urlAttr, token, verify, err := ckanEndpoint(config)
+// analysis fetches the package exactly once. token authenticates the call; an
+// empty one makes it anonymous.
+func CkanPackageShow(ctx context.Context, package_id, token string, config config.Config) (map[string]interface{}, error) {
+	urlAttr, verify, err := ckanEndpoint(config)
 	if err != nil {
 		return nil, err
 	}
@@ -545,8 +546,8 @@ var solrPhraseEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 //
 // The exported signature is provisional: the freshness probe has a single
 // consumer (the server's result cache) and may grow more of the search result.
-func CkanPackageModifiedAt(ctx context.Context, packageID string, config config.Config) (string, bool, error) {
-	urlAttr, token, verify, err := ckanEndpoint(config)
+func CkanPackageModifiedAt(ctx context.Context, packageID, token string, config config.Config) (string, bool, error) {
+	urlAttr, verify, err := ckanEndpoint(config)
 	if err != nil {
 		return "", false, err
 	}

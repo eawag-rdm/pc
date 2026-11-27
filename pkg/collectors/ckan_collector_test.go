@@ -44,7 +44,7 @@ func ckanTestConfig(srvURL string) config.Config {
 // TestCkanPackageShow_MissingConfig asserts a missing or nil
 // [collector.CkanCollector] section yields a clean error, not a nil-map panic.
 func TestCkanPackageShow_MissingConfig(t *testing.T) {
-	_, err := CkanPackageShow(context.Background(), "some-pkg", config.Config{})
+	_, err := CkanPackageShow(context.Background(), "some-pkg", "", config.Config{})
 	if err == nil {
 		t.Fatal("expected an error for missing CkanCollector config, got nil")
 	}
@@ -58,7 +58,7 @@ func TestCkanPackageShow_StatusError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := CkanPackageShow(context.Background(), "nope", ckanTestConfig(srv.URL))
+	_, err := CkanPackageShow(context.Background(), "nope", "", ckanTestConfig(srv.URL))
 	var statusErr *CKANError
 	if !errors.As(err, &statusErr) {
 		t.Fatalf("expected *CKANError, got %T (%v)", err, err)
@@ -80,7 +80,7 @@ func TestCkanPackageShow_BadBody(t *testing.T) {
 				io.WriteString(w, body)
 			}))
 			defer srv.Close()
-			if _, err := CkanPackageShow(context.Background(), "some-pkg", ckanTestConfig(srv.URL)); err == nil {
+			if _, err := CkanPackageShow(context.Background(), "some-pkg", "", ckanTestConfig(srv.URL)); err == nil {
 				t.Fatal("expected an error, got nil")
 			}
 		})
@@ -97,7 +97,7 @@ func TestCkanPackageShow_SuccessAndEscaping(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	result, err := CkanPackageShow(context.Background(), "a&evil=1", ckanTestConfig(srv.URL))
+	result, err := CkanPackageShow(context.Background(), "a&evil=1", "", ckanTestConfig(srv.URL))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -107,14 +107,6 @@ func TestCkanPackageShow_SuccessAndEscaping(t *testing.T) {
 	if gotQuery != "id=a%26evil%3D1" {
 		t.Errorf("package id not escaped: got query %q", gotQuery)
 	}
-}
-
-// probeTestConfig builds the probe's CkanCollector config with a token, so a
-// test can assert the token travels with the search request.
-func probeTestConfig(srvURL, token string) config.Config {
-	cfg := ckanTestConfig(srvURL)
-	cfg.CKAN.Token = token
-	return cfg
 }
 
 // TestCkanPackageModifiedAt_SuccessAndEscaping asserts the probe returns the
@@ -134,7 +126,7 @@ func TestCkanPackageModifiedAt_SuccessAndEscaping(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	modified, ok, err := CkanPackageModifiedAt(context.Background(), "a&evil=1", probeTestConfig(srv.URL, "probe-token"))
+	modified, ok, err := CkanPackageModifiedAt(context.Background(), "a&evil=1", "probe-token", ckanTestConfig(srv.URL))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -184,7 +176,7 @@ func TestCkanPackageModifiedAt_SolrTermEscaping(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, err := CkanPackageModifiedAt(context.Background(), `a" OR name:*`, ckanTestConfig(srv.URL)); err != nil {
+	if _, _, err := CkanPackageModifiedAt(context.Background(), `a" OR name:*`, "", ckanTestConfig(srv.URL)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if want := `(name:"a\" OR name:*" OR id:"a\" OR name:*")`; gotFq != want {
@@ -214,7 +206,7 @@ func TestCkanPackageModifiedAt_UnusableResults(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			modified, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", ckanTestConfig(srv.URL))
+			modified, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", "", ckanTestConfig(srv.URL))
 			if err != nil {
 				t.Errorf("an ambiguous search is not an error, got %v", err)
 			}
@@ -237,7 +229,7 @@ func TestCkanPackageModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", ckanTestConfig(srv.URL))
+		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", "", ckanTestConfig(srv.URL))
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
@@ -256,7 +248,7 @@ func TestCkanPackageModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", ckanTestConfig(srv.URL))
+		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", "", ckanTestConfig(srv.URL))
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
@@ -273,7 +265,7 @@ func TestCkanPackageModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", ckanTestConfig(srv.URL))
+		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", "", ckanTestConfig(srv.URL))
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
@@ -292,7 +284,7 @@ func TestCkanPackageModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", ckanTestConfig(srv.URL))
+		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", "", ckanTestConfig(srv.URL))
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
@@ -306,7 +298,7 @@ func TestCkanPackageModifiedAt_Failures(t *testing.T) {
 	})
 
 	t.Run("missing config", func(t *testing.T) {
-		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", config.Config{})
+		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", "", config.Config{})
 		if ok || err == nil {
 			t.Fatalf("expected an error for a missing CkanCollector config, got ok=%v err=%v", ok, err)
 		}
@@ -682,7 +674,7 @@ func TestCkanCollectorMissingAttrsNoPanic(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.Config{CKAN: &config.CKANConfig{URL: "http://example.invalid", Missing: tt.missing}}
-			_, err := CkanPackageShow(context.Background(), "some-package", cfg)
+			_, err := CkanPackageShow(context.Background(), "some-package", "", cfg)
 			if err == nil {
 				t.Fatalf("expected an error, got nil")
 			}
@@ -710,7 +702,7 @@ func TestCkanCollectorMissingSectionNoPanic(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// CkanPackageShow must return an error, not panic.
-			_, err := CkanPackageShow(context.Background(), "pkg", tt.cfg)
+			_, err := CkanPackageShow(context.Background(), "pkg", "", tt.cfg)
 			if err == nil {
 				t.Fatalf("expected an error for a missing CkanCollector section, got nil")
 			}
@@ -1084,9 +1076,9 @@ func TestCkanPackageShowUnusableBody(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			cfg := config.Config{CKAN: &config.CKANConfig{URL: srv.URL, Token: "secret-token"}}
+			cfg := config.Config{CKAN: &config.CKANConfig{URL: srv.URL}}
 
-			_, err := CkanPackageShow(context.Background(), "secret-pkg", cfg)
+			_, err := CkanPackageShow(context.Background(), "secret-pkg", "secret-token", cfg)
 			if err == nil {
 				t.Fatalf("expected an error for an unusable body, got nil")
 			}
@@ -1169,7 +1161,7 @@ func TestRequestEscapesPackageID(t *testing.T) {
 
 	cfg := config.Config{CKAN: &config.CKANConfig{URL: srv.URL}}
 	// A space must be percent-encoded by QueryEscape (+), proving escaping ran.
-	_, _ = CkanPackageShow(context.Background(), "a b", cfg)
+	_, _ = CkanPackageShow(context.Background(), "a b", "", cfg)
 	if !strings.Contains(gotRawQuery, "id=a+b") {
 		t.Errorf("expected escaped query id=a+b, got raw query %q", gotRawQuery)
 	}
