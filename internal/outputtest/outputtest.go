@@ -31,6 +31,11 @@ type Fixture struct {
 	PDFFiles    []string
 	// TotalFiles is what the CLI passes as len(files).
 	TotalFiles int
+	// Files is the collected file list the messages refer to: TotalFiles
+	// files plus the directory entries the local collector lists beside them.
+	Files []structs.File
+	// PDFs is PDFFiles as Files: a top-level file and an archive member.
+	PDFs []structs.File
 }
 
 // The fixture's files. Local files live under /scan, CKAN resources under
@@ -45,7 +50,16 @@ var (
 	bigXLSX    = local("tables/big.xlsx")
 	resultsOne = ckan("/store/resources/abc/def/0123456789", "results.csv")
 	resultsTwo = ckan("/store/resources/fed/cba/9876543210", "results.csv")
+	manualPDF  = local("manual.pdf")
+	license    = local("LICENSE")
+	cleanCSV   = local("tables/clean.csv")
 )
+
+func dir(rel string) structs.File {
+	f := local(rel)
+	f.IsDir = true
+	return f
+}
 
 func local(rel string) structs.File {
 	name := filepath.Base(rel)
@@ -130,6 +144,11 @@ func Build() Fixture {
 		},
 		PDFFiles:   []string{"manual.pdf", "data.zip -> docs/guide.pdf"},
 		TotalFiles: 12,
+		Files: []structs.File{
+			dir("a"), notesA, zipA, dir("b"), notesB, zipB, repoFile, readmeTop,
+			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,
+		},
+		PDFs: []structs.File{manualPDF, structs.NewMember(zipA, "docs/guide.pdf", 100)},
 	}
 }
 

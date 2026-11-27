@@ -1,0 +1,395 @@
+// Package report is the one model of a run's result that every output reads.
+// Build turns the engine's messages into it: each file, archive member, the
+// repository and each metadata entity once, with its own findings and skips,
+// in a fixed order, with the counts defined once.
+//
+// The model is data only: no JSON tags, no terminal escaping. No naming field
+// (Name, Path, Archive) holds an absolute path: a file is named by its path
+// relative to the scanned folder (local), its resource name (CKAN) or its path
+// inside the archive (members). Message, reason and notice texts are carried
+// as the checks wrote them.
+package report
+
+import (
+	"cmp"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/eawag-rdm/pc/pkg/metadata"
+	"github.com/eawag-rdm/pc/pkg/structs"
+)
+
+// Report is one run's result. Every slice in the model is nil when empty;
+// renderers write [] for nil.
+type Report struct {
+	Timestamp  time.Time
+	Summary    Summary
+	Files      []Subject // top-level files by Path, each archive's members right after it
+	Repository Block
+	Metadata   []Entity    // first-seen order
+	Checks     []Count     // by check name
+	Rules      []RuleCount // by rule name
+	PDFFiles   []Ref       // in the order of Files
+	Errors     []Notice    // input order
+	Warnings   []Notice    // input order
+}
+
+// Subject is a file or an archive member. Archive is empty for a top-level
+// file; for a member it is the archive's path and Path is the path inside it.
+type Subject struct {
+	Name, Path, Archive string
+	Findings            []Finding // by Check, then in the order the check reported them
+	Skipped             []Skip    // by Check, then Reason
+}
+
+// Block is the repository's own findings and skips.
+type Block struct {
+	Findings []Finding
+	Skipped  []Skip
+}
+
+// Finding is one failed check. Rules names the rules it matched; it is the
+// report's own copy, shared by all findings of the same rules, and must not
+// be written to.
+type Finding struct {
+	Check, Message string
+	Rules          []string
+}
+
+// Skip is a check that did not run (or not in full) on its subject.
+type Skip struct {
+	Check, Reason string
+}
+
+// Entity is a metadata entity (a package or a resource) and its findings.
+type Entity struct {
+	Kind, Name string
+	Findings   []Finding
+}
+
+// Count is the number of findings of one check over files, members and the
+// repository.
+type Count struct {
+	Check    string
+	Findings int
+}
+
+// RuleCount is the number of findings that name a rule.
+type RuleCount struct {
+	Rule, Check string
+	Findings    int
+}
+
+// Ref names a file the way Subject does, without findings.
+type Ref struct {
+	Name, Path, Archive string
+}
+
+// Notice is a diagnostic about the run. Name is the file it concerns, if any.
+type Notice struct {
+	Message, Timestamp, Name string
+}
+
+// Summary holds the counts every output shows. Files counts the collected
+// files without directories; FilesWithFindings and FilesSkipped count
+// top-level files, a member counting for its archive.
+type Summary struct {
+	Files, FilesWithFindings, FileFindings, RepositoryFindings, MetadataFindings, FilesSkipped int
+}
+
+// key identifies a subject while building: a top-level file by its absolute
+// path, a member by its container's absolute path and its path inside it.
+// It is never exposed.
+type key struct {
+	path, member string
+	inArchive    bool
+}
+
+// place is where a file sorts: by its top-level path (the archive's for a
+// member), case-insensitive first, then exact; then by the absolute path, so
+// two CKAN resources of one name keep a fixed order and each archive's members
+// stay with it; then the archive itself before its members, the members by
+// their path the same way.
+type place struct {
+	topFold, top, abs string
+	inArchive         bool
+	fold, member      string
+}
+
+func (a *place) compare(b *place) int {
+	if c := cmp.Compare(a.topFold, b.topFold); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.top, b.top); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.abs, b.abs); c != 0 {
+		return c
+	}
+	if a.inArchive != b.inArchive {
+		if a.inArchive {
+			return 1
+		}
+		return -1
+	}
+	if c := cmp.Compare(a.fold, b.fold); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.member, b.member)
+}
+
+type entry struct {
+	place
+	Subject
+}
+
+// archive is an archive's relative path and its case fold, shared by all of
+// its members.
+type archive struct {
+	rel, fold string
+}
+
+type builder struct {
+	files    []structs.File
+	archives map[string]*archive // absolute path -> archive; built on first use
+	index    map[key]int
+	entries  []entry
+	rules    map[*string][]string // first element of a message's Rules -> the report's copy
+}
+
+// Build makes the report. files is the collected file list; pdfs the PDFs the
+// run saw. now is the report's timestamp.
+func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.File, pdfs []structs.File, now time.Time) *Report {
+	r := &Report{Timestamp: now}
+	// Most runs have about one subject per file: a hint, not a bound.
+	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files))}
+	var entities map[*metadata.Entity]int
+
+	for i := range msgs {
+		m := &msgs[i]
+		file, isFile := m.Source.(structs.File)
+		switch {
+		case isFile && m.Skipped:
+			e := b.subject(file)
+			e.Skipped = append(e.Skipped, Skip{Check: checkName(m), Reason: m.Content})
+		case isFile:
+			e := b.subject(file)
+			e.Findings = append(e.Findings, b.finding(m))
+		case m.Skipped:
+			// The repository's own skips, and any skip without a file.
+			r.Repository.Skipped = append(r.Repository.Skipped, Skip{Check: checkName(m), Reason: m.Content})
+		default:
+			ent, ok := m.Source.(*metadata.Entity)
+			if !ok {
+				// structs.Repository, or a source no check produces today: as
+				// in the old JSON, it is the repository's.
+				r.Repository.Findings = append(r.Repository.Findings, b.finding(m))
+				continue
+			}
+			if entities == nil {
+				entities = make(map[*metadata.Entity]int)
+			}
+			idx, seen := entities[ent]
+			if !seen {
+				idx = len(r.Metadata)
+				entities[ent] = idx
+				r.Metadata = append(r.Metadata, Entity{Kind: ent.Kind, Name: ent.Name})
+			}
+			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, Finding{Check: checkName(m), Message: m.Content})
+			r.Summary.MetadataFindings++
+		}
+	}
+
+	order := make([]int, len(b.entries))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(x, y int) int { return b.entries[x].compare(&b.entries[y].place) })
+
+	checks := make(map[string]int)
+	rules := make(map[string]*RuleCount)
+	count := func(fs []Finding) {
+		for _, f := range fs {
+			checks[f.Check]++
+			for _, name := range f.Rules {
+				rc := rules[name]
+				if rc == nil {
+					rc = &RuleCount{Rule: name, Check: f.Check}
+					rules[name] = rc
+				}
+				rc.Findings++
+			}
+		}
+	}
+
+	// A file counts once, for itself and all of its members: by its absolute
+	// path, which a member shares with its archive.
+	withFindings := make(map[string]bool, len(files))
+	withSkips := make(map[string]bool)
+	if len(order) > 0 {
+		r.Files = make([]Subject, 0, len(order))
+	}
+	for _, j := range order {
+		e := &b.entries[j]
+		sortSubject(e.Findings, e.Skipped)
+		r.Files = append(r.Files, e.Subject)
+		count(e.Findings)
+		r.Summary.FileFindings += len(e.Findings)
+		if len(e.Findings) > 0 {
+			withFindings[e.abs] = true
+		}
+		if len(e.Skipped) > 0 {
+			withSkips[e.abs] = true
+		}
+	}
+	r.Summary.FilesWithFindings, r.Summary.FilesSkipped = len(withFindings), len(withSkips)
+
+	sortSubject(r.Repository.Findings, r.Repository.Skipped)
+	count(r.Repository.Findings)
+	r.Summary.RepositoryFindings = len(r.Repository.Findings)
+
+	for _, f := range files {
+		if !f.IsDir {
+			r.Summary.Files++
+		}
+	}
+
+	for name, n := range checks {
+		r.Checks = append(r.Checks, Count{Check: name, Findings: n})
+	}
+	slices.SortFunc(r.Checks, func(x, y Count) int { return cmp.Compare(x.Check, y.Check) })
+	for _, rc := range rules {
+		r.Rules = append(r.Rules, *rc)
+	}
+	slices.SortFunc(r.Rules, func(x, y RuleCount) int { return cmp.Compare(x.Rule, y.Rule) })
+
+	r.PDFFiles = b.refs(pdfs)
+
+	for _, d := range diags {
+		n := Notice{Message: d.Message, Timestamp: d.Timestamp, Name: d.Subject}
+		switch d.Level {
+		case structs.DiagError:
+			r.Errors = append(r.Errors, n)
+		case structs.DiagWarning:
+			r.Warnings = append(r.Warnings, n)
+		}
+	}
+	return r
+}
+
+// checkName is m's check, "Unknown" when it has none (as the old JSON names it).
+func checkName(m *structs.Message) string {
+	if m.TestName == "" {
+		return "Unknown"
+	}
+	return m.TestName
+}
+
+// finding is m as a Finding. Its Rules is a copy: the message's slice belongs
+// to the compiled plan, which the server reuses across analyses. Each
+// distinct slice is copied once, so the findings of one rule share the copy.
+func (b *builder) finding(m *structs.Message) Finding {
+	f := Finding{Check: checkName(m), Message: m.Content}
+	if len(m.Rules) > 0 {
+		if b.rules == nil {
+			b.rules = make(map[*string][]string)
+		}
+		rules, ok := b.rules[&m.Rules[0]]
+		if !ok || len(rules) != len(m.Rules) {
+			rules = slices.Clip(slices.Clone(m.Rules))
+			b.rules[&m.Rules[0]] = rules
+		}
+		f.Rules = rules
+	}
+	return f
+}
+
+// sortSubject orders a subject's findings by check, keeping each check's own
+// order (the engine runs one check on one subject on one goroutine, so that is
+// the order the check reported them), and its skips by check and reason.
+func sortSubject(fs []Finding, ss []Skip) {
+	slices.SortStableFunc(fs, func(x, y Finding) int { return cmp.Compare(x.Check, y.Check) })
+	slices.SortFunc(ss, func(x, y Skip) int {
+		if c := cmp.Compare(x.Check, y.Check); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.Reason, y.Reason)
+	})
+}
+
+// subject returns f's entry, adding it on first sight. The pointer is valid
+// until the next call.
+func (b *builder) subject(f structs.File) *entry {
+	k := key{path: f.Path}
+	if f.ArchiveName != "" {
+		k.member, k.inArchive = f.RelPath, true
+	}
+	if i, ok := b.index[k]; ok {
+		return &b.entries[i]
+	}
+	var e entry
+	e.place, e.Name, e.Path, e.Archive = b.locate(f)
+	b.index[k] = len(b.entries)
+	b.entries = append(b.entries, e)
+	return &b.entries[len(b.entries)-1]
+}
+
+// locate is where f sorts and how it is named.
+func (b *builder) locate(f structs.File) (p place, name, rel, arch string) {
+	p.abs = f.Path
+	if f.ArchiveName == "" {
+		p.top, p.topFold = f.RelPath, strings.ToLower(f.RelPath)
+		return p, f.GetDisplayName(), f.RelPath, ""
+	}
+	a := b.archive(f)
+	p.top, p.topFold = a.rel, a.fold
+	p.inArchive, p.member, p.fold = true, f.RelPath, strings.ToLower(f.RelPath)
+	return p, path.Base(f.RelPath), f.RelPath, a.rel
+}
+
+// archive is member m's archive: its RelPath among the collected files.
+func (b *builder) archive(m structs.File) *archive {
+	if b.archives == nil {
+		b.archives = make(map[string]*archive)
+		for _, f := range b.files {
+			if f.ArchiveName == "" {
+				b.archives[f.Path] = &archive{rel: f.RelPath}
+			}
+		}
+	}
+	a := b.archives[m.Path]
+	if a == nil {
+		// The archive is not among the collected files: only a caller that
+		// passes an incomplete file list gets here. Its display name is the
+		// best relative name left, and it is never a path.
+		a = &archive{rel: m.ArchiveName}
+		b.archives[m.Path] = a
+	}
+	if a.fold == "" {
+		a.fold = strings.ToLower(a.rel)
+	}
+	return a
+}
+
+// refs names pdfs as Build names subjects, in the same order.
+func (b *builder) refs(pdfs []structs.File) []Ref {
+	if len(pdfs) == 0 {
+		return nil
+	}
+	type ref struct {
+		place
+		Ref
+	}
+	rs := make([]ref, len(pdfs))
+	for i, f := range pdfs {
+		rs[i].place, rs[i].Name, rs[i].Path, rs[i].Archive = b.locate(f)
+	}
+	slices.SortFunc(rs, func(x, y ref) int { return x.compare(&y.place) })
+	out := make([]Ref, len(rs))
+	for i := range rs {
+		out[i] = rs[i].Ref
+	}
+	return out
+}
