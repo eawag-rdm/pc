@@ -72,6 +72,8 @@ type UnpackedFileIterator struct {
 	CurrentFileSize    int
 	currentExtracted   bool // see Extracted
 
+	// bufferedFilename is empty when nothing is buffered: no walk buffers a
+	// member with an empty name (skipNameless).
 	bufferedFilename    string
 	bufferedFileContent []byte
 	bufferedFileSize    int
@@ -293,6 +295,12 @@ func (u *UnpackedFileIterator) recordReadSkip(name string, declared int64, err e
 	u.skipMember(SkipUnreadable, name, declared, 0).Transient = IsTransientReadError(err)
 }
 
+// skipNameless records a member with an empty name as not scanned: a finding
+// in it could not say where it is.
+func (u *UnpackedFileIterator) skipNameless(size int64) {
+	u.skipMember(SkipNameless, "", size, 0)
+}
+
 // admitMember reports whether a member survives the name filter, the first and
 // cheapest of the three admission gates (name -> size -> memory).
 //
@@ -434,6 +442,10 @@ func (u *UnpackedFileIterator) bufferNextTar() bool {
 			u.skipArchive(SkipMemberCount, int64(u.maxMemberCount))
 			u.iterationEnded = true
 			return false
+		}
+		if header.Name == "" {
+			u.skipNameless(header.Size)
+			continue
 		}
 		if header.Size > u.MaxMemberSize {
 			u.skipMember(SkipSize, header.Name, header.Size, u.MaxMemberSize)
@@ -881,6 +893,10 @@ func (u *UnpackedFileIterator) bufferNextZip() bool {
 		if f.FileInfo().IsDir() || f.UncompressedSize64 == 0 || !u.admitMember(f.Name) {
 			continue
 		}
+		if f.Name == "" {
+			u.skipNameless(int64(f.UncompressedSize64))
+			continue
+		}
 		if !(sizeOK && f.UncompressedSize64 <= maxSize) {
 			u.skipMember(SkipSize, f.Name, int64(f.UncompressedSize64), u.MaxMemberSize)
 			continue
@@ -948,6 +964,10 @@ func (u *UnpackedFileIterator) bufferNext7z() bool {
 		// Ack precedence: name filter (silent) -> size -> memory. Members the
 		// check excludes by name get no acknowledgements at all.
 		if f.FileInfo().IsDir() || f.UncompressedSize == 0 || !u.admitMember(f.Name) {
+			continue
+		}
+		if f.Name == "" {
+			u.skipNameless(int64(f.UncompressedSize))
 			continue
 		}
 		if !(sizeOK && f.UncompressedSize <= maxSize) {

@@ -1720,3 +1720,112 @@ func TestArchiveIterator_TotalMemorySkipEmitsMessages(t *testing.T) {
 		})
 	}
 }
+
+// namedText is one archive member a test builds: its name and its text.
+type namedText struct{ name, text string }
+
+// namelessMembers sit around a member with an empty name.
+var namelessMembers = []namedText{{"a.txt", "first member\n"}, {"", "nameless member\n"}, {"c.txt", "third member\n"}}
+
+// namelessArchive writes namelessMembers as a zip, a tar or a 7z.
+func namelessArchive(t *testing.T, ext string) string {
+	t.Helper()
+	if ext == ".7z" {
+		return sevenZipStored(t, namelessMembers)
+	}
+	var buf bytes.Buffer
+	if ext == ".zip" {
+		zw := zip.NewWriter(&buf)
+		for _, m := range namelessMembers {
+			w, err := zw.Create(m.name)
+			require.NoError(t, err)
+			_, err = w.Write([]byte(m.text))
+			require.NoError(t, err)
+		}
+		require.NoError(t, zw.Close())
+	} else {
+		tw := tar.NewWriter(&buf)
+		for _, m := range namelessMembers {
+			require.NoError(t, tw.WriteHeader(&tar.Header{Name: m.name, Mode: 0o600, Size: int64(len(m.text)), Typeflag: tar.TypeReg}))
+			_, err := tw.Write([]byte(m.text))
+			require.NoError(t, err)
+		}
+		require.NoError(t, tw.Close())
+	}
+	path := filepath.Join(t.TempDir(), "nameless"+ext)
+	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+	return path
+}
+
+// sevenZipStored is a 7z holding each member stored (Copy coder) in a folder
+// of its own, under its name as given, the empty one included.
+func sevenZipStored(t *testing.T, members []namedText) string {
+	t.Helper()
+	var body, h, names bytes.Buffer
+	n := sevenZipNumber(uint64(len(members)))
+	h.Write([]byte{0x01, 0x04, 0x06}) // Header, MainStreamsInfo, PackInfo
+	h.Write(sevenZipNumber(0))
+	h.Write(n)
+	h.WriteByte(0x09) // Size
+	for _, m := range members {
+		body.WriteString(m.text)
+		h.Write(sevenZipNumber(uint64(len(m.text))))
+	}
+	h.Write([]byte{0x00, 0x07, 0x0b}) // End, UnpackInfo, Folder
+	h.Write(n)
+	h.WriteByte(0x00) // not external
+	for range members {
+		h.Write([]byte{0x01, 0x01, 0x00}) // one coder: simple, 1-byte id, Copy
+	}
+	h.WriteByte(0x0c) // CodersUnpackSize
+	for _, m := range members {
+		h.Write(sevenZipNumber(uint64(len(m.text))))
+	}
+	// One stream per folder, with its CRC, said explicitly: without
+	// SubStreamsInfo the library maps every file to the first folder, and
+	// without the digests it panics.
+	h.Write([]byte{0x00, 0x08, 0x0d}) // End UnpackInfo, SubStreamsInfo, NumUnpackStream
+	for range members {
+		h.WriteByte(0x01)
+	}
+	h.Write([]byte{0x0a, 0x01}) // CRC, all defined
+	for _, m := range members {
+		h.Write(binary.LittleEndian.AppendUint32(nil, crc32.ChecksumIEEE([]byte(m.text))))
+	}
+	h.Write([]byte{0x00, 0x00}) // End SubStreamsInfo, End StreamsInfo
+	names.WriteByte(0x00)       // not external
+	for _, m := range members {
+		for _, r := range m.name {
+			names.Write([]byte{byte(r), 0})
+		}
+		names.Write([]byte{0, 0})
+	}
+	h.WriteByte(0x05) // FilesInfo
+	h.Write(n)
+	h.WriteByte(0x11) // Name
+	h.Write(sevenZipNumber(uint64(names.Len())))
+	h.Write(names.Bytes())
+	h.Write([]byte{0x00, 0x00}) // End FilesInfo, End Header
+	return writeSevenZip(t, body.Bytes(), h.Bytes())
+}
+
+// TestArchiveMemberWithEmptyName: a member with an empty name is acknowledged
+// and not scanned, and the walk goes on: every other member is yielded once.
+func TestArchiveMemberWithEmptyName(t *testing.T) {
+	for _, ext := range []string{".zip", ".tar", ".7z"} {
+		t.Run(ext, func(t *testing.T) {
+			u := InitArchiveIterator(context.Background(), archiveAt(namelessArchive(t, ext), "nameless"+ext), testMemberLimits, nil)
+			yielded := map[string]int{}
+			if u.HasFilesToUnpack() {
+				for u.HasNext() && u.Next() {
+					name, content, _ := u.UnpackedFile()
+					yielded[name]++
+					assert.NotEmpty(t, content, name)
+				}
+			}
+			assert.Equal(t, map[string]int{"a.txt": 1, "c.txt": 1}, yielded)
+			size := int64(len(namelessMembers[1].text))
+			assert.Equal(t, []Skip{{Kind: SkipNameless, Level: SkipMember, Size: size}}, u.Skips())
+		})
+	}
+}

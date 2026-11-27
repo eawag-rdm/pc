@@ -39,6 +39,7 @@ const (
 	SkipSize                                   // member: Size; Limit, the member size limit
 	SkipMemory                                 // member: Limit, total archive memory
 	SkipOverrun                                // member: Size, which the stream outgrew
+	SkipNameless                               // member: Size; no Member, the name is empty
 	SkipOOXMLDeclared                          // file, member: Limit, member limit; Limit2, total limit
 	SkipOOXMLUnparsable                        // file, member: the container could not be parsed
 	SkipWorkbookIncomplete                     // file, member: parts of an xlsx could not be read
@@ -71,6 +72,7 @@ var skipKindNames = [skipKindEnd]string{
 	SkipSize:               "SkipSize",
 	SkipMemory:             "SkipMemory",
 	SkipOverrun:            "SkipOverrun",
+	SkipNameless:           "SkipNameless",
 	SkipOOXMLDeclared:      "SkipOOXMLDeclared",
 	SkipOOXMLUnparsable:    "SkipOOXMLUnparsable",
 	SkipWorkbookIncomplete: "SkipWorkbookIncomplete",
@@ -101,7 +103,7 @@ func (k SkipKind) String() string {
 type Skip struct {
 	Kind   SkipKind
 	Level  SkipLevel
-	Member string // the member path, at SkipMember
+	Member string // the member path, at SkipMember (empty for SkipNameless)
 	Size   int64  // the member's declared size, at SkipMember
 	Limit  int64  // the limit the kind names
 	// Limit2 is a second number the skip itself carries: the total limit of

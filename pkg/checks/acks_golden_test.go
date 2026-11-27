@@ -379,6 +379,13 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
+	// A member without a name, end to end: on the archive itself, so no
+	// member name repeats the archive's.
+	"member-nameless": func(t *testing.T) ackRun {
+		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"a.txt", "text\n"}, zipMember{"", "nameless\n"}))
+		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
+	},
 	"archive-member-count": func(t *testing.T) ackRun {
 		var members []zipMember
 		for _, n := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {

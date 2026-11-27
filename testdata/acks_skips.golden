@@ -18,6 +18,7 @@ archive-walk-cap	SkipWalkCap	archive		0	3000	0
 member-7z-dictionary	Skip7zDictionary	member	a.txt	380	104857600	0
 member-7z-encrypted	Skip7zEncrypted	member	a.txt	380	104857600	0
 member-memory	SkipMemory	member	d.txt	900	3000	0
+member-nameless	SkipNameless	member		16	0	0
 member-ooxml-declared	SkipOOXMLDeclared	member	bomb.xlsx	182	1000	3000
 member-ooxml-incomplete-document	SkipDocumentIncomplete	member	report.docx	fixture	0	0
 member-ooxml-incomplete-workbook	SkipWorkbookIncomplete	member	bad.xlsx	fixture	0	0

@@ -27,9 +27,10 @@ func acks(noun string, src structs.File, skips []readers.Skip) []structs.Message
 	out := make([]structs.Message, 0, len(skips))
 	for _, s := range skips {
 		// The file and the archive are src itself, and a member points back
-		// to it as a finding's member does: by its display name.
+		// to it as a finding's member does: by its display name. A member
+		// without a name has nothing to be named by, so it stays on src.
 		subject := src
-		if s.Level == readers.SkipMember {
+		if s.Level == readers.SkipMember && s.Member != "" {
 			subject = structs.NewMember(src, s.Member, s.Size)
 		}
 		m := structs.Skip(subject, ackText(noun, s))
@@ -86,6 +87,8 @@ func ackText(noun string, s readers.Skip) string {
 		return skipped(fmt.Sprintf("would exceed total archive memory limit (%d bytes).", s.Limit))
 	case readers.SkipOverrun:
 		return skipped(fmt.Sprintf("content exceeds declared size (%d bytes).", s.Size))
+	case readers.SkipNameless:
+		return skipped("member has no name.")
 	case readers.SkipOOXMLDeclared:
 		return skipped(fmt.Sprintf("container declares more data than allowed (member limit %d bytes, total limit %d bytes).", s.Limit, s.Limit2))
 	case readers.SkipOOXMLUnparsable:

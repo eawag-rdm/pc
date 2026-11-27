@@ -1,6 +1,7 @@
 # Every acknowledgement sentence pc builds for a scan it could not do in full.
 # One line per sentence: id, subject, transient|cached, content (tab-separated).
-# subject: archive (the archive itself), member:<path> (one archive member),
+# subject: archive (the archive itself, also for a member without a name),
+# member:<path> (one archive member),
 # file (the file the check was handed) or repository.
 # Read by pkg/readers/acks_golden_test.go and pkg/checks/acks_golden_test.go.
 
@@ -23,6 +24,7 @@ member-7z-dictionary	member:a.txt	cached	Skipped content scan of archive member:
 member-7z-encrypted	member:a.txt	cached	Skipped content scan of archive member: member is encrypted.
 member-7z-header	member:a.txt	cached	Skipped content scan of archive member: 7z header exceeds the parser's limits.
 member-memory	member:d.txt	cached	Skipped content scan of archive member: would exceed total archive memory limit (3000 bytes).
+member-nameless	archive	cached	Skipped content scan of archive member: member has no name.
 member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (member limit 1000 bytes, total limit 3000 bytes).
 member-ooxml-incomplete-document	member:report.docx	cached	Content scan of archive member incomplete: parts of the document could not be read; scanned the rest.
 member-ooxml-incomplete-workbook	member:bad.xlsx	cached	Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest.

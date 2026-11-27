@@ -23,7 +23,8 @@ import (
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
 // by the readers and the checks tests. Each line is: id, subject, transient,
-// content (tab-separated). subject is "archive" (the archive itself), "member:"
+// content (tab-separated). subject is "archive" (the archive itself, or a
+// member without a name), "member:"
 // plus the member path, "file" (the top-level file) or "repository".
 //
 // The readers record skips and do not word them, so this test checks each
@@ -234,6 +235,9 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 			zipMember{"d.txt", bytes.Repeat([]byte("d"), 900)},
 		), "a.zip", smallLimits)
 	},
+	"member-nameless": func(t *testing.T) ackRun {
+		return walkAcks(namelessArchive(t, ".zip"), "nameless.zip", smallLimits)
+	},
 	"member-overrun": func(t *testing.T) ackRun {
 		// Defense in depth against library bugs: no archive reaches it, so the
 		// recording path is driven directly.
@@ -372,7 +376,8 @@ func TestReaderAcksMatchGolden(t *testing.T) {
 			assert.Equal(t, want.transient, s.Transient)
 			switch {
 			case want.subject == "archive":
-				assert.Equal(t, SkipArchive, s.Level)
+				// The archive itself, or a member without a name, which has
+				// nothing else to be named by; the typed table pins the level.
 				assert.Empty(t, s.Member)
 			case strings.HasPrefix(want.subject, "member:"):
 				assert.Equal(t, SkipMember, s.Level)
