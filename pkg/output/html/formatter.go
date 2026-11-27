@@ -426,7 +426,6 @@ const htmlTemplate = `<!DOCTYPE html>
                 <div class="nav-section">
                     <div class="nav-section-header" onclick="toggleNavSection('files')" id="files-header">
                         <span>Files</span>
-                        <span class="nav-section-count" id="files-count">0</span>
                     </div>
                     <div class="nav-section-content" id="files-content">
                         <!-- Files navigation will be populated by JavaScript -->
@@ -882,7 +881,6 @@ const htmlTemplate = `<!DOCTYPE html>
             files.forEach((file, index) => {
                 html += navItem('files', index, fileLabel(file), list(file.findings).length, list(file.skipped).length);
             });
-            document.getElementById('files-count').textContent = files.length;
             document.getElementById('files-content').innerHTML = html;
         }
 

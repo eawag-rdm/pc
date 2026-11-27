@@ -58,6 +58,7 @@ Files with issues: 8/12
 File issues: 12
 Repository issues: 1
 Metadata issues: 2
+Skipped files: 4
 
 Issue types:
   • HasReadme: 1
@@ -72,7 +73,7 @@ Rules:
   • readme: 1
   • secrets: 1
 
-⏭️  Skipped files (4):
+⏭️  Skipped:
   • a/data.zip > secret.txt [IsFreeOfKeywords]: Skipped content scan of archive member: member is encrypted.
   • b/notes.txt [IsFreeOfKeywords]: Skipped content scan of file: file could not be read.
   • repository [IsFreeOfKeywords]: Binary file detected

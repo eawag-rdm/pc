@@ -5,7 +5,7 @@ Files: 12  |  With findings: 8  |  Skipped: 4
 Findings: 12 in files  |  1 repository  |  2 metadata
 Errors: 2  |  Warnings: 3
 == sections ==
-[black:white]Subjects (12)[-:-]  [white]Checks (4)  [white]PDFs (2)  [white]Skipped (6)  [white]Warnings (3)  [white]Errors (2)
+[black:white]Subjects (12)[-:-]  [white]Checks (4)  [white]PDFs (2)  [white]Skipped (4)  [white]Warnings (3)  [white]Errors (2)
 [white]Metadata (2)  [white]Rules (5)
 == subjects ==
 a/data.zip (1)
@@ -201,7 +201,7 @@ IsValidName (4)
 [cyan]1.[white] a/data.zip > docs/guide.pdf
 [cyan]2.[white] manual.pdf
 == panel Skipped ==
-[yellow]Skipped Files (6):[white]
+[yellow]Skipped Files (4):[white]
 
 [cyan]1.[white] a/data.zip > secret.txt
    [dim]Check: IsFreeOfKeywords[white]

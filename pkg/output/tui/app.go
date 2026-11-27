@@ -514,7 +514,7 @@ func (a *App) populateLeftSections() {
 		case 2: // PDFs
 			count = len(a.data.PDFFiles)
 		case 3: // Skipped
-			count = a.skipCount()
+			count = a.data.Summary.FilesSkipped
 		case 4: // Warnings
 			count = len(a.data.Warnings)
 		case 5: // Errors
@@ -809,7 +809,7 @@ func (a *App) updateDetailsForCurrentSelection() {
 }
 
 // skipCount is the number of skip notices, over the files, the members and
-// the repository.
+// the repository; the counts shown are files (Summary.FilesSkipped).
 func (a *App) skipCount() int {
 	n := len(a.data.Repository.Skipped)
 	for i := range a.data.Files {
@@ -827,7 +827,7 @@ func (a *App) getSkippedContent() string {
 	var sb strings.Builder
 	sb.Grow(64 + total*100)
 
-	sb.WriteString(fmt.Sprintf("[yellow]Skipped Files (%d):[white]\n\n", total))
+	sb.WriteString(fmt.Sprintf("[yellow]Skipped Files (%d):[white]\n\n", a.data.Summary.FilesSkipped))
 	n := 0
 	write := func(label string, ss []report.Skip) {
 		for _, skip := range ss {

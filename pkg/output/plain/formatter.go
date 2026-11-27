@@ -34,6 +34,9 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 	totalIssues := s.FileFindings + s.RepositoryFindings + s.MetadataFindings
 	if totalIssues == 0 {
 		output.WriteString("\n✅ No issues found!\n")
+		if s.FilesSkipped > 0 {
+			output.WriteString(fmt.Sprintf("Skipped files: %d\n", s.FilesSkipped))
+		}
 		writeSkippedSection(&output, r)
 		writeDiagnosticsSection(&output, r)
 		return output.String()
@@ -118,6 +121,7 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 	output.WriteString(fmt.Sprintf("File issues: %d\n", s.FileFindings))
 	output.WriteString(fmt.Sprintf("Repository issues: %d\n", s.RepositoryFindings))
 	output.WriteString(fmt.Sprintf("Metadata issues: %d\n", s.MetadataFindings))
+	output.WriteString(fmt.Sprintf("Skipped files: %d\n", s.FilesSkipped))
 
 	// Issue types: file and repository findings per check.
 	if len(r.Checks) > 0 {
@@ -145,12 +149,12 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 
 // writeSkippedSection renders the skips as a non-issue section: the files'
 // in the report's order, then the repository's. Skips are never counted as
-// issues; the count in the heading is the report's count of skipped files.
+// issues; the heading has no count, as the list holds notices, not files.
 func writeSkippedSection(output *strings.Builder, r *report.Report) {
 	rendered := false
 	line := func(name string, sk report.Skip) {
 		if !rendered {
-			output.WriteString(fmt.Sprintf("\n⏭️  Skipped files (%d):\n", r.Summary.FilesSkipped))
+			output.WriteString("\n⏭️  Skipped:\n")
 			rendered = true
 		}
 		output.WriteString(fmt.Sprintf("  • %s [%s]: %s\n", pcoutput.TermSafe(name), pcoutput.TermSafe(sk.Check), pcoutput.TermSafe(sk.Reason)))

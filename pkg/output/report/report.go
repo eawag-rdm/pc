@@ -128,7 +128,8 @@ type Notice struct {
 
 // Summary holds the counts every output shows. Files counts the collected
 // files without directories; FilesWithFindings and FilesSkipped count
-// top-level files, a member counting for its archive.
+// top-level files, a member counting for its archive, never a directory.
+// FileFindings counts the findings of every subject, directories included.
 type Summary struct {
 	Files, FilesWithFindings, FileFindings, RepositoryFindings, MetadataFindings, FilesSkipped int
 }
@@ -177,6 +178,7 @@ func (a *place) compare(b *place) int {
 type entry struct {
 	place
 	Subject
+	dir bool // a directory entry: listed, but not counted as a file
 }
 
 // archive is an archive's relative path and its case fold, shared by all of
@@ -260,7 +262,7 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 	}
 
 	// A file counts once, for itself and all of its members: by its absolute
-	// path, which a member shares with its archive.
+	// path, which a member shares with its archive. A directory is no file.
 	withFindings := make(map[string]bool, len(files))
 	withSkips := make(map[string]bool)
 	if len(order) > 0 {
@@ -272,6 +274,9 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 		r.Files = append(r.Files, e.Subject)
 		count(e.Findings)
 		r.Summary.FileFindings += len(e.Findings)
+		if e.dir {
+			continue
+		}
 		if len(e.Findings) > 0 {
 			withFindings[e.abs] = true
 		}
@@ -369,6 +374,7 @@ func (b *builder) subject(f structs.File) *entry {
 	}
 	var e entry
 	e.place, e.Name, e.Path, e.Archive = b.locate(f)
+	e.dir = f.IsDir
 	b.index[k] = len(b.entries)
 	b.entries = append(b.entries, e)
 	return &b.entries[len(b.entries)-1]

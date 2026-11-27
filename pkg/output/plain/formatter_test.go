@@ -44,6 +44,9 @@ func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {
 	if !strings.Contains(result, "Files scanned: 5") {
 		t.Errorf("Expected files scanned count, got: %s", result)
 	}
+	if strings.Contains(result, "Skipped files:") {
+		t.Errorf("A clean run without skips shows no skipped-file count, got: %s", result)
+	}
 }
 
 func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
@@ -236,8 +239,12 @@ func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
 		t.Errorf("Skip-only input must not produce an issue-type breakdown, got: %s", result)
 	}
 
-	// The skip must still be surfaced in its own section with its reason.
-	if !strings.Contains(result, "Skipped files (1)") {
+	// The skip must still be surfaced in its own section with its reason,
+	// and counted.
+	if !strings.Contains(result, "✅ No issues found!\nSkipped files: 1\n") {
+		t.Errorf("Expected the skipped-file count on a clean run, got: %s", result)
+	}
+	if !strings.Contains(result, "⏭️  Skipped:\n") {
 		t.Errorf("Expected a 'Skipped files' section, got: %s", result)
 	}
 	if !strings.Contains(result, "huge.bin") || !strings.Contains(result, reason) {
@@ -266,8 +273,8 @@ func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
 	if strings.Contains(result, "📄 huge.bin") {
 		t.Errorf("Skipped file must not be grouped as an issue file, got: %s", result)
 	}
-	if !strings.Contains(result, "Skipped files (1)") {
-		t.Errorf("Expected skipped file to appear in skipped section, got: %s", result)
+	if !strings.Contains(result, "Skipped files: 1\n") || !strings.Contains(result, "⏭️  Skipped:\n  • huge.bin") {
+		t.Errorf("Expected skipped file counted in the summary and listed, got: %s", result)
 	}
 }
 
@@ -290,7 +297,7 @@ func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 
 	result := render("test/path", messages, nil, []structs.File{file, zip, repoFile})
 
-	want := "\n⏭️  Skipped files (3):\n" +
+	want := "\n⏭️  Skipped:\n" +
 		"  • a.zip > x.csv [IsFreeOfKeywords]: too big\n" +
 		"  • docs/data.pdf [IsFreeOfKeywords]: too big\n" +
 		"  • docs/data.pdf [IsFreeOfSecrets]: too big\n" +
@@ -298,6 +305,25 @@ func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 		"  • repository [IsFreeOfKeywords]: binary\n" +
 		"  • (repository) [HasReadme]: no files\n"
 	if !strings.Contains(result, want) {
+		t.Errorf("Expected skipped section %q, got: %s", want, result)
+	}
+}
+
+// TestPlainFormatter_FormatResults_RepositorySkipsOnly: an empty folder skips
+// only at the repository level; the list shows the skip, and no file counts
+// as skipped.
+func TestPlainFormatter_FormatResults_RepositorySkipsOnly(t *testing.T) {
+	messages := []structs.Message{
+		{Content: "No ReadMe file found in the package.", Source: structs.Repository{}, TestName: "HasReadme"},
+		{Content: "no files", Source: structs.Repository{}, TestName: "IsFreeOfSecrets", Skipped: true},
+	}
+
+	result := render("test/path", messages, nil, nil)
+
+	if !strings.Contains(result, "Skipped files: 0\n") {
+		t.Errorf("Expected no skipped files in the summary, got: %s", result)
+	}
+	if want := "\n⏭️  Skipped:\n  • (repository) [IsFreeOfSecrets]: no files\n"; !strings.Contains(result, want) {
 		t.Errorf("Expected skipped section %q, got: %s", want, result)
 	}
 }

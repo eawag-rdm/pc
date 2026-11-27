@@ -421,3 +421,23 @@ func TestBuildNoticeNames(t *testing.T) {
 		t.Errorf("errors = %+v, want %+v", r.Errors, want)
 	}
 }
+
+// TestBuildDirectories: a directory's findings and skips are listed and its
+// findings counted, but a directory is no file in the file counts.
+func TestBuildDirectories(t *testing.T) {
+	named, skipped, file := top("ä1"), top("empty"), top("ä1/x.txt")
+	named.IsDir, skipped.IsDir = true, true
+	msgs := []structs.Message{
+		hit(named, "HasOnlyASCII", "non-ASCII name"),
+		hit(file, "HasOnlyASCII", "non-ASCII name"),
+		{Source: skipped, TestName: "C", Content: "skipped", Skipped: true},
+	}
+	r := Build(msgs, nil, []structs.File{named, file, skipped}, nil, nil, now)
+	if len(r.Files) != 3 {
+		t.Fatalf("files = %+v, want the two directories and the file", r.Files)
+	}
+	want := Summary{Files: 1, FilesWithFindings: 1, FileFindings: 2}
+	if r.Summary != want {
+		t.Errorf("summary = %+v, want %+v", r.Summary, want)
+	}
+}
