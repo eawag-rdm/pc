@@ -265,8 +265,8 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 			{Name: "notes.txt", Path: "/nowhere/notes.txt", Suffix: ".txt"},
 		}
 		res := Run(context.Background(), config.Config{}, plan, files, nil, nil)
-		if len(res.PDFFiles) != 1 || res.PDFFiles[0] != name {
-			t.Errorf("run over %s: PDFFiles = %q, want [%q]", name, res.PDFFiles, name)
+		if len(res.PDFFiles) != 1 || res.PDFFiles[0].Name != name {
+			t.Errorf("run over %s: PDFFiles = %+v, want [%q]", name, res.PDFFiles, name)
 		}
 	}
 }

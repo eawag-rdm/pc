@@ -2,175 +2,125 @@ package helpers
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-func TestNewFileTracker(t *testing.T) {
-	header := "Test Header"
-	tracker := NewFileTracker(header)
-
-	if tracker == nil {
-		t.Fatal("NewFileTracker returned nil")
+func names(files []structs.File) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = f.Name
 	}
+	return out
+}
 
-	if tracker.Header != header {
-		t.Errorf("Expected header '%s', got '%s'", header, tracker.Header)
-	}
-
-	if tracker.files == nil {
-		t.Error("Files slice not initialized")
-	}
-
-	if len(tracker.files) != 0 {
-		t.Errorf("Expected empty files slice, got %d items", len(tracker.files))
+func TestFileTracker_ZeroValueEmpty(t *testing.T) {
+	var tracker FileTracker
+	if got := tracker.SnapshotFiles(); len(got) != 0 {
+		t.Errorf("Expected no files, got %v", got)
 	}
 }
 
 func TestFileTracker_AddFileIfPDF_WithSuffix(t *testing.T) {
-	tracker := NewFileTracker("Test")
+	var tracker FileTracker
+	pdfFile := structs.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}
 
-	// Test file with .pdf suffix
-	pdfFile := structs.File{
-		Name:   "document.pdf",
-		Path:   "/path/document.pdf",
-		Suffix: ".pdf",
-	}
+	tracker.AddFileIfPDF(pdfFile)
 
-	tracker.AddFileIfPDF("Note: ", pdfFile)
-
-	if len(tracker.files) != 1 {
-		t.Fatalf("Expected 1 file, got %d", len(tracker.files))
-	}
-
-	expected := "Note: document.pdf"
-	if tracker.files[0] != expected {
-		t.Errorf("Expected '%s', got '%s'", expected, tracker.files[0])
+	got := tracker.SnapshotFiles()
+	if len(got) != 1 || got[0] != pdfFile {
+		t.Errorf("Expected [%+v], got %+v", pdfFile, got)
 	}
 }
 
 func TestFileTracker_AddFileIfPDF_WithoutSuffix(t *testing.T) {
-	tracker := NewFileTracker("Test")
+	var tracker FileTracker
+	// .pdf in the name but no suffix field
+	pdfFile := structs.File{Name: "document.pdf", Path: "/path/document.pdf"}
 
-	// Test file with .pdf in name but no suffix field
-	pdfFile := structs.File{
-		Name:   "document.pdf",
-		Path:   "/path/document.pdf",
-		Suffix: "", // No suffix set
+	tracker.AddFileIfPDF(pdfFile)
+
+	if got := names(tracker.SnapshotFiles()); !slices.Equal(got, []string{"document.pdf"}) {
+		t.Errorf("Expected [document.pdf], got %q", got)
 	}
+}
 
-	tracker.AddFileIfPDF("Note: ", pdfFile)
+func TestFileTracker_AddFileIfPDF_Member(t *testing.T) {
+	var tracker FileTracker
+	archive := structs.File{Name: "data.zip", Path: "/path/data.zip", DisplayName: "data.zip"}
+	member := structs.NewMember(archive, "docs/guide.pdf", 100)
 
-	if len(tracker.files) != 1 {
-		t.Fatalf("Expected 1 file, got %d", len(tracker.files))
-	}
+	tracker.AddFileIfPDF(member)
 
-	expected := "Note: document.pdf"
-	if tracker.files[0] != expected {
-		t.Errorf("Expected '%s', got '%s'", expected, tracker.files[0])
+	got := tracker.SnapshotFiles()
+	if len(got) != 1 || got[0] != member {
+		t.Errorf("Expected the member as built, got %+v", got)
 	}
 }
 
 func TestFileTracker_AddFileIfPDF_NonPDF(t *testing.T) {
-	tracker := NewFileTracker("Test")
+	var tracker FileTracker
+	tracker.AddFileIfPDF(structs.File{Name: "document.txt", Path: "/path/document.txt", Suffix: ".txt"})
 
-	// Test non-PDF file
-	textFile := structs.File{
-		Name:   "document.txt",
-		Path:   "/path/document.txt",
-		Suffix: ".txt",
-	}
-
-	tracker.AddFileIfPDF("Note: ", textFile)
-
-	if len(tracker.files) != 0 {
-		t.Errorf("Expected 0 files for non-PDF, got %d", len(tracker.files))
+	if got := tracker.SnapshotFiles(); len(got) != 0 {
+		t.Errorf("Expected 0 files for non-PDF, got %d", len(got))
 	}
 }
 
 func TestFileTracker_AddFileIfPDF_CaseInsensitive(t *testing.T) {
-	tracker := NewFileTracker("Test")
-
-	// Test PDF with uppercase extension
-	pdfFile := structs.File{
-		Name:   "document.PDF",
-		Path:   "/path/document.PDF",
-		Suffix: ".PDF",
-	}
-
-	tracker.AddFileIfPDF("", pdfFile)
+	var tracker FileTracker
+	tracker.AddFileIfPDF(structs.File{Name: "document.PDF", Path: "/path/document.PDF", Suffix: ".PDF"})
 
 	// Current implementation is case-sensitive, so this should not match
-	if len(tracker.files) != 0 {
-		t.Errorf("Expected 0 files for uppercase PDF (case-sensitive), got %d", len(tracker.files))
+	if got := tracker.SnapshotFiles(); len(got) != 0 {
+		t.Errorf("Expected 0 files for uppercase PDF (case-sensitive), got %d", len(got))
 	}
 }
 
 func TestFileTracker_AddFileIfPDF_MultipleFiles(t *testing.T) {
-	tracker := NewFileTracker("Test")
-
-	files := []structs.File{
+	var tracker FileTracker
+	for _, file := range []structs.File{
 		{Name: "doc1.pdf", Suffix: ".pdf"},
 		{Name: "doc2.txt", Suffix: ".txt"},
 		{Name: "doc3.pdf", Suffix: ".pdf"},
 		{Name: "doc4.doc", Suffix: ".doc"},
+	} {
+		tracker.AddFileIfPDF(file)
 	}
 
-	for i, file := range files {
-		tracker.AddFileIfPDF(fmt.Sprintf("File%d: ", i+1), file)
-	}
-
-	if len(tracker.files) != 2 {
-		t.Fatalf("Expected 2 PDF files, got %d", len(tracker.files))
-	}
-
-	// Check specific files were added
-	expectedFiles := []string{"File1: doc1.pdf", "File3: doc3.pdf"}
-	for i, expected := range expectedFiles {
-		if tracker.files[i] != expected {
-			t.Errorf("File %d: expected '%s', got '%s'", i, expected, tracker.files[i])
-		}
+	if got := names(tracker.SnapshotFiles()); !slices.Equal(got, []string{"doc1.pdf", "doc3.pdf"}) {
+		t.Errorf("Expected [doc1.pdf doc3.pdf], got %q", got)
 	}
 }
 
 func TestFileTracker_EdgeCases(t *testing.T) {
-	tracker := NewFileTracker("Test")
-
-	// Test with empty file name
-	emptyFile := structs.File{Name: "", Suffix: ".pdf"}
-	tracker.AddFileIfPDF("Empty: ", emptyFile)
-
-	if len(tracker.files) != 1 {
-		t.Errorf("Expected 1 file even with empty name, got %d", len(tracker.files))
+	// Empty file name with a .pdf suffix
+	var tracker FileTracker
+	tracker.AddFileIfPDF(structs.File{Name: "", Suffix: ".pdf"})
+	if got := tracker.SnapshotFiles(); len(got) != 1 {
+		t.Errorf("Expected 1 file even with empty name, got %d", len(got))
 	}
 
-	if tracker.files[0] != "Empty: " {
-		t.Errorf("Expected 'Empty: ', got '%s'", tracker.files[0])
+	// A name ending in 'pdf' but not '.pdf'
+	var tracker2 FileTracker
+	tracker2.AddFileIfPDF(structs.File{Name: "mypdf"})
+	if got := tracker2.SnapshotFiles(); len(got) != 0 {
+		t.Errorf("Expected 0 files for name ending in 'pdf' but not '.pdf', got %d", len(got))
 	}
 
-	// Test with file that ends with 'pdf' but not '.pdf'
-	tracker2 := NewFileTracker("Test")
-	notPdfFile := structs.File{Name: "mypdf", Suffix: ""}
-	tracker2.AddFileIfPDF("", notPdfFile)
-
-	if len(tracker2.files) != 0 {
-		t.Errorf("Expected 0 files for name ending in 'pdf' but not '.pdf', got %d", len(tracker2.files))
-	}
-
-	// Test with file that contains .pdf but doesn't end with it
-	tracker3 := NewFileTracker("Test")
-	containsPdfFile := structs.File{Name: "file.pdf.backup", Suffix: ".backup"}
-	tracker3.AddFileIfPDF("", containsPdfFile)
-
-	if len(tracker3.files) != 0 {
-		t.Errorf("Expected 0 files for name containing '.pdf' but not ending with it, got %d", len(tracker3.files))
+	// A name containing .pdf but not ending with it
+	var tracker3 FileTracker
+	tracker3.AddFileIfPDF(structs.File{Name: "file.pdf.backup", Suffix: ".backup"})
+	if got := tracker3.SnapshotFiles(); len(got) != 0 {
+		t.Errorf("Expected 0 files for name containing '.pdf' but not ending with it, got %d", len(got))
 	}
 }
 
 func TestFileTracker_ConcurrentAccess(t *testing.T) {
-	tracker := NewFileTracker("Test")
+	var tracker FileTracker
 	var wg sync.WaitGroup
 	numGoroutines := 100
 
@@ -178,17 +128,13 @@ func TestFileTracker_ConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			file := structs.File{
-				Name:   fmt.Sprintf("doc%d.pdf", id),
-				Suffix: ".pdf",
-			}
-			tracker.AddFileIfPDF("", file)
+			tracker.AddFileIfPDF(structs.File{Name: fmt.Sprintf("doc%d.pdf", id), Suffix: ".pdf"})
 		}(i)
 	}
 
 	wg.Wait()
 
-	if len(tracker.files) != numGoroutines {
-		t.Errorf("Expected %d files, got %d", numGoroutines, len(tracker.files))
+	if got := tracker.SnapshotFiles(); len(got) != numGoroutines {
+		t.Errorf("Expected %d files, got %d", numGoroutines, len(got))
 	}
 }

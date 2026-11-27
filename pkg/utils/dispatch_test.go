@@ -1273,7 +1273,6 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 	// PDF - buildNamedZip's one-byte bodies are what it holds.
 	const member = "inner.pdf"
 	archive := structs.ToFile(buildNamedZip(t, []string{member}), "bundle.zip", -1, "")
-	row := archive.Name + " -> " + member
 
 	// The checks that read an archive's member NAMES: switching all of them off
 	// is what empties the file-list scope, one of them back on is what fills it.
@@ -1302,8 +1301,11 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 			t.Cleanup(resetGlobalScanState)
 			_, _, tracked := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
 
-			if got := slices.Contains(tracked, row); got != wantTracked {
-				t.Errorf("pdf_files holds %q: %v, want %v (report: %v)", row, got, wantTracked, tracked)
+			got := slices.ContainsFunc(tracked, func(f structs.File) bool {
+				return f.ArchiveName == archive.Name && f.Name == member
+			})
+			if got != wantTracked {
+				t.Errorf("pdf_files holds %s > %s: %v, want %v (report: %+v)", archive.Name, member, got, wantTracked, tracked)
 			}
 		})
 	}

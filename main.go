@@ -244,7 +244,7 @@ func main() {
 				// Get collector name from config
 				collectorName := generalConfig.Operation["main"].Collector
 
-				jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), res.PDFFiles, res.Diagnostics)
+				jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
 				if err != nil {
 					scanErrors <- fmt.Errorf("formatting error: %v", err)
 					return
@@ -318,7 +318,7 @@ func main() {
 
 		// Generate JSON result (needed for HTML and JSON output)
 		formatter := jsonformatter.NewJSONFormatter()
-		jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), res.PDFFiles, res.Diagnostics)
+		jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
 		if err != nil {
 			outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
 			os.Exit(1)

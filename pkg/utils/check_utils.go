@@ -295,7 +295,7 @@ func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, nu
 // for the same reason.
 func applyFileChecks(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, files []structs.File, begin func(int) func(int)) []structs.Message {
 	for _, file := range files {
-		sink.pdfs.AddFileIfPDF("", file)
+		sink.pdfs.AddFileIfPDF(file)
 	}
 	marks := sink.rules.local(checks.ScopeFile, entries)
 	workItems := filterChecksForFiles(entries, checks.ScopeFile, files, marks)
@@ -585,7 +585,7 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 		if ctx.Err() != nil {
 			break
 		}
-		sink.pdfs.AddFileIfPDF(archiveFile.Name+" -> ", archivedFile)
+		sink.pdfs.AddFileIfPDF(archivedFile)
 
 		for _, entry := range scratch.match(entries, archivedFile) {
 			ret, failed := safeRunCheck(ctx, sink, entry, archivedFile, checks.ScopeArchiveFileList)
@@ -932,9 +932,9 @@ func noFilesNotice() structs.Message {
 // structs.Diagnostic for who may see which.
 //
 // The third return value is the run's PDF list: top-level files named like a
-// PDF in input order, then archive members ("archive -> member") in the order
-// the archive walks reached them, which varies with the pool.
-func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File, progress ProgressCallback) ([]structs.Message, []structs.Diagnostic, []string) {
+// PDF in input order, then archive members (as the walk built their File) in
+// the order the archive walks reached them, which varies with the pool.
+func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File, progress ProgressCallback) ([]structs.Message, []structs.Diagnostic, []structs.File) {
 	if plan == nil {
 		panic("utils: ApplyAllChecks requires a compiled *checks.Plan")
 	}

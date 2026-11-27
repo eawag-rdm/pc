@@ -527,7 +527,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	transient := res.Transient || structs.AnyTransient(soft)
 
 	formatter := jsonformatter.NewJSONFormatter()
-	jsonResult, err := formatter.FormatResultsCompact(messages, res.PDFFiles, nil)
+	jsonResult, err := formatter.FormatResultsCompact(messages, jsonformatter.PDFNames(res.PDFFiles), nil)
 	if err != nil {
 		return nil, 0, 0, false, CodeInternalError, ""
 	}

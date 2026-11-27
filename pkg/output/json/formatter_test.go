@@ -68,6 +68,24 @@ func TestFormatResults_NilPDFFiles(t *testing.T) {
 	}
 }
 
+// TestPDFNames pins the legacy pdf_files spelling: a top-level file by its
+// Name, a member as "<archive> -> <member>".
+func TestPDFNames(t *testing.T) {
+	archive := structs.File{Path: "/scan/a/data.zip", Name: "data.zip", DisplayName: "data.zip"}
+	pdfs := []structs.File{
+		{Path: "/scan/manual.pdf", Name: "manual.pdf", RelPath: "manual.pdf", Suffix: ".pdf"},
+		structs.NewMember(archive, "docs/guide.pdf", 100),
+	}
+	got := PDFNames(pdfs)
+	want := []string{"manual.pdf", "data.zip -> docs/guide.pdf"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("PDFNames = %q, want %q", got, want)
+	}
+	if got := PDFNames(nil); got == nil || len(got) != 0 {
+		t.Errorf("PDFNames(nil) = %#v, want an empty non-nil slice", got)
+	}
+}
+
 func TestFormatResults_WithMessages(t *testing.T) {
 	formatter := NewJSONFormatter()
 

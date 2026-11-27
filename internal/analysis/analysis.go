@@ -35,7 +35,7 @@ type Result struct {
 	Diagnostics []structs.Diagnostic
 	// PDFFiles is the run's PDF list (utils.ApplyAllChecks says in which
 	// order). It belongs to this run alone: nothing carries it across runs.
-	PDFFiles []string
+	PDFFiles []structs.File
 	// Transient reports whether any of Messages records something the scan
 	// could not read this time, which makes the result unfit for a cache.
 	// A message a caller appends afterwards is not counted.

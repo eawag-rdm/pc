@@ -206,6 +206,22 @@ func buildScanResult(messages []structs.Message, pdfFiles []string, diagnostics 
 	return result
 }
 
+// PDFNames renders the run's PDF list the way pdf_files has always spelled
+// it: a top-level file by its Name, a member as "<archive> -> <member>". A
+// member's ArchiveName is its archive's display name, which every collector
+// sets equal to the archive's Name, the string the engine wrote here before.
+func PDFNames(pdfs []structs.File) []string {
+	names := make([]string, len(pdfs))
+	for i, f := range pdfs {
+		if f.ArchiveName != "" {
+			names[i] = f.ArchiveName + " -> " + f.Name
+		} else {
+			names[i] = f.Name
+		}
+	}
+	return names
+}
+
 // subjectKey creates a unique key for a subject considering archive context
 func subjectKey(displayName, archiveName string) string {
 	if archiveName != "" {

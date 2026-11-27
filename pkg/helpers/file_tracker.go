@@ -13,33 +13,26 @@ import (
 type FileTracker struct {
 	// files is unexported on purpose: it is mutated under mu, so an exported
 	// field would be a racy bypass of SnapshotFiles.
-	files  []string
-	Header string
-	mu     sync.Mutex
+	files []structs.File
+	mu    sync.Mutex
 }
 
-func NewFileTracker(header string) *FileTracker {
-	return &FileTracker{
-		files:  make([]string, 0),
-		Header: header,
+// AddFileIfPDF records file if its name ends in ".pdf". A member is recorded
+// as the File the walk built for it, ArchiveName and all.
+func (ft *FileTracker) AddFileIfPDF(file structs.File) {
+	if file.Suffix != ".pdf" && !strings.HasSuffix(file.Name, ".pdf") {
+		return
 	}
-}
-
-func (ft *FileTracker) AddFileIfPDF(note string, file structs.File) {
 	ft.mu.Lock()
-	defer ft.mu.Unlock()
-	if file.Suffix == ".pdf" {
-		ft.files = append(ft.files, note+file.Name)
-	} else if strings.HasSuffix(file.Name, ".pdf") {
-		ft.files = append(ft.files, note+file.Name)
-	}
+	ft.files = append(ft.files, file)
+	ft.mu.Unlock()
 }
 
 // SnapshotFiles returns a copy of the tracked files taken under the tracker's
 // lock. It is the only way out of the tracker: ft.files is mutated under ft.mu
 // by AddFileIfPDF, so any unsynchronized read would be a data race.
-func (ft *FileTracker) SnapshotFiles() []string {
+func (ft *FileTracker) SnapshotFiles() []structs.File {
 	ft.mu.Lock()
 	defer ft.mu.Unlock()
-	return append([]string(nil), ft.files...)
+	return append([]structs.File(nil), ft.files...)
 }
