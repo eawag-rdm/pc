@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"hash/crc32"
-	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -22,9 +22,7 @@ func write7z(t *testing.T, body, next []byte) structs.File {
 	out = binary.LittleEndian.AppendUint32(out, crc32.ChecksumIEEE(start))
 	out = append(append(append(out, start...), body...), next...)
 	path := filepath.Join(t.TempDir(), "bad.7z")
-	if err := os.WriteFile(path, out, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, out)
 	return structs.ToFile(path, "", -1, "")
 }
 

@@ -10,12 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
@@ -326,32 +326,6 @@ func fakeCKAN(t *testing.T, mu *sync.Mutex, seen map[string]string) *httptest.Se
 	}))
 }
 
-// ckanObservation records, per requested package id, the raw Authorization
-// header CKAN received for that id. It is keyed by the unique package id (which
-// is itself derived from the request index), so no two concurrent requests
-// alias the same slot.
-type ckanObservation struct {
-	mu   sync.Mutex
-	seen map[string]string
-}
-
-// observingCKAN returns a fake CKAN that records the Authorization header per
-// requested package id into obs. Unlike fakeCKAN's plain map, the caller owns
-// obs and can assert per-request isolation after the run.
-func observingCKAN(t *testing.T, obs *ckanObservation) *httptest.Server {
-	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Query().Get("id")
-		obs.mu.Lock()
-		obs.seen[id] = r.Header.Get("Authorization")
-		obs.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"success":true,"result":{"resources":[`+
-			`{"url_type":"link","url":"https://example.org/external.csv","name":"external.csv","size":10}`+
-			`]}}`)
-	}))
-}
-
 func ckanPCConfig(ckanURL string) *config.Config {
 	return &config.Config{
 		General: &config.GeneralConfig{
@@ -473,8 +447,9 @@ func mapKeys(m map[string]json.RawMessage) []string {
 // is aliased/overwritten by another index). Run under -race to also catch
 // shared-map mutation of the per-request token context.
 func TestHandler_Analyze_NoTokenBleed(t *testing.T) {
-	obs := &ckanObservation{seen: make(map[string]string)}
-	ckan := observingCKAN(t, obs)
+	var mu sync.Mutex
+	seen := map[string]string{}
+	ckan := fakeCKAN(t, &mu, seen)
 	defer ckan.Close()
 
 	pcConfig := ckanPCConfig(ckan.URL)
@@ -505,16 +480,16 @@ func TestHandler_Analyze_NoTokenBleed(t *testing.T) {
 	}
 	wg.Wait()
 
-	obs.mu.Lock()
-	defer obs.mu.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
 	// Every request index must have been observed exactly once, carrying ITS OWN
 	// token. Verifying per-index (rather than ranging an aliasing map) catches a
 	// regression where one request's token bleeds into another's CKAN call.
-	if len(obs.seen) != n {
-		t.Fatalf("expected %d distinct package_show calls, observed %d: %v", n, len(obs.seen), obs.seen)
+	if len(seen) != n {
+		t.Fatalf("expected %d distinct package_show calls, observed %d: %v", n, len(seen), seen)
 	}
 	for i := 0; i < n; i++ {
-		gotToken, ok := obs.seen[pkgs[i]]
+		gotToken, ok := seen[pkgs[i]]
 		if !ok {
 			t.Errorf("request %d (%q) was never observed at CKAN", i, pkgs[i])
 			continue
@@ -668,26 +643,9 @@ func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 	t.Helper()
 
 	storage := t.TempDir()
-	// CKAN FileStore sharded layout: resources/<id[:3]>/<id[3:6]>/<id[6:]>.
-	const resourceID = "abcdef0123456789"
-	dir := filepath.Join(storage, "resources", resourceID[:3], resourceID[3:6])
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir storage: %v", err)
-	}
 	// Minimal but valid-enough PDF bytes; checks only need a readable file.
-	pdfPath := filepath.Join(dir, resourceID[6:])
-	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n%%EOF\n"), 0o644); err != nil {
-		t.Fatalf("write pdf: %v", err)
-	}
-
-	resourceURL := fmt.Sprintf("https://ckan.example.org/dataset/x/resource/%s/download/report.pdf", resourceID)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, fmt.Sprintf(
-			`{"success":true,"result":{"name":"pdf-pkg","resources":[`+
-				`{"url_type":"upload","url":%q,"name":"report.pdf","size":15}`+
-				`]}}`, resourceURL))
-	}))
+	server := testkit.FakeCKAN(t, storage, "pdf-pkg", "", "",
+		testkit.Upload{ID: "abcdef0123456789", Name: "report.pdf", Data: []byte("%PDF-1.4\n%%EOF\n")})
 
 	// Load the real default config so every check (IsValidName, IsFreeOfKeywords,
 	// ...) has its populated Tests/General entries, then point the CkanCollector

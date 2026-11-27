@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/eawag-rdm/pc/internal/testkit"
 )
 
 // TestMain asserts the lazy-init guarantee mechanically before ANY test in
@@ -33,51 +35,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// writeMinimalPDF builds a valid single-font PDF with one page per text,
-// recording object offsets while writing so the xref table is always correct
-// (hand-written fixtures rot invisibly: PDFium silently rebuilds broken
-// xrefs, so a stale fixture still parses but exercises the recovery path).
-// Texts must not contain (, ) or backslashes.
-func writeMinimalPDF(texts ...string) []byte {
-	var buf bytes.Buffer
-	offsets := []int{0} // object 0 is the free head
-	writeObj := func(body string) {
-		offsets = append(offsets, buf.Len())
-		fmt.Fprintf(&buf, "%s\n", body)
-	}
-
-	buf.WriteString("%PDF-1.4\n")
-
-	n := len(texts)
-	fontObj := 3 + 2*n
-	kids := make([]string, n)
-	for i := range texts {
-		kids[i] = fmt.Sprintf("%d 0 R", 3+2*i)
-	}
-	writeObj("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj")
-	writeObj(fmt.Sprintf("2 0 obj << /Type /Pages /Kids [%s] /Count %d >> endobj", strings.Join(kids, " "), n))
-	for i, text := range texts {
-		pageObj := 3 + 2*i
-		contentObj := pageObj + 1
-		writeObj(fmt.Sprintf("%d 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << /Font << /F1 %d 0 R >> >> >> endobj", pageObj, contentObj, fontObj))
-		stream := fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%s) Tj ET", text)
-		writeObj(fmt.Sprintf("%d 0 obj << /Length %d >> stream\n%s\nendstream endobj", contentObj, len(stream), stream))
-	}
-	writeObj(fmt.Sprintf("%d 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj", fontObj))
-
-	xrefStart := buf.Len()
-	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(offsets))
-	for _, off := range offsets[1:] {
-		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
-	}
-	fmt.Fprintf(&buf, "trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), xrefStart)
-	return buf.Bytes()
-}
-
 var testPDFLimits = PDFLimits{MaxFileBytes: 5 * 1024 * 1024, MaxPages: 500, MaxTextBytes: 10 * 1024 * 1024, Timeout: 30 * time.Second}
 
 func TestReadPDFExtractsPerPageText(t *testing.T) {
-	data := writeMinimalPDF("alpha secret on page one", "beta token on page two")
+	data := testkit.PDF("alpha secret on page one", "beta token on page two")
 	pages, truncated, err := ReadPDF(context.Background(), data, testPDFLimits)
 	assert.NoError(t, err)
 	assert.False(t, truncated)
@@ -89,7 +50,7 @@ func TestReadPDFExtractsPerPageText(t *testing.T) {
 func TestReadPDFPageCapRejectsWholeDocument(t *testing.T) {
 	// All-or-nothing: over the ceiling, NOTHING is extracted - a partial
 	// scan would report a long document as checked when most of it wasn't.
-	data := writeMinimalPDF("page one text", "page two text", "page three hidden", "page four hidden", "page five hidden")
+	data := testkit.PDF("page one text", "page two text", "page three hidden", "page four hidden", "page five hidden")
 	limits := testPDFLimits
 	limits.MaxPages = 2
 	pages, truncated, err := ReadPDF(context.Background(), data, limits)
@@ -106,7 +67,7 @@ func TestReadPDFPageCapRejectsWholeDocument(t *testing.T) {
 }
 
 func TestReadPDFFileSizeGate(t *testing.T) {
-	data := writeMinimalPDF("some text")
+	data := testkit.PDF("some text")
 	limits := testPDFLimits
 	limits.MaxFileBytes = int64(len(data)) - 1
 	_, _, err := ReadPDF(context.Background(), data, limits)
@@ -119,7 +80,7 @@ func TestReadPDFFileSizeGate(t *testing.T) {
 }
 
 func TestReadPDFTextCap(t *testing.T) {
-	data := writeMinimalPDF("word " + strings.Repeat("filler ", 50))
+	data := testkit.PDF("word " + strings.Repeat("filler ", 50))
 	limits := testPDFLimits
 	limits.MaxTextBytes = 16
 	pages, truncated, err := ReadPDF(context.Background(), data, limits)
@@ -136,7 +97,7 @@ func TestReadPDFDamagedMiddlePageKeepsIndexes(t *testing.T) {
 	// Middle Kids entry points at a nonexistent object. Whether PDFium
 	// surfaces that as a load error or as an empty page, the damaged page
 	// must keep a placeholder so later pages still cite the right "page N".
-	data := writeMinimalPDF("first page text", "second page text", "third page text")
+	data := testkit.PDF("first page text", "second page text", "third page text")
 	data = bytes.Replace(data, []byte("/Kids [3 0 R 5 0 R 7 0 R]"), []byte("/Kids [3 0 R 99 0 R 7 0 R]"), 1)
 	pages, truncated, err := ReadPDF(context.Background(), data, testPDFLimits)
 	assert.NoError(t, err)
@@ -157,7 +118,7 @@ func TestReadPDFMalformed(t *testing.T) {
 }
 
 func TestReadPDFFailClosedLimits(t *testing.T) {
-	data := writeMinimalPDF("text")
+	data := testkit.PDF("text")
 	_, _, err := ReadPDF(context.Background(), data, PDFLimits{MaxFileBytes: 1 << 20, MaxPages: 0, MaxTextBytes: 1024})
 	assert.Error(t, err)
 	_, _, err = ReadPDF(context.Background(), data, PDFLimits{MaxFileBytes: 1 << 20, MaxPages: 10, MaxTextBytes: 0})
@@ -179,7 +140,7 @@ func TestReadPDFTimeoutDiscardsContent(t *testing.T) {
 	// check, so the outcome is deterministic however the extraction is
 	// scheduled - and it is the worker that ends it, inside the job, which is
 	// why this costs no process.
-	data := writeMinimalPDF("timeout page one", "timeout page two")
+	data := testkit.PDF("timeout page one", "timeout page two")
 	limits := testPDFLimits
 	limits.Timeout = time.Nanosecond
 	pages, truncated, err := ReadPDF(context.Background(), data, limits)
@@ -214,7 +175,7 @@ func benchmarkPDFPages(pageCount int) []byte {
 	for i := range texts {
 		texts[i] = strings.Repeat("benchmark page text with several words ", 20)
 	}
-	return writeMinimalPDF(texts...)
+	return testkit.PDF(texts...)
 }
 
 func BenchmarkReadPDFSinglePage(b *testing.B) { benchmarkReadPDF(b, benchmarkPDFPages(1)) }
@@ -228,7 +189,7 @@ func BenchmarkReadPDFNearGate(b *testing.B) {
 	for size := 0; size < 1<<20; size += pageText {
 		pages = append(pages, strings.Repeat("near gate filler words ", pageText/23))
 	}
-	data := writeMinimalPDF(pages...)
+	data := testkit.PDF(pages...)
 	if len(data) < 1<<20 {
 		b.Fatalf("fixture is %d bytes, want at least 1 MiB", len(data))
 	}
@@ -350,7 +311,7 @@ func TestPDFRuntimeRetriesFailedInitAfterCooldown(t *testing.T) {
 	assert.Equal(t, 1, calls, "init must not be retried inside the cooldown")
 
 	// Callers keep seeing the runtime sentinel, unchanged by the retry logic.
-	_, _, rerr := ReadPDF(context.Background(), writeMinimalPDF("some text"), testPDFLimits)
+	_, _, rerr := ReadPDF(context.Background(), testkit.PDF("some text"), testPDFLimits)
 	assert.ErrorIs(t, rerr, ErrPDFRuntime)
 	assert.Equal(t, 1, calls)
 
@@ -438,7 +399,7 @@ func TestReadPDFCancelledBeforeAnyWork(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	pages, truncated, err := ReadPDF(ctx, writeMinimalPDF("never extracted"), testPDFLimits)
+	pages, truncated, err := ReadPDF(ctx, testkit.PDF("never extracted"), testPDFLimits)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, pages)
 	assert.False(t, truncated)
@@ -459,7 +420,7 @@ func TestReadPDFAbandonedWorkerWaitReportsCancellation(t *testing.T) {
 	// the cut lands where the wait gives up - the one place where a context
 	// that reports itself done without an error of its own would otherwise
 	// return no content and no error at all.
-	done := readPDFAsync(&errAfter{Context: cancelledContext(), limit: 2}, writeMinimalPDF("some text"), testPDFLimits)
+	done := readPDFAsync(&errAfter{Context: cancelledContext(), limit: 2}, testkit.PDF("some text"), testPDFLimits)
 	select {
 	case got := <-done:
 		assert.ErrorIs(t, got.err, context.Canceled, "a queue must not be reported as an engine that failed")
@@ -503,7 +464,7 @@ func TestReadPDFCancellationAbortsRunningScan(t *testing.T) {
 	// content may reach the caller - partial content on abort would make
 	// findings depend on how far the machine got.
 	pool := singleWorkerPool(t)
-	data := writeMinimalPDF("first page text", "second page text", "third page text")
+	data := testkit.PDF("first page text", "second page text", "third page text")
 	// A warm worker in the pool, so acquisition never consults the context and
 	// the cut lands where this test says it does.
 	_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
@@ -525,7 +486,7 @@ func TestReadPDFCancellationDuringExtractionDiscardsEverything(t *testing.T) {
 	// the caller's own abort. The caller must be told its own cause, get no
 	// content, and not be left waiting on a process that will never reply.
 	pool := stubWorkerPool(t, stubStopMidJob)
-	data := writeMinimalPDF("first page text", "second page text")
+	data := testkit.PDF("first page text", "second page text")
 	// The stub answers its first job, which warms the pool: acquisition below
 	// then takes that worker without ever consulting the context.
 	_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
@@ -568,7 +529,7 @@ func TestReadPDFCancelledAnswerWithinGraceKeepsTheWorker(t *testing.T) {
 	timings := testPDFPoolTimings()
 	timings.grace = 10 * time.Second
 	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 1, timings))
-	data := writeMinimalPDF("cancelled but answered")
+	data := testkit.PDF("cancelled but answered")
 	_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
 	require.NoError(t, err)
 	warm := <-pool.idle
@@ -586,7 +547,7 @@ func TestReadPDFCancelledAnswerWithinGraceKeepsTheWorker(t *testing.T) {
 func TestReadPDFConcurrentBatch(t *testing.T) {
 	// Double-checked lazy init plus pool under concurrency: more goroutines
 	// than the pool has workers.
-	data := writeMinimalPDF("concurrent page")
+	data := testkit.PDF("concurrent page")
 	done := make(chan error, 12)
 	for i := 0; i < 12; i++ {
 		go func() {

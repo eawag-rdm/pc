@@ -3,12 +3,12 @@ package utils
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -22,9 +22,7 @@ func writeTempFiles(t *testing.T, n int) []structs.File {
 	files := make([]structs.File, 0, n)
 	for i := 0; i < n; i++ {
 		path := filepath.Join(dir, "file"+string(rune('a'+i))+".txt")
-		if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
-			t.Fatalf("write temp file: %v", err)
-		}
+		testkit.WriteFile(t, path, []byte("hello"))
 		files = append(files, structs.File{Name: filepath.Base(path), Path: path})
 	}
 	return files

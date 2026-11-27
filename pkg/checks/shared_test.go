@@ -1,10 +1,6 @@
 package checks_test
 
 import (
-	"archive/tar"
-	"archive/zip"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"fmt"
 	"os"
@@ -13,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -26,49 +23,6 @@ import (
 
 const sharedDocument = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`
 
-// sharedZipBytes is a zip of members, in the order given.
-func sharedZipBytes(t *testing.T, members ...[2]string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, m := range members {
-		w, err := zw.Create(m[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte(m[1])); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
-// sharedTarGzBytes is a tar.gz of members, in the order given.
-func sharedTarGzBytes(t *testing.T, members ...[2]string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for _, m := range members {
-		if err := tw.WriteHeader(&tar.Header{Name: m[0], Mode: 0o600, Size: int64(len(m[1])), Typeflag: tar.TypeReg}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write([]byte(m[1])); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 // sharedFiles writes the package both content checks read: top-level
 // containers with text, without text and unparsable; a plain file; a zip and
 // a tar.gz with a text member, a docx member and a member over the member
@@ -76,23 +30,21 @@ func sharedTarGzBytes(t *testing.T, members ...[2]string) []byte {
 func sharedFiles(t *testing.T) []structs.File {
 	t.Helper()
 	dir := t.TempDir()
-	docx := sharedZipBytes(t, [2]string{"word/document.xml", sharedDocument})
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
 	big := strings.Repeat("token ", 1000) // over sharedGeneral's member size
 	var files []structs.File
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, p, data)
 		files = append(files, structs.ToFile(p, "", -1, ""))
 	}
 	write("notes.docx", docx)
-	write("broken.docx", sharedZipBytes(t, [2]string{"word/document.xml", sharedDocument}, [2]string{"word/document.xml", sharedDocument}))
-	write("scan.pdf", checks.BuildTestPDFForTest("token = abc", "page two"))
-	write("blank.pdf", checks.BuildTestPDFForTest(""))
+	write("broken.docx", testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument}, testkit.Member{"word/document.xml", sharedDocument}))
+	write("scan.pdf", testkit.PDF("token = abc", "page two"))
+	write("blank.pdf", testkit.PDF(""))
 	write("plain.txt", []byte("token = abc\n"))
-	write("data.zip", sharedZipBytes(t, [2]string{"inner.txt", "token = abc\n"}, [2]string{"memo.docx", string(docx)}, [2]string{"big.txt", big}, [2]string{"last.txt", "token\n"}))
-	write("tree.tar.gz", sharedTarGzBytes(t, [2]string{"a/inner.txt", "token = abc\n"}, [2]string{"a/memo.docx", string(docx)}, [2]string{"a/big.txt", big}))
+	write("data.zip", testkit.Zip(t, testkit.Member{"inner.txt", "token = abc\n"}, testkit.Member{"memo.docx", string(docx)}, testkit.Member{"big.txt", big}, testkit.Member{"last.txt", "token\n"}))
+	write("tree.tar.gz", testkit.TarGz(t, testkit.Member{"a/inner.txt", "token = abc\n"}, testkit.Member{"a/memo.docx", string(docx)}, testkit.Member{"a/big.txt", big}))
 	return files
 }
 
@@ -327,13 +279,11 @@ func TestSharedInvariantMatrix(t *testing.T) {
 func manyFiles(t *testing.T) []structs.File {
 	t.Helper()
 	dir := t.TempDir()
-	docx := sharedZipBytes(t, [2]string{"word/document.xml", sharedDocument})
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
 	var files []structs.File
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, p, data)
 		files = append(files, structs.ToFile(p, "", -1, ""))
 	}
 	for i := range 48 {
@@ -341,7 +291,7 @@ func manyFiles(t *testing.T) []structs.File {
 		write(fmt.Sprintf("plain_%02d.txt", i), []byte("token = abc\n"))
 	}
 	for i := range 8 {
-		write(fmt.Sprintf("data_%d.zip", i), sharedZipBytes(t, [2]string{"memo.docx", string(docx)}, [2]string{"inner.txt", "token\n"}))
+		write(fmt.Sprintf("data_%d.zip", i), testkit.Zip(t, testkit.Member{"memo.docx", string(docx)}, testkit.Member{"inner.txt", "token\n"}))
 	}
 	return files
 }
@@ -424,17 +374,15 @@ func TestSharedBenchWorkload(t *testing.T) {
 	var files []structs.File
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, p, data)
 		files = append(files, structs.ToFile(p, "", -1, ""))
 	}
 	for i := range 10 {
 		write(fmt.Sprintf("report_%02d.docx", i), docx)
-		write(fmt.Sprintf("scan_%02d.pdf", i), checks.BuildTestPDFForTest(fmt.Sprintf("page one of scan %d", i), "the password is on page two"))
+		write(fmt.Sprintf("scan_%02d.pdf", i), testkit.PDF(fmt.Sprintf("page one of scan %d", i), "the password is on page two"))
 	}
-	memo := sharedZipBytes(t, [2]string{"word/document.xml", sharedDocument})
-	write("memos.zip", sharedZipBytes(t, [2]string{"docs/memo_0.docx", string(memo)}, [2]string{"docs/memo_1.docx", string(memo)}, [2]string{"docs/memo_2.docx", string(memo)}))
+	memo := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
+	write("memos.zip", testkit.Zip(t, testkit.Member{"docs/memo_0.docx", string(memo)}, testkit.Member{"docs/memo_1.docx", string(memo)}, testkit.Member{"docs/memo_2.docx", string(memo)}))
 	res := runShared(t, sharedOpts{keywords: true, secrets: true}, files)
 	if res.extractions != 20 || res.walks != 1 {
 		t.Errorf("want 20 extractions and 1 walk, got %d and %d", res.extractions, res.walks)

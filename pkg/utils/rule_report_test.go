@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
@@ -93,9 +94,7 @@ func ruleReportFiles(t *testing.T, names ...string) []structs.File {
 	files := make([]structs.File, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("harmless\n"), 0o600); err != nil {
-			t.Fatalf("write fixture %q: %v", name, err)
-		}
+		testkit.WriteFile(t, path, []byte("harmless\n"))
 		files = append(files, structs.ToFile(path, name, -1, ""))
 	}
 	return files
@@ -280,9 +279,7 @@ func TestRuleReportOverlapFollowsTheUnits(t *testing.T) {
 	files := ruleReportFiles(t, "alpha.csv", "alpha_two.csv", "beta.csv", "gamma.txt")
 	// ruleReportFiles writes nothing a keyword rule matches, so alpha.csv - the
 	// file both same-keyword rules admit - is given the keyword they share.
-	if err := os.WriteFile(files[0].Path, []byte("password\n"), 0o600); err != nil {
-		t.Fatalf("write the shared keyword: %v", err)
-	}
+	testkit.WriteFile(t, files[0].Path, []byte("password\n"))
 	cfg := planConfig(nil)
 	// The two rules of one keyword set are only a config at all because they
 	// fold case differently - the loader refuses a pair binding one set where
@@ -561,11 +558,9 @@ func TestRuleReportEmptyArchiveIsNotEvidence(t *testing.T) {
 func TestRuleReportArchiveMemberScopeStaysSilent(t *testing.T) {
 	cfg := planConfig(nil)
 	cfg.Rules = []config.RuleSpec{
-		memberRule("member-nowhere", []string{"^no-such-dir/"}, false),
-		// The pair binds one keyword set, so the case folding is what keeps the
-		// loader from reading the second rule as the first said twice. Neither
-		// pattern has a letter to fold, and neither matches a member either way.
-		memberRule("member-elsewhere", []string{"^also-not/"}, true),
+		testkit.MemberRule("member-nowhere", []string{"^no-such-dir/"}, false),
+
+		testkit.MemberRule("member-elsewhere", []string{"^also-not/"}, true),
 	}
 	plan := compilePlan(t, cfg)
 
@@ -604,9 +599,7 @@ func TestRuleReportArchiveMemberScopeStaysSilent(t *testing.T) {
 func TestRuleReportRepositoryScopeStaysSilent(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "readme.md")
-	if err := os.WriteFile(readme, []byte("lists nothing\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, readme, []byte("lists nothing\n"))
 	files := []structs.File{
 		{Path: readme, Name: "readme.md", RelPath: "docs/readme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "raw/data.csv"},

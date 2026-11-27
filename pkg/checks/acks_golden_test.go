@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -107,30 +107,8 @@ func ackGeneral() *config.GeneralConfig {
 func writeAckFile(t *testing.T, name string, data []byte) structs.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, data)
 	return structs.ToFile(path, name, -1, "")
-}
-
-// zipBytes is a zip of the given members, in order.
-func zipBytes(t *testing.T, members ...zipMember) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, m := range members {
-		w, err := zw.Create(m.name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte(m.content)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
 }
 
 // loadAckSkips reads ackSkipsPath into the skips it holds, by id.
@@ -209,19 +187,19 @@ func typedAcks(file structs.File, s readers.Skip) ackRun {
 func encryptedTestPDF() []byte {
 	enc := "trailer << /Encrypt << /Filter /Standard /V 1 /R 2 /O <" + strings.Repeat("ab", 32) + "> /U <" + strings.Repeat("cd", 32) +
 		"> /P -4 >> /ID [<" + strings.Repeat("00", 16) + "> <" + strings.Repeat("00", 16) + ">] "
-	return bytes.Replace(buildTestPDF("secret"), []byte("trailer << "), []byte(enc), 1)
+	return bytes.Replace(testkit.PDF("secret"), []byte("trailer << "), []byte(enc), 1)
 }
 
 const ackXLSXNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
 
 // partialXLSX has a row the library cannot parse, beside a readable one.
 func partialXLSX(t *testing.T) []byte {
-	return zipBytes(t,
-		zipMember{"xl/workbook.xml", `<workbook ` + ackXLSXNS + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>`},
-		zipMember{"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`},
-		zipMember{"xl/styles.xml", `<styleSheet ` + ackXLSXNS + `/>`},
-		zipMember{"xl/sharedStrings.xml", `<sst><si><t>password</t></si></sst>`},
-		zipMember{"xl/worksheets/sheet1.xml", `<worksheet ` + ackXLSXNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>99</v></c></row></sheetData></worksheet>`},
+	return testkit.Zip(t,
+		testkit.Member{"xl/workbook.xml", `<workbook ` + ackXLSXNS + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>`},
+		testkit.Member{"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`},
+		testkit.Member{"xl/styles.xml", `<styleSheet ` + ackXLSXNS + `/>`},
+		testkit.Member{"xl/sharedStrings.xml", `<sst><si><t>password</t></si></sst>`},
+		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + ackXLSXNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>99</v></c></row></sheetData></worksheet>`},
 	)
 }
 
@@ -275,45 +253,33 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		return extractAcks(t, structs.File{Path: path, Name: "dir.pdf"}, ackLimits)
 	},
 	"file-ooxml-declared": func(t *testing.T) ackRun {
-		var buf bytes.Buffer
-		zw := zip.NewWriter(&buf)
-		w, err := zw.CreateRaw(&zip.FileHeader{Name: "xl/worksheets/sheet1.xml", Method: zip.Deflate, UncompressedSize64: 1 << 40, CompressedSize64: 8})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte{0x07, 0xff, 0xff, 0xff, 0, 0, 0, 0}); err != nil {
-			t.Fatal(err)
-		}
-		if err := zw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return extractAcks(t, writeAckFile(t, "bomb.xlsx", buf.Bytes()), ackLimits)
+		return extractAcks(t, writeAckFile(t, "bomb.xlsx", testkit.DeclaredZip(t, "xl/worksheets/sheet1.xml", 1<<40)), ackLimits)
 	},
 	"file-ooxml-unparsable": func(t *testing.T) ackRun {
-		return extractAcks(t, writeAckFile(t, "odd.xlsx", zipBytes(t, zipMember{"not-an-xlsx.txt", "hello"})), ackLimits)
+		return extractAcks(t, writeAckFile(t, "odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"})), ackLimits)
 	},
 	"file-ooxml-incomplete-workbook": func(t *testing.T) ackRun {
 		return extractAcks(t, writeAckFile(t, "partial.xlsx", partialXLSX(t)), ackLimits)
 	},
 	"file-ooxml-incomplete-document": func(t *testing.T) ackRun {
-		docx := zipBytes(t, zipMember{"word/document.xml", docxXML("password")}, zipMember{"word/header1.xml", ""})
+		docx := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("password")}, testkit.Member{"word/header1.xml", ""})
 		return extractAcks(t, writeAckFile(t, "notes.docx", docx), ackLimits)
 	},
 	"file-ooxml-truncated": func(t *testing.T) ackRun {
 		// Each part fits the member limit; their text together does not.
 		text := docxXML(strings.Repeat("words ", 100))
-		docx := zipBytes(t, zipMember{"word/document.xml", text}, zipMember{"word/header1.xml", text}, zipMember{"word/footer1.xml", text})
+		docx := testkit.Zip(t, testkit.Member{"word/document.xml", text}, testkit.Member{"word/header1.xml", text}, testkit.Member{"word/footer1.xml", text})
 		return extractAcks(t, writeAckFile(t, "long.docx", docx), ackLimits)
 	},
 	"file-pdf-too-large": func(t *testing.T) ackRun {
 		limits := ackLimits
 		limits.MaxPDFFileSize = 100
-		return extractAcks(t, writeAckFile(t, "big.pdf", buildTestPDF("text")), limits)
+		return extractAcks(t, writeAckFile(t, "big.pdf", testkit.PDF("text")), limits)
 	},
 	"file-pdf-pages": func(t *testing.T) ackRun {
 		limits := ackLimits
 		limits.MaxPDFPages = 1
-		return extractAcks(t, writeAckFile(t, "two.pdf", buildTestPDF("one", "two")), limits)
+		return extractAcks(t, writeAckFile(t, "two.pdf", testkit.PDF("one", "two")), limits)
 	},
 	"file-pdf-password": func(t *testing.T) ackRun {
 		return extractAcks(t, writeAckFile(t, "locked.pdf", encryptedTestPDF()), ackLimits)
@@ -322,7 +288,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		return extractAcks(t, writeAckFile(t, "bad.pdf", []byte("%PDF-1.4\nthis is not a pdf body\n")), ackLimits)
 	},
 	"file-pdf-no-text": func(t *testing.T) ackRun {
-		return extractAcks(t, writeAckFile(t, "scan.pdf", buildTestPDF("", "")), ackLimits)
+		return extractAcks(t, writeAckFile(t, "scan.pdf", testkit.PDF("", "")), ackLimits)
 	},
 	// No fixture fails the PDF engine, times out or crashes a worker from
 	// this package: the skips the extraction records for them are worded here.
@@ -343,7 +309,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
 		limits.MaxMemberSize = 10
-		return extractAcks(t, writeAckFile(t, "long.pdf", buildTestPDF("a text longer than ten bytes")), limits)
+		return extractAcks(t, writeAckFile(t, "long.pdf", testkit.PDF("a text longer than ten bytes")), limits)
 	},
 
 	// The keyword check's own acknowledgements.
@@ -375,23 +341,23 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	// An iterator acknowledgement as the keyword check hands it on.
 	"member-size": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"dir/big.txt", strings.Repeat("x", 1500)}))
+		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
 		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
 	// A member without a name, end to end: on the archive itself, so no
 	// member name repeats the archive's.
 	"member-nameless": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"a.txt", "text\n"}, zipMember{"", "nameless\n"}))
+		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"a.txt", "text\n"}, testkit.Member{"", "nameless\n"}))
 		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
 	"archive-member-count": func(t *testing.T) ackRun {
-		var members []zipMember
+		var members []testkit.Member
 		for _, n := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
-			members = append(members, zipMember{n + ".txt", "text " + n + "\n"})
+			members = append(members, testkit.Member{n + ".txt", "text " + n + "\n"})
 		}
-		file := writeAckFile(t, "many.zip", zipBytes(t, members...))
+		file := writeAckFile(t, "many.zip", testkit.Zip(t, members...))
 		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
@@ -406,12 +372,12 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		return secretsAcks(t, []structs.File{file}, 500, 1000, nil)
 	},
 	"secrets-temp-dir": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"a.txt", "text\n"}))
+		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"a.txt", "text\n"}))
 		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 		return secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
 	},
 	"secrets-temp-write": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "notes.docx", zipBytes(t, zipMember{"word/document.xml", docxXML("token")}))
+		file := writeAckFile(t, "notes.docx", testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("token")}))
 		return secretsAcksUnwritable(t, []structs.File{file})
 	},
 	"secrets-did-not-run": func(t *testing.T) ackRun {
@@ -427,11 +393,11 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	// What the readers could not read, as the secrets check words it.
 	"secrets-file-ooxml-unparsable": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "odd.xlsx", zipBytes(t, zipMember{"not-an-xlsx.txt", "hello"}))
+		file := writeAckFile(t, "odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"}))
 		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
 	},
 	"secrets-member-size": func(t *testing.T) ackRun {
-		file := writeAckFile(t, "a.zip", zipBytes(t, zipMember{"dir/big.txt", strings.Repeat("x", 1500)}))
+		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
 		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
 	},
 	"secrets-file-unreadable": func(t *testing.T) ackRun {
@@ -560,9 +526,9 @@ func TestAckTextWordsEveryKind(t *testing.T) {
 // collector gave them - and a member's under the archive's display name, the
 // one its finding's member carries.
 func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
-	path := writeAckFile(t, "a.zip", zipBytes(t,
-		zipMember{"found.txt", "password = x\n"},
-		zipMember{"dir/big.txt", strings.Repeat("x", 1500)},
+	path := writeAckFile(t, "a.zip", testkit.Zip(t,
+		testkit.Member{"found.txt", "password = x\n"},
+		testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)},
 	)).Path
 	// As the CKAN collector lists a resource: a display name apart from the
 	// file name, and the size the portal reports.

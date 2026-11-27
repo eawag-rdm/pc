@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 )
@@ -57,11 +58,8 @@ func runTests(m *testing.M) int {
 	return m.Run()
 }
 
-// Test helper to create a minimal valid config file
-func createTestConfigFile(t *testing.T, tempDir string) string {
-	configContent := `[operation.main]
-collector = "LocalCollector"
-
+// cliRules is the [[rule]] set every CLI test config shares.
+const cliRules = `
 [[rule]]
 name  = "IsFreeOfKeywords"
 check = "IsFreeOfKeywords"
@@ -88,16 +86,26 @@ check = "HasOnlyASCII"
 [[rule]]
 name  = "HasNoWhiteSpace"
 check = "HasNoWhiteSpace"
-
-[collector.LocalCollector]
-attrs = {includeFolders = true}
 `
-	configPath := filepath.Join(tempDir, "test_config.toml")
-	err := os.WriteFile(configPath, []byte(configContent), 0644)
-	if err != nil {
-		t.Fatalf("Failed to create test config file: %v", err)
+
+// writeConfig writes a CLI config into dir: an [operation.main] naming
+// collector (none if empty), cliRules, then tail. It returns the path.
+func writeConfig(t *testing.T, dir, collector, tail string) string {
+	t.Helper()
+	doc := cliRules + tail
+	if collector != "" {
+		doc = "[operation.main]\ncollector = \"" + collector + "\"\n" + doc
 	}
-	return configPath
+	return testkit.WriteFile(t, filepath.Join(dir, "test_config.toml"), []byte(doc))
+}
+
+// localTail is the LocalCollector section of the default test config.
+const localTail = "\n[collector.LocalCollector]\nattrs = {includeFolders = true}\n"
+
+// createTestConfigFile writes the default test config: the local collector
+// and cliRules.
+func createTestConfigFile(t *testing.T, tempDir string) string {
+	return writeConfig(t, tempDir, "LocalCollector", localTail)
 }
 
 // Test helper to create test files for scanning
@@ -454,40 +462,12 @@ func TestInvalidConfig(t *testing.T) {
 func TestInvalidFilterPattern(t *testing.T) {
 	tempDir := t.TempDir()
 
-	configPath := filepath.Join(tempDir, "bad_pattern.toml")
-	configContent := `[operation.main]
-collector = "LocalCollector"
-
+	configPath := writeConfig(t, tempDir, "LocalCollector", `
 [[rule]]
-name  = "IsFreeOfKeywords"
-check = "IsFreeOfKeywords"
-  [rule.params]
-  keywords = ["password"]
-  info     = "Test security check"
-
-[[rule]]
-name  = "IsValidName"
-check = "IsValidName"
-  [rule.params]
-  disallowed_names = [".DS_Store"]
-
-[[rule]]
-name  = "HasReadme"
-check = "HasReadme"
-  [rule.params]
-  readme_names = ["readme.md"]
-
-[[rule]]
-name    = "HasOnlyASCII"
+name    = "HasOnlyASCII-bad-pattern"
 check   = "HasOnlyASCII"
 include = ["("]
-
-[collector.LocalCollector]
-attrs = {includeFolders = true}
-`
-	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
-		t.Fatalf("Failed to create config file: %v", err)
-	}
+`+localTail)
 
 	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", tempDir, "-no-tui", "-json")
 	output, err := cmd.CombinedOutput()
@@ -566,9 +546,7 @@ func TestLocationPathForms(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dataDir, "readme.md"), []byte("x"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, filepath.Join(dataDir, "readme.md"), []byte("x"))
 
 	for _, location := range []string{"../x..y", dataDir} {
 		t.Run(location, func(t *testing.T) {
@@ -654,44 +632,10 @@ func TestEmptyDirectory(t *testing.T) {
 func TestConfigWithCkanCollector(t *testing.T) {
 	tempDir := t.TempDir()
 
-	// Create config with CKAN collector
-	ckanConfigContent := `[operation.main]
-collector = "CkanCollector"
-
-[[rule]]
-name  = "IsFreeOfKeywords"
-check = "IsFreeOfKeywords"
-  [rule.params]
-  keywords = ["password"]
-  info     = "Test check"
-
-[[rule]]
-name  = "IsValidName"
-check = "IsValidName"
-  [rule.params]
-  disallowed_names = [".DS_Store"]
-
-[[rule]]
-name  = "HasReadme"
-check = "HasReadme"
-  [rule.params]
-  readme_names = ["readme.md", "readme.txt"]
-
-[[rule]]
-name  = "HasOnlyASCII"
-check = "HasOnlyASCII"
-
-[[rule]]
-name  = "HasNoWhiteSpace"
-check = "HasNoWhiteSpace"
-
+	configPath := writeConfig(t, tempDir, "CkanCollector", `
 [collector.CkanCollector]
 attrs = {url = "https://example.com", token = "", verify = true}
-`
-	configPath := filepath.Join(tempDir, "ckan_config.toml")
-	if err := os.WriteFile(configPath, []byte(ckanConfigContent), 0644); err != nil {
-		t.Fatalf("Failed to create CKAN config file: %v", err)
-	}
+`)
 
 	// Run scanner with CKAN collector but default location (should fail)
 	cmd := exec.Command(testBinaryPath, "-config", configPath)
@@ -773,9 +717,7 @@ func TestInvalidHTMLPath(t *testing.T) {
 	// The parent of the HTML path is a regular file, so creating the folder
 	// and writing the report fail even when the tests run as root.
 	notADir := filepath.Join(tempDir, "not-a-dir")
-	if err := os.WriteFile(notADir, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, notADir, nil)
 	invalidHTMLPath := filepath.Join(notADir, "report.html")
 
 	// Run scanner with invalid HTML path (need --no-tui since --html alone launches TUI)
@@ -813,41 +755,7 @@ func TestInvalidHTMLPath(t *testing.T) {
 func TestUnknownCollector(t *testing.T) {
 	tempDir := t.TempDir()
 
-	// Create config with unknown collector
-	unknownConfigContent := `[operation.main]
-collector = "UnknownCollector"
-
-[[rule]]
-name  = "IsFreeOfKeywords"
-check = "IsFreeOfKeywords"
-  [rule.params]
-  keywords = ["password"]
-  info     = "Test check"
-
-[[rule]]
-name  = "IsValidName"
-check = "IsValidName"
-  [rule.params]
-  disallowed_names = [".DS_Store"]
-
-[[rule]]
-name  = "HasReadme"
-check = "HasReadme"
-  [rule.params]
-  readme_names = ["readme.md", "readme.txt"]
-
-[[rule]]
-name  = "HasOnlyASCII"
-check = "HasOnlyASCII"
-
-[[rule]]
-name  = "HasNoWhiteSpace"
-check = "HasNoWhiteSpace"
-`
-	configPath := filepath.Join(tempDir, "unknown_config.toml")
-	if err := os.WriteFile(configPath, []byte(unknownConfigContent), 0644); err != nil {
-		t.Fatalf("Failed to create unknown collector config file: %v", err)
-	}
+	configPath := writeConfig(t, tempDir, "UnknownCollector", "")
 
 	// Run scanner with unknown collector
 	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", ".")
@@ -891,29 +799,7 @@ func TestMissingOperationMain(t *testing.T) {
 	// Config without an [operation.main] section, but with the rules the
 	// checks-config boot validation requires (so the failure under test is the
 	// missing operation, not the missing rules).
-	noOpConfigContent := `[[rule]]
-name  = "IsFreeOfKeywords"
-check = "IsFreeOfKeywords"
-  [rule.params]
-  keywords = ["password"]
-  info     = "Sensitive keyword found:"
-
-[[rule]]
-name  = "IsValidName"
-check = "IsValidName"
-  [rule.params]
-  disallowed_names = [".DS_Store"]
-
-[[rule]]
-name  = "HasReadme"
-check = "HasReadme"
-  [rule.params]
-  readme_names = ["readme.md", "readme.txt"]
-`
-	configPath := filepath.Join(tempDir, "no_operation.toml")
-	if err := os.WriteFile(configPath, []byte(noOpConfigContent), 0644); err != nil {
-		t.Fatalf("Failed to create config file: %v", err)
-	}
+	configPath := writeConfig(t, tempDir, "", "")
 
 	// Run scanner: must emit a JSON error envelope, not panic.
 	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", ".")

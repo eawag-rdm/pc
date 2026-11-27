@@ -1,18 +1,15 @@
 package checks
 
 import (
-	"archive/tar"
-	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -27,52 +24,15 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// buildTestPDF mirrors the readers-package fixture builder: a valid PDF with
-// one page per text, xref offsets recorded while writing.
-func buildTestPDF(texts ...string) []byte {
-	var buf bytes.Buffer
-	offsets := []int{0}
-	writeObj := func(body string) {
-		offsets = append(offsets, buf.Len())
-		fmt.Fprintf(&buf, "%s\n", body)
-	}
-	buf.WriteString("%PDF-1.4\n")
-	n := len(texts)
-	fontObj := 3 + 2*n
-	kids := make([]string, n)
-	for i := range texts {
-		kids[i] = fmt.Sprintf("%d 0 R", 3+2*i)
-	}
-	writeObj("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj")
-	writeObj(fmt.Sprintf("2 0 obj << /Type /Pages /Kids [%s] /Count %d >> endobj", strings.Join(kids, " "), n))
-	for i, text := range texts {
-		pageObj := 3 + 2*i
-		contentObj := pageObj + 1
-		writeObj(fmt.Sprintf("%d 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << /Font << /F1 %d 0 R >> >> >> endobj", pageObj, contentObj, fontObj))
-		stream := fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%s) Tj ET", text)
-		writeObj(fmt.Sprintf("%d 0 obj << /Length %d >> stream\n%s\nendstream endobj", contentObj, len(stream), stream))
-	}
-	writeObj(fmt.Sprintf("%d 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj", fontObj))
-	xrefStart := buf.Len()
-	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(offsets))
-	for _, off := range offsets[1:] {
-		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
-	}
-	fmt.Fprintf(&buf, "trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), xrefStart)
-	return buf.Bytes()
-}
-
 func writePDFFixture(t *testing.T, data []byte) structs.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "doc.pdf")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, data)
 	return structs.File{Path: path, Name: "doc.pdf"}
 }
 
 func TestKeywordDetectedInPDFWithPageNumber(t *testing.T) {
-	file := writePDFFixture(t, buildTestPDF("clean first page", "the password lives here"))
+	file := writePDFFixture(t, testkit.PDF("clean first page", "the password lives here"))
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
@@ -95,7 +55,7 @@ func TestKeywordDetectedInPDFWithPageNumber(t *testing.T) {
 func TestPDFOverPageCountSkippedWhole(t *testing.T) {
 	// Over the ceiling the whole document is skipped: the keyword on page 1
 	// must NOT be reported either, and the ack must say so.
-	file := writePDFFixture(t, buildTestPDF("password on page one", "page two", "page three"))
+	file := writePDFFixture(t, testkit.PDF("password on page one", "page two", "page three"))
 	cfg := keywordConfig([]string{"password"})
 	cfg.General.MaxPDFPages = 2
 
@@ -133,7 +93,7 @@ func TestPDFOverPageCountSkippedWhole(t *testing.T) {
 }
 
 func TestPDFOverSizeLimitSkipped(t *testing.T) {
-	data := buildTestPDF("password inside a big pdf")
+	data := testkit.PDF("password inside a big pdf")
 	file := writePDFFixture(t, data)
 	cfg := keywordConfig([]string{"password"})
 	cfg.General.MaxPDFFileSize = int64(len(data)) - 1
@@ -158,7 +118,7 @@ func TestPDFOverSizeLimitSkipped(t *testing.T) {
 func TestPDFJunkPrefixStillParsed(t *testing.T) {
 	// PDFium accepts the magic anywhere in the first 1024 bytes; a junk
 	// prefix must not evade scanning.
-	data := append([]byte("JUNKJUNK"), buildTestPDF("hidden password here")...)
+	data := append([]byte("JUNKJUNK"), testkit.PDF("hidden password here")...)
 	file := writePDFFixture(t, data)
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
@@ -187,69 +147,22 @@ func TestMisnamedTextPDFFallsBack(t *testing.T) {
 	}
 }
 
-type pdfArchiveMember struct {
-	name string
-	data []byte
-}
-
-func buildPDFArchive(t *testing.T, format string, members []pdfArchiveMember) structs.File {
+// packageArchive writes members as package.<format> ("zip", "tar" or
+// "tar.gz") and returns it as the archive the walk is handed.
+func packageArchive(t *testing.T, format string, members ...testkit.Member) structs.File {
 	t.Helper()
-	var buf bytes.Buffer
-	switch format {
-	case "zip":
-		zw := zip.NewWriter(&buf)
-		for _, m := range members {
-			w, err := zw.Create(m.name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := w.Write(m.data); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := zw.Close(); err != nil {
-			t.Fatal(err)
-		}
-	case "tar", "tar.gz":
-		var out io.Writer = &buf
-		var gw *gzip.Writer
-		if format == "tar.gz" {
-			gw = gzip.NewWriter(&buf)
-			out = gw
-		}
-		tw := tar.NewWriter(out)
-		for _, m := range members {
-			if err := tw.WriteHeader(&tar.Header{Name: m.name, Mode: 0o600, Size: int64(len(m.data)), Typeflag: tar.TypeReg}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tw.Write(m.data); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := tw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if gw != nil {
-			if err := gw.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	name := "package." + format
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), name), testkit.Archive(t, format, members...))
 	return structs.File{Path: path, Name: name, IsArchive: true}
 }
 
 func TestKeywordDetectedInArchivedPDF(t *testing.T) {
 	for _, format := range []string{"zip", "tar", "tar.gz"} {
 		t.Run(format, func(t *testing.T) {
-			archive := buildPDFArchive(t, format, []pdfArchiveMember{
-				{"docs/secret.pdf", buildTestPDF("clean cover page", "the password lives here")},
-				{"decoy.txt", []byte("nothing to see here\n")},
-			})
+			archive := packageArchive(t, format,
+				testkit.Member{"docs/secret.pdf", string(testkit.PDF("clean cover page", "the password lives here"))},
+				testkit.Member{"decoy.txt", "nothing to see here\n"},
+			)
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
 			found := false
 			for _, m := range msgs {
@@ -282,9 +195,9 @@ func TestKeywordDetectedInArchivedPDF(t *testing.T) {
 }
 
 func TestArchivedPDFOverPageCountSkippedWhole(t *testing.T) {
-	archive := buildPDFArchive(t, "zip", []pdfArchiveMember{
-		{"long.pdf", buildTestPDF("password on page one", "page two")},
-	})
+	archive := packageArchive(t, "zip",
+		testkit.Member{"long.pdf", string(testkit.PDF("password on page one", "page two"))},
+	)
 	cfg := keywordConfig([]string{"password"})
 	cfg.General.MaxPDFPages = 1
 
@@ -307,11 +220,11 @@ func TestArchivedPDFOverPageCountSkippedWhole(t *testing.T) {
 }
 
 func TestArchivedPDFOverSizeLimitSkipped(t *testing.T) {
-	pdf := buildTestPDF("password in a big member")
-	archive := buildPDFArchive(t, "zip", []pdfArchiveMember{
-		{"big.pdf", pdf},
-		{"keep.txt", []byte("still scanned\n")},
-	})
+	pdf := testkit.PDF("password in a big member")
+	archive := packageArchive(t, "zip",
+		testkit.Member{"big.pdf", string(pdf)},
+		testkit.Member{"keep.txt", "still scanned\n"},
+	)
 	cfg := keywordConfig([]string{"password"})
 	cfg.General.MaxPDFFileSize = int64(len(pdf)) - 1
 
@@ -333,9 +246,9 @@ func TestArchivedPDFOverSizeLimitSkipped(t *testing.T) {
 }
 
 func TestArchivedMisnamedTextPDFStillScanned(t *testing.T) {
-	archive := buildPDFArchive(t, "zip", []pdfArchiveMember{
-		{"notes.pdf", []byte("plain text with a password inside\n")},
-	})
+	archive := packageArchive(t, "zip",
+		testkit.Member{"notes.pdf", "plain text with a password inside\n"},
+	)
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
 	found := false
 	for _, m := range msgs {
@@ -350,10 +263,10 @@ func TestArchivedMisnamedTextPDFStillScanned(t *testing.T) {
 
 func TestArchivedMalformedPDFEmitsMemberAck(t *testing.T) {
 	junk := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte{0x13, 0x00, 0x42}, 2048)...)
-	archive := buildPDFArchive(t, "zip", []pdfArchiveMember{
-		{"broken.pdf", junk},
-		{"decoy.txt", []byte("nothing to see here\n")},
-	})
+	archive := packageArchive(t, "zip",
+		testkit.Member{"broken.pdf", string(junk)},
+		testkit.Member{"decoy.txt", "nothing to see here\n"},
+	)
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
 	found := false
 	for _, m := range msgs {
@@ -380,7 +293,7 @@ func TestPDFMagicWindowBoundary(t *testing.T) {
 		viaPDFPath bool
 	}{{1024, true}, {1025, false}} {
 		t.Run(fmt.Sprintf("offset%d", tc.offset), func(t *testing.T) {
-			data := append(bytes.Repeat([]byte{' '}, tc.offset), buildTestPDF("hidden password here")...)
+			data := append(bytes.Repeat([]byte{' '}, tc.offset), testkit.PDF("hidden password here")...)
 			file := writePDFFixture(t, data)
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 			citedPage := false
@@ -398,7 +311,7 @@ func TestPDFMagicWindowBoundary(t *testing.T) {
 
 func TestImageOnlyPDFEmitsSkipAck(t *testing.T) {
 	// No extractable text: must not read as "scanned and clean".
-	file := writePDFFixture(t, buildTestPDF("", ""))
+	file := writePDFFixture(t, testkit.PDF("", ""))
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
@@ -415,7 +328,7 @@ func TestUnreadablePDFEmitsSkipAck(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("chmod 0 does not block root")
 	}
-	file := writePDFFixture(t, buildTestPDF("some text"))
+	file := writePDFFixture(t, testkit.PDF("some text"))
 	if err := os.Chmod(file.Path, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +360,7 @@ func TestMalformedPDFEmitsSkipAck(t *testing.T) {
 }
 
 func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
-	file := writePDFFixture(t, buildTestPDF("the password lives here"))
+	file := writePDFFixture(t, testkit.PDF("the password lives here"))
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 
 	found := false
@@ -479,7 +392,7 @@ func TestCancelledScanOfPDFStopsBeforeTheSizeAck(t *testing.T) {
 	// scan that gets past it acknowledges "maximum PDF size". Cut at the very
 	// first Err() call - that gate itself - and the run stays silent, because
 	// the request the ack would appear in is already dead.
-	data := buildTestPDF("the password lives here")
+	data := testkit.PDF("the password lives here")
 	file := writePDFFixture(t, data)
 	cfg := keywordConfig([]string{"password"})
 	cfg.General.MaxPDFFileSize = int64(len(data)) - 1

@@ -1,13 +1,13 @@
 package checks
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 )
 
@@ -30,9 +30,7 @@ func ruleAnchors() string {
 func loadRuleSpecs(t *testing.T, doc string) ([]config.RuleSpec, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pc.toml")
-	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(doc))
 	cfg, err := config.LoadConfig(path)
 	if err != nil {
 		t.Fatalf("load config: %v", err)

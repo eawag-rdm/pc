@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"archive/zip"
 	"context"
 	"fmt"
 	"os"
@@ -10,11 +9,11 @@ import (
 	"testing"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
+	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
-
-	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed
@@ -467,28 +466,11 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 // buildNamedZip writes a zip whose members all carry a check-triggering name.
 func buildNamedZip(t *testing.T, names []string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "members.zip")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatalf("create zip: %v", err)
+	members := make([]testkit.Member, len(names))
+	for i, name := range names {
+		members[i] = testkit.Member{name, "x"}
 	}
-	zw := zip.NewWriter(f)
-	for _, name := range names {
-		w, err := zw.Create(name)
-		if err != nil {
-			t.Fatalf("create member: %v", err)
-		}
-		if _, err := w.Write([]byte("x")); err != nil {
-			t.Fatalf("write member: %v", err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("close zip: %v", err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatalf("close file: %v", err)
-	}
-	return path
+	return testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), members...)
 }
 
 // TestArchiveFileListChecks_WalkCapSkipsArchive: an archive past the member

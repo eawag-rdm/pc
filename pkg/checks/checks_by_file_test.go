@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"math/rand"
@@ -15,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
 	"github.com/eawag-rdm/pc/pkg/readers"
@@ -863,9 +863,7 @@ func newKeywordConfig(maxContentScan, maxArchiveFile, maxTotalArchiveMem int64) 
 // the default limit, so a small file is scanned, not skipped as oversize.
 func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.txt")
-	if err := os.WriteFile(path, []byte("password = x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, []byte("password = x\n"))
 	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0, 0), ScopeFile, structs.ToFile(path, "notes.txt", -1, ""))
 	if len(msgs) != 1 || msgs[0].Skipped {
 		t.Fatalf("want one finding and no skip, got %+v", msgs)
@@ -875,27 +873,7 @@ func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 func TestOOXMLGateEmitsSkipAck(t *testing.T) {
 	// A container whose zip index declares far more than the limits allow is
 	// rejected before parsing, with an acknowledgement.
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.CreateRaw(&zip.FileHeader{
-		Name:               "xl/worksheets/sheet1.xml",
-		Method:             zip.Deflate,
-		UncompressedSize64: 1 << 40,
-		CompressedSize64:   8,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write([]byte{0x07, 0xff, 0xff, 0xff, 0, 0, 0, 0}); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "bomb.xlsx")
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "bomb.xlsx"), testkit.DeclaredZip(t, "xl/worksheets/sheet1.xml", 1<<40))
 
 	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, structs.File{Path: path, Name: "bomb.xlsx"})
@@ -913,22 +891,7 @@ func TestOOXMLGateEmitsSkipAck(t *testing.T) {
 func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 	// Valid zip, not a valid xlsx: parse fails AFTER the container opened ->
 	// acknowledgement instead of the former silent warning.
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.Create("not-an-xlsx.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write([]byte("hello")); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "odd.xlsx")
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "odd.xlsx"), testkit.Member{"not-an-xlsx.txt", "hello"})
 
 	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, structs.File{Path: path, Name: "odd.xlsx"})
@@ -952,7 +915,7 @@ func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 // from either part. The single-part control shows the keyword is findable. An
 // empty header is skipped: the body's finding stays, beside an incomplete ack.
 func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
-	doc := []byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>password</w:t></w:r></w:p></w:body></w:document>`)
+	doc := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>password</w:t></w:r></w:p></w:body></w:document>`
 	const parseAck = "Skipped content scan of file: container could not be parsed."
 	const incompleteAck = "Content scan of file incomplete: parts of the document could not be read; scanned the rest."
 	tests := []struct {
@@ -966,26 +929,15 @@ func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
 		{"empty header", []string{"word/document.xml", "word/header1.xml"}, incompleteAck, 1},
 	}
 	for _, tt := range tests {
-		var buf bytes.Buffer
-		zw := zip.NewWriter(&buf)
+		var members []testkit.Member
 		for _, name := range tt.parts {
-			w, err := zw.Create(name)
-			if err != nil {
-				t.Fatal(err)
-			}
+			member := testkit.Member{name, ""}
 			if name == "word/document.xml" {
-				if _, err := w.Write(doc); err != nil {
-					t.Fatal(err)
-				}
+				member[1] = doc
 			}
+			members = append(members, member)
 		}
-		if err := zw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		path := filepath.Join(t.TempDir(), "notes.docx")
-		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "notes.docx"), members...)
 
 		cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
 		msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, structs.File{Path: path, Name: "notes.docx"})
@@ -1019,9 +971,7 @@ func TestOOXMLUnreadableEmitsReadSkipAck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, data)
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -1035,9 +985,7 @@ func TestOOXMLMisnamedTextFileStillScanned(t *testing.T) {
 	// A CSV misnamed .xlsx does not open as zip -> falls through to the text
 	// flow and its content keeps being keyword-scanned (no silent coverage loss).
 	path := filepath.Join(t.TempDir(), "data.xlsx")
-	if err := os.WriteFile(path, []byte("col1,col2\npassword,value\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, []byte("col1,col2\npassword,value\n"))
 	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, structs.File{Path: path, Name: "data.xlsx"})
 	found := false
@@ -1088,9 +1036,7 @@ func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
 // pkg/utils, where the dispatch lives.
 func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.zip")
-	if err := os.WriteFile(path, []byte("password is hunter2"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, []byte("password is hunter2"))
 	// Built the way the collectors build it, so the suffix decides IsArchive
 	// here exactly as it does in a real run.
 	file := structs.ToFile(path, "data.zip", -1, "")
@@ -1183,9 +1129,7 @@ func TestUnreadableFileEmitsTransientSkipAck(t *testing.T) {
 				if os.Geteuid() == 0 {
 					t.Skip("chmod 0 does not block root")
 				}
-				if err := os.WriteFile(path, []byte("password"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.WriteFile(t, path, []byte("password"))
 				if err := os.Chmod(path, 0); err != nil {
 					t.Fatal(err)
 				}
@@ -1250,9 +1194,7 @@ func TestUnreadableArchiveAtFileScope(t *testing.T) {
 	}
 	lock := func(name string) string {
 		path := filepath.Join(t.TempDir(), name)
-		if err := os.WriteFile(path, []byte("PK"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, path, []byte("PK"))
 		if err := os.Chmod(path, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -1294,9 +1236,7 @@ func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), name)
-			if err := os.WriteFile(path, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.WriteFile(t, path, data)
 			if err := os.Chmod(path, 0); err != nil {
 				t.Fatal(err)
 			}
@@ -1367,9 +1307,7 @@ func streamTestFileNamed(t *testing.T, name string, size int, plants map[int]str
 		copy(content[offset:], plant)
 	}
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, content, 0o600); err != nil {
-		t.Fatalf("write stream fixture: %v", err)
-	}
+	testkit.WriteFile(t, path, content)
 	return structs.File{Path: path, Name: name, DisplayName: name}
 }
 
@@ -1640,26 +1578,9 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 
 // memberZip writes a zip of the given members, the fixture the archive-member
 // walk is stated over.
-func memberZip(t *testing.T, members map[string]string) structs.File {
+func memberZip(t *testing.T, members ...testkit.Member) structs.File {
 	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for name, content := range members {
-		w, err := zw.Create(name)
-		if err != nil {
-			t.Fatalf("create member %q: %v", name, err)
-		}
-		if _, err := w.Write([]byte(content)); err != nil {
-			t.Fatalf("write member %q: %v", name, err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("close zip: %v", err)
-	}
-	path := filepath.Join(t.TempDir(), "bundle.zip")
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatalf("write archive fixture: %v", err)
-	}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "bundle.zip"), members...)
 	return structs.ToFile(path, "bundle.zip", -1, "")
 }
 
@@ -1685,8 +1606,8 @@ func TestArchiveMemberSharedUnitNamesEveryMatchingRule(t *testing.T) {
 	// below is lower case, so the folded gate admits exactly what an unfolded
 	// one would. A member under data/raw/ is what both gates admit.
 	cfg := memberKeywordConfig(
-		memberRule("data-members", []string{"data/"}, false),
-		memberRule("raw-members", []string{"raw/"}, true),
+		testkit.MemberRule("data-members", []string{"data/"}, false),
+		testkit.MemberRule("raw-members", []string{"raw/"}, true),
 	)
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember)
 	if batch.merged == nil {
@@ -1696,11 +1617,11 @@ func TestArchiveMemberSharedUnitNamesEveryMatchingRule(t *testing.T) {
 		t.Fatalf("two rules that bound the same parameters must be one unit, got %d", got)
 	}
 
-	archive := memberZip(t, map[string]string{
-		"data/one.csv":      "a password here",
-		"raw/two.csv":       "a password here too",
-		"data/raw/four.csv": "a password both gates admit",
-	})
+	archive := memberZip(t,
+		testkit.Member{"data/one.csv", "a password here"},
+		testkit.Member{"raw/two.csv", "a password here too"},
+		testkit.Member{"data/raw/four.csv", "a password both gates admit"},
+	)
 	// A member rule's dispatch gate admits every archive, so the walk is handed
 	// the whole entry - the selection happens per MEMBER, inside.
 	found := map[string][]string{} // member -> the rules its finding names
@@ -1739,19 +1660,19 @@ func TestArchiveMemberSharedUnitNamesEveryMatchingRule(t *testing.T) {
 // of the scan.
 func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 	cfg := memberKeywordConfig(
-		memberRule("data-members", []string{"data/"}, false),
-		memberRule("raw-members", []string{"raw/"}, true),
+		testkit.MemberRule("data-members", []string{"data/"}, false),
+		testkit.MemberRule("raw-members", []string{"raw/"}, true),
 	)
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember)
 	if batch.admit != nil {
 		t.Fatal("an ignoreCase member rule must disable the union pre-filter, so the iterator yields every member")
 	}
 
-	archive := memberZip(t, map[string]string{
-		"data/one.csv":   "a password here",
-		"raw/two.csv":    "a password here too",
-		"docs/three.csv": "a password no rule addresses",
-	})
+	archive := memberZip(t,
+		testkit.Member{"data/one.csv", "a password here"},
+		testkit.Member{"raw/two.csv", "a password here too"},
+		testkit.Member{"docs/three.csv", "a password no rule addresses"},
+	)
 	scanned := map[string]int{}
 	for _, m := range def.RunFile(context.Background(), archive, ScopeArchiveMember, batch, rules) {
 		if m.Skipped {
@@ -1825,7 +1746,7 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 	}{
 		{"test.xlsx", read("../../testdata/test.xlsx"), "column2", ""},
 		{"test.docx", read("../../testdata/test.docx"), "page", ""},
-		{"doc.pdf", buildTestPDF("clean first page", "the password lives here"), "password", "(page 2)"},
+		{"doc.pdf", testkit.PDF("clean first page", "the password lives here"), "password", "(page 2)"},
 		// Control bytes fail the sniff; only the .txt name marks it as text.
 		{"notes.txt", append([]byte("password=hunter2\n"), bytes.Repeat([]byte{0x01}, 40)...), "password", ""},
 	}
@@ -1835,9 +1756,7 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, tt.data, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.WriteFile(t, path, tt.data)
 			file := structs.File{Path: path, Name: tt.name}
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{tt.keyword}), ScopeFile, file)
 			found := false
@@ -1862,9 +1781,7 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 // reports a finding no renderer can attribute.
 func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 	textPath := filepath.Join(t.TempDir(), "notes.txt")
-	if err := os.WriteFile(textPath, []byte("the password lives here, hunter2 too, and secretkey as well\n"), 0o600); err != nil {
-		t.Fatalf("write text fixture: %v", err)
-	}
+	testkit.WriteFile(t, textPath, []byte("the password lives here, hunter2 too, and secretkey as well\n"))
 	// Several scans over ONE acquisition: two parameter sets of one rule and a
 	// second rule beside it. Every finding must carry the box the first one
 	// made, so a stamp that only reaches the first scan's findings fails here.
@@ -1911,7 +1828,7 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 		},
 		{
 			name:     "PDF",
-			file:     writePDFFixture(t, buildTestPDF("the password lives here")),
+			file:     writePDFFixture(t, testkit.PDF("the password lives here")),
 			scope:    ScopeFile,
 			cfg:      keywordConfig([]string{"password"}),
 			findings: 1,

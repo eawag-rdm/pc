@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/stretchr/testify/assert"
@@ -184,9 +185,7 @@ func TestReadMeContainsTOCMissingList(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// The readme names no file, so every one of them is missing.
 			readmePath := filepath.Join(t.TempDir(), "readme.md")
-			if err := os.WriteFile(readmePath, []byte("# Table of Contents\n"), 0o644); err != nil {
-				t.Fatalf("Failed to write readme file: %v", err)
-			}
+			testkit.WriteFile(t, readmePath, []byte("# Table of Contents\n"))
 			files := []structs.File{{Name: "readme.md", Path: readmePath}}
 			for _, name := range tt.files {
 				files = append(files, structs.File{Name: name})
@@ -217,9 +216,7 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			readmePath := filepath.Join(t.TempDir(), "readme.md")
-			if err := os.WriteFile(readmePath, []byte(tt.readme), 0o644); err != nil {
-				t.Fatalf("Failed to write readme file: %v", err)
-			}
+			testkit.WriteFile(t, readmePath, []byte(tt.readme))
 			files := []structs.File{{Name: "readme.md", Path: readmePath}, {Name: ".gitignore"}}
 
 			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), structs.Repository{Files: files})
@@ -297,9 +294,7 @@ func TestPackageReadme(t *testing.T) {
 		otherTopPath: "- data.csv\n",
 		nestedPath:   "vendored library\n",
 	} {
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, path, []byte(content))
 	}
 	// The readmes list different files, so which files ReadMeContainsTOC reports
 	// missing shows which readme was read.

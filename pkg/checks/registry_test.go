@@ -8,34 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
-
-// rulesWithAnchors copies the given rules and declares a [[rule]] for every
-// anchored check (which ruleSpecs refuses to leave undeclared) they configure no
-// rule for, so a fixture that configures only the check under test stays a
-// complete config. An anchor is named after its check.
-func rulesWithAnchors(rules []config.RuleSpec) []config.RuleSpec {
-	declared := func(check string) bool {
-		for _, rule := range rules {
-			if rule.Check == check {
-				return true
-			}
-		}
-		return false
-	}
-	anchored := AnchoredChecks()
-	filled := make([]config.RuleSpec, 0, len(rules)+len(anchored))
-	filled = append(filled, rules...)
-	for _, check := range anchored {
-		if !declared(check) {
-			filled = append(filled, config.RuleSpec{Name: check, Check: check, Enabled: true})
-		}
-	}
-	return filled
-}
 
 // bindTestRule compiles cfg through the REAL boot gate - Compile, the one both
 // frontends run - and returns the plan entry of the named check in one scope,
@@ -76,7 +53,7 @@ func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (Ch
 // one check's Bind (the secrets check's scanner).
 func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Config, scope Scope) (CheckDef, []*BoundRule, *Batch) {
 	t.Helper()
-	cfg.Rules = rulesWithAnchors(cfg.Rules)
+	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
 	if cfg.General == nil {
 		cfg.General = &config.GeneralConfig{}
 	}
@@ -152,7 +129,7 @@ func runRepoRule(t testing.TB, name string, cfg config.Config, repository struct
 func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository structs.Repository) []structs.Message {
 	t.Helper()
 	bindTestRuleIn(t, registry, name, cfg, ScopeRepository) // fails a fixture that plans no such rule, naming why
-	cfg.Rules = rulesWithAnchors(cfg.Rules)
+	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
 	if cfg.General == nil {
 		cfg.General = &config.GeneralConfig{}
 	}

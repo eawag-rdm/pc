@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eawag-rdm/pc/internal/testkit"
 )
 
 func newTestCache(t *testing.T, maxEntries int, maxAge time.Duration) *resultCache {
@@ -155,9 +157,7 @@ func TestResultCache_WipesEntriesOnStart(t *testing.T) {
 		filepath.Join(dir, "Backup.json"),
 	}
 	for _, path := range roots {
-		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, path, []byte("{}"))
 	}
 	subdir := filepath.Join(dir, "keep")
 	if err := os.Mkdir(subdir, 0o700); err != nil {
@@ -241,9 +241,7 @@ func TestResultCache_WipeFailureIsFatal(t *testing.T) {
 // unlike the permission cases root does not get to ignore it.
 func TestResultCache_CacheDirIsFile_Fails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "not-a-dir")
-	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, []byte("x"))
 
 	c, err := newResultCache(path, 10, 0)
 	if err == nil {
@@ -264,9 +262,7 @@ func TestResultCache_ReservedEntriesName(t *testing.T) {
 	t.Run("regular file", func(t *testing.T) {
 		dir := t.TempDir()
 		entries := filepath.Join(dir, entriesDirName)
-		if err := os.WriteFile(entries, []byte("operator data"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, entries, []byte("operator data"))
 
 		c, err := newResultCache(dir, 10, 0)
 		if err == nil {
@@ -288,9 +284,7 @@ func TestResultCache_ReservedEntriesName(t *testing.T) {
 		dir := t.TempDir()
 		target := t.TempDir()
 		victim := filepath.Join(target, "keep.txt")
-		if err := os.WriteFile(victim, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, victim, []byte("x"))
 		entries := filepath.Join(dir, entriesDirName)
 		if err := os.Symlink(target, entries); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
@@ -591,9 +585,7 @@ func TestResultCache_CorruptEntryIsMiss(t *testing.T) {
 	path := c.entryPath("pkg", modifiedFixture)
 
 	for _, content := range []string{"not json", ""} {
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, path, []byte(content))
 		if _, ok := c.get("pkg", modifiedFixture); ok {
 			t.Errorf("an entry holding %q must be a miss", content)
 		}

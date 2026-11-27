@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/selector"
 )
@@ -16,7 +17,7 @@ import (
 func anchoredConfig(rules []config.RuleSpec) config.Config {
 	return config.Config{
 		General: &config.GeneralConfig{MaxContentScanFileSize: config.DefaultMaxContentScanFileSize},
-		Rules:   rulesWithAnchors(rules),
+		Rules:   testkit.WithAnchors(rules, AnchoredChecks()),
 	}
 }
 
@@ -344,21 +345,6 @@ func TestCompileErrorExposesSelectorFault(t *testing.T) {
 	}
 }
 
-// memberRule builds one [[rule]] spec for the keyword check's archive-member
-// scope, as the config surface produces it.
-func memberRule(name string, include []string, ignoreCase bool) config.RuleSpec {
-	return config.RuleSpec{
-		Name:       name,
-		Check:      "IsFreeOfKeywords",
-		Scope:      []string{"archive-member"},
-		Enabled:    true,
-		IgnoreCase: ignoreCase,
-		Include:    include,
-		Subject:    "path",
-		Params:     []map[string]interface{}{{"keywords": []string{"password"}, "info": "found"}},
-	}
-}
-
 // TestBuildMemberAdmissionTwoRules pins the plan-wide member decision on the
 // PRODUCTION path - two [[rule]] specs through Compile, never hand-built
 // selectors: with two member rules the iterator gets the UNION of their
@@ -369,10 +355,10 @@ func TestBuildMemberAdmissionTwoRules(t *testing.T) {
 	// skip (selector.UnionLiterals), pinned by the ignoreCase case below. Two
 	// case-sensitive rules of one check are only a config at all where they bind
 	// DIFFERENT parameters, so the second scans for another keyword.
-	raw := memberRule("raw-members", []string{"raw/"}, false)
+	raw := testkit.MemberRule("raw-members", []string{"raw/"}, false)
 	raw.Params = []map[string]interface{}{{"keywords": []string{"token"}, "info": "found"}}
 	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{
-		memberRule("data-members", []string{"data/"}, false),
+		testkit.MemberRule("data-members", []string{"data/"}, false),
 		raw,
 	}))
 
@@ -404,8 +390,8 @@ func TestBuildMemberAdmissionTwoRules(t *testing.T) {
 	// An ignoreCase selector may never gate a union skip: FastMatcher-style
 	// folding is narrower than RE2 (?i), so the pass is disabled entirely.
 	plan = compileAnchored(t, anchoredConfig([]config.RuleSpec{
-		memberRule("data-members", []string{"data/"}, false),
-		memberRule("raw-members", []string{"raw/"}, true),
+		testkit.MemberRule("data-members", []string{"data/"}, false),
+		testkit.MemberRule("raw-members", []string{"raw/"}, true),
 	}))
 	entry = planEntry(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
 	if entry.Batch.admit != nil {

@@ -3,7 +3,6 @@ package utils
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
@@ -61,9 +61,7 @@ func TestResultValueEquivalence(t *testing.T) {
 
 	dir := t.TempDir()
 	broken := filepath.Join(dir, "broken.zip")
-	if err := os.WriteFile(broken, []byte("this is not a zip file"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, broken, []byte("this is not a zip file"))
 	files := []structs.File{{Path: broken, Name: "broken.zip", IsArchive: true}}
 
 	entry := mockEntry("listCheck", func(structs.File) []structs.Message { return nil })
@@ -189,9 +187,7 @@ func TestDiagnosticsFromParallelArchives(t *testing.T) {
 	for i := range n {
 		name := fmt.Sprintf("broken%d.zip", i)
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("not a zip file"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, path, []byte("not a zip file"))
 		files = append(files, structs.File{Path: path, Name: name, IsArchive: true})
 	}
 
@@ -304,9 +300,7 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "member.zip")
-	if err := os.WriteFile(path, []byte("not a zip"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, []byte("not a zip"))
 	files := []structs.File{{Path: path, Name: "member.zip", IsArchive: true}}
 
 	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{},

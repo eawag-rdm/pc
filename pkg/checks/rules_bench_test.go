@@ -1,15 +1,14 @@
 package checks
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -116,9 +115,7 @@ func benchTextBody() []byte {
 func benchTextFile(b *testing.B) structs.File {
 	b.Helper()
 	path := filepath.Join(b.TempDir(), "measurements.txt")
-	if err := os.WriteFile(path, benchTextBody(), 0o600); err != nil {
-		b.Fatalf("write text fixture: %v", err)
-	}
+	testkit.WriteFile(b, path, benchTextBody())
 	return structs.ToFile(path, "measurements.txt", -1, "")
 }
 
@@ -131,14 +128,9 @@ func benchArchiveFile(b *testing.B) structs.File {
 	b.Helper()
 	body := "station report, 240 bytes of otherwise unremarkable text about the sampling campaign and its instruments; " +
 		"the numbers below are placeholders for the real series and exist only to give the scanner something to read.\n"
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	members := make([]testkit.Member, 0, benchArchiveMembers)
 	for i := 0; i < benchArchiveMembers; i++ {
 		name := fmt.Sprintf("campaign/site_%03d/report_%04d.txt", i%20, i)
-		w, err := zw.Create(name)
-		if err != nil {
-			b.Fatalf("create member %q: %v", name, err)
-		}
 		content := body
 		switch i % 5 {
 		case 0:
@@ -148,17 +140,9 @@ func benchArchiveFile(b *testing.B) structs.File {
 		case 2:
 			content += "account note: uploaded by admin\n"
 		}
-		if _, err := w.Write([]byte(content)); err != nil {
-			b.Fatalf("write member %q: %v", name, err)
-		}
+		members = append(members, testkit.Member{name, content})
 	}
-	if err := zw.Close(); err != nil {
-		b.Fatalf("close zip: %v", err)
-	}
-	path := filepath.Join(b.TempDir(), "campaign.zip")
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		b.Fatalf("write archive fixture: %v", err)
-	}
+	path := testkit.WriteZip(b, filepath.Join(b.TempDir(), "campaign.zip"), members...)
 	return structs.ToFile(path, "campaign.zip", -1, "")
 }
 
@@ -166,7 +150,7 @@ func benchArchiveFile(b *testing.B) structs.File {
 func benchPDFFile(b *testing.B) structs.File {
 	b.Helper()
 	filler := strings.Repeat("sampling campaign report text with several words ", 12)
-	data := buildTestPDF(
+	data := testkit.PDF(
 		filler,
 		filler+" the password lives here",
 		filler,
@@ -174,9 +158,7 @@ func benchPDFFile(b *testing.B) structs.File {
 		filler+" signed off by admin",
 	)
 	path := filepath.Join(b.TempDir(), "report.pdf")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		b.Fatalf("write pdf fixture: %v", err)
-	}
+	testkit.WriteFile(b, path, data)
 	return structs.ToFile(path, "report.pdf", -1, "")
 }
 
@@ -216,9 +198,7 @@ func benchStreamFile(b *testing.B, size int, nonASCII bool) structs.File {
 		}
 	}
 	path := filepath.Join(b.TempDir(), "series.txt")
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		b.Fatalf("write stream fixture: %v", err)
-	}
+	testkit.WriteFile(b, path, buf.Bytes())
 	return structs.ToFile(path, "series.txt", -1, "")
 }
 
@@ -549,30 +529,12 @@ func BenchmarkNameRules3(b *testing.B) { benchmarkNameRules(b, 3) }
 // check), so its member and memory budgets are charged once however many rules
 // match. A per-rule iterator would repeat every skip acknowledgement.
 func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
-	dir := t.TempDir()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, member := range []struct{ name, content string }{
-		{"small_a.txt", "password in a small member\n"},
-		{"small_b.txt", "/Users/rdm in a small member\n"},
-		{"big_a.txt", strings.Repeat("x", 4096)},
-		{"big_b.txt", strings.Repeat("y", 4096)},
-	} {
-		w, err := zw.Create(member.name)
-		if err != nil {
-			t.Fatalf("create member %q: %v", member.name, err)
-		}
-		if _, err := w.Write([]byte(member.content)); err != nil {
-			t.Fatalf("write member %q: %v", member.name, err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatalf("close zip: %v", err)
-	}
-	path := filepath.Join(dir, "budget.zip")
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatalf("write archive: %v", err)
-	}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "budget.zip"),
+		testkit.Member{"small_a.txt", "password in a small member\n"},
+		testkit.Member{"small_b.txt", "/Users/rdm in a small member\n"},
+		testkit.Member{"big_a.txt", strings.Repeat("x", 4096)},
+		testkit.Member{"big_b.txt", strings.Repeat("y", 4096)},
+	)
 	archive := structs.ToFile(path, "budget.zip", -1, "")
 
 	// A member cap of 1KB leaves the two big members unscanned, so the iterator

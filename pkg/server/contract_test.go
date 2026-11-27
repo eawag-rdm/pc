@@ -3,15 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
@@ -41,26 +38,10 @@ const contractResourceID = "abcdef0123456789"
 func contractCKAN(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	storage := t.TempDir()
-	const resourceID = contractResourceID
-	dir := filepath.Join(storage, "resources", resourceID[:3], resourceID[3:6])
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, resourceID[6:]), []byte("%PDF-1.4\n%%EOF\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	const mm = "2026-11-26T10:00:00.000000"
-	url := fmt.Sprintf("https://ckan.example.org/dataset/x/resource/%s/download/report.pdf", resourceID)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if isPackageSearch(r) {
-			io.WriteString(w, `{"success":true,"result":{"count":1,"results":[{"id":"golden-pkg","metadata_modified":"`+mm+`"}]}}`)
-			return
-		}
-		io.WriteString(w, fmt.Sprintf(`{"success":true,"result":{"name":"golden-pkg","metadata_modified":"%s","resources":[`+
-			`{"url_type":"upload","url":%q,"name":"report.pdf","size":15}]}}`, mm, url))
-	}))
-	t.Cleanup(srv.Close)
+	srv := testkit.FakeCKAN(t, storage, "golden-pkg", `"metadata_modified":"`+mm+`"`,
+		`{"success":true,"result":{"count":1,"results":[{"id":"golden-pkg","metadata_modified":"`+mm+`"}]}}`,
+		testkit.Upload{ID: contractResourceID, Name: "report.pdf", Data: []byte("%PDF-1.4\n%%EOF\n")})
 	return srv, storage
 }
 

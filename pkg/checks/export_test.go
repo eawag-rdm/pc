@@ -56,6 +56,3 @@ func OnBeginForTest(p *Plan, f func(*Session)) { p.onBegin = f }
 func (s *Session) CountsForTest() (extractions, walks int64) {
 	return s.extractions.Load(), s.walks.Load()
 }
-
-// BuildTestPDFForTest is buildTestPDF, for the tests outside this package.
-func BuildTestPDFForTest(texts ...string) []byte { return buildTestPDF(texts...) }

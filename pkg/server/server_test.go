@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/eawag-rdm/pc/internal/testkit"
 )
 
 // testChecksTOML is a small, well-typed check configuration on the [[rule]]
@@ -43,9 +45,7 @@ func newTestServerConfig(t *testing.T, addr, ckanURL, storagePath string) Config
 	contents := testChecksTOML +
 		"[collector.CkanCollector]\n" +
 		"attrs = {url = \"" + ckanURL + "\", token = \"\", verify = false, ckan_storage_path = \"" + storagePath + "\"}\n"
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(contents))
 	return Config{Address: addr, ConfigPath: path}
 }
 
@@ -82,9 +82,7 @@ func TestNew_RejectsInvalidFilterPattern(t *testing.T) {
 		"include = [\"(\"]\n" +
 		"[collector.CkanCollector]\n" +
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + dir + "\"}\n"
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(contents))
 
 	srv, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
 	if err == nil {
@@ -108,9 +106,7 @@ func TestNew_ScrubsConfigToken(t *testing.T) {
 	contents := testChecksTOML +
 		"[collector.CkanCollector]\n" +
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"toml-secret\", verify = false, ckan_storage_path = \"" + dir + "\"}\n"
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(contents))
 
 	srv, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
 	if err != nil {
@@ -137,9 +133,7 @@ func TestNew_MissingCkanAttr_FailsAtBoot(t *testing.T) {
 	contents := "" +
 		"[collector.CkanCollector]\n" +
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false}\n"
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(contents))
 
 	_, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
 	if err == nil {
@@ -166,9 +160,7 @@ func TestNew_BadCheckParams_FailsAtBoot(t *testing.T) {
 		"  info     = \"found\"\n" +
 		"[collector.CkanCollector]\n" +
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + t.TempDir() + "\"}\n"
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(contents))
 
 	_, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
 	if err == nil {
@@ -190,9 +182,7 @@ func newTestServerConfigWithResultCache(t *testing.T, cacheDir string) Config {
 		testChecksTOML +
 		"[collector.CkanCollector]\n" +
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + t.TempDir() + "\"}\n"
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(contents))
 	return Config{Address: "127.0.0.1:0", ConfigPath: path}
 }
 
@@ -376,9 +366,7 @@ func newTestServerConfigWithServerLine(t *testing.T, serverLine string) Config {
 		testChecksTOML +
 		"[collector.CkanCollector]\n" +
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + t.TempDir() + "\"}\n"
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(contents))
 	return Config{Address: "127.0.0.1:0", ConfigPath: path}
 }
 

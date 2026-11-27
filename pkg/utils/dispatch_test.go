@@ -2,7 +2,6 @@ package utils
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
@@ -31,27 +31,10 @@ func planConfig(rules []config.RuleSpec) config.Config {
 	}
 }
 
-// withRequiredAnchors copies cfg's rules and fills the anchored checks (which
-// Compile refuses to leave undeclared) with bare rules, so a fixture that
-// configures only the check under test stays a complete config.
+// withRequiredAnchors is cfg with a bare rule for every anchored check it
+// leaves undeclared (testkit.WithAnchors).
 func withRequiredAnchors(cfg config.Config) config.Config {
-	declared := func(name string) bool {
-		for _, rule := range cfg.Rules {
-			if rule.Check == name {
-				return true
-			}
-		}
-		return false
-	}
-	anchored := checks.AnchoredChecks()
-	rules := make([]config.RuleSpec, 0, len(cfg.Rules)+len(anchored))
-	rules = append(rules, cfg.Rules...)
-	for _, name := range anchored {
-		if !declared(name) {
-			rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: true})
-		}
-	}
-	cfg.Rules = rules
+	cfg.Rules = testkit.WithAnchors(cfg.Rules, checks.AnchoredChecks())
 	return cfg
 }
 
@@ -105,9 +88,7 @@ func planRule(t *testing.T, plan *checks.Plan, name string, scope checks.Scope) 
 func TestCompileSynthesizesDefaultRules(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "myreadme.md")
-	if err := os.WriteFile(readme, []byte("only lists itself\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, readme, []byte("only lists itself\n"))
 	cfg := planConfig([]config.RuleSpec{
 		// No rule for ReadMeContainsTOC, none for HasOnlyASCII.
 		{Name: "HasReadme", Check: "HasReadme", Enabled: true, Params: []map[string]interface{}{
@@ -152,21 +133,6 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 	}
 }
 
-// memberRule builds one [[rule]] spec for the keyword check's archive-member
-// scope, as the config surface produces it.
-func memberRule(name string, include []string, ignoreCase bool) config.RuleSpec {
-	return config.RuleSpec{
-		Name:       name,
-		Check:      "IsFreeOfKeywords",
-		Scope:      []string{"archive-member"},
-		Enabled:    true,
-		IgnoreCase: ignoreCase,
-		Include:    include,
-		Subject:    "path",
-		Params:     []map[string]interface{}{{"keywords": []string{"password"}, "info": "found"}},
-	}
-}
-
 // TestMemberRulesUnionScansEachMemberOnce is the union's behaviour test over a
 // real archive: two member rules, admission = the union of their literals, and
 // each rule still sees ONLY the members its own gate admits. A member one gate
@@ -174,34 +140,12 @@ func memberRule(name string, include []string, ignoreCase bool) config.RuleSpec 
 // and carries ONE finding naming both, the two having bound the same parameters
 // and therefore one unit.
 func TestMemberRulesUnionScansEachMemberOnce(t *testing.T) {
-	dir := t.TempDir()
-	zipPath := filepath.Join(dir, "bundle.zip")
-	buf, err := os.Create(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zw := zip.NewWriter(buf)
-	members := map[string]string{
-		"data/one.csv":      "a password here",
-		"raw/two.csv":       "a password here too",
-		"docs/three.csv":    "a password everywhere",
-		"data/raw/four.csv": "a password both gates admit",
-	}
-	for name, content := range members {
-		w, werr := zw.Create(name)
-		if werr != nil {
-			t.Fatal(werr)
-		}
-		if _, werr = w.Write([]byte(content)); werr != nil {
-			t.Fatal(werr)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := buf.Close(); err != nil {
-		t.Fatal(err)
-	}
+	zipPath := testkit.WriteZip(t, filepath.Join(t.TempDir(), "bundle.zip"),
+		testkit.Member{"data/one.csv", "a password here"},
+		testkit.Member{"raw/two.csv", "a password here too"},
+		testkit.Member{"docs/three.csv", "a password everywhere"},
+		testkit.Member{"data/raw/four.csv", "a password both gates admit"},
+	)
 
 	cfg := planConfig(nil)
 	// One parameter set over two gates, which the loader refuses where the two
@@ -210,10 +154,10 @@ func TestMemberRulesUnionScansEachMemberOnce(t *testing.T) {
 	// gate against the member PATH and the other against its BASE NAME is that
 	// difference: the union takes both rules' literals over the path either way,
 	// so it over-admits for the second one and its own gate decides.
-	byName := memberRule("name-members", []string{`two\.csv`, `four\.csv`}, false)
+	byName := testkit.MemberRule("name-members", []string{`two\.csv`, `four\.csv`}, false)
 	byName.Subject = "name"
 	cfg.Rules = []config.RuleSpec{
-		memberRule("data-members", []string{"data/"}, false),
+		testkit.MemberRule("data-members", []string{"data/"}, false),
 		byName,
 	}
 	plan := compilePlan(t, cfg)
@@ -259,9 +203,7 @@ func TestMemberRulesUnionScansEachMemberOnce(t *testing.T) {
 func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "readme.md")
-	if err := os.WriteFile(readme, []byte("lists nothing\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, readme, []byte("lists nothing\n"))
 	files := []structs.File{
 		{Path: readme, Name: "readme.md", RelPath: "readme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "raw/data.csv"},
@@ -316,34 +258,15 @@ func multisetFixture(t *testing.T) []structs.File {
 	dir := t.TempDir()
 	write := func(name, content string) structs.File {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatalf("write fixture %q: %v", name, err)
-		}
+		testkit.WriteFile(t, path, []byte(content))
 		return structs.ToFile(path, name, -1, "")
 	}
 	writeZip := func(name string, members ...string) structs.File {
-		zipPath := filepath.Join(dir, name)
-		buf, err := os.Create(zipPath)
-		if err != nil {
-			t.Fatalf("create zip %q: %v", name, err)
-		}
-		zw := zip.NewWriter(buf)
+		var harmless []testkit.Member
 		for _, member := range members {
-			w, werr := zw.Create(member)
-			if werr != nil {
-				t.Fatalf("create member: %v", werr)
-			}
-			if _, werr = w.Write([]byte("harmless")); werr != nil {
-				t.Fatalf("write member: %v", werr)
-			}
+			harmless = append(harmless, testkit.Member{member, "harmless"})
 		}
-		if err := zw.Close(); err != nil {
-			t.Fatalf("close zip writer: %v", err)
-		}
-		if err := buf.Close(); err != nil {
-			t.Fatalf("close zip: %v", err)
-		}
-		return structs.ToFile(zipPath, name, -1, "")
+		return structs.ToFile(testkit.WriteZip(t, filepath.Join(dir, name), harmless...), name, -1, "")
 	}
 
 	return []structs.File{
@@ -493,9 +416,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		// Both gates read os.Stat before any reader opens the file, so the
 		// archives reach them without being valid containers. The file-list pass
 		// does open a zip or tar, so those two draw its corrupt-archive ack too.
-		if err := os.WriteFile(path, []byte("password"), 0o600); err != nil {
-			t.Fatalf("write fixture %q: %v", name, err)
-		}
+		testkit.WriteFile(t, path, []byte("password"))
 		files = append(files, structs.ToFile(path, name, -1, ""))
 	}
 
@@ -573,31 +494,8 @@ const tarGzMember = "notes file.txt"
 func tarGzFixture(t *testing.T) structs.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
-	writeTarGzFixture(t, path, tarGzMember, []byte("a password inside"))
+	testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
 	return structs.ToFile(path, "data.tar.gz", -1, "")
-}
-
-// writeTarGzFixture writes a one-member .tar.gz at path. testing.TB, so the
-// tests and the pipeline benchmark share the one writer.
-func writeTarGzFixture(tb testing.TB, path, member string, body []byte) {
-	tb.Helper()
-	f, err := os.Create(path)
-	if err != nil {
-		tb.Fatalf("create tar.gz: %v", err)
-	}
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
-	if err := tw.WriteHeader(&tar.Header{Name: member, Mode: 0o600, Size: int64(len(body))}); err != nil {
-		tb.Fatalf("write member header: %v", err)
-	}
-	if _, err := tw.Write(body); err != nil {
-		tb.Fatalf("write member: %v", err)
-	}
-	for _, closer := range []io.Closer{tw, gz, f} {
-		if err := closer.Close(); err != nil {
-			tb.Fatalf("close tar.gz: %v", err)
-		}
-	}
 }
 
 // TestOverCapTarGzRefusedByBothArchivePasses pins the refusal end to end: a
@@ -960,7 +858,7 @@ func TestFusedWalkWithoutFileListRulesIsNeverListed(t *testing.T) {
 func TestFusedWalkKeepsTheArchiveDisplayName(t *testing.T) {
 	const display = "Field notes 2026"
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
-	writeTarGzFixture(t, path, tarGzMember, []byte("a password inside"))
+	testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
 	archive := structs.ToFileWithDisplay(path, "data.tar.gz", display, -1, "", "")
 
 	messages, opens := runPipeline(t, keywordConfig(), []structs.File{archive})
@@ -1062,9 +960,7 @@ func TestFusedWalkSecondMemberCheckListsSeparately(t *testing.T) {
 // bytes: a diagnostic.
 func TestFusedWalkUnopenedArchiveStillGetsListed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
-	if err := os.WriteFile(path, []byte("not a gzip stream at all"), 0o600); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte("not a gzip stream at all"))
 	archive := structs.ToFile(path, "data.tar.gz", -1, "")
 
 	cfg := keywordConfig()
@@ -1124,9 +1020,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 				}
 				data = fixture
 			}
-			if err := os.WriteFile(path, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			testkit.WriteFile(t, path, data)
 			if !tt.corrupt {
 				if err := os.Chmod(path, 0); err != nil {
 					t.Fatal(err)
@@ -1200,7 +1094,7 @@ func TestFusedWalkRunsSeveralArchivesOnThePool(t *testing.T) {
 	var files []structs.File
 	for _, name := range names {
 		path := filepath.Join(dir, name)
-		writeTarGzFixture(t, path, tarGzMember, []byte("a password inside"))
+		testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
 		files = append(files, structs.ToFile(path, name, -1, ""))
 	}
 

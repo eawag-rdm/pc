@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/eawag-rdm/pc/internal/testkit"
 )
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
@@ -134,7 +136,7 @@ func zipOf(t *testing.T, members ...zipMember) string {
 func encryptedPDF() []byte {
 	enc := "trailer << /Encrypt << /Filter /Standard /V 1 /R 2 /O <" + strings.Repeat("ab", 32) + "> /U <" + strings.Repeat("cd", 32) +
 		"> /P -4 >> /ID [<" + strings.Repeat("00", 16) + "> <" + strings.Repeat("00", 16) + ">] "
-	return bytes.Replace(writeMinimalPDF("secret"), []byte("trailer << "), []byte(enc), 1)
+	return bytes.Replace(testkit.PDF("secret"), []byte("trailer << "), []byte(enc), 1)
 }
 
 // readerAckProducers produce each acknowledgement the archive iterator builds.
@@ -209,7 +211,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return walkAcks(zipOf(t, zipMember{"a.xlsx", xlsx}), "books.zip", limits)
 	},
 	"archive-pdf-time": func(t *testing.T) ackRun {
-		path := zipOf(t, zipMember{"a.pdf", writeMinimalPDF("text")})
+		path := zipOf(t, zipMember{"a.pdf", testkit.PDF("text")})
 		u := InitArchiveIterator(context.Background(), archiveAt(path, "pdfs.zip"), testMemberLimits, nil)
 		defer u.Close()
 		u.pdfWallTime = MaxArchivePDFTime
@@ -221,7 +223,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		resetPDFRuntime()
 		pdfInitCooldown = 10 * time.Second
 		initFn = func() (*pdfWorkerPool, error) { return nil, errors.New("wasm init failed") }
-		return walkAcks(zipOf(t, zipMember{"a.pdf", writeMinimalPDF("text")}), "pdfs.zip", testMemberLimits)
+		return walkAcks(zipOf(t, zipMember{"a.pdf", testkit.PDF("text")}), "pdfs.zip", testMemberLimits)
 	},
 
 	"member-size": func(t *testing.T) ackRun {
@@ -311,13 +313,13 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	"member-pdf-too-large": func(t *testing.T) ackRun {
 		limits := testMemberLimits
 		limits.MaxPDFFileSize = 100
-		return walkAcks(zipOf(t, zipMember{"big.pdf", writeMinimalPDF("text")}), "a.zip", limits)
+		return walkAcks(zipOf(t, zipMember{"big.pdf", testkit.PDF("text")}), "a.zip", limits)
 	},
 	"member-pdf-password": func(t *testing.T) ackRun {
 		return walkAcks(zipOf(t, zipMember{"locked.pdf", encryptedPDF()}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-timeout": func(t *testing.T) ackRun {
-		path := zipOf(t, zipMember{"slow.pdf", writeMinimalPDF("some text")})
+		path := zipOf(t, zipMember{"slow.pdf", testkit.PDF("some text")})
 		warm := InitArchiveIterator(context.Background(), archiveAt(path, "a.zip"), testMemberLimits, nil)
 		require.Contains(t, drainMembers(warm), "slow.pdf")
 		u := InitArchiveIterator(context.Background(), archiveAt(path, "a.zip"), testMemberLimits, nil)
@@ -328,18 +330,18 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-pdf-crashed": func(t *testing.T) ackRun {
 		stubWorkerPool(t, stubDieMidJob)
-		return walkAcks(zipOf(t, zipMember{"a.pdf", writeMinimalPDF("text")}), "a.zip", testMemberLimits)
+		return walkAcks(zipOf(t, zipMember{"a.pdf", testkit.PDF("text")}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-pages": func(t *testing.T) ackRun {
 		limits := testMemberLimits
 		limits.MaxPDFPages = 1
-		return walkAcks(zipOf(t, zipMember{"two.pdf", writeMinimalPDF("one", "two")}), "a.zip", limits)
+		return walkAcks(zipOf(t, zipMember{"two.pdf", testkit.PDF("one", "two")}), "a.zip", limits)
 	},
 	"member-pdf-unparsable": func(t *testing.T) ackRun {
 		return walkAcks(zipOf(t, zipMember{"bad.pdf", []byte("%PDF-1.4\nthis is not a pdf body\n")}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-no-text": func(t *testing.T) ackRun {
-		return walkAcks(zipOf(t, zipMember{"scan.pdf", writeMinimalPDF("", "")}), "a.zip", testMemberLimits)
+		return walkAcks(zipOf(t, zipMember{"scan.pdf", testkit.PDF("", "")}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-truncated": func(t *testing.T) ackRun {
 		pdf := writeFlatePDF(t, strings.Repeat("secret filler words ", 5000))

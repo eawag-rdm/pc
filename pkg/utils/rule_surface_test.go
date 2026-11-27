@@ -2,12 +2,12 @@ package utils
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/selector"
@@ -42,9 +42,7 @@ func anchors(except ...string) string {
 func loadAndCompile(t *testing.T, doc string) (*checks.Plan, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pc.toml")
-	if err := os.WriteFile(path, []byte(baseTOML+doc), 0o600); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	testkit.WriteFile(t, path, []byte(baseTOML+doc))
 	cfg, err := config.LoadConfig(path)
 	if err != nil {
 		return nil, err
@@ -334,9 +332,7 @@ check = "HasReadme"
 func TestRuleDisabledReadmeLeavesTOCDefaults(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "readme.md")
-	if err := os.WriteFile(readme, []byte("lists nothing\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, readme, []byte("lists nothing\n"))
 	plan, err := loadAndCompile(t, anchors("HasReadme")+`
 [[rule]]
 name    = "readme-off"

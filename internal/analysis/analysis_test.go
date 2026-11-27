@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
@@ -38,9 +39,7 @@ func buildFiles(t *testing.T) []structs.File {
 
 	write := func(name, content string) structs.File {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatalf("write fixture %q: %v", name, err)
-		}
+		testkit.WriteFile(t, path, []byte(content))
 		return structs.ToFile(path, "", -1, "")
 	}
 
@@ -212,9 +211,7 @@ func TestRun_MergesGlobalAndEngineDiagnostics(t *testing.T) {
 	// everything the engine returned" green.
 	dir := t.TempDir()
 	broken := filepath.Join(dir, "broken.zip")
-	if err := os.WriteFile(broken, []byte("not a zip at all"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, broken, []byte("not a zip at all"))
 	files = append(files, structs.ToFile(broken, "", -1, ""))
 
 	res := Run(context.Background(), cfg, planFor(t, cfg), files, nil, nil)

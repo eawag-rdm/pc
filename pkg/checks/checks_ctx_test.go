@@ -3,11 +3,11 @@ package checks
 import (
 	"bytes"
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -158,9 +158,7 @@ func TestScanKeywordsStopsBetweenBodyEntries(t *testing.T) {
 // rather than stream the whole file to a scan that no longer reports anything.
 func TestStreamChunksStopsBetweenChunks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "big.txt")
-	if err := os.WriteFile(path, bytes.Repeat([]byte("a"), 2*streamChunkSize+512), 0o600); err != nil {
-		t.Fatalf("write streaming fixture: %v", err)
-	}
+	testkit.WriteFile(t, path, bytes.Repeat([]byte("a"), 2*streamChunkSize+512))
 
 	chunks := func(ctx context.Context) int {
 		scanned := 0

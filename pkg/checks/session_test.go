@@ -1,13 +1,13 @@
 package checks_test
 
 import (
-	"archive/zip"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
@@ -37,11 +37,9 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 
 	data := t.TempDir()
 	plain := filepath.Join(data, "plain.txt")
-	if err := os.WriteFile(plain, []byte("token = abc\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
 	archive := filepath.Join(data, "data.zip")
-	writeZip(t, archive, "inner.txt", "token = abc\n")
+	testkit.WriteZip(t, archive, testkit.Member{"inner.txt", "token = abc\n"})
 
 	var rules []config.RuleSpec
 	for i := range secretsRules {
@@ -110,28 +108,6 @@ func copiesIn(t *testing.T, tmp string) int {
 		return -1
 	}
 	return len(entries)
-}
-
-func writeZip(t *testing.T, path, member, content string) {
-	t.Helper()
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zw := zip.NewWriter(f)
-	w, err := zw.Create(member)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write([]byte(content)); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // secretFindings counts the secrets scan's findings among messages.
@@ -323,7 +299,7 @@ func countedRun(t *testing.T, secretsRules int) (extractions, walks int64) {
 	t.Helper()
 	r := newLifetimeRun(t, secretsRules, nil)
 	docx := filepath.Join(t.TempDir(), "notes.docx")
-	writeZip(t, docx, "word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`)
+	testkit.WriteZip(t, docx, testkit.Member{"word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`})
 	r.files = []structs.File{structs.ToFile(docx, "", -1, ""), r.files[1]}
 	var sess *checks.Session
 	checks.OnBeginForTest(r.plan, func(s *checks.Session) { sess = s })

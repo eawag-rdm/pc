@@ -1,16 +1,15 @@
 package utils
 
 import (
-	"archive/zip"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
@@ -30,9 +29,7 @@ func buildParityFixture(t *testing.T) []structs.File {
 
 	write := func(name, content string) structs.File {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatalf("write fixture %q: %v", name, err)
-		}
+		testkit.WriteFile(t, path, []byte(content))
 		return structs.ToFile(path, "", -1, "")
 	}
 
@@ -53,34 +50,10 @@ func buildParityFixture(t *testing.T) []structs.File {
 // the tests and the benchmark share the one fixture.
 func writeZipFixture(tb testing.TB, dir string) string {
 	tb.Helper()
-	zipPath := filepath.Join(dir, "bundle.zip")
-	zf, err := os.Create(zipPath)
-	if err != nil {
-		tb.Fatalf("create zip: %v", err)
-	}
-	// Safety net for the tb.Fatalf paths below, which would otherwise leak the
-	// fd; the checked Close at the end is the one whose error matters.
-	defer zf.Close()
-	zw := zip.NewWriter(zf)
-	for name, content := range map[string]string{
-		"member one.txt": "harmless",
-		"b_member.txt":   "password",
-	} {
-		w, werr := zw.Create(name)
-		if werr != nil {
-			tb.Fatalf("create zip member: %v", werr)
-		}
-		if _, werr = w.Write([]byte(content)); werr != nil {
-			tb.Fatalf("write zip member: %v", werr)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		tb.Fatalf("close zip writer: %v", err)
-	}
-	if err := zf.Close(); err != nil {
-		tb.Fatalf("close zip: %v", err)
-	}
-	return zipPath
+	return testkit.WriteZip(tb, filepath.Join(dir, "bundle.zip"),
+		testkit.Member{"member one.txt", "harmless"},
+		testkit.Member{"b_member.txt", "password"},
+	)
 }
 
 // messageKey canonicalises a Message for multiset comparison. Message itself is

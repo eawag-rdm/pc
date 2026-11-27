@@ -1,16 +1,12 @@
 package checks
 
 import (
-	"archive/tar"
-	"archive/zip"
-	"bytes"
-	"compress/gzip"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -81,63 +77,11 @@ func buildArchiveWithOOXML(t *testing.T, format string) structs.File {
 	if err != nil {
 		t.Fatal(err)
 	}
-	members := []struct {
-		name string
-		data []byte
-	}{
-		{"report.xlsx", xlsxData},
-		{"notes.docx", docxData},
-		{"decoy.txt", []byte("nothing to see here\n")},
-	}
-
-	var buf bytes.Buffer
-	switch format {
-	case "zip":
-		zw := zip.NewWriter(&buf)
-		for _, m := range members {
-			w, err := zw.Create(m.name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := w.Write(m.data); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := zw.Close(); err != nil {
-			t.Fatal(err)
-		}
-	case "tar", "tar.gz":
-		var out io.Writer = &buf
-		var gw *gzip.Writer
-		if format == "tar.gz" {
-			gw = gzip.NewWriter(&buf)
-			out = gw
-		}
-		tw := tar.NewWriter(out)
-		for _, m := range members {
-			if err := tw.WriteHeader(&tar.Header{Name: m.name, Mode: 0o600, Size: int64(len(m.data)), Typeflag: tar.TypeReg}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tw.Write(m.data); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := tw.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if gw != nil {
-			if err := gw.Close(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-
-	name := "package." + format
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return structs.File{Path: path, Name: name, IsArchive: true}
+	return packageArchive(t, format,
+		testkit.Member{"report.xlsx", string(xlsxData)},
+		testkit.Member{"notes.docx", string(docxData)},
+		testkit.Member{"decoy.txt", "nothing to see here\n"},
+	)
 }
 
 func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
@@ -188,36 +132,8 @@ func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
 }
 
 func TestTopLevelXLSXRowErrorAck(t *testing.T) {
-	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
-	parts := map[string]string{
-		"xl/workbook.xml":            `<workbook ` + ns + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>`,
-		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
-		"xl/styles.xml":              `<styleSheet ` + ns + `/>`,
-		"xl/sharedStrings.xml":       `<sst><si><t>password</t></si></sst>`,
-		// Row 2 indexes past the shared strings, so the library drops it.
-		"xl/worksheets/sheet1.xml": `<worksheet ` + ns + `><sheetData>` +
-			`<row r="1"><c r="A1" t="s"><v>0</v></c></row>` +
-			`<row r="2"><c r="A2" t="s"><v>99</v></c></row>` +
-			`</sheetData></worksheet>`,
-	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for name, body := range parts {
-		w, err := zw.Create(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte(body)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "partial.xlsx")
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Row 2 of partialXLSX indexes past the shared strings, so the library drops it.
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "partial.xlsx"), partialXLSX(t))
 
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, structs.File{Path: path, Name: "partial.xlsx"})
 	const ack = "Content scan of file incomplete: parts of the workbook could not be read; scanned the rest."

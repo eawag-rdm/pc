@@ -4,13 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 )
@@ -313,9 +313,7 @@ func TestProbeStorage(t *testing.T) {
 	}
 	// A file (not a directory) is not-ready.
 	f := filepath.Join(dir, "afile")
-	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, f, []byte("x"))
 	if probeStorage(f) {
 		t.Error("a file is not a storage mount; must be not-ready")
 	}

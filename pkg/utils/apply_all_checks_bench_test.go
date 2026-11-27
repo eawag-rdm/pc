@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -95,14 +96,12 @@ func benchPipelineTree(b *testing.B, n int) []structs.File {
 	files := make([]structs.File, 0, n)
 	write := func(name, content string) {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			b.Fatalf("write fixture %q: %v", name, err)
-		}
+		testkit.WriteFile(b, path, []byte(content))
 		files = append(files, structs.ToFile(path, "", -1, ""))
 	}
 	writeTarGz := func(name string, body []byte) {
 		path := filepath.Join(dir, name)
-		writeTarGzFixture(b, path, "member one.txt", body)
+		testkit.WriteTarGz(b, path, testkit.Member{"member one.txt", string(body)})
 		files = append(files, structs.ToFile(path, "", -1, ""))
 	}
 
@@ -242,30 +241,18 @@ func benchContainerTree(b *testing.B) []structs.File {
 	var files []structs.File
 	write := func(name string, data []byte) {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, data, 0o644); err != nil {
-			b.Fatalf("write fixture %q: %v", name, err)
-		}
+		testkit.WriteFile(b, path, data)
 		files = append(files, structs.ToFile(path, "", -1, ""))
 	}
 	for i := range 10 {
 		write(fmt.Sprintf("report_%02d.docx", i), docx)
-		write(fmt.Sprintf("scan_%02d.pdf", i), benchPDF(fmt.Sprintf("page one of scan %d", i), "the password is on page two"))
+		write(fmt.Sprintf("scan_%02d.pdf", i), testkit.PDF(fmt.Sprintf("page one of scan %d", i), "the password is on page two"))
 	}
-	var archive bytes.Buffer
-	zw := zip.NewWriter(&archive)
+	var memos []testkit.Member
 	for i := range 3 {
-		w, err := zw.Create(fmt.Sprintf("docs/memo_%d.docx", i))
-		if err != nil {
-			b.Fatalf("create zip member: %v", err)
-		}
-		if _, err := w.Write(benchDOCX(fmt.Sprintf("memo %d: the password is hunter2", i))); err != nil {
-			b.Fatalf("write zip member: %v", err)
-		}
+		memos = append(memos, testkit.Member{fmt.Sprintf("docs/memo_%d.docx", i), string(benchDOCX(fmt.Sprintf("memo %d: the password is hunter2", i)))})
 	}
-	if err := zw.Close(); err != nil {
-		b.Fatalf("close zip writer: %v", err)
-	}
-	write("memos.zip", archive.Bytes())
+	write("memos.zip", testkit.Zip(b, memos...))
 	return files
 }
 
@@ -281,40 +268,5 @@ func benchDOCX(texts ...string) []byte {
 	w, _ := zw.Create("word/document.xml") // writes to memory: no error to handle
 	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body.String() + `</w:body></w:document>`))
 	zw.Close()
-	return buf.Bytes()
-}
-
-// benchPDF is a valid PDF with one page per text, as the checks package's
-// buildTestPDF writes it.
-func benchPDF(texts ...string) []byte {
-	var buf bytes.Buffer
-	offsets := []int{0}
-	writeObj := func(body string) {
-		offsets = append(offsets, buf.Len())
-		fmt.Fprintf(&buf, "%s\n", body)
-	}
-	buf.WriteString("%PDF-1.4\n")
-	n := len(texts)
-	fontObj := 3 + 2*n
-	kids := make([]string, n)
-	for i := range texts {
-		kids[i] = fmt.Sprintf("%d 0 R", 3+2*i)
-	}
-	writeObj("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj")
-	writeObj(fmt.Sprintf("2 0 obj << /Type /Pages /Kids [%s] /Count %d >> endobj", strings.Join(kids, " "), n))
-	for i, text := range texts {
-		pageObj := 3 + 2*i
-		contentObj := pageObj + 1
-		writeObj(fmt.Sprintf("%d 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << /Font << /F1 %d 0 R >> >> >> endobj", pageObj, contentObj, fontObj))
-		stream := fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%s) Tj ET", text)
-		writeObj(fmt.Sprintf("%d 0 obj << /Length %d >> stream\n%s\nendstream endobj", contentObj, len(stream), stream))
-	}
-	writeObj(fmt.Sprintf("%d 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj", fontObj))
-	xrefStart := buf.Len()
-	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(offsets))
-	for _, off := range offsets[1:] {
-		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
-	}
-	fmt.Fprintf(&buf, "trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), xrefStart)
 	return buf.Bytes()
 }

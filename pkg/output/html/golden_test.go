@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	"github.com/eawag-rdm/pc/pkg/output/report"
 )
@@ -79,9 +79,7 @@ func pageScript(t *testing.T, dir, page string) string {
 		t.Fatal("no inline script in the page")
 	}
 	path := filepath.Join(dir, "page.js")
-	if err := os.WriteFile(path, []byte(page[start+len("<script>"):stop]), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, path, []byte(page[start+len("<script>"):stop]))
 	return path
 }
 
@@ -239,9 +237,7 @@ func runPage(t *testing.T, r *report.Report, show map[string]string, script stri
 	dir := t.TempDir()
 	js := pageScript(t, dir, generate(t, r))
 	harness := filepath.Join(dir, "harness.js")
-	if err := os.WriteFile(harness, []byte(domHarness), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, harness, []byte(domHarness))
 	cfg, err := json.Marshal(map[string]any{"show": show, "script": script})
 	if err != nil {
 		t.Fatal(err)

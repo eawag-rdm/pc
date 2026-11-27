@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"archive/zip"
 	"context"
 	"fmt"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -113,40 +113,6 @@ func testRun(t *testing.T, sp *spool) *Session {
 // member.
 func testStage(gates ...secretGate) *secretStage {
 	return &secretStage{gates: gates, wantsAllMembers: true, files: map[string]*stagedFile{}, archives: map[string]*stagedFile{}}
-}
-
-// zipMember is one entry of a test zip. makeZip writes the entries IN THE ORDER
-// given, which the iteration-order fixtures depend on.
-type zipMember struct {
-	name    string
-	content string
-}
-
-// makeZip writes a zip of the given members to dir/name and returns its path.
-func makeZip(t *testing.T, dir, name string, members []zipMember) string {
-	t.Helper()
-	zipPath := filepath.Join(dir, name)
-	zf, err := os.Create(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zw := zip.NewWriter(zf)
-	for _, member := range members {
-		w, err := zw.Create(member.name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.Write([]byte(member.content)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := zf.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return zipPath
 }
 
 // secretsTestConfig declares one enabled secrets rule with an empty parameter set
@@ -305,11 +271,9 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 // cap contributes no member to the scan, however small the member is.
 func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 	dir := t.TempDir()
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{{"inner/secret.txt", "token = abc\n"}})
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"inner/secret.txt", "token = abc\n"}}...)
 	plain := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(plain, []byte("token = abc\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
 
 	cfg := secretsTestConfig(nil)
 	zipSize := structs.GetFileSize(zipPath)
@@ -334,10 +298,10 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 
 func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 	dir := t.TempDir()
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
 		{"inner/secret.txt", "token = abc\n"},
 		{"inner/too-big.txt", strings.Repeat("y", 4096)},
-	})
+	}...)
 
 	general := &config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big member exceeds this
@@ -391,10 +355,10 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	dir := t.TempDir()
 	// Oversized member FIRST so its skip ack is recorded while the iterator
 	// buffers the first scannable member (i.e. before the write failure).
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
 		{"big.txt", strings.Repeat("y", 4096)},
 		{"small.txt", "token = abc\n"},
-	})
+	}...)
 
 	cfg := secretsTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big.txt exceeds this -> ack recorded
@@ -438,8 +402,8 @@ func docxXML(paragraphs ...string) string {
 // read those formats itself, so passing them raw scanned nothing.
 func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 	dir := t.TempDir()
-	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("first", "token in docx")}})
-	pdf := writePDFFixture(t, buildTestPDF("clean page", "token in pdf"))
+	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("first", "token in docx")}}...)
+	pdf := writePDFFixture(t, testkit.PDF("clean page", "token in pdf"))
 	tests := []struct {
 		file structs.File
 		text string // a piece of the text the scanner must see
@@ -483,9 +447,7 @@ func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	fakeDOCX := filepath.Join(dir, "fake.docx")
 	fakePDF := filepath.Join(dir, "fake.pdf")
 	for _, p := range []string{fakeDOCX, fakePDF} {
-		if err := os.WriteFile(p, []byte("token = abc\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, p, []byte("token = abc\n"))
 	}
 	files := []structs.File{
 		{Path: fakeDOCX, Name: "fake.docx", Size: 12},
@@ -518,9 +480,7 @@ func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
 		}
 	}
 	plain := filepath.Join(dir, "plain.txt")
-	if err := os.WriteFile(plain, []byte("token = abc\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
 	files := []structs.File{
 		{Path: listedDir, Name: "old.zip", IsDir: true, IsArchive: true},
 		{Path: foundDir, Name: "folder.pdf", Size: 1},
@@ -575,17 +535,16 @@ func (c cancelWhen) Err() error {
 func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
 		{"a.txt", "token = abc\n"},
 		{"b.txt", "token = abc\n"},
 		{"c.txt", "token = abc\n"},
-	})
+	}...)
+
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 	missing := structs.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 5}
 	broken := filepath.Join(dir, "broken.zip")
-	if err := os.WriteFile(broken, []byte("not a zip"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, broken, []byte("not a zip"))
 	brokenArchive := structs.File{Path: broken, Name: "broken.zip", Size: 9, IsArchive: true}
 	general := &config.GeneralConfig{MaxArchiveFileSize: 1024, MaxTotalArchiveMemory: 1 << 20, MaxContentScanFileSize: 1 << 20}
 
@@ -619,7 +578,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 
 	// Cancelled once the last copy is written: the scanner is not started.
 	t.Run("before the scanner", func(t *testing.T) {
-		docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
+		docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token")}}...)
 		file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
 		copied := func() bool {
 			copies, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "pc-secrets-*", "*"))
@@ -639,14 +598,13 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	dir := t.TempDir()
 	// Two word/document.xml parts: refused as unparsable.
-	damaged := makeZip(t, dir, "notes.docx", []zipMember{
+	damaged := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{
 		{"word/document.xml", docxXML("token")},
 		{"word/document.xml", docxXML("token")},
-	})
+	}...)
+
 	plain := filepath.Join(dir, "plain.txt")
-	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, plain, []byte("nothing\n"))
 	files := []structs.File{
 		{Path: damaged, Name: "notes.docx", Size: structs.GetFileSize(damaged)},
 		{Path: plain, Name: "plain.txt", Size: 8},
@@ -672,12 +630,10 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 // It is Transient, so a retry is not served the incomplete result from cache.
 func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	dir := t.TempDir()
-	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token")}})
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{{"inner.txt", "token = abc\n"}})
+	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token")}}...)
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"inner.txt", "token = abc\n"}}...)
 	plain := filepath.Join(dir, "plain.txt")
-	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, plain, []byte("nothing\n"))
 	// A temp root that does not exist makes the temp dir's creation fail.
 	t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
 
@@ -735,7 +691,7 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	// Each part fits the member limit; their text together does not, so the
 	// extraction notes a truncation.
 	text := docxXML(strings.Repeat("words ", 100))
-	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", text}, {"word/header1.xml", text}, {"word/footer1.xml", text}})
+	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", text}, {"word/header1.xml", text}, {"word/footer1.xml", text}}...)
 	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
 	limits := archiveLimits(secretsTestConfig(nil).General)
 	limits.MaxMemberSize = 1000
@@ -828,10 +784,10 @@ func TestSecretSelectorRejectedAtLoad(t *testing.T) {
 			// Through the same assembly + selector compilation the boot gate
 			// runs, with the scan DISABLED - the shipped state - so the refusal
 			// is the one an operator would hit.
-			cfg := &config.Config{Rules: rulesWithAnchors([]config.RuleSpec{{
+			cfg := &config.Config{Rules: testkit.WithAnchors([]config.RuleSpec{{
 				Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false,
 				Include: tt.include, Exclude: tt.exclude,
-			}})}
+			}}, AnchoredChecks())}
 			assertSecretListsRefused(t, cfg)
 		})
 	}
@@ -876,15 +832,13 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 	kept := filepath.Join(dir, "public.txt")
 	nested := filepath.Join(dir, "creds.txt") // collected as sub/creds.txt
 	for _, p := range []string{dropped, kept, nested} {
-		if err := os.WriteFile(p, []byte("token = abc\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, p, []byte("token = abc\n"))
 	}
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
 		{"inner/secret.txt", "token = abc\n"},
 		{"inner/other.txt", "token = abc\n"},
 		{"inner/SECRET.txt", "token = abc\n"},
-	})
+	}...)
 
 	cfg := secretsTestConfig(nil)
 	secretsRuleSpec(t, &cfg).Exclude = []string{`secret.*\.txt$`, `^sub/`}
@@ -1186,10 +1140,8 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	token := "gh" + "p_" + tail
 	dir := t.TempDir()
 	text := filepath.Join(dir, "config.txt")
-	if err := os.WriteFile(text, []byte("github_token = \""+token+"\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	docx := makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("intro", "github_token = "+token)}})
+	testkit.WriteFile(t, text, []byte("github_token = \""+token+"\"\n"))
+	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("intro", "github_token = "+token)}}...)
 
 	for _, path := range []string{text, docx} {
 		name := filepath.Base(path)
@@ -1226,10 +1178,8 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("plain.txt", []byte("token = abc\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	makeZip(t, ".", "data.zip", []zipMember{{"inner.txt", "token = abc\n"}})
+	testkit.WriteFile(t, "plain.txt", []byte("token = abc\n"))
+	testkit.WriteZip(t, filepath.Join(".", "data.zip"), []testkit.Member{{"inner.txt", "token = abc\n"}}...)
 	files := []structs.File{
 		{Path: "plain.txt", Name: "plain.txt", Size: 12},
 		{Path: filepath.Join(".", "data.zip"), Name: "data.zip", Size: structs.GetFileSize("data.zip"), IsArchive: true},
@@ -1269,9 +1219,7 @@ func TestIsFreeOfSecretsRealBinaryRelativePath(t *testing.T) {
 	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
 	token := "gh" + "p_" + tail
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("config.txt", []byte("github_token = \""+token+"\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, "config.txt", []byte("github_token = \""+token+"\"\n"))
 	file := structs.File{Path: "config.txt", Name: "config.txt", Size: structs.GetFileSize("config.txt")}
 	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}})
 	found := false
@@ -1295,9 +1243,7 @@ func TestIsFreeOfSecretsRealBinaryRelativePath(t *testing.T) {
 // first one listed gets the finding.
 func TestIsFreeOfSecretsSymlinks(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "target.txt")
-	if err := os.WriteFile(outside, []byte("token = abc\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, outside, []byte("token = abc\n"))
 	pkg := t.TempDir()
 	var files []structs.File
 	for _, name := range []string{"first.txt", "second.txt"} {
@@ -1332,9 +1278,7 @@ func TestIsFreeOfSecretsRealBinarySymlink(t *testing.T) {
 	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
 	token := "gh" + "p_" + tail
 	outside := filepath.Join(t.TempDir(), "real-config.txt")
-	if err := os.WriteFile(outside, []byte("github_token = \""+token+"\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, outside, []byte("github_token = \""+token+"\"\n"))
 	link := filepath.Join(t.TempDir(), "config.txt")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
@@ -1531,11 +1475,12 @@ func TestSpoolConcurrentWriters(t *testing.T) {
 // otherwise skip - but not a text member that is only named .pdf.
 func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 	dir := t.TempDir()
-	pdf := string(buildTestPDF("token in a renamed pdf"))
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{
+	pdf := string(testkit.PDF("token in a renamed pdf"))
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
 		{"scan.png", pdf},
 		{"notes.pdf", "plain text misnamed pdf\n"},
-	})
+	}...)
+
 	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 	fake := &goScanner{}
 	runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{archive}}, fake)
@@ -1568,23 +1513,22 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	dir := t.TempDir()
 	long := docxXML(strings.Repeat("words ", 100)) // three parts of it exceed the 1000-byte text cap
-	docxBytes := zipBytes(t, zipMember{"word/document.xml", long}, zipMember{"word/header1.xml", long}, zipMember{"word/footer1.xml", long})
+	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", long}, testkit.Member{"word/header1.xml", long}, testkit.Member{"word/footer1.xml", long})
 	write := func(name string, data []byte) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testkit.WriteFile(t, p, data)
 		return p
 	}
 	docx := write("notes.docx", docxBytes)
-	odd := write("odd.xlsx", zipBytes(t, zipMember{"not-an-xlsx.txt", "hello"})) // extracted, it is unparsable
+	odd := write("odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"})) // extracted, it is unparsable
 	plain := write("plain.txt", []byte("nothing\n"))
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{
-		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
-		{"report.docx", string(docxBytes)},     // its copy fails
-		{"more.docx", string(docxBytes)},       // read ahead, never scanned
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
+		{"big.txt", strings.Repeat("y", 1500)},
+		{"report.docx", string(docxBytes)},
+		{"more.docx", string(docxBytes)},
 		{"inner.txt", "token = abc\n"},
-	})
+	}...)
+
 	docxFile := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
 	oddFile := structs.File{Path: odd, Name: "odd.xlsx", Size: structs.GetFileSize(odd)}
 	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
@@ -1659,9 +1603,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 // needed leaves nothing unscanned, so its failure is not reported.
 func TestIsFreeOfSecretsTempDirUnusedNoMessage(t *testing.T) {
 	plain := filepath.Join(t.TempDir(), "plain.txt")
-	if err := os.WriteFile(plain, []byte("nothing\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WriteFile(t, plain, []byte("nothing\n"))
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{{Path: plain, Name: "plain.txt", Size: 8}}}, fake)
@@ -1788,13 +1730,14 @@ func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
 func TestSharedWalkWriteFailure(t *testing.T) {
 	dir := t.TempDir()
 	long := docxXML(strings.Repeat("words ", 100))
-	docxBytes := zipBytes(t, zipMember{"word/document.xml", long}, zipMember{"word/header1.xml", long}, zipMember{"word/footer1.xml", long})
-	zipPath := makeZip(t, dir, "data.zip", []zipMember{
-		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
-		{"report.docx", string(docxBytes)},     // its copy fails
-		{"more.docx", string(docxBytes)},       // read ahead, never scanned
+	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", long}, testkit.Member{"word/header1.xml", long}, testkit.Member{"word/footer1.xml", long})
+	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
+		{"big.txt", strings.Repeat("y", 1500)},
+		{"report.docx", string(docxBytes)},
+		{"more.docx", string(docxBytes)},
 		{"inner.txt", "token = abc\n"},
-	})
+	}...)
+
 	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 	limits := ackLimits
 	limits.MaxTotalMemory = 1 << 20
@@ -1854,7 +1797,7 @@ func keywordsAndSecrets(maxFileSize int64, exclude ...string) config.Config {
 // test's cleanup ends it.
 func beginRun(t *testing.T, cfg config.Config, fake *goScanner) *Session {
 	t.Helper()
-	cfg.Rules = rulesWithAnchors(cfg.Rules)
+	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
 	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
@@ -1890,7 +1833,7 @@ func copiesWritten(sess *Session) int {
 // secrets side's limits.
 func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	docx := makeZip(t, t.TempDir(), "notes.docx", []zipMember{{"word/document.xml", docxXML("token = abc")}})
+	docx := testkit.WriteZip(t, filepath.Join(t.TempDir(), "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = abc")}}...)
 	file := structs.ToFile(docx, "", -1, "")
 	tests := []struct {
 		name        string
@@ -1928,8 +1871,8 @@ func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 func TestCancelledHandOverIsNotShared(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
-	docx := structs.ToFile(makeZip(t, dir, "notes.docx", []zipMember{{"word/document.xml", docxXML("token = abc")}}), "", -1, "")
-	archive := structs.ToFile(makeZip(t, dir, "data.zip", []zipMember{{"a.txt", "token = abc\n"}}), "", -1, "")
+	docx := structs.ToFile(testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = abc")}}...), "", -1, "")
+	archive := structs.ToFile(testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"a.txt", "token = abc\n"}}...), "", -1, "")
 	fake := &goScanner{report: echoFinding}
 	sess := beginRun(t, keywordsAndSecrets(0), fake)
 	cancelled, cancel := context.WithCancel(context.Background())
@@ -1967,9 +1910,11 @@ func secretsFound(msgs []structs.Message) int {
 // walks the archive itself and reports every member, as it does alone.
 func TestSharedWalkPanicFallsBack(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	archive := structs.ToFile(makeZip(t, t.TempDir(), "data.zip", []zipMember{
+	archive := structs.ToFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), []testkit.Member{
 		{"a.txt", "token = abc\n"}, {"b.txt", "token = abc\n"}, {"c.txt", "token = abc\n"}, {"d.txt", "token = abc\n"},
-	}), "", -1, "")
+	}...),
+
+		"", -1, "")
 	repo := structs.Repository{Files: []structs.File{archive}}
 	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
 	members := 0
@@ -2003,7 +1948,7 @@ func TestSharedWalkPanicFallsBack(t *testing.T) {
 // stages nothing, and the secrets scan walks the archive itself.
 func TestKeywordWalkUnderOtherLimitsIsNotShared(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	archive := structs.ToFile(makeZip(t, t.TempDir(), "data.zip", []zipMember{{"a.txt", "token = abc\n"}}), "", -1, "")
+	archive := structs.ToFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), []testkit.Member{{"a.txt", "token = abc\n"}}...), "", -1, "")
 	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
 	kw := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
 	batch := *kw.Batch

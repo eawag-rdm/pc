@@ -4,16 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/output"
 )
@@ -29,23 +27,8 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 	t.Helper()
 
 	storage := t.TempDir()
-	const resourceID = "abcdef0123456789"
-	dir := filepath.Join(storage, "resources", resourceID[:3], resourceID[3:6])
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir storage: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, resourceID[6:]), []byte("not a zip at all"), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
-
-	resourceURL := fmt.Sprintf("https://ckan.example.org/dataset/x/resource/%s/download/broken.zip", resourceID)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, fmt.Sprintf(
-			`{"success":true,"result":{"name":"zip-pkg","resources":[`+
-				`{"url_type":"upload","url":%q,"name":"broken.zip","size":16}`+
-				`]}}`, resourceURL))
-	}))
+	server := testkit.FakeCKAN(t, storage, "zip-pkg", "", "",
+		testkit.Upload{ID: "abcdef0123456789", Name: "broken.zip", Data: []byte("not a zip at all")})
 
 	cfg, err := config.ParseConfig("../../testdata/test_config.toml")
 	if err != nil {
