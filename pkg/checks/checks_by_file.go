@@ -376,7 +376,7 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, r
 		if len(entry) == 0 {
 			continue
 		}
-		matches := set.matcher.FindMatchesWithOriginalCaseLowered(entry, lowered[idx])
+		matches := set.matcher.Find(entry, lowered[idx])
 		if len(matches) == 0 {
 			continue
 		}

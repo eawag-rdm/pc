@@ -2,240 +2,98 @@ package optimization
 
 import (
 	"bytes"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
-// FastMatcher provides high-performance string matching using multiple algorithms
+// FastMatcher finds a fixed set of keywords in text, ignoring case.
 type FastMatcher struct {
-	patterns      []string
-	lowerPatterns []string // pre-computed lowercased patterns
-	patternBytes  [][]byte // pre-computed pattern byte slices for large text search
-	maxLen        int
-	minLen        int
-	caseMap       map[string]string // lowercase pattern -> original pattern
+	// patterns are lowered by bytes.ToLower, the function that lowers the
+	// text, so both sides agree; no duplicates, no empty ones.
+	patterns [][]byte
 }
 
-// NewFastMatcher creates a new fast string matcher optimized for the given patterns
-func NewFastMatcher(patterns []string) *FastMatcher {
-	if len(patterns) == 0 {
-		return &FastMatcher{patterns: patterns, caseMap: make(map[string]string)}
-	}
-
-	fm := &FastMatcher{
-		patterns:      make([]string, len(patterns)),
-		lowerPatterns: make([]string, len(patterns)),
-		patternBytes:  make([][]byte, len(patterns)),
-		caseMap:       make(map[string]string),
-		minLen:        1000000,
-		maxLen:        0,
-	}
-
-	// Process patterns and build lookup structures
-	for i, pattern := range patterns {
-		if len(pattern) == 0 {
-			continue
-		}
-
-		fm.patterns[i] = pattern
-		lowerPattern := strings.ToLower(pattern)
-		fm.lowerPatterns[i] = lowerPattern
-		fm.patternBytes[i] = []byte(lowerPattern)
-		fm.caseMap[lowerPattern] = pattern
-
-		if len(pattern) > fm.maxLen {
-			fm.maxLen = len(pattern)
-		}
-		if len(pattern) < fm.minLen {
-			fm.minLen = len(pattern)
+func newMatcher(patterns []string) *FastMatcher {
+	fm := &FastMatcher{}
+	for _, p := range patterns {
+		lp := bytes.ToLower([]byte(p))
+		if len(lp) > 0 && !slices.ContainsFunc(fm.patterns, func(q []byte) bool { return bytes.Equal(q, lp) }) {
+			fm.patterns = append(fm.patterns, lp)
 		}
 	}
-
 	return fm
 }
 
-// FindMatches returns all unique pattern matches found in the text
-// This uses multiple optimized algorithms based on pattern characteristics
-func (fm *FastMatcher) FindMatches(text []byte) []string {
-	if len(text) == 0 || len(fm.patterns) == 0 {
-		return nil
-	}
-
-	found := make(map[string]struct{})
-	lowerText := bytes.ToLower(text)
-
-	// Use different strategies based on pattern length and text size
-	if len(text) < 1024 {
-		// For small text, use simple but fast approach
-		fm.findInSmallText(lowerText, found)
-	} else {
-		// For larger text, use optimized search
-		fm.findInLargeText(lowerText, found)
-	}
-
-	// Convert to slice and sort for consistent ordering
-	result := make([]string, 0, len(found))
-	for match := range found {
-		if original, exists := fm.caseMap[match]; exists {
-			result = append(result, original)
+// Find returns, sorted, one quote for each pattern found: a match as it
+// appears in text, the first unless a character before it changes width when
+// lowered (see quote). lowerText MUST be bytes.ToLower(text); callers lower the
+// text once and share it between matchers.
+func (fm *FastMatcher) Find(text, lowerText []byte) []string {
+	var quotes []string
+	for _, lp := range fm.patterns {
+		if i := bytes.Index(lowerText, lp); i >= 0 {
+			quotes = append(quotes, string(quote(text, lowerText, lp, i)))
 		}
 	}
-
-	// Sort to ensure consistent ordering for tests
-	sort.Strings(result)
-	return result
+	slices.Sort(quotes)
+	return quotes
 }
 
-// FindMatchesWithOriginalCase finds matches and returns them with their original case from the text
-func (fm *FastMatcher) FindMatchesWithOriginalCase(text []byte) []string {
-	return fm.FindMatchesWithOriginalCaseLowered(text, bytes.ToLower(text))
+// quote returns the text that lowerText[i:i+len(lp)] was lowered from.
+//
+// bytes.ToLower lowers each unit of text (a rune or an invalid byte) to
+// exactly one rune, so the match is the units of text that follow those
+// lowered to lowerText[:i], one per rune of lp. Walking them costs O(i), so the
+// same offset is tried first: if text[i:j] starts and ends at a rune start it
+// is whole units, and if it also lowers to lp it is an occurrence. It is the
+// first one unless a unit before that lowers to a different width (İ, the
+// Kelvin sign, invalid bytes): up to there the offsets of text and lowerText
+// agree. If the try fails, the units are walked.
+func quote(text, lowerText, lp []byte, i int) []byte {
+	j := i + len(lp)
+	if j <= len(text) && utf8.RuneStart(text[i]) && (j == len(text) || utf8.RuneStart(text[j])) &&
+		bytes.Equal(bytes.ToLower(text[i:j]), lp) {
+		return text[i:j]
+	}
+	a := skipUnits(text, 0, lowerText[:i])
+	b := skipUnits(text, a, lp)
+	if !bytes.Equal(bytes.ToLower(text[a:b]), lp) {
+		panic("optimization: lowerText is not bytes.ToLower(text)")
+	}
+	return text[a:b]
 }
 
-// FindMatchesWithOriginalCaseLowered is FindMatchesWithOriginalCase for callers
-// that scan several pattern sets against the same content: lowering the content
-// once and passing it in removes the dominant per-set cost (a full ToLower copy
-// of the text). lowerText MUST equal bytes.ToLower(text).
-func (fm *FastMatcher) FindMatchesWithOriginalCaseLowered(text, lowerText []byte) []string {
-	found := make(map[string]string) // map[lowerPattern]originalFromText
-
-	// Find all matches first
-	matchSet := make(map[string]struct{})
-	if len(text) < 1024 {
-		fm.findInSmallText(lowerText, matchSet)
-	} else {
-		fm.findInLargeText(lowerText, matchSet)
+// skipUnits returns the offset past the units of text, from offset at, that
+// were lowered to the runes of lowered; it decodes as bytes.ToLower does.
+// (utf8.RuneCount would copy non-ASCII input.)
+func skipUnits(text []byte, at int, lowered []byte) int {
+	for k := 0; k < len(lowered); {
+		_, w := utf8.DecodeRune(lowered[k:])
+		k += w
+		_, w = utf8.DecodeRune(text[at:])
+		at += w
 	}
-
-	// For each found pattern, find its original case in the text
-	for lowerMatch := range matchSet {
-		// Find the original case in the text
-		originalCase := fm.findOriginalCase(text, lowerText, lowerMatch)
-		found[lowerMatch] = originalCase
-	}
-
-	// Convert to slice and sort by original case for consistent ordering
-	result := make([]string, 0, len(found))
-	for _, original := range found {
-		result = append(result, original)
-	}
-
-	sort.Strings(result)
-	return result
+	return at
 }
 
-// findOriginalCase finds the original case of a pattern in the text
-func (fm *FastMatcher) findOriginalCase(text []byte, lowerText []byte, lowerPattern string) string {
-	pattern := []byte(lowerPattern)
+var (
+	cacheMu sync.Mutex
+	cache   = make(map[string]*FastMatcher)
+)
 
-	// Find the first occurrence of the pattern
-	idx := bytes.Index(lowerText, pattern)
-	if idx == -1 {
-		// Fallback to the pattern itself
-		if original, exists := fm.caseMap[lowerPattern]; exists {
-			return original
-		}
-		return lowerPattern
-	}
-
-	// Extract the original case from the text
-	// Ensure we don't go out of bounds
-	endIdx := idx + len(pattern)
-	if endIdx > len(text) {
-		// Fallback to original pattern if bounds would be exceeded
-		if original, exists := fm.caseMap[lowerPattern]; exists {
-			return original
-		}
-		return lowerPattern
-	}
-	return string(text[idx:endIdx])
-}
-
-// findInSmallText uses simple string contains for small texts
-func (fm *FastMatcher) findInSmallText(lowerText []byte, found map[string]struct{}) {
-	textStr := string(lowerText)
-
-	for i, lowerPattern := range fm.lowerPatterns {
-		if len(fm.patterns[i]) == 0 {
-			continue
-		}
-
-		if strings.Contains(textStr, lowerPattern) {
-			found[lowerPattern] = struct{}{}
-		}
-	}
-}
-
-// findInLargeText uses optimized algorithms for larger texts
-func (fm *FastMatcher) findInLargeText(lowerText []byte, found map[string]struct{}) {
-	// Use bytes.Contains which is optimized in Go's stdlib
-	for i, patternBytes := range fm.patternBytes {
-		if len(fm.patterns[i]) == 0 {
-			continue
-		}
-
-		if bytes.Contains(lowerText, patternBytes) {
-			found[fm.lowerPatterns[i]] = struct{}{}
-		}
-	}
-}
-
-// HasAnyMatch returns true if any pattern matches (faster than FindMatches when only presence is needed)
-func (fm *FastMatcher) HasAnyMatch(text []byte) bool {
-	if len(text) == 0 || len(fm.patterns) == 0 {
-		return false
-	}
-
-	lowerText := bytes.ToLower(text)
-
-	for i, patternBytes := range fm.patternBytes {
-		if len(fm.patterns[i]) == 0 {
-			continue
-		}
-
-		if bytes.Contains(lowerText, patternBytes) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// MatcherCache provides thread-safe caching of FastMatcher instances
-type MatcherCache struct {
-	cache map[string]*FastMatcher
-	mutex sync.RWMutex
-}
-
-var globalMatcherCache = &MatcherCache{
-	cache: make(map[string]*FastMatcher),
-}
-
-// GetMatcher returns a cached FastMatcher for the given patterns
+// GetMatcher returns the matcher for patterns, built once per pattern list, so
+// equal lists share one pointer. The cache is unbounded by design: lists come
+// from the config. The key is NUL-joined; "|" collided ["a|b"] with ["a", "b"].
 func GetMatcher(patterns []string) *FastMatcher {
-	if len(patterns) == 0 {
-		return NewFastMatcher(patterns)
-	}
-
-	// NUL-joined cache key: "|" collided ["a|b"] with ["a", "b"], silently
-	// serving the first-created matcher for both pattern sets. Pattern sets
-	// come from config keywords and check lists, so the cache stays small;
-	// it is unbounded by design.
 	key := strings.Join(patterns, "\x00")
-
-	globalMatcherCache.mutex.RLock()
-	if matcher, exists := globalMatcherCache.cache[key]; exists {
-		globalMatcherCache.mutex.RUnlock()
-		return matcher
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	fm, ok := cache[key]
+	if !ok {
+		fm = newMatcher(patterns)
+		cache[key] = fm
 	}
-	globalMatcherCache.mutex.RUnlock()
-
-	// Create new matcher
-	matcher := NewFastMatcher(patterns)
-
-	globalMatcherCache.mutex.Lock()
-	globalMatcherCache.cache[key] = matcher
-	globalMatcherCache.mutex.Unlock()
-
-	return matcher
+	return fm
 }
