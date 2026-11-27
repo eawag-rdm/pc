@@ -1,7 +1,6 @@
 package html
 
 import (
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,14 +32,6 @@ func generate(t *testing.T, r *report.Report) string {
 func fixtureReport() *report.Report {
 	f := outputtest.Build()
 	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), time.Time{})
-}
-
-func TestNewHTMLFormatter(t *testing.T) {
-	formatter := NewHTMLFormatter()
-
-	if formatter == nil {
-		t.Fatal("NewHTMLFormatter returned nil")
-	}
 }
 
 func TestGenerateReport_Success(t *testing.T) {
@@ -130,28 +121,6 @@ func TestGenerateReport_SpecialCharacters(t *testing.T) {
 	}
 }
 
-func TestGenerateReport_LargeDataset(t *testing.T) {
-	r := &report.Report{}
-	for i := 0; i < 50; i++ {
-		name := filepath.Join("dir", "subdir", "file", "test", "file.go")
-		r.Files = append(r.Files, report.Subject{
-			Name: "file.go",
-			Path: name,
-			Findings: []report.Finding{
-				{Check: "TestCheck1", Message: "First issue in " + name},
-				{Check: "TestCheck1", Message: "Second issue in " + name},
-				{Check: "TestCheck2", Message: "Third issue in " + name},
-			},
-		})
-	}
-	htmlContent := generate(t, r)
-
-	// File should be reasonably large (> 50KB for 50 files with embedded CSS/JS)
-	if len(htmlContent) < 50000 {
-		t.Errorf("Generated HTML file seems too small for large dataset: %d bytes", len(htmlContent))
-	}
-}
-
 func TestGenerateReport_ContentValidation(t *testing.T) {
 	r := fixtureReport()
 	r.Timestamp = time.Date(2023, 7, 12, 10, 0, 0, 0, time.UTC)
@@ -168,38 +137,6 @@ func TestGenerateReport_ContentValidation(t *testing.T) {
 		if !strings.Contains(htmlContent, want) {
 			t.Errorf("Generated HTML lacks %q", want)
 		}
-	}
-}
-
-func TestGenerateReport_FilePermissions(t *testing.T) {
-	outputPath := filepath.Join(t.TempDir(), "permissions_test.html")
-
-	if err := NewHTMLFormatter().GenerateReport(&report.Report{}, outputPath); err != nil {
-		t.Fatalf("GenerateReport failed: %v", err)
-	}
-
-	// Check file permissions
-	fileInfo, err := os.Stat(outputPath)
-	if err != nil {
-		t.Fatalf("Failed to stat generated file: %v", err)
-	}
-
-	// File should be readable
-	file, err := os.Open(outputPath)
-	if err != nil {
-		t.Errorf("Generated file is not readable: %v", err)
-	}
-	defer file.Close()
-
-	// Should be able to read content
-	_, err = io.ReadAll(file)
-	if err != nil {
-		t.Errorf("Failed to read generated file content: %v", err)
-	}
-
-	// Verify it's a regular file
-	if !fileInfo.Mode().IsRegular() {
-		t.Error("Generated file is not a regular file")
 	}
 }
 

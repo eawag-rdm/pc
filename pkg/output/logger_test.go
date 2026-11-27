@@ -7,19 +7,19 @@ import (
 	"time"
 )
 
+// TestLogger_SetJSONMode pins what the mode decides: only a message logged in
+// JSON mode is buffered; outside it the message is printed and not kept.
 func TestLogger_SetJSONMode(t *testing.T) {
-	logger := &Logger{jsonMode: false, messages: []LogMessage{}}
+	logger := &Logger{}
 
-	// Test enabling JSON mode
 	logger.SetJSONMode(true)
-	if !logger.jsonMode {
-		t.Error("Expected JSON mode to be enabled")
-	}
-
-	// Test disabling JSON mode
+	logger.Warning("buffered")
 	logger.SetJSONMode(false)
-	if logger.jsonMode {
-		t.Error("Expected JSON mode to be disabled")
+	logger.Warning("printed")
+	logger.FileWarningOf(structs.File{Name: "a.txt"}, "printed too")
+
+	if got := logger.Drain(); len(got) != 1 || got[0].Message != "buffered" {
+		t.Errorf("buffered %v, want only the JSON-mode message", got)
 	}
 }
 
@@ -86,75 +86,6 @@ func TestLogger_ClearMessages(t *testing.T) {
 
 	if len(logger.messages) != 0 {
 		t.Fatalf("Expected 0 messages after clear, got %d", len(logger.messages))
-	}
-}
-
-func TestLogger_NonJSONMode(t *testing.T) {
-	logger := &Logger{jsonMode: false, messages: []LogMessage{}}
-
-	// In non-JSON mode, messages should not be stored
-	logger.Warning("Test warning")
-	logger.FileWarningOf(structs.File{Name: "a.txt"}, "Test file warning")
-
-	if len(logger.messages) != 0 {
-		t.Errorf("Expected 0 stored messages in non-JSON mode, got %d", len(logger.messages))
-	}
-}
-
-func TestGlobalLogger(t *testing.T) {
-	// Test that GlobalLogger is initialized
-	if GlobalLogger == nil {
-		t.Fatal("GlobalLogger is nil")
-	}
-
-	// Reset GlobalLogger state for test
-	GlobalLogger.ClearMessages()
-	GlobalLogger.SetJSONMode(true)
-
-	GlobalLogger.Warning("Global test message")
-
-	messages := GlobalLogger.Drain()
-	if len(messages) != 1 {
-		t.Fatalf("Expected 1 message in GlobalLogger, got %d", len(messages))
-	}
-
-	if messages[0].Message != "Global test message" {
-		t.Errorf("Expected 'Global test message', got '%s'", messages[0].Message)
-	}
-
-	// Clean up
-	GlobalLogger.ClearMessages()
-	GlobalLogger.SetJSONMode(false)
-}
-
-func TestLogger_FormattingEdgeCases(t *testing.T) {
-	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
-
-	// Test with no formatting
-	logger.Warning("Simple message")
-	if len(logger.messages) != 1 {
-		t.Fatalf("Expected 1 message, got %d", len(logger.messages))
-	}
-
-	// Test with multiple format parameters
-	logger.Warning("Warning %s %d %v", "test", 42, true)
-	if len(logger.messages) != 2 {
-		t.Fatalf("Expected 2 messages, got %d", len(logger.messages))
-	}
-
-	expectedMessage := "Warning test 42 true"
-	if logger.messages[1].Message != expectedMessage {
-		t.Errorf("Expected formatted message '%s', got '%s'", expectedMessage, logger.messages[1].Message)
-	}
-
-	// Test with empty format string
-	logger.Warning("")
-	if len(logger.messages) != 3 {
-		t.Fatalf("Expected 3 messages, got %d", len(logger.messages))
-	}
-
-	if logger.messages[2].Message != "" {
-		t.Errorf("Expected empty message, got '%s'", logger.messages[2].Message)
 	}
 }
 

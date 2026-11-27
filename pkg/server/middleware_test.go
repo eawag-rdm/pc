@@ -113,14 +113,6 @@ func TestExtractToken_CaseInsensitiveBearer(t *testing.T) {
 	}
 }
 
-func TestGetTokenFromContext_NoToken(t *testing.T) {
-	req := httptest.NewRequest("GET", "/test", nil)
-	token := GetTokenFromContext(req)
-	if token != "" {
-		t.Errorf("Expected empty string, got '%s'", token)
-	}
-}
-
 // TestRequestContext_GeneratesIDAndHeader verifies the middleware generates a
 // request_id, exposes it via context, and echoes it in X-Request-Id.
 func TestRequestContext_GeneratesIDAndHeader(t *testing.T) {

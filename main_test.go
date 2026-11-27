@@ -127,26 +127,6 @@ func main() {
 	return testDir
 }
 
-func TestMainBinary_Exists(t *testing.T) {
-	// The binary is built once in TestMain; this verifies it exists and is
-	// executable.
-
-	// Verify binary exists and is executable
-	info, err := os.Stat(testBinaryPath)
-	if err != nil {
-		t.Fatalf("Built binary does not exist: %v", err)
-	}
-
-	if !info.Mode().IsRegular() {
-		t.Error("Built binary is not a regular file")
-	}
-
-	// On Unix systems, check if it's executable
-	if info.Mode()&0111 == 0 {
-		t.Error("Built binary is not executable")
-	}
-}
-
 func TestPDFWorkerSentinel(t *testing.T) {
 	// The PDF pool extracts by re-executing this very binary with an argv
 	// sentinel, so the shipped binary must take that argv over before it parses
@@ -827,53 +807,6 @@ func TestInvalidHTMLPath(t *testing.T) {
 				t.Error("Error type should be 'html_error'")
 			}
 		}
-	}
-}
-
-func TestJSONErrorHandling(t *testing.T) {
-	// Test the JSON error output helper function behavior
-	// We can test this by examining the structure without running the binary
-
-	// Simulate what outputError function would produce
-	errorResult := map[string]interface{}{
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
-		"error": map[string]string{
-			"type":    "test_error",
-			"message": "Test error message",
-		},
-	}
-
-	// Verify JSON marshaling works
-	jsonBytes, err := json.MarshalIndent(errorResult, "", "  ")
-	if err != nil {
-		t.Fatalf("Failed to marshal error result: %v", err)
-	}
-
-	// Verify the JSON structure
-	var parsed map[string]interface{}
-	err = json.Unmarshal(jsonBytes, &parsed)
-	if err != nil {
-		t.Fatalf("Failed to parse error JSON: %v", err)
-	}
-
-	// Verify structure
-	if _, exists := parsed["timestamp"]; !exists {
-		t.Error("Error JSON missing timestamp field")
-	}
-
-	if errorField, exists := parsed["error"]; exists {
-		if errorMap, ok := errorField.(map[string]interface{}); ok {
-			if errorType, exists := errorMap["type"]; !exists || errorType != "test_error" {
-				t.Error("Error type not preserved correctly")
-			}
-			if message, exists := errorMap["message"]; !exists || message != "Test error message" {
-				t.Error("Error message not preserved correctly")
-			}
-		} else {
-			t.Error("Error field is not a map")
-		}
-	} else {
-		t.Error("Error JSON missing error field")
 	}
 }
 

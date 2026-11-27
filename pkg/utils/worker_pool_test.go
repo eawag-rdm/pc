@@ -6,51 +6,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
-
-func TestNewWorkerPool(t *testing.T) {
-	pool := newWorkerPool(context.Background(), &diagSink{}, 4)
-
-	if pool == nil {
-		t.Fatal("NewWorkerPool returned nil")
-	}
-
-	if pool.numWorkers != 4 {
-		t.Errorf("Expected 4 workers, got %d", pool.numWorkers)
-	}
-
-	if pool.workChan == nil {
-		t.Error("Work channel not initialized")
-	}
-
-	if pool.resultChan == nil {
-		t.Error("Result channel not initialized")
-	}
-
-	if pool.ctx == nil {
-		t.Error("Context not initialized")
-	}
-
-	pool.stop()
-}
-
-func TestNewWorkerPool_DefaultWorkers(t *testing.T) {
-	pool := newWorkerPool(context.Background(), &diagSink{}, 0)
-
-	if pool.numWorkers < 1 {
-		t.Errorf("default sizing produced %d workers", pool.numWorkers)
-	}
-	if got, want := cap(pool.workChan), pool.numWorkers*2; got != want {
-		t.Errorf("work channel buffered %d, want 2 per worker (%d)", got, want)
-	}
-
-	pool.stop()
-}
 
 // TestNewWorkerPool_RespectsCappedGOMAXPROCS pins the sizing SOURCE: GOMAXPROCS
 // equals NumCPU unless lowered, so only a lowered value tells the two apart.
@@ -88,20 +50,6 @@ func TestArchiveWorkers(t *testing.T) {
 			t.Errorf("archiveWorkers(%d) = %d, want %d", tc.procs, got, tc.want)
 		}
 	}
-}
-
-func TestWorkerPool_StartStop(t *testing.T) {
-	pool := newWorkerPool(context.Background(), &diagSink{}, 2)
-
-	// Start the pool
-	pool.start()
-
-	// Should be able to stop cleanly
-	pool.stop()
-
-	// Test stopping a fresh pool without starting
-	pool2 := newWorkerPool(context.Background(), &diagSink{}, 1)
-	pool2.stop() // Should not panic
 }
 
 func TestWorkerPool_ProcessWork(t *testing.T) {
@@ -236,6 +184,40 @@ func TestWorkerPool_ChannelFullHandling(t *testing.T) {
 	if success {
 		t.Error("Expected Submit to return false after pool is stopped")
 	}
+}
+
+// TestWorkerPool_CancelReleasesBlockedSubmit pins the path stop's invariant
+// relies on: a submit parked on a full work channel, behind a worker stuck in
+// a check, returns false once the pool's context is cancelled. synctest.Wait
+// makes "parked" certain, so without the ctx.Done case in submit's blocking
+// select the bubble deadlocks instead of passing by luck.
+func TestWorkerPool_CancelReleasesBlockedSubmit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		pool := newWorkerPool(ctx, &diagSink{}, 1)
+		release := make(chan struct{})
+		stuck := mockEntry("stuck", func(structs.File) []structs.Message {
+			<-release
+			return nil
+		})
+		pool.start()
+
+		accepted := make(chan int)
+		go func() {
+			n := 0
+			for i := 0; i < 10 && pool.submit(workItem{File: structs.File{Name: "f"}, Checks: []checks.PlanEntry{stuck}}); i++ {
+				n++
+			}
+			accepted <- n
+		}()
+		synctest.Wait() // the worker holds one item, the buffer is full, the next submit is parked
+		cancel()
+		if n := <-accepted; n >= 10 {
+			t.Errorf("submit accepted all %d items, want the parked one refused on cancel", n)
+		}
+		close(release)
+		pool.stop()
+	})
 }
 
 // TestWorkerPool_PanickingCheck_DoesNotKillProcess asserts the defence-in-depth

@@ -194,50 +194,51 @@ func TestHandler_Analyze_NoCKANURL(t *testing.T) {
 	}
 }
 
-// TestErrorCatalogue_StatusAndMessage asserts every catalogue code maps to the
-// correct HTTP status and message, contact is present except for internal_error,
-// and the body request_id equals the X-Request-Id header.
-// allErrorCodes is every code the server can emit. It must stay in sync with the
-// Code* constants in errors.go; TestErrorCatalogue_Complete enforces that each
-// has a catalogue entry (and that the catalogue has no orphan entries), so a new
-// code can never silently render as a fallback internal_error.
-var allErrorCodes = []string{
-	CodeMissingPackage, CodeInvalidPackageName, CodeInvalidRequest,
-	CodeInvalidToken, CodeTokenRequired, CodeAccessDenied, CodeClientNotAllowed,
-	CodePackageNotFound,
-	CodeNotFound, CodeMethodNotAllowed,
-	CodeRateLimited, CodeServiceBusy, CodeServiceNotReady, CodeServerRestarting,
-	CodeCKANUnavailable, CodeMalformedResource, CodeAnalysisTimeout,
-	CodeResourceUnreadable, CodeInternalError,
+// errorContract is the documented API contract (docs/content/docs/server.md,
+// "Error responses"): every code the server emits and its HTTP status, written
+// as literals so a renamed code or a changed status fails here.
+var errorContract = []struct {
+	code   string
+	status int
+}{
+	{"missing_package", 400}, {"invalid_package_name", 400}, {"invalid_request", 400},
+	{"invalid_token", 401}, {"token_required", 401},
+	{"access_denied", 403}, {"client_not_allowed", 403},
+	{"package_not_found", 404}, {"not_found", 404},
+	{"method_not_allowed", 405},
+	{"malformed_resource", 422},
+	{"rate_limited", 429},
+	{"resource_unreadable", 500}, {"internal_error", 500},
+	{"ckan_unavailable", 502},
+	{"service_busy", 503}, {"service_not_ready", 503}, {"server_restarting", 503},
+	{"analysis_timeout", 504},
 }
 
-// TestErrorCatalogue_Complete guards the response model: every declared code has
-// exactly one catalogue entry and the catalogue carries no codes beyond those.
-func TestErrorCatalogue_Complete(t *testing.T) {
-	for _, c := range allErrorCodes {
-		if _, ok := errorCatalogue[c]; !ok {
-			t.Errorf("code %q has no errorCatalogue entry (it would render as a fallback internal_error)", c)
-		}
-	}
-	if len(errorCatalogue) != len(allErrorCodes) {
-		t.Errorf("errorCatalogue has %d entries but allErrorCodes lists %d; keep them in sync", len(errorCatalogue), len(allErrorCodes))
-	}
-}
-
+// TestErrorCatalogue_StatusAndMessage asserts every documented code renders
+// with its documented status and its catalogue message, the catalogue has no
+// undocumented code, contact is present except for internal_error, and the
+// body request_id equals the X-Request-Id header.
 func TestErrorCatalogue_StatusAndMessage(t *testing.T) {
 	const contact = "Custom contact suffix."
 
-	for code, entry := range errorCatalogue {
-		code, entry := code, entry
+	if len(errorCatalogue) != len(errorContract) {
+		t.Errorf("errorCatalogue has %d codes, the documented contract %d", len(errorCatalogue), len(errorContract))
+	}
+	for _, c := range errorContract {
+		code := c.code
 		t.Run(code, func(t *testing.T) {
+			entry, ok := errorCatalogue[code]
+			if !ok {
+				t.Fatalf("documented code %q has no catalogue entry", code)
+			}
 			req := httptest.NewRequest("GET", "/", nil)
 			req = withRequestContext(req, "REQ-"+code, contact)
 			rr := httptest.NewRecorder()
 
 			writeError(rr, req, code)
 
-			if rr.Code != entry.Status {
-				t.Errorf("code %q: expected status %d, got %d", code, entry.Status, rr.Code)
+			if rr.Code != c.status {
+				t.Errorf("code %q: expected status %d, got %d", code, c.status, rr.Code)
 			}
 
 			resp := decodeEnvelope(t, rr)
