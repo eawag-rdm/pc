@@ -835,6 +835,19 @@ func newKeywordConfig(maxContentScan, maxArchiveFile, maxTotalArchiveMem int64) 
 	}
 }
 
+// TestKeywordScanZeroContentLimitIsDefault: maxContentScanFileSize = 0 is
+// the default limit, so a small file is scanned, not skipped as oversize.
+func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(path, []byte("password = x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0, 0), ScopeFile, structs.ToFile(path, "notes.txt", -1, ""))
+	if len(msgs) != 1 || msgs[0].Skipped {
+		t.Fatalf("want one finding and no skip, got %+v", msgs)
+	}
+}
+
 func TestOOXMLGateEmitsSkipAck(t *testing.T) {
 	// A container whose zip index declares far more than the limits allow is
 	// rejected before parsing, with an acknowledgement.

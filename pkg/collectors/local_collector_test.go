@@ -35,7 +35,7 @@ func TestLocalCollector(t *testing.T) {
 	}
 
 	// Call the LocalCollector function
-	collectedFiles, err := LocalCollector(tempDir, config.Config{Collectors: map[string]*config.CollectorConfig{"LocalCollector": {Attrs: map[string]interface{}{"includeFolders": "false"}}}})
+	collectedFiles, err := LocalCollector(tempDir, config.Config{Collectors: map[string]*config.CollectorConfig{"LocalCollector": {Attrs: map[string]interface{}{"includeFolders": false}}}})
 	if err != nil {
 		t.Fatalf("LocalCollector returned an error: %v", err)
 	}

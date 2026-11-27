@@ -136,29 +136,22 @@ Sets the collector for the CLI: `LocalCollector` or `CkanCollector`. The server 
 
 ## What pc checks at start
 
-pc checks the configuration before it scans anything. How strict it is depends on the section.
-
-**Checked strictly. pc does not start if it finds one of these:**
+pc checks the configuration before it scans anything. It does not start if it finds one of these:
 
 - an unknown top-level table, for example the old `[test.<CheckName>]` tables;
 - an unknown key in `[general]`, `[server]`, `[server.smtp]`, `[operation.main]`, a collector section or a collector's `attrs`, for example `maxCore` instead of `maxCores`;
 - an operation other than `[operation.main]`, or a collector other than `[collector.LocalCollector]` and `[collector.CkanCollector]`;
 - anything wrong inside a `[[rule]]`: see [What pc refuses to load](../rules/#what-pc-refuses-to-load);
 - a missing rule for `IsFreeOfKeywords`, `IsValidName` or `HasReadme`;
-- a negative `maxArchiveMemberCount`, `maxPDFPages`, `maxPDFFileSize` or `maxCores`;
-- a collector `attrs` value of the wrong type, for example `maxFileCount = 1.5`;
+- a value of the wrong type in `[general]`, for example `maxArchiveFileSize = "10MB"`;
+- a negative size or count in `[general]`, or a negative `maxFolderDepth` or `maxFileCount` (`0` is allowed);
+- a collector `attrs` value of the wrong type, for example `maxFileCount = 1.5` or `verify = "false"`;
+- an `[operation.main]` `collector` other than `"LocalCollector"` or `"CkanCollector"`;
 - a `timeoutSeconds` of the secrets scan that is longer than `requestTimeoutSeconds` in `[server]`;
-- a value of the wrong type for `maxArchiveMemberCount`, `maxPDFPages`, `maxPDFFileSize` or `maxCores`;
 - a value of the wrong type in `[server]` or `[server.smtp]`. This stops the CLI too, although the CLI does not use these sections;
 - for the server only: a `[server]` value that is out of range.
 
-pc reports all unknown keys of a file at once.
-
-{{< note kind="warn" title="Not checked: some values of the wrong type" >}}
-The byte sizes `maxArchiveFileSize`, `maxTotalArchiveMemory` and `maxContentScanFileSize` keep their built-in value when the value has the wrong type, as in `maxArchiveFileSize = "10MB"`. The same holds for `summaryIntroText`, `summaryMaxIssuesBeforeTruncation` and `summaryMinGroupSizeForTruncation`: a value of the wrong type is ignored without a message.
-
-After a change, compare the file with `pc.toml.example` key by key.
-{{< /note >}}
+pc reports all unknown keys at once. When there are none, it reports all wrong values at once.
 
 To test a configuration, run a scan with it. An error names the faulty rule:
 

@@ -894,8 +894,9 @@ check = "HasNoWhiteSpace"
 	if errorField, exists := errorResult["error"]; exists {
 		if errorMap, ok := errorField.(map[string]interface{}); ok {
 			if message, exists := errorMap["message"]; exists {
-				if !strings.Contains(message.(string), "Unknown collector") {
-					t.Error("Error message should mention unknown collector")
+				// The config load refuses the name before any collector runs.
+				if !strings.Contains(message.(string), `[operation.main] collector must be "LocalCollector" or "CkanCollector", got "UnknownCollector"`) {
+					t.Errorf("Error message should name the unknown collector: %s", message)
 				}
 			}
 		}

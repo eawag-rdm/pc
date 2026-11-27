@@ -356,7 +356,7 @@ func refuseStreamListArchives(ctx context.Context, general *config.GeneralConfig
 	if ctx.Err() != nil || general == nil {
 		return nil, files
 	}
-	limit := general.MaxContentScanFileSize
+	limit := general.EffectiveMaxContentScanFileSize()
 	var refusals []structs.Message
 	var remaining []structs.File // nil until the first refusal: no refusal, no copy
 	var scratch matchScratch

@@ -108,6 +108,16 @@ func (g *GeneralConfig) EffectiveMaxPDFFileSize() int64 {
 	return g.MaxPDFFileSize
 }
 
+// EffectiveMaxContentScanFileSize applies the documented default to
+// non-positive values (same single-defaulting-site convention; 0 never means
+// "skip every file").
+func (g *GeneralConfig) EffectiveMaxContentScanFileSize() int64 {
+	if g.MaxContentScanFileSize <= 0 {
+		return DefaultMaxContentScanFileSize
+	}
+	return g.MaxContentScanFileSize
+}
+
 // ArchiveLimits returns the effective per-archive unpacking limits, applying
 // the documented defaults to non-positive values. This is the ONLY defaulting
 // site: it also covers GeneralConfig values hand-built in code that never pass
@@ -261,144 +271,69 @@ func ParseConfig(filename string) (*Config, error) {
 		Collectors: map[string]*CollectorConfig{},
 	}
 
-	parseStringSlice := func(data []interface{}) []string {
-		var result []string
-		for _, item := range data {
-			if s, ok := item.(string); ok {
-				result = append(result, s)
-			}
-		}
-		return result
-	}
-
-	// Parse general section
-	if generalData, ok := raw["general"].(map[string]interface{}); ok {
-		if maxArchiveFileSize, ok := generalData["maxArchiveFileSize"].(int64); ok {
-			c.General.MaxArchiveFileSize = maxArchiveFileSize
-		}
-		if maxTotalArchiveMemory, ok := generalData["maxTotalArchiveMemory"].(int64); ok {
-			c.General.MaxTotalArchiveMemory = maxTotalArchiveMemory
-		}
-		if maxContentScanFileSize, ok := generalData["maxContentScanFileSize"].(int64); ok {
-			c.General.MaxContentScanFileSize = maxContentScanFileSize
-		}
-		// Newer fail-fast convention (wrong type = load error, unlike the
-		// silent asserts above; those migrate in a separate commit).
-		if err := generalInt(generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount); err != nil {
-			return nil, err
-		}
-		if c.General.MaxArchiveMemberCount < 0 {
-			return nil, fmt.Errorf("[general] maxArchiveMemberCount must be >= 0, got %d", c.General.MaxArchiveMemberCount)
-		}
-		if err := generalInt(generalData, "maxPDFPages", &c.General.MaxPDFPages); err != nil {
-			return nil, err
-		}
-		if c.General.MaxPDFPages < 0 {
-			return nil, fmt.Errorf("[general] maxPDFPages must be >= 0, got %d", c.General.MaxPDFPages)
-		}
-		if err := generalInt64(generalData, "maxPDFFileSize", &c.General.MaxPDFFileSize); err != nil {
-			return nil, err
-		}
-		if c.General.MaxPDFFileSize < 0 {
-			return nil, fmt.Errorf("[general] maxPDFFileSize must be >= 0, got %d", c.General.MaxPDFFileSize)
-		}
-		if err := generalInt(generalData, "maxCores", &c.General.MaxCores); err != nil {
-			return nil, err
-		}
-		if c.General.MaxCores < 0 {
-			return nil, fmt.Errorf("[general] maxCores must be >= 0, got %d", c.General.MaxCores)
-		}
-		if summaryIntroText, ok := generalData["summaryIntroText"].(string); ok {
-			c.General.SummaryIntroText = summaryIntroText
-		}
-		if val, ok := generalData["summaryMaxIssuesBeforeTruncation"].(int64); ok {
-			c.General.SummaryMaxIssuesBeforeTruncation = int(val)
-		}
-		if val, ok := generalData["summaryMinGroupSizeForTruncation"].(int64); ok {
-			c.General.SummaryMinGroupSizeForTruncation = int(val)
+	// Every key outside [[rule]] is read through a typed getter that overrides
+	// the default only when the key is PRESENT. A present key of the wrong type,
+	// or a negative size or count, is a load error naming the section and key
+	// rather than a silently kept default. A missing key leaves the
+	// struct-literal default untouched. All faults are joined, so a config
+	// author is told every one of them in one load.
+	var errs []error
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
 
-	// Parse server section. Each [server] / [server.smtp] key is read through a
-	// typed getter that overrides the default only when the key is PRESENT and of
-	// the right type. A present-but-wrong-typed key returns an error (fail fast)
-	// rather than being silently skipped, so an operator who wrong-types a setting
-	// (e.g. perIPRequestsPerHour = "4") is told instead of silently keeping the
-	// default. A missing key leaves the struct-literal default untouched.
-	if serverData, ok := raw["server"].(map[string]interface{}); ok {
-		if err := serverString(serverData, "listenAddress", &c.Server.ListenAddress); err != nil {
-			return nil, err
-		}
-		if err := serverBool(serverData, "trustProxyHeaders", &c.Server.TrustProxyHeaders); err != nil {
-			return nil, err
-		}
-		if err := serverStringSlice(serverData, "trustedProxies", &c.Server.TrustedProxies); err != nil {
-			return nil, err
-		}
-		if err := serverStringSlice(serverData, "allowedClients", &c.Server.AllowedClients); err != nil {
-			return nil, err
-		}
-		if err := serverStringSlice(serverData, "allowedOrigins", &c.Server.AllowedOrigins); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "perIPRequestsPerHour", &c.Server.PerIPRequestsPerHour); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "globalRequestsPerHour", &c.Server.GlobalRequestsPerHour); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "cachedRequestLimitFactor", &c.Server.CachedRequestLimitFactor); err != nil {
-			return nil, err
-		}
+	if generalData, err := section(raw, "general", "[general]"); err != nil {
+		add(err)
+	} else if generalData != nil {
+		const s = "[general]"
+		add(tomlSize(s, generalData, "maxArchiveFileSize", &c.General.MaxArchiveFileSize))
+		add(tomlSize(s, generalData, "maxTotalArchiveMemory", &c.General.MaxTotalArchiveMemory))
+		add(tomlSize(s, generalData, "maxContentScanFileSize", &c.General.MaxContentScanFileSize))
+		add(tomlCount(s, generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
+		add(tomlCount(s, generalData, "maxPDFPages", &c.General.MaxPDFPages))
+		add(tomlSize(s, generalData, "maxPDFFileSize", &c.General.MaxPDFFileSize))
+		add(tomlCount(s, generalData, "maxCores", &c.General.MaxCores))
+		add(tomlString(s, generalData, "summaryIntroText", &c.General.SummaryIntroText))
+		add(tomlCount(s, generalData, "summaryMaxIssuesBeforeTruncation", &c.General.SummaryMaxIssuesBeforeTruncation))
+		add(tomlCount(s, generalData, "summaryMinGroupSizeForTruncation", &c.General.SummaryMinGroupSizeForTruncation))
+	}
+
+	// [server] ranges are checked by the server itself (pkg/server), which the
+	// CLI does not run; only the types are checked here.
+	if serverData, err := section(raw, "server", "[server]"); err != nil {
+		add(err)
+	} else if serverData != nil {
+		const s = "[server]"
+		add(tomlString(s, serverData, "listenAddress", &c.Server.ListenAddress))
+		add(tomlBool(s, serverData, "trustProxyHeaders", &c.Server.TrustProxyHeaders))
+		add(tomlStringSlice(s, serverData, "trustedProxies", &c.Server.TrustedProxies))
+		add(tomlStringSlice(s, serverData, "allowedClients", &c.Server.AllowedClients))
+		add(tomlStringSlice(s, serverData, "allowedOrigins", &c.Server.AllowedOrigins))
+		add(tomlInt(s, serverData, "perIPRequestsPerHour", &c.Server.PerIPRequestsPerHour))
+		add(tomlInt(s, serverData, "globalRequestsPerHour", &c.Server.GlobalRequestsPerHour))
+		add(tomlInt(s, serverData, "cachedRequestLimitFactor", &c.Server.CachedRequestLimitFactor))
 		// burstFactor may be expressed as a TOML float (0.5) or a bare int (1, 2).
-		if err := serverFloat(serverData, "burstFactor", &c.Server.BurstFactor); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "analysisBusyWaitSeconds", &c.Server.AnalysisBusyWaitSeconds); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "maxTrackedRateKeys", &c.Server.MaxTrackedRateKeys); err != nil {
-			return nil, err
-		}
-		if err := serverString(serverData, "contactMessage", &c.Server.ContactMessage); err != nil {
-			return nil, err
-		}
-		if err := serverBool(serverData, "logClientIP", &c.Server.LogClientIP); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "requestTimeoutSeconds", &c.Server.RequestTimeoutSeconds); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "ckanRequestTimeoutSeconds", &c.Server.CkanRequestTimeoutSeconds); err != nil {
-			return nil, err
-		}
-		if err := serverString(serverData, "resultCacheDir", &c.Server.ResultCacheDir); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "resultCacheMaxEntries", &c.Server.ResultCacheMaxEntries); err != nil {
-			return nil, err
-		}
-		if err := serverInt(serverData, "resultCacheMaxAgeHours", &c.Server.ResultCacheMaxAgeHours); err != nil {
-			return nil, err
-		}
+		add(tomlFloat(s, serverData, "burstFactor", &c.Server.BurstFactor))
+		add(tomlInt(s, serverData, "analysisBusyWaitSeconds", &c.Server.AnalysisBusyWaitSeconds))
+		add(tomlInt(s, serverData, "maxTrackedRateKeys", &c.Server.MaxTrackedRateKeys))
+		add(tomlString(s, serverData, "contactMessage", &c.Server.ContactMessage))
+		add(tomlBool(s, serverData, "logClientIP", &c.Server.LogClientIP))
+		add(tomlInt(s, serverData, "requestTimeoutSeconds", &c.Server.RequestTimeoutSeconds))
+		add(tomlInt(s, serverData, "ckanRequestTimeoutSeconds", &c.Server.CkanRequestTimeoutSeconds))
+		add(tomlString(s, serverData, "resultCacheDir", &c.Server.ResultCacheDir))
+		add(tomlInt(s, serverData, "resultCacheMaxEntries", &c.Server.ResultCacheMaxEntries))
+		add(tomlInt(s, serverData, "resultCacheMaxAgeHours", &c.Server.ResultCacheMaxAgeHours))
 		// [server.smtp] sub-section: plain relay for admin alerts on server faults.
-		if smtpRaw, present := serverData["smtp"]; present {
-			smtpData, ok := smtpRaw.(map[string]interface{})
-			if !ok {
-				return nil, fmt.Errorf("[server.smtp] must be a table, got %T", smtpRaw)
-			}
-			if err := serverString(smtpData, "host", &c.Server.SMTP.Host); err != nil {
-				return nil, err
-			}
-			if err := serverInt(smtpData, "port", &c.Server.SMTP.Port); err != nil {
-				return nil, err
-			}
-			if err := serverString(smtpData, "from", &c.Server.SMTP.From); err != nil {
-				return nil, err
-			}
-			if err := serverStringSlice(smtpData, "to", &c.Server.SMTP.To); err != nil {
-				return nil, err
-			}
+		if smtpData, err := section(serverData, "smtp", "[server.smtp]"); err != nil {
+			add(err)
+		} else if smtpData != nil {
+			const s = "[server.smtp]"
+			add(tomlString(s, smtpData, "host", &c.Server.SMTP.Host))
+			add(tomlInt(s, smtpData, "port", &c.Server.SMTP.Port))
+			add(tomlString(s, smtpData, "from", &c.Server.SMTP.From))
+			add(tomlStringSlice(s, smtpData, "to", &c.Server.SMTP.To))
 		}
 	}
 
@@ -412,57 +347,82 @@ func ParseConfig(filename string) (*Config, error) {
 			return nil, fmt.Errorf("[[rule]] must be an array of tables, got %T", rulesRaw)
 		}
 		c.Rules = make([]RuleSpec, 0, len(ruleTables))
-		var ruleErrs []error
 		for i, table := range ruleTables {
 			spec, err := parseRuleSpec(i, table)
 			if err != nil {
-				ruleErrs = append(ruleErrs, err)
+				add(err)
 				continue
 			}
 			c.Rules = append(c.Rules, spec)
 		}
-		if len(ruleErrs) > 0 {
-			return nil, errors.Join(ruleErrs...)
-		}
 	}
 
-	if collectorData, ok := raw["collector"].(map[string]interface{}); ok {
-		for name, section := range collectorData {
+	// checkKnownKeys has refused unknown collectors and attrs, so every attr
+	// here is one a collector reads; each keeps the type the collector asserts.
+	if collectorData, err := section(raw, "collector", "[collector]"); err != nil {
+		add(err)
+	} else if collectorData != nil {
+		for _, name := range sortedKeys(collectorData) {
+			s := fmt.Sprintf("[collector.%s]", name)
+			sectionMap, err := section(collectorData, name, s)
+			if err != nil {
+				add(err)
+				continue
+			}
 			cc := &CollectorConfig{Attrs: make(map[string]interface{})}
-			if sectionMap, ok := section.(map[string]interface{}); ok {
-				if attrs, ok := sectionMap["attrs"].(map[string]interface{}); ok {
-					for k, v := range attrs {
-						switch val := v.(type) {
-						case string:
-							cc.Attrs[k] = val
-						case bool:
-							cc.Attrs[k] = val
-						case int64:
-							cc.Attrs[k] = val
-						case []interface{}:
-							cc.Attrs[k] = parseStringSlice(val)
-						default:
-							// Fail fast instead of silently dropping the attr
-							// (an integer attr used to vanish here).
-							return nil, fmt.Errorf("[collector.%s] attrs.%s has unsupported type %T", name, k, v)
-						}
+			attrs, err := section(sectionMap, "attrs", s+" attrs")
+			add(err)
+			label := s + " attrs:"
+			for _, k := range sortedKeys(attrs) {
+				var err error
+				switch k {
+				case "includeFolders", "verify":
+					var v bool
+					if err = tomlBool(label, attrs, k, &v); err == nil {
+						cc.Attrs[k] = v
+					}
+				case "maxFolderDepth", "maxFileCount":
+					var v int64
+					if err = tomlSize(label, attrs, k, &v); err == nil {
+						cc.Attrs[k] = v
+					}
+				default: // url, token, ckan_storage_path
+					var v string
+					if err = tomlString(label, attrs, k, &v); err == nil {
+						cc.Attrs[k] = v
 					}
 				}
+				add(err)
 			}
 			c.Collectors[name] = cc
 		}
 	}
 
-	if operationData, ok := raw["operation"].(map[string]interface{}); ok {
-		for name, section := range operationData {
+	if operationData, err := section(raw, "operation", "[operation]"); err != nil {
+		add(err)
+	} else if operationData != nil {
+		for _, name := range sortedKeys(operationData) {
+			s := fmt.Sprintf("[operation.%s]", name)
+			sectionMap, err := section(operationData, name, s)
+			if err != nil {
+				add(err)
+				continue
+			}
 			oc := &OperationConfig{}
-			if sectionMap, ok := section.(map[string]interface{}); ok {
-				if collector, ok := sectionMap["collector"].(string); ok {
-					oc.Collector = collector
-				}
+			err = tomlString(s, sectionMap, "collector", &oc.Collector)
+			_, present := sectionMap["collector"]
+			_, known := collectorAttrs[oc.Collector]
+			switch {
+			case err != nil:
+				add(err)
+			case present && !known:
+				add(fmt.Errorf("%s collector must be \"LocalCollector\" or \"CkanCollector\", got %q", s, oc.Collector))
 			}
 			c.Operation[name] = oc
 		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
 	}
 	if err := secretsTimeoutWithinRequestBudget(c); err != nil {
 		return nil, err
@@ -708,84 +668,99 @@ func stringSlice(v interface{}) ([]string, error) {
 	return result, nil
 }
 
-// The serverXxx helpers read a single [server] / [server.smtp] key from the
-// decoded TOML table. Each OVERRIDES *dst only when the key is PRESENT and of the
-// expected type; a missing key is a no-op (the struct-literal default stands). A
-// present-but-wrong-typed key returns a clear error naming the key and expected
-// type, so an operator who wrong-types a setting fails fast at config load rather
-// than silently keeping the default.
+// The tomlXxx helpers read one key of a decoded TOML table. Each OVERRIDES
+// *dst only when the key is PRESENT and of the expected type; a missing key is
+// a no-op (the default stands). A present key of another type returns an error
+// naming the section label and the key, so a wrong-typed setting fails the
+// load instead of silently keeping the default.
 
-// serverString sets *dst when key holds a string; errors if present but not a string.
-func serverString(m map[string]interface{}, key string, dst *string) error {
+// section returns the table under key, nil when the key is missing, and an
+// error when it holds something other than a table.
+func section(m map[string]interface{}, key, label string) (map[string]interface{}, error) {
+	v, ok := m[key]
+	if !ok {
+		return nil, nil
+	}
+	t, ok := v.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("%s must be a table, got %T", label, v)
+	}
+	return t, nil
+}
+
+// tomlString sets *dst when key holds a string.
+func tomlString(label string, m map[string]interface{}, key string, dst *string) error {
 	v, ok := m[key]
 	if !ok {
 		return nil
 	}
 	sv, ok := v.(string)
 	if !ok {
-		return fmt.Errorf("[server] %s must be a string, got %T", key, v)
+		return fmt.Errorf("%s %s must be a string, got %T", label, key, v)
 	}
 	*dst = sv
 	return nil
 }
 
-// tomlInt sets *dst when key holds a TOML integer; errors (naming section and
-// key) if present but not an integer. Missing key is a no-op.
-func tomlInt(section string, m map[string]interface{}, key string, dst *int) error {
+// tomlInt sets *dst when key holds a TOML integer.
+func tomlInt(label string, m map[string]interface{}, key string, dst *int) error {
 	v, ok := m[key]
 	if !ok {
 		return nil
 	}
 	iv, ok := v.(int64)
 	if !ok {
-		return fmt.Errorf("[%s] %s must be an integer, got %T", section, key, v)
+		return fmt.Errorf("%s %s must be an integer, got %T", label, key, v)
 	}
 	*dst = int(iv)
 	return nil
 }
 
-// serverInt sets *dst when key holds a TOML integer; errors if present but not an integer.
-func serverInt(m map[string]interface{}, key string, dst *int) error {
-	return tomlInt("server", m, key, dst)
+// tomlCount is tomlInt for counts, which must not be negative.
+func tomlCount(label string, m map[string]interface{}, key string, dst *int) error {
+	n := int64(*dst)
+	if err := tomlSize(label, m, key, &n); err != nil {
+		return err
+	}
+	*dst = int(n)
+	return nil
 }
 
-// generalInt reads a [general] integer key with the fail-fast convention.
-func generalInt(m map[string]interface{}, key string, dst *int) error {
-	return tomlInt("general", m, key, dst)
-}
-
-// generalInt64 is generalInt for byte-size keys, which exceed int range on
-// 32-bit builds and so keep their int64 width.
-func generalInt64(m map[string]interface{}, key string, dst *int64) error {
+// tomlSize sets *dst when key holds a non-negative TOML integer. Byte sizes
+// keep their int64 width, which exceeds int range on 32-bit builds.
+func tomlSize(label string, m map[string]interface{}, key string, dst *int64) error {
 	v, ok := m[key]
 	if !ok {
 		return nil
 	}
 	iv, ok := v.(int64)
 	if !ok {
-		return fmt.Errorf("[general] %s must be an integer, got %T", key, v)
+		return fmt.Errorf("%s %s must be an integer, got %T", label, key, v)
+	}
+	if iv < 0 {
+		return fmt.Errorf("%s %s must be >= 0, got %d", label, key, iv)
 	}
 	*dst = iv
 	return nil
 }
 
-// serverBool sets *dst when key holds a bool; errors if present but not a bool.
-func serverBool(m map[string]interface{}, key string, dst *bool) error {
+// tomlBool sets *dst when key holds a bool.
+func tomlBool(label string, m map[string]interface{}, key string, dst *bool) error {
 	v, ok := m[key]
 	if !ok {
 		return nil
 	}
 	bv, ok := v.(bool)
 	if !ok {
-		return fmt.Errorf("[server] %s must be a boolean, got %T", key, v)
+		return fmt.Errorf("%s %s must be a boolean, got %T", label, key, v)
 	}
 	*dst = bv
 	return nil
 }
 
-// serverFloat sets *dst when key holds a TOML float OR a bare integer (so a value
-// like 1 is accepted as 1.0); errors if present but neither.
-func serverFloat(m map[string]interface{}, key string, dst *float64) error {
+// tomlFloat sets *dst when key holds a TOML float OR a bare integer (so a
+// value like 1 is accepted as 1.0).
+func tomlFloat(label string, m map[string]interface{}, key string, dst *float64) error {
 	v, ok := m[key]
 	if !ok {
 		return nil
@@ -796,35 +771,24 @@ func serverFloat(m map[string]interface{}, key string, dst *float64) error {
 	case int64:
 		*dst = float64(fv)
 	default:
-		return fmt.Errorf("[server] %s must be a number, got %T", key, v)
+		return fmt.Errorf("%s %s must be a number, got %T", label, key, v)
 	}
 	return nil
 }
 
-// serverStringSlice sets *dst when key holds a TOML array of strings. It errors if
-// the key is present but not an array, OR if any element is not a string. Unlike
-// the lenient shared parseStringSlice (which silently drops non-string elements),
-// this validates every element so an operator typo like trustedProxies = [1, 2]
-// fails fast at config load instead of yielding a silently empty/partial slice. A
-// missing key is a no-op (the struct-literal default stands).
-func serverStringSlice(m map[string]interface{}, key string, dst *[]string) error {
+// tomlStringSlice sets *dst when key holds a TOML array of strings. Every
+// element is validated, so a typo like trustedProxies = [1, 2] fails the load
+// instead of yielding a silently empty or partial slice.
+func tomlStringSlice(label string, m map[string]interface{}, key string, dst *[]string) error {
 	v, ok := m[key]
 	if !ok {
 		return nil
 	}
-	av, ok := v.([]interface{})
-	if !ok {
-		return fmt.Errorf("[server] %s must be an array of strings, got %T", key, v)
+	list, err := stringSlice(v)
+	if err != nil {
+		return fmt.Errorf("%s %s %v", label, key, err)
 	}
-	result := make([]string, 0, len(av))
-	for _, item := range av {
-		s, ok := item.(string)
-		if !ok {
-			return fmt.Errorf("[server] %s must be an array of strings, got a %T element", key, item)
-		}
-		result = append(result, s)
-	}
-	*dst = result
+	*dst = list
 	return nil
 }
 

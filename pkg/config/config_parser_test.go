@@ -520,6 +520,23 @@ func TestParseMaxPDFFileSize(t *testing.T) {
 	})
 }
 
+// TestMaxContentScanFileSizeZeroIsDefault: 0 means the default, as for the
+// sibling size keys, not "skip every file".
+func TestMaxContentScanFileSizeZeroIsDefault(t *testing.T) {
+	configFile := createTempConfigFile(t, `
+	[general]
+	maxContentScanFileSize = 0
+	`)
+	defer os.Remove(configFile)
+	cfg, err := ParseConfig(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, int64(DefaultMaxContentScanFileSize), cfg.General.EffectiveMaxContentScanFileSize())
+	cfg.General.MaxContentScanFileSize = 99
+	assert.Equal(t, int64(99), cfg.General.EffectiveMaxContentScanFileSize())
+}
+
 // TestArchiveLimits verifies the single defaulting site for per-archive
 // unpacking limits: non-positive values (e.g. from hand-built GeneralConfig
 // structs that never pass ParseConfig) map to the documented defaults.
@@ -1051,6 +1068,68 @@ func TestParseConfigRejectsUnknownKeys(t *testing.T) {
 			t.Fatal("expected a load error")
 		}
 		for _, want := range []string{`"maxCore"`, `"listenaddress"`, `"hots"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("aggregated error must name %s: %v", want, err)
+			}
+		}
+	})
+}
+
+// TestParseConfigRejectsBadValues pins that a wrong-typed value or a negative
+// size or count outside [[rule]] fails the load with the section and key
+// named, instead of silently keeping the built-in value.
+func TestParseConfigRejectsBadValues(t *testing.T) {
+	cases := []struct {
+		name, toml, want string
+	}{
+		{"size type", "[general]\nmaxArchiveFileSize = \"10MB\"\n", "[general] maxArchiveFileSize must be an integer, got string"},
+		{"size float", "[general]\nmaxContentScanFileSize = 1.5\n", "[general] maxContentScanFileSize must be an integer, got float64"},
+		{"memory type", "[general]\nmaxTotalArchiveMemory = \"1\"\n", "[general] maxTotalArchiveMemory must be an integer"},
+		{"intro text type", "[general]\nsummaryIntroText = 5\n", "[general] summaryIntroText must be a string, got int64"},
+		{"summary count type", "[general]\nsummaryMaxIssuesBeforeTruncation = \"5\"\n", "[general] summaryMaxIssuesBeforeTruncation must be an integer"},
+		{"size negative", "[general]\nmaxArchiveFileSize = -5\n", "[general] maxArchiveFileSize must be >= 0, got -5"},
+		{"memory negative", "[general]\nmaxTotalArchiveMemory = -5\n", "[general] maxTotalArchiveMemory must be >= 0, got -5"},
+		{"content scan negative", "[general]\nmaxContentScanFileSize = -5\n", "[general] maxContentScanFileSize must be >= 0, got -5"},
+		{"summary negative", "[general]\nsummaryMaxIssuesBeforeTruncation = -5\n", "[general] summaryMaxIssuesBeforeTruncation must be >= 0, got -5"},
+		{"group negative", "[general]\nsummaryMinGroupSizeForTruncation = -5\n", "[general] summaryMinGroupSizeForTruncation must be >= 0, got -5"},
+		{"general not a table", "general = 5\n", "[general] must be a table"},
+		{"smtp port type", "[server.smtp]\nport = \"25\"\n", "[server.smtp] port must be an integer, got string"},
+		{"local depth type", "[collector.LocalCollector]\nattrs = {maxFolderDepth = \"2\"}\n", "[collector.LocalCollector] attrs: maxFolderDepth must be an integer, got string"},
+		{"local count type", "[collector.LocalCollector]\nattrs = {maxFileCount = \"5\"}\n", "[collector.LocalCollector] attrs: maxFileCount must be an integer"},
+		{"local include type", "[collector.LocalCollector]\nattrs = {includeFolders = 1}\n", "[collector.LocalCollector] attrs: includeFolders must be a boolean, got int64"},
+		{"local depth negative", "[collector.LocalCollector]\nattrs = {maxFolderDepth = -5}\n", "[collector.LocalCollector] attrs: maxFolderDepth must be >= 0, got -5"},
+		{"local count negative", "[collector.LocalCollector]\nattrs = {maxFileCount = -5}\n", "[collector.LocalCollector] attrs: maxFileCount must be >= 0, got -5"},
+		{"ckan verify type", "[collector.CkanCollector]\nattrs = {verify = \"false\"}\n", "[collector.CkanCollector] attrs: verify must be a boolean, got string"},
+		{"ckan url type", "[collector.CkanCollector]\nattrs = {url = 5}\n", "[collector.CkanCollector] attrs: url must be a string"},
+		{"attrs not a table", "[collector.CkanCollector]\nattrs = 5\n", "[collector.CkanCollector] attrs must be a table"},
+		{"operation type", "[operation.main]\ncollector = 5\n", "[operation.main] collector must be a string, got int64"},
+		{"operation value", "[operation.main]\ncollector = \"LocalColector\"\n", `[operation.main] collector must be "LocalCollector" or "CkanCollector", got "LocalColector"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadTOML(t, tc.toml)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want a load error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+
+	t.Run("zero keeps its meaning", func(t *testing.T) {
+		cfg, err := loadTOML(t, "[general]\nmaxArchiveFileSize = 0\nmaxCores = 0\n[collector.LocalCollector]\nattrs = {maxFolderDepth = 0, maxFileCount = 0}\n")
+		if err != nil {
+			t.Fatalf("0 must load: %v", err)
+		}
+		if size, _, _ := cfg.General.ArchiveLimits(); size != DefaultMaxArchiveFileSize {
+			t.Errorf("maxArchiveFileSize = 0 must mean the default, got %d", size)
+		}
+	})
+
+	t.Run("all faults in one load", func(t *testing.T) {
+		_, err := loadTOML(t, "[general]\nmaxArchiveFileSize = -1\nsummaryIntroText = 5\n[server.smtp]\nport = \"25\"\n[operation.main]\ncollector = 5\n")
+		if err == nil {
+			t.Fatal("expected a load error")
+		}
+		for _, want := range []string{"maxArchiveFileSize", "summaryIntroText", "[server.smtp] port", "[operation.main] collector"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("aggregated error must name %s: %v", want, err)
 			}

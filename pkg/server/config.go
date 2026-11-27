@@ -216,7 +216,7 @@ func (c Config) LoadPCConfig() (*config.Config, error) {
 
 // validateCkanCollector fails fast at boot if the [collector.CkanCollector]
 // section is missing any attr the analyze path requires (spec §5). Without this,
-// a missing/wrong-typed TOML key only surfaces per request as an opaque
+// a missing TOML key only surfaces per request as an opaque
 // internal_error 500 from the collector's type assertions
 // (ckan_collector.go: url/token/verify/ckan_storage_path). Validating here turns
 // those latent 500s into a clear, actionable startup error.

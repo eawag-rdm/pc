@@ -40,24 +40,17 @@ type localCollectorAttrs struct {
 	maxFileCount int64
 }
 
-// localAttrsFrom resolves the attrs. includeFolders (legacy bool, string form
-// "true" accepted) without maxFolderDepth keeps its old meaning of unlimited
-// recursion; an explicit maxFolderDepth always wins.
+// localAttrsFrom resolves the attrs. includeFolders (legacy bool) without
+// maxFolderDepth keeps its old meaning of unlimited recursion; an explicit
+// maxFolderDepth always wins.
 func localAttrsFrom(cfg config.Config) (localCollectorAttrs, error) {
 	a := localCollectorAttrs{}
 	cc, ok := cfg.Collectors["LocalCollector"]
 	if !ok || cc == nil || cc.Attrs == nil {
 		return a, nil
 	}
-	switch v := cc.Attrs["includeFolders"].(type) {
-	case bool:
-		if v {
-			a.depth = -1
-		}
-	case string:
-		if v == "true" {
-			a.depth = -1
-		}
+	if v, _ := cc.Attrs["includeFolders"].(bool); v {
+		a.depth = -1
 	}
 	if v, ok := cc.Attrs["maxFolderDepth"].(int64); ok {
 		if v < 0 {
