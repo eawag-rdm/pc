@@ -190,6 +190,33 @@ func secretsRuleSpec(t *testing.T, cfg *config.Config) *config.RuleSpec {
 	return found
 }
 
+// TestIsFreeOfSecretsFindingWordedByCount pins the singular for one finding
+// and the plural for two, also when both are one rule's.
+func TestIsFreeOfSecretsFindingWordedByCount(t *testing.T) {
+	content := tempFile([]byte("x\n"))
+	defer os.Remove(content)
+	for _, tt := range []struct {
+		lines []int
+		want  string
+	}{
+		{[]int{1}, "Possible secret detected: generic-api-key (line 1)"},
+		{[]int{1, 4}, "Possible secrets detected: generic-api-key (lines 1, 4)"},
+	} {
+		fake := &goScanner{report: func(p string) []secretFinding {
+			var out []secretFinding
+			for _, l := range tt.lines {
+				out = append(out, secretFinding{Path: p, Rule: "generic-api-key", Line: l})
+			}
+			return out
+		}}
+		file := structs.File{Path: content, Name: "data.txt", Size: 2}
+		msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
+		if len(msgs) != 1 || msgs[0].Content != tt.want {
+			t.Errorf("got %v, want one message %q", msgs, tt.want)
+		}
+	}
+}
+
 func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 	content := tempFile([]byte("stripe_key = \"sk_live_whatever\"\n"))
 	defer os.Remove(content)
@@ -210,7 +237,7 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 condensed message, got %d: %v", len(msgs), msgs)
 	}
-	want := "Possible secret(s) detected: generic-api-key (line 3); stripe-access-token (lines 1, 7)"
+	want := "Possible secrets detected: generic-api-key (line 3); stripe-access-token (lines 1, 7)"
 	if msgs[0].Content != want {
 		t.Errorf("content mismatch:\n got: %s\nwant: %s", msgs[0].Content, want)
 	}
@@ -263,7 +290,7 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 			if len(msgs) != 1 || !msgs[0].Skipped {
 				t.Fatalf("expected exactly one aggregate skip message, got %v", msgs)
 			}
-			if !strings.Contains(msgs[0].Content, "1 file(s)") || !strings.Contains(msgs[0].Content, tt.wantLimit) {
+			if !strings.Contains(msgs[0].Content, "of 1 file:") || !strings.Contains(msgs[0].Content, tt.wantLimit) {
 				t.Errorf("skip message should count 1 oversized file against %q: %s", tt.wantLimit, msgs[0].Content)
 			}
 			if !slices.Equal(fake.paths, []string{small}) {
@@ -297,7 +324,7 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
 
-	if len(msgs) != 1 || !msgs[0].Skipped || !strings.Contains(msgs[0].Content, "1 file(s)") {
+	if len(msgs) != 1 || !msgs[0].Skipped || !strings.Contains(msgs[0].Content, "of 1 file:") {
 		t.Fatalf("expected exactly one aggregate skip message counting the archive, got %v", msgs)
 	}
 	if !slices.Equal(fake.paths, []string{plain}) {
@@ -661,7 +688,7 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	}
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
-	const want = "Secrets scan incomplete: no temporary directory could be created; 2 file(s) were not scanned."
+	const want = "Secrets scan incomplete: no temporary directory could be created; 2 files were not scanned."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want || !msgs[0].Transient {
 		t.Fatalf("want %q only, got %v", want, msgs)
 	}
@@ -1573,15 +1600,15 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	tests := []struct {
 		name     string
 		files    []structs.File
-		lost     int
-		keptAcks int // big.txt's, from a walk
+		lost     string // the files the failure left unscanned, worded
+		keptAcks int    // big.txt's, from a walk
 	}{
 		// report.docx fails: the walk ends, the archive counts as one.
-		{"failure in a walk", []structs.File{zipFile, plainFile}, 1, 1},
+		{"failure in a walk", []structs.File{zipFile, plainFile}, "1 file was", 1},
 		// notes.docx fails; the archive is then not walked.
-		{"archive after the failure", []structs.File{docxFile, zipFile, plainFile}, 2, 0},
+		{"archive after the failure", []structs.File{docxFile, zipFile, plainFile}, "2 files were", 0},
 		// notes.docx fails; odd.xlsx is then not extracted.
-		{"container after the failure", []structs.File{docxFile, oddFile, plainFile}, 2, 0},
+		{"container after the failure", []structs.File{docxFile, oddFile, plainFile}, "2 files were", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1594,7 +1621,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			if !slices.Equal(fake.paths, []string{plain}) {
 				t.Errorf("the scanner must still run over the file that needs no copy, got %v", fake.paths)
 			}
-			want := fmt.Sprintf("Secrets scan incomplete: a temporary copy could not be written; %d file(s) were not scanned.", tt.lost)
+			want := fmt.Sprintf("Secrets scan incomplete: a temporary copy could not be written; %s not scanned.", tt.lost)
 			var lost, kept int
 			for _, m := range msgs {
 				switch {
@@ -1794,7 +1821,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 	if fmt.Sprint(shared) != fmt.Sprint(alone) {
 		t.Errorf("secrets messages differ:\nshared: %v\nalone:  %v", shared, alone)
 	}
-	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file(s) were not scanned."
+	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned."
 	if len(alone) != 2 || !strings.Contains(alone[0].Content, "exceeds maximum archive member size") || alone[1].Content != want {
 		t.Errorf("want big.txt's note and %q, got %v", want, alone)
 	}
@@ -1928,7 +1955,7 @@ func TestCancelledHandOverIsNotShared(t *testing.T) {
 func secretsFound(msgs []structs.Message) int {
 	n := 0
 	for _, m := range msgs {
-		if strings.HasPrefix(m.Content, "Possible secret(s) detected") {
+		if strings.HasPrefix(m.Content, "Possible secret") {
 			n++
 		}
 	}

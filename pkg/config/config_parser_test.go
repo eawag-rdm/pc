@@ -1030,8 +1030,12 @@ func TestParseConfigRejectsUnknownTopLevel(t *testing.T) {
 	// section hits: the surface is gone, so the section is an unknown key and
 	// the load fails instead of silently dropping what it configured.
 	_, err = loadTOML(t, "[test.HasOnlyASCII]\nwhitelist = [\"\\\\.csv$\"]\n")
-	if err == nil || !strings.Contains(err.Error(), "unknown top-level config key(s): test") {
+	if err == nil || !strings.Contains(err.Error(), "unknown top-level config key: test") {
 		t.Fatalf("a leftover [test.X] section must be a load error naming the key: %v", err)
+	}
+	_, err = loadTOML(t, "[rules]\n[tests]\n")
+	if err == nil || !strings.Contains(err.Error(), "unknown top-level config keys: rules, tests") {
+		t.Fatalf("two unknown tables must be named in one plural error: %v", err)
 	}
 }
 

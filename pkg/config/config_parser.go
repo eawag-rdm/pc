@@ -225,7 +225,11 @@ func ParseConfig(filename string) (*Config, error) {
 	}
 	if len(unknownTop) > 0 {
 		sort.Strings(unknownTop) // map order is random; the reported keys must not be
-		return nil, fmt.Errorf("unknown top-level config key(s): %s", strings.Join(unknownTop, ", "))
+		noun := "key"
+		if len(unknownTop) > 1 {
+			noun = "keys"
+		}
+		return nil, fmt.Errorf("unknown top-level config %s: %s", noun, strings.Join(unknownTop, ", "))
 	}
 	if err := checkKnownKeys(raw); err != nil {
 		return nil, err

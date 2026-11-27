@@ -109,7 +109,7 @@ func TestBuildFixtureRest(t *testing.T) {
 
 	wantRepo := Block{
 		Findings: []Finding{{Check: "HasReadme", Message: "No ReadMe file found in the package.", Rules: []string{"readme"}}},
-		Skipped:  []Skip{{Check: "IsFreeOfSecrets", Reason: "Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes)."}},
+		Skipped:  []Skip{{Check: "IsFreeOfSecrets", Reason: "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes)."}},
 	}
 	if !reflect.DeepEqual(r.Repository, wantRepo) {
 		t.Errorf("repository = %+v", r.Repository)

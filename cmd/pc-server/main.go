@@ -55,7 +55,11 @@ func main() {
 	}
 	maxCores := pcConfig.General.EffectiveMaxCores()
 	budget := cpucap.Apply(maxCores)
-	log.Printf("CPU budget: %d core(s) ([general] maxCores %d)", budget, maxCores)
+	noun := "cores"
+	if budget == 1 {
+		noun = "core"
+	}
+	log.Printf("CPU budget: %d %s ([general] maxCores %d)", budget, noun, maxCores)
 
 	// Create server configuration. The listen address comes from the TOML
 	// ([server] listenAddress), not a flag, so Address is left empty here.

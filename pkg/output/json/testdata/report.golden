@@ -95,7 +95,7 @@
           "rules": [
             "secrets"
           ],
-          "message": "Possible secret(s) detected: generic-api-key (line 1)"
+          "message": "Possible secret detected: generic-api-key (line 1)"
         }
       ],
       "skipped": []
@@ -226,7 +226,7 @@
     "skipped": [
       {
         "check": "IsFreeOfSecrets",
-        "reason": "Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes)."
+        "reason": "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes)."
       }
     ]
   },

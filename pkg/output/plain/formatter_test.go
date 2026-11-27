@@ -67,7 +67,7 @@ func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
 		"Files scanned: 10\n",
 		"❌ Found 3 issues:\n",
 		"📄 test1.txt (2 issues):\n  • TestCheck1 (2 occurrences):\n    - Test issue 1\n    - Test issue 2\n",
-		"📄 sub/test2.txt (1 issues):\n  • Different issue\n",
+		"📄 sub/test2.txt (1 issue):\n  • Different issue\n",
 		"=== Summary ===\nTotal issues: 3\nFiles with issues: 2/10\nFile issues: 3\nRepository issues: 0\nMetadata issues: 0\n",
 		"  • TestCheck1: 2\n  • TestCheck2: 1\n",
 	} {
@@ -103,11 +103,11 @@ func TestPlainFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
 
 	at := -1
 	for _, want := range []string{
-		"📄 a/data.zip (1 issues):\n  • a zip\n",
-		"📄 a/data.zip > readme.txt (1 issues):\n  • a readme\n",
-		"📄 a/notes.txt (1 issues):\n  • a notes\n",
-		"📄 b/data.zip > readme.txt (1 issues):\n  • b readme\n",
-		"📄 b/notes.txt (1 issues):\n  • b notes\n",
+		"📄 a/data.zip (1 issue):\n  • a zip\n",
+		"📄 a/data.zip > readme.txt (1 issue):\n  • a readme\n",
+		"📄 a/notes.txt (1 issue):\n  • a notes\n",
+		"📄 b/data.zip > readme.txt (1 issue):\n  • b readme\n",
+		"📄 b/notes.txt (1 issue):\n  • b notes\n",
 	} {
 		i := strings.Index(result, want)
 		if i < 0 {
@@ -196,7 +196,7 @@ func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 
 	for _, want := range []string{
 		"❌ Found 3 issues:\n",
-		"📄 repository (1 issues):\n  • File issue\n",
+		"📄 repository (1 issue):\n  • File issue\n",
 		"📁 Repository Issues:\n  • Repository issue\n",
 		"🏷  Metadata Issues:\n  • Metadata issue\n",
 		"Files with issues: 1/5\nFile issues: 1\nRepository issues: 1\nMetadata issues: 1\n",
@@ -264,7 +264,7 @@ func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
 
 	result := render("test/path", messages, nil, []structs.File{huge, ok})
 
-	if !strings.Contains(result, "❌ Found 1 issues:") {
+	if !strings.Contains(result, "❌ Found 1 issue:") {
 		t.Errorf("Expected exactly 1 counted issue, got: %s", result)
 	}
 	if !strings.Contains(result, "Total issues: 1") || !strings.Contains(result, "Files with issues: 1/2") {

@@ -282,7 +282,7 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"b", "<dt>Archive</dt><dd>b/data.zip</dd>", ""},
 		{"xlsx", `<li class="sk"><i>skipped</i><div><b>IsFreeOfSecrets</b><span>Skipped secrets scan of file: container could not be parsed.</span>`, "finding</i>"},
 		{"repository", "No ReadMe file found in the package.", ""},
-		{"repository", "Skipped secrets scan of 1 file(s)", ""},
+		{"repository", "Skipped secrets scan of 1 file", ""},
 		// Members sit under their archive, each row named by its position.
 		{"list", `<li class="row"><button type="button" data-p="0" title="a/data.zip">`, ""},
 		{"list", `<li class="row mem"><button type="button" data-p="6" title="readme.txt"><span class="pth">readme.txt</span><span class="tgs"><span class="tg f">1 finding</span></span>`, ""},

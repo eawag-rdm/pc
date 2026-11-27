@@ -16,7 +16,7 @@ func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: 
 
 // plainNotes name today's known flaws where the golden shows them.
 var plainNotes = []outputtest.Note{
-	{Contains: "📄 results.csv (1 issues)",
+	{Contains: "📄 results.csv (1 issue)",
 		Text: "two CKAN resources named results.csv have the same label; only the order tells them apart."},
 }
 

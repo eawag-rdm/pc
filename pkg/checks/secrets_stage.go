@@ -505,8 +505,12 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 	if sp.err != nil {
 		cause, err = "no temporary directory could be created", sp.err
 	}
-	output.GlobalLogger.Warning("IsFreeOfSecrets: %d file(s) not scanned: %v", in.lost, err)
-	m := structs.Skip(structs.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %d file(s) were not scanned.", cause, in.lost))
+	output.GlobalLogger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(in.lost), err)
+	verb := "were"
+	if in.lost == 1 {
+		verb = "was"
+	}
+	m := structs.Skip(structs.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %s %s not scanned.", cause, fileCount(in.lost), verb))
 	m.Transient = true
 	return m, true
 }

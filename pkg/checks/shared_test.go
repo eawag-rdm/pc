@@ -220,7 +220,7 @@ func TestSharedSecretsFollowInputOrder(t *testing.T) {
 	for range 5 {
 		var got []string
 		for _, line := range runShared(t, sharedOpts{keywords: true, secrets: true}, files).secrets {
-			if strings.HasPrefix(line, "Possible secret(s) detected") {
+			if strings.HasPrefix(line, "Possible secret") {
 				got = append(got, strings.Split(line, " | ")[1])
 			}
 		}

@@ -138,7 +138,7 @@ func writeZip(t *testing.T, path, member, content string) {
 func secretFindings(messages []structs.Message) int {
 	n := 0
 	for _, m := range messages {
-		if strings.HasPrefix(m.Content, "Possible secret(s) detected") {
+		if strings.HasPrefix(m.Content, "Possible secret") {
 			n++
 		}
 	}

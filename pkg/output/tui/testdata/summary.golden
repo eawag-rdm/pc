@@ -27,7 +27,7 @@ Timestamp: 2024-01-14T10:30:00Z
   - results.csv: Found keyword 'internal' in line 9
 
 ### IsFreeOfSecrets (1 issue)
-  - b/data.zip > config/.env: Possible secret(s) detected: generic-api-key (line 1)
+  - b/data.zip > config/.env: Possible secret detected: generic-api-key (line 1)
 
 ### IsValidName (4 issues)
   - a/data.zip: File name 'data.zip' is too generic

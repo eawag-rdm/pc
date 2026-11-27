@@ -117,7 +117,7 @@ func Build() Fixture {
 		finding(readmeA, "IsFreeOfKeywords", "Found keyword 'password' in line 1", "keywords"),
 		finding(readmeB, "IsFreeOfKeywords", "Found keyword 'token' in line 2", "keywords", "keywords-strict"),
 		finding(readmeTop, "IsFreeOfKeywords", "Found keyword 'todo' in line 5", "keywords"),
-		finding(envB, "IsFreeOfSecrets", "Possible secret(s) detected: generic-api-key (line 1)", "secrets"),
+		finding(envB, "IsFreeOfSecrets", "Possible secret detected: generic-api-key (line 1)", "secrets"),
 		finding(resultsOne, "IsFreeOfKeywords", "Found keyword 'confidential' in line 4", "keywords"),
 		finding(resultsTwo, "IsFreeOfKeywords", "Found keyword 'internal' in line 9", "keywords"),
 		finding(repoFile, "IsValidName", "File name 'repository' has no extension", "names"),
@@ -125,7 +125,7 @@ func Build() Fixture {
 
 		skip(bigXLSX, "IsFreeOfKeywords", "Skipped content scan of file: container could not be parsed.", false),
 		skip(bigXLSX, "IsFreeOfSecrets", "Skipped secrets scan of file: container could not be parsed.", false),
-		skip(repo, "IsFreeOfSecrets", "Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).", false),
+		skip(repo, "IsFreeOfSecrets", "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).", false),
 		skip(secretA, "IsFreeOfKeywords", "Skipped content scan of archive member: member is encrypted.", false),
 		skip(notesB, "IsFreeOfKeywords", "Skipped content scan of file: file could not be read.", true),
 		skip(repoFile, "IsFreeOfKeywords", "Binary file detected", false),

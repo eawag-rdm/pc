@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-27T12:56:49Z",
+  "timestamp": "2026-11-27T13:52:52Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
@@ -106,7 +106,7 @@
           "rules": [
             "secret-scan"
           ],
-          "message": "Possible secret(s) detected: github-pat (line 5)"
+          "message": "Possible secret detected: github-pat (line 5)"
         }
       ],
       "skipped": []

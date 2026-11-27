@@ -4,13 +4,13 @@ Files scanned: 9
 
 ❌ Found 8 issues:
 
-📄 docs/report final (2).pdf (1 issues):
+📄 docs/report final (2).pdf (1 issue):
   • File name contains invalid character: '('
 
-📄 Messdaten_Zürichsee.csv (1 issues):
+📄 Messdaten_Zürichsee.csv (1 issue):
   • File name contains non-ASCII character: ü
 
-📄 raw.zip > ctd/cast 02 copy.csv (1 issues):
+📄 raw.zip > ctd/cast 02 copy.csv (1 issue):
   • File name contains spaces.
 
 📄 raw.zip > ctd/export_log.txt (2 issues):
@@ -18,11 +18,11 @@ Files scanned: 9
     - Hardcoded file paths detected 'C:\Users\'
     - Administrative accounts detected 'admin'
 
-📄 scripts/.Rhistory (1 issues):
+📄 scripts/.Rhistory (1 issue):
   • File or Folder has an invalid name: .Rhistory
 
-📄 scripts/upload.py (1 issues):
-  • Possible secret(s) detected: github-pat (line 5)
+📄 scripts/upload.py (1 issue):
+  • Possible secret detected: github-pat (line 5)
 
 📁 Repository Issues:
   • No ReadMe file at the top level of the repository.

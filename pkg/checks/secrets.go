@@ -213,7 +213,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 		read = append(read, i)
 	}
 	if oversized > 0 {
-		reason := fmt.Sprintf("Skipped secrets scan of %d file(s): file size exceeds %s (%d bytes).", oversized, limitName, sizeLimit)
+		reason := fmt.Sprintf("Skipped secrets scan of %s: file size exceeds %s (%d bytes).", fileCount(oversized), limitName, sizeLimit)
 		messages = append(messages, structs.Skip(structs.Repository{}, reason))
 	}
 
@@ -450,15 +450,29 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.M
 		sort.Strings(ruleIDs)
 
 		parts := make([]string, 0, len(ruleIDs))
+		found := 0
 		for _, r := range ruleIDs {
 			parts = append(parts, r+" ("+formatSecretLines(hits.rules[r])+")")
+			found += len(hits.rules[r])
+		}
+		head := "Possible secrets detected: "
+		if found == 1 {
+			head = "Possible secret detected: "
 		}
 		messages = append(messages, structs.Message{
-			Content: "Possible secret(s) detected: " + strings.Join(parts, "; "),
+			Content: head + strings.Join(parts, "; "),
 			Source:  hits.source,
 		})
 	}
 	return messages
+}
+
+// fileCount is "1 file" or "<n> files".
+func fileCount(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
 }
 
 func formatSecretLines(lines []int) string {

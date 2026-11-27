@@ -4,39 +4,39 @@ Files scanned: 12
 
 ❌ Found 15 issues:
 
-📄 a/data.zip (1 issues):
+📄 a/data.zip (1 issue):
   • File name 'data.zip' is too generic
 
-📄 a/data.zip > readme.txt (1 issues):
+📄 a/data.zip > readme.txt (1 issue):
   • Found keyword 'password' in line 1
 
 📄 a/notes.txt (2 issues):
   • Found keyword 'password' in line 3
   • File name 'notes.txt' does not follow the naming convention
 
-📄 b/data.zip (1 issues):
+📄 b/data.zip (1 issue):
   • File name 'data.zip' is too generic
 
-📄 b/data.zip > config/.env (1 issues):
-  • Possible secret(s) detected: generic-api-key (line 1)
+📄 b/data.zip > config/.env (1 issue):
+  • Possible secret detected: generic-api-key (line 1)
 
-📄 b/data.zip > readme.txt (1 issues):
+📄 b/data.zip > readme.txt (1 issue):
   • Found keyword 'token' in line 2
 
-📄 b/notes.txt (1 issues):
+📄 b/notes.txt (1 issue):
   • Found keyword 'secret' in line 7
 
-📄 readme.txt (1 issues):
+📄 readme.txt (1 issue):
   • Found keyword 'todo' in line 5
 
-📄 repository (1 issues):
+📄 repository (1 issue):
   • File name 'repository' has no extension
 
 >>> KNOWN FLAW: two CKAN resources named results.csv have the same label; only the order tells them apart.
-📄 results.csv (1 issues):
+📄 results.csv (1 issue):
   • Found keyword 'confidential' in line 4
 
-📄 results.csv (1 issues):
+📄 results.csv (1 issue):
   • Found keyword 'internal' in line 9
 
 📁 Repository Issues:
@@ -79,7 +79,7 @@ Rules:
   • repository [IsFreeOfKeywords]: Binary file detected
   • tables/big.xlsx [IsFreeOfKeywords]: Skipped content scan of file: container could not be parsed.
   • tables/big.xlsx [IsFreeOfSecrets]: Skipped secrets scan of file: container could not be parsed.
-  • (repository) [IsFreeOfSecrets]: Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).
+  • (repository) [IsFreeOfSecrets]: Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).
 
 === Diagnostics ===
   ERROR   results.csv: open /store/resources/abc/def/0123456789: permission denied

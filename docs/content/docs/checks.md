@@ -236,7 +236,7 @@ When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a 
 
 ```text {title="finding"}
 scripts/upload.py
-  Possible secret(s) detected: github-pat (line 5)
+  Possible secret detected: github-pat (line 5)
 ```
 
 There is one finding per file. It names the kind of secret and the lines. **pc never prints the secret itself**, in any output. For a PDF, xlsx or docx the line number refers to the extracted text, not to a page or cell.

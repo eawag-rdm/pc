@@ -74,10 +74,10 @@ secrets-file-ooxml-unparsable	file	cached	Skipped secrets scan of file: containe
 secrets-file-unreadable	file	transient	Skipped secrets scan of file: file could not be read.
 secrets-file-unreadable-cached	file	cached	Skipped secrets scan of file: file could not be read.
 secrets-member-size	member:dir/big.txt	cached	Skipped secrets scan of archive member: size (1500 bytes) exceeds maximum archive member size (1000 bytes).
-secrets-oversize	repository	cached	Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).
-secrets-oversize-rule	repository	cached	Skipped secrets scan of 1 file(s): file size exceeds the rule's maxFileSize (500 bytes).
-secrets-temp-dir	repository	transient	Secrets scan incomplete: no temporary directory could be created; 1 file(s) were not scanned.
-secrets-temp-write	repository	transient	Secrets scan incomplete: a temporary copy could not be written; 1 file(s) were not scanned.
+secrets-oversize	repository	cached	Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).
+secrets-oversize-rule	repository	cached	Skipped secrets scan of 1 file: file size exceeds the rule's maxFileSize (500 bytes).
+secrets-temp-dir	repository	transient	Secrets scan incomplete: no temporary directory could be created; 1 file was not scanned.
+secrets-temp-write	repository	transient	Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned.
 secrets-timed-out	repository	transient	Secrets scan did not finish: the scanner exceeded its time limit.
 
 # The table-of-contents check.

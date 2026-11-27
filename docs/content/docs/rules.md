@@ -251,7 +251,7 @@ A scan that was stopped early, for example by the time limit of the server, give
 
 ## Converting an old configuration
 
-Before rules, checks were configured in `[test.<CheckName>]` tables. pc no longer reads them and stops with `unknown top-level config key(s): test`. To convert such a file:
+Before rules, checks were configured in `[test.<CheckName>]` tables. pc no longer reads them and stops with `unknown top-level config key: test`. To convert such a file:
 
 - `whitelist` becomes `include`, and `blacklist` becomes `exclude`.
 - Each entry of `keywordArguments` becomes one `[[rule.params]]` table.

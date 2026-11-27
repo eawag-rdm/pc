@@ -72,7 +72,7 @@ Path: config/.env
 [green]Issues (1):[white]
 
 [cyan]1. IsFreeOfSecrets[white]
-   Possible secret(s) detected: generic-api-key (line 1)
+   Possible secret detected: generic-api-key (line 1)
 == subject 5: b/data.zip > readme.txt (1) ==
 [yellow]Subject: readme.txt[white]
 Archive: b/data.zip
@@ -180,7 +180,7 @@ IsValidName (4)
 [green]Issues (1):[white]
 
 [cyan]1. b/data.zip > config/.env[white]
-   Possible secret(s) detected: generic-api-key (line 1)
+   Possible secret detected: generic-api-key (line 1)
 == check 3: IsValidName (4) ==
 [yellow]Check: IsValidName[white]
 
@@ -227,7 +227,7 @@ IsValidName (4)
 
 [cyan]6.[white] Repository
    [dim]Check: IsFreeOfSecrets[white]
-   [dim]Reason: Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).[white]
+   [dim]Reason: Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).[white]
 == panel Warnings ==
 [yellow]Warnings (3):[white]
 

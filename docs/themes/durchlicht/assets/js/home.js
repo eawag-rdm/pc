@@ -39,7 +39,7 @@
    {p:'scripts/clean_profiles.R',kind:'text, 4 lines',tag:['ok','clean'],
     c:[['ok','HasOnlyASCII',''],['ok','IsFreeOfKeywords','']]},
    {p:'scripts/upload.py',kind:'text, 11 lines',tag:['f','1 finding'],nf:1,
-    c:[['f','IsFreeOfSecrets','Possible secret(s) detected: github-pat (line 5)'],['ok','IsFreeOfKeywords','']],
+    c:[['f','IsFreeOfSecrets','Possible secret detected: github-pat (line 5)'],['ok','IsFreeOfKeywords','']],
     h:'<p>The token in this file is a fake, put there for the demo. pc names the kind of secret and the line. It never prints the secret itself.</p>',
     x:'<i>4</i>\n<i>5</i>  GITHUB_TOKEN = "<mark>ghp_…</mark>"\n<i>6</i>'},
    {p:'the package as a whole',kind:'repository checks',tag:['f','1 finding'],pk:1,

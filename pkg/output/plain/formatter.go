@@ -42,14 +42,14 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 		return output.String()
 	}
 
-	output.WriteString(fmt.Sprintf("\n❌ Found %d issues:\n\n", totalIssues))
+	output.WriteString(fmt.Sprintf("\n❌ Found %s:\n\n", plural(totalIssues, "issue")))
 
 	// File issues, one block per file or archive member, grouped by check.
 	for _, file := range r.Files {
 		if len(file.Findings) == 0 {
 			continue
 		}
-		output.WriteString(fmt.Sprintf("📄 %s (%d issues):\n", pcoutput.TermSafe(report.Label(file.Archive, file.Path)), len(file.Findings)))
+		output.WriteString(fmt.Sprintf("📄 %s (%s):\n", pcoutput.TermSafe(report.Label(file.Archive, file.Path)), plural(len(file.Findings), "issue")))
 		// The findings are sorted by check: each run of one check is a group.
 		for i := 0; i < len(file.Findings); {
 			j := i + 1
@@ -193,4 +193,12 @@ func writeDiagnosticsSection(output *strings.Builder, r *report.Report) {
 			fmt.Fprintf(output, "%s%s\n", level.prefix, pcoutput.TermSafe(n.Message))
 		}
 	}
+}
+
+// plural is "<n> <noun>", with an s unless n is 1.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
