@@ -99,8 +99,8 @@ This check needs a rule. A rule without `disallowed_names` loads but reports not
 An entry is compared in three ways:
 
 - The name **equals** the entry, without regard to case. `.rhistory` matches the entry `.Rhistory`.
-- The name **ends with** the entry, with regard to case. The entry `.pyc` matches `module.pyc`, and the entry `.xls` matches `table.xls` but not `table.xlsx`.
-- For an archive member, a **folder in its path** equals the entry, without regard to case. The entry `__pycache__` matches the member `src/__pycache__/x.bin`.
+- The name **ends with** the entry, without regard to case. The entry `.pyc` matches `module.pyc` and `MODULE.PYC`, and the entry `.xls` matches `table.xls` but not `table.xlsx`.
+- For an archive member, a **folder in its path** equals the entry, without regard to case. The entry `__pycache__` matches the member `src/__pycache__/x.bin`. Both `/` and `\` separate folders.
 
 ```toml
 [[rule]]

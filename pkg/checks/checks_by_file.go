@@ -847,19 +847,20 @@ func isValidNameCore(file structs.File, invalidFileNames []string) []structs.Mes
 	var messages []structs.Message
 
 	name = file.Name
-	// Check if the file name is a path and if it is, split it
-	if strings.Contains(file.Name, "/") || strings.Contains(file.Name, "\\") {
-		folders = strings.Split(file.Name, "/")
+	// Check if the file name is a path and if it is, split it on either
+	// separator: an archive written on Windows may use '\'.
+	if strings.ContainsAny(file.Name, "/\\") {
+		folders = strings.Split(strings.ReplaceAll(file.Name, "\\", "/"), "/")
 		name = folders[len(folders)-1]
 		// remove the file name from the path
 		folders = folders[:len(folders)-1]
 	}
 
 	for _, invalidFileName := range invalidFileNames {
-		// Check 'exact' match
+		// Check 'exact' match, then the suffix; both ignore case
 		if strings.EqualFold(name, invalidFileName) {
 			messages = append(messages, structs.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
-		} else if strings.HasSuffix(name, invalidFileName) {
+		} else if hasSuffixFold(name, invalidFileName) {
 			messages = append(messages, structs.Message{Content: "File has an invalid suffix: " + file.Name, Source: file})
 		}
 		if len(folders) > 0 {
@@ -871,4 +872,9 @@ func isValidNameCore(file structs.File, invalidFileNames []string) []structs.Mes
 		}
 	}
 	return messages
+}
+
+// hasSuffixFold reports whether s ends in suffix, ignoring case.
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }

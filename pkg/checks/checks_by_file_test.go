@@ -481,6 +481,18 @@ func TestIsValidName(t *testing.T) {
 			expected:         nil,
 		},
 		{
+			name:             "Name after a backslash is a name, not a suffix",
+			file:             structs.File{Name: `dir\.RData`},
+			invalidFileNames: []string{".RData"},
+			expected:         []structs.Message{{Content: `File or Folder has an invalid name: dir\.RData`, Source: structs.File{Name: `dir\.RData`}}},
+		},
+		{
+			name:             "Suffix ignores case like the exact match",
+			file:             structs.File{Name: "x.RDATA"},
+			invalidFileNames: []string{".RData"},
+			expected:         []structs.Message{{Content: "File has an invalid suffix: x.RDATA", Source: structs.File{Name: "x.RDATA"}}},
+		},
+		{
 			name:             "Is invalid case instead of invalid name",
 			file:             structs.File{Name: "invalidfile.txt"},
 			invalidFileNames: []string{"Invalidfile.txt", "badfile.txt"},
@@ -514,6 +526,18 @@ func TestIsValidNameExtended(t *testing.T) {
 			name:                 "Checking file endings.",
 			file:                 structs.File{Name: "abc.doc"},
 			disallowedNames:      []string{".doc", ".xls"},
+			expectedMessageCount: 1,
+		},
+		{
+			name:                 "Suffix in another case",
+			file:                 structs.File{Name: "x.RDATA"},
+			disallowedNames:      []string{".RData"},
+			expectedMessageCount: 1,
+		},
+		{
+			name:                 "Folder after a backslash",
+			file:                 structs.File{Name: `__pycache__\invalidfile.txt`},
+			disallowedNames:      []string{"__pycache__"},
 			expectedMessageCount: 1,
 		},
 		{
