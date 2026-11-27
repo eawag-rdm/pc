@@ -155,6 +155,17 @@ func Build() Fixture {
 	}
 }
 
+// Rules is the fixture's rule data in the form of report.Build's rules
+// argument: info makes a rule's value from its message. It takes info because
+// outputtest cannot import report, whose tests import outputtest.
+func Rules[T any](f Fixture, info func(message string) T) map[string]T {
+	rules := make(map[string]T, len(f.RuleMessages))
+	for name, msg := range f.RuleMessages {
+		rules[name] = info(msg)
+	}
+	return rules
+}
+
 // Note names a known flaw in a golden. It is written as its own line, Prefix
 // first, before the first line containing Contains that follows the first
 // line containing After (After "" means from the top).

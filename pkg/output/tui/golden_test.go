@@ -9,6 +9,9 @@ import (
 	"github.com/eawag-rdm/pc/pkg/output/report"
 )
 
+// ruleInfo is a fixture rule's data from its message.
+func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: message} }
+
 // The TUI's texts for the shared fixture. Rewrite the goldens with
 // `go test ./pkg/output/tui -run 'TestTUIGolden|TestSummaryGolden' -update`.
 
@@ -21,7 +24,7 @@ var tuiNotes = []outputtest.Note{
 // fixtureReport is what main.go hands the TUI: the fixture's report.
 func fixtureReport() *report.Report {
 	f := outputtest.Build()
-	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, report.RuleMessages(f.RuleMessages), testTime)
+	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), testTime)
 }
 
 // TestTUIGolden pins the texts the screen shows for the fixture: the info

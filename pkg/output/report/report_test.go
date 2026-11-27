@@ -14,11 +14,14 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
+// ruleInfo is a fixture rule's data from its message.
+func ruleInfo(message string) RuleInfo { return RuleInfo{Message: message} }
+
 var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
 func buildFixture() *Report {
 	f := outputtest.Build()
-	return Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, RuleMessages(f.RuleMessages), now)
+	return Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now)
 }
 
 // line is a subject in one line: archive, path, name, then the checks of its
@@ -72,7 +75,7 @@ func TestBuildFixtureFiles(t *testing.T) {
 	}
 	// Rules is the report's copy, one per distinct slice, never the message's.
 	f := outputtest.Build()
-	r = Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, RuleMessages(f.RuleMessages), now)
+	r = Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now)
 	var src *string
 	for _, m := range f.Messages {
 		if len(m.Rules) == 2 {
@@ -168,7 +171,7 @@ func TestBuildFixtureRest(t *testing.T) {
 // listed in first-seen order, and the metadata checks run before the engine.
 func TestBuildOrderIndependent(t *testing.T) {
 	f := outputtest.Build()
-	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, RuleMessages(f.RuleMessages), now)
+	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now)
 	md := 0
 	for md < len(f.Messages) {
 		if _, ok := f.Messages[md].Source.(*metadata.Entity); !ok {
@@ -188,7 +191,7 @@ func TestBuildOrderIndependent(t *testing.T) {
 		rng.Shuffle(len(engine), func(a, b int) { engine[a], engine[b] = engine[b], engine[a] })
 		rng.Shuffle(len(files), func(a, b int) { files[a], files[b] = files[b], files[a] })
 		rng.Shuffle(len(pdfs), func(a, b int) { pdfs[a], pdfs[b] = pdfs[b], pdfs[a] })
-		if got := Build(msgs, f.Diagnostics, files, pdfs, RuleMessages(f.RuleMessages), now); !reflect.DeepEqual(got, want) {
+		if got := Build(msgs, f.Diagnostics, files, pdfs, outputtest.Rules(f, ruleInfo), now); !reflect.DeepEqual(got, want) {
 			t.Fatalf("shuffle %d: report differs", i)
 		}
 	}
@@ -439,5 +442,17 @@ func TestBuildDirectories(t *testing.T) {
 	want := Summary{Files: 1, FilesWithFindings: 1, FileFindings: 2}
 	if r.Summary != want {
 		t.Errorf("summary = %+v, want %+v", r.Summary, want)
+	}
+}
+
+// TestBuildMetadataFinding: a metadata finding is built like a file's,
+// its rules included.
+func TestBuildMetadataFinding(t *testing.T) {
+	ent := &metadata.Entity{Kind: "package", Name: "p"}
+	msgs := []structs.Message{{Source: ent, TestName: "Required", Content: "missing", Rules: []string{"meta"}}}
+	r := Build(msgs, nil, nil, nil, nil, now)
+	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}}
+	if len(r.Metadata) != 1 || len(r.Metadata[0].Findings) != 1 || !reflect.DeepEqual(r.Metadata[0].Findings[0], want) {
+		t.Errorf("metadata = %+v", r.Metadata)
 	}
 }

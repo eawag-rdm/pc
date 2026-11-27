@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -292,5 +294,23 @@ func TestRun_Transient(t *testing.T) {
 		if res.Transient != transient {
 			t.Errorf("a run whose skip has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}
+	}
+}
+
+// TestRuleInfo: each rule's message reaches Build's rules argument by rule
+// name; a rule without one is absent, and a plan with none gives nil.
+func TestRuleInfo(t *testing.T) {
+	cfg := testConfig(t)
+	if got := RuleInfo(planFor(t, cfg)); got != nil {
+		t.Fatalf("no messages: got %+v, want nil", got)
+	}
+	for i := range cfg.Rules {
+		if cfg.Rules[i].Name == "ascii-names" {
+			cfg.Rules[i].Message = "Use ASCII names."
+		}
+	}
+	got := RuleInfo(planFor(t, cfg))
+	if want := map[string]report.RuleInfo{"ascii-names": {Message: "Use ASCII names."}}; !maps.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

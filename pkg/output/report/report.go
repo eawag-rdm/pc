@@ -91,19 +91,6 @@ type RuleInfo struct {
 	Message string
 }
 
-// RuleMessages is the rules argument of Build for rule messages by rule name
-// (the compiled plan's RuleMessages); nil when there are none.
-func RuleMessages(messages map[string]string) map[string]RuleInfo {
-	if len(messages) == 0 {
-		return nil
-	}
-	rules := make(map[string]RuleInfo, len(messages))
-	for name, msg := range messages {
-		rules[name] = RuleInfo{Message: msg}
-	}
-	return rules
-}
-
 // Ref names a file the way Subject does, without findings.
 type Ref struct {
 	Name, Path, Archive string
@@ -234,7 +221,7 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 				entities[ent] = idx
 				r.Metadata = append(r.Metadata, Entity{Kind: ent.Kind, Name: ent.Name})
 			}
-			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, Finding{Check: checkName(m), Message: m.Content})
+			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, b.finding(m))
 			r.Summary.MetadataFindings++
 		}
 	}
