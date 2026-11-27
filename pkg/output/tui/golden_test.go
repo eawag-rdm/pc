@@ -36,6 +36,7 @@ func TestTUIGolden(t *testing.T) {
 	section := func(title, text string) {
 		fmt.Fprintf(&sb, "== %s ==\n%s\n", title, strings.TrimRight(text, "\n"))
 	}
+	section("progress", a.progressBar.GetText(false))
 	section("info", a.info.GetText(false))
 	section("sections", a.leftSections.GetText(false))
 

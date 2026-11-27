@@ -1048,6 +1048,10 @@ func (a *App) showReport(newData *report.Report) {
 	a.data = newData
 	a.current = -1
 
+	// The last progress report said "Finalizing results..."; the report
+	// replaces it, or the bar would read as still working.
+	a.progressBar.SetText("[green]Scan complete:[white] " + plural(newData.Summary.Files, "file"))
+
 	a.populateSubjectsList()
 	a.populateChecksList()
 	a.populateLeftSections() // Update navigation counts

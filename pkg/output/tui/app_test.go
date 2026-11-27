@@ -185,6 +185,17 @@ func TestProgressLabelWordsEveryPhase(t *testing.T) {
 	}
 }
 
+// TestShowReportEndsTheProgressBar pins that the finished report replaces the
+// last progress text: without it the bar stays on "Finalizing results...".
+func TestShowReportEndsTheProgressBar(t *testing.T) {
+	a := NewScanningApp()
+	a.progressBar.SetText("Finalizing results...")
+	a.showReport(buildReport(nil, localFile("only.txt")))
+	if got, want := a.progressBar.GetText(false), "[green]Scan complete:[white] 1 file"; got != want {
+		t.Errorf("progress bar = %q, want %q", got, want)
+	}
+}
+
 func TestNewApp(t *testing.T) {
 	data := report.Build([]structs.Message{
 		found(localFile("test.go"), "TestCheck", "Test issue"),
