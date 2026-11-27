@@ -51,18 +51,24 @@ func TestGenerateReport_Success(t *testing.T) {
 		"<html lang=\"en\">",
 		"Package Checker Scanner Report",
 		"const scanData = ",
-		".app-layout",            // CSS
-		"function toggleTheme()", // JavaScript
-		"onclick=\"showAllDetails('rules')\"",
-		"case 'rules':",
+		".bedbody{",          // CSS
+		"function setTheme(", // JavaScript
+		`data-s="rules"`,     // the Rules tab
+		"case 'rules':",      // and its view
 	} {
 		if !strings.Contains(htmlContent, want) {
 			t.Errorf("Generated HTML lacks %q", want)
 		}
 	}
-	for _, section := range []string{"Files", "Checks", "Metadata", "Rules", "PDF Files", "Skipped Files", "Warnings", "Errors"} {
-		if !strings.Contains(htmlContent, "<span>"+section+"</span>") {
-			t.Errorf("Generated HTML is missing navigation section: %s", section)
+	for _, section := range []string{"Checks", "Rules", "Metadata", "Skipped files", "PDF files", "Warnings", "Errors"} {
+		if !strings.Contains(htmlContent, ">"+section+"<span id=\"n-") {
+			t.Errorf("Generated HTML is missing the tab: %s", section)
+		}
+	}
+	// One self-contained file: nothing is fetched.
+	for _, remote := range []string{"http://", "https://", "@import", "url("} {
+		if strings.Contains(htmlTemplate, remote) {
+			t.Errorf("Generated HTML refers to something outside the file: %q", remote)
 		}
 	}
 }
@@ -114,7 +120,7 @@ func TestGenerateReport_SpecialCharacters(t *testing.T) {
 	if n := strings.Count(htmlContent, "</script>"); n != 1 {
 		t.Errorf("page has %d </script>, want only the closing tag", n)
 	}
-	for _, raw := range []string{"<b>", "<tags>"} {
+	for _, raw := range []string{"<b>.txt", "<tags>"} {
 		if strings.Contains(htmlContent, raw) {
 			t.Errorf("page contains the raw text %q", raw)
 		}
@@ -214,7 +220,7 @@ func TestTemplateScript_NoInlineHandlerOrSelectorConcat(t *testing.T) {
 	if start < 0 {
 		t.Fatal("function escapeHtml( not found in htmlTemplate")
 	}
-	end := strings.Index(htmlTemplate[start:], "\n        }")
+	end := strings.Index(htmlTemplate[start:], "\n}")
 	if end < 0 {
 		t.Fatal("end of escapeHtml body not found in htmlTemplate")
 	}
