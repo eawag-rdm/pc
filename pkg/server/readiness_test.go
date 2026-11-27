@@ -61,7 +61,7 @@ func TestReadyAndAnalyzeShareVerify(t *testing.T) {
 		pc.CKAN.Verify = verify
 		h := NewHandler(pc, Config{}, discardLogger(), testPlan(pc))
 
-		ready := probeCKAN(context.Background(), h.ckanSettings().URL, h.ckanSettings().Verify)
+		ready := probeCKAN(context.Background(), h.ckan)
 		_, err := h.ckan.PackageShow(context.Background(), "pkg", "")
 		analyzed := err == nil
 		if ready != !verify || analyzed != !verify {

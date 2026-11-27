@@ -1,6 +1,6 @@
 // Package ckan is the client for the Eawag CKAN Action API: the package_show
-// fetch and the package_search freshness probe. Each response is read once and
-// decoded once into typed results.
+// fetch, the package_search freshness probe and the status_show readiness
+// ping. Each response is read once and decoded once into typed results.
 package ckan
 
 import (
@@ -382,4 +382,22 @@ func (c *Client) ModifiedAt(ctx context.Context, packageID, token string) (strin
 		return "", false, nil
 	}
 	return modified, true, nil
+}
+
+// Ping reports whether the CKAN Action API is reachable. It issues a tokenless
+// GET to status_show (a public, cheap action) and treats any HTTP response as
+// "reachable" - readiness only needs the repository to answer, not a specific
+// status. A transport error (DNS / connection refused / timeout) means not
+// reachable. It never logs the URL or any secret.
+func (c *Client) Ping(ctx context.Context) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/3/action/status_show", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
 }

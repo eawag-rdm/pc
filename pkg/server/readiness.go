@@ -2,14 +2,13 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
-	"net/http"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/pkg/config"
 )
 
@@ -56,8 +55,7 @@ func newReadinessChecker(h *Handler) *readinessChecker {
 		now: time.Now,
 	}
 	rc.probe = func(ctx context.Context) bool {
-		cc := h.ckanSettings()
-		return probeCKAN(ctx, cc.URL, cc.Verify) && probeStorage(cc.StoragePath)
+		return probeCKAN(ctx, h.ckan) && probeStorage(h.ckanSettings().StoragePath)
 	}
 	return rc
 }
@@ -108,41 +106,15 @@ func (rc *readinessChecker) isReady() bool {
 	return verdict
 }
 
-// probeCKAN reports whether the CKAN Action API is reachable. It issues a short,
-// tokenless GET to status_show (a public, cheap action) and treats any HTTP
-// response as "reachable" - readiness only needs the repository to answer, not a
-// specific status. A transport error (DNS / connection refused / timeout) means
-// not reachable. An empty URL is treated as not reachable. It never logs the URL
-// or any secret.
-func probeCKAN(ctx context.Context, ckanURL string, verifyTLS bool) bool {
-	if ckanURL == "" {
+// probeCKAN reports whether the CKAN Action API is reachable (ckan.Ping),
+// bounded by readinessProbeTimeout. No client (no CKAN URL) is not reachable.
+func probeCKAN(ctx context.Context, c *ckan.Client) bool {
+	if c == nil {
 		return false
 	}
-
 	ctx, cancel := context.WithTimeout(ctx, readinessProbeTimeout)
 	defer cancel()
-
-	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: !verifyTLS},
-	}
-	// The transport is local to this probe; close its idle keep-alive connection
-	// to CKAN when we return so it is not leaked until GC reclaims the transport.
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ckanURL+"/api/3/action/status_show", nil)
-	if err != nil {
-		return false
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	// Any HTTP response means CKAN is up enough to answer. Readiness does not
-	// require a 200 from status_show.
-	return true
+	return c.Ping(ctx)
 }
 
 // probeStorage reports whether the configured CKAN storage mount is readable
