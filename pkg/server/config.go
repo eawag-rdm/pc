@@ -29,12 +29,6 @@ type Config struct {
 	// constructing the server (pc-server pins the CPU budget from it). nil means
 	// "not set" - LoadPCConfig reads ConfigPath.
 	PCConfig *config.Config
-
-	// VerifyTLS optionally overrides TLS verification for CKAN API calls.
-	// nil means "not set" - fall back to the PC config (and finally the
-	// secure default). A non-nil value is honored exactly, so that an
-	// explicit false (verify=false) disables verification.
-	VerifyTLS *bool
 }
 
 // Validate ensures the bootstrap configuration is valid. The listen address is
@@ -282,26 +276,16 @@ func (c Config) GetCKANBaseURL(pcConfig *config.Config) string {
 	return ""
 }
 
-// GetVerifyTLS returns whether TLS should be verified for CKAN API calls.
-//
-// Resolution order:
-//  1. an explicit server-config override (c.VerifyTLS != nil) - honored as-is,
-//     so verify=false is respected;
-//  2. the PC config's CkanCollector "verify" attr;
-//  3. the secure default (true).
+// GetVerifyTLS returns whether TLS should be verified for CKAN API calls: the
+// CkanCollector "verify" attr, the one the analyze path reads too, so the
+// readiness probe and an analysis never disagree. validateCkanCollector makes
+// the attr required at boot; the secure default (true) only covers a config
+// built in code without it.
 func (c Config) GetVerifyTLS(pcConfig *config.Config) bool {
-	// If explicitly set in server config, honor it exactly (including false).
-	if c.VerifyTLS != nil {
-		return *c.VerifyTLS
-	}
-
-	// Try to get from PC config
 	if ckanCollector, ok := pcConfig.Collectors["CkanCollector"]; ok {
 		if verify, ok := ckanCollector.Attrs["verify"].(bool); ok {
 			return verify
 		}
 	}
-
-	// Default to true for security
 	return true
 }

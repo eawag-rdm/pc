@@ -161,41 +161,8 @@ func TestConfig_GetCKANBaseURL(t *testing.T) {
 	})
 }
 
-func boolPtr(b bool) *bool { return &b }
-
 func TestConfig_GetVerifyTLS(t *testing.T) {
-	// Test with explicit server config override true
-	t.Run("server config override true", func(t *testing.T) {
-		cfg := Config{VerifyTLS: boolPtr(true)}
-		pcConfig := &config.Config{}
-
-		result := cfg.GetVerifyTLS(pcConfig)
-		if !result {
-			t.Error("Expected true")
-		}
-	})
-
-	// Explicit server-config override of false must be honored, even if the
-	// PC config would otherwise say true. This is the core GetVerifyTLS fix.
-	t.Run("server config override false honored", func(t *testing.T) {
-		cfg := Config{VerifyTLS: boolPtr(false)}
-		pcConfig := &config.Config{
-			Collectors: map[string]*config.CollectorConfig{
-				"CkanCollector": {
-					Attrs: map[string]interface{}{
-						"verify": true,
-					},
-				},
-			},
-		}
-
-		result := cfg.GetVerifyTLS(pcConfig)
-		if result {
-			t.Error("Expected false from explicit server override")
-		}
-	})
-
-	// Test with PC config (no server override) honoring verify=false
+	// The PC config's verify=false is honored
 	t.Run("pc config false", func(t *testing.T) {
 		cfg := Config{}
 		pcConfig := &config.Config{

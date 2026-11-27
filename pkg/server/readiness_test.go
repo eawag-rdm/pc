@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 )
 
@@ -50,6 +51,33 @@ func TestReady_Healthy(t *testing.T) {
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200 ready, got %d (body: %s)", rr.Code, rr.Body.String())
+	}
+}
+
+// TestReadyAndAnalyzeShareVerify pins that the readiness probe and the
+// analyze path's CKAN call take TLS verification from the same collector
+// "verify" attr: against a self-signed CKAN both succeed with verify = false
+// and both fail with verify = true.
+func TestReadyAndAnalyzeShareVerify(t *testing.T) {
+	ckan := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"success":true,"result":{"resources":[]}}`))
+	}))
+	defer ckan.Close()
+
+	for _, verify := range []bool{false, true} {
+		pc := readyPCConfig(ckan.URL, t.TempDir())
+		pc.Collectors["CkanCollector"].Attrs["verify"] = verify
+		pc.Collectors["CkanCollector"].Attrs["token"] = ""
+		h := NewHandler(pc, Config{}, discardLogger(), testPlan(pc))
+
+		ready := probeCKAN(context.Background(), h.ckanURL(), h.verifyTLS())
+		_, err := collectors.CkanPackageShow(context.Background(), "pkg", *pc)
+		analyzed := err == nil
+		if ready != !verify || analyzed != !verify {
+			t.Errorf("verify = %v: readiness reached CKAN = %v, analyze reached CKAN = %v (err %v); want both %v",
+				verify, ready, analyzed, err, !verify)
+		}
 	}
 }
 

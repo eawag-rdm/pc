@@ -59,9 +59,7 @@ func main() {
 
 	// Create server configuration. The listen address comes from the TOML
 	// ([server] listenAddress), not a flag, so Address is left empty here.
-	// VerifyTLS is left nil so it falls back to the PC config's CkanCollector
-	// "verify" attr (and finally the secure default of true). The config read
-	// above is handed in so the cap and the rules come from one read; ConfigPath
+	// The config read above is handed in so the cap and the rules come from one read; ConfigPath
 	// stays set for logging and any path-based re-read.
 	cfg := server.Config{
 		ConfigPath: *configPath,
