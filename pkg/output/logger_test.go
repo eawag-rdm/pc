@@ -252,29 +252,25 @@ func TestLogger_ConcurrentAccess(t *testing.T) {
 	}
 }
 
-// TestFileWarning_SubjectTagging asserts FileWarning/FileError buffer the same
-// message text as Warning/Error but tagged with a subject, and that plain
+// TestFileWarning_SubjectTagging asserts FileWarningOf buffers the same
+// message text as Warning but tagged with a subject, and that plain
 // Warning/Error stay subject-less (the omitempty JSON contract).
 func TestFileWarning_SubjectTagging(t *testing.T) {
 	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
 
-	logger.FileWarning("data.csv", "Error reading file '%s': %v", "/some/path", "boom")
-	logger.FileError("archive.zip", "Check %s failed", "X")
+	logger.FileWarningOf(structs.File{Path: "/some/path", Name: "data.csv"}, "Error reading file '%s': %v", "/some/path", "boom")
 	logger.Warning("plain warning")
 	logger.Error("plain error")
 
 	msgs := logger.GetMessages()
-	if len(msgs) != 4 {
-		t.Fatalf("expected 4 messages, got %d", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("expected 3 messages, got %d", len(msgs))
 	}
 	if msgs[0].Subject != "data.csv" || msgs[0].Level != "warning" || msgs[0].Message != "Error reading file '/some/path': boom" {
-		t.Errorf("FileWarning mis-buffered: %+v", msgs[0])
+		t.Errorf("FileWarningOf mis-buffered: %+v", msgs[0])
 	}
-	if msgs[1].Subject != "archive.zip" || msgs[1].Level != "error" {
-		t.Errorf("FileError mis-buffered: %+v", msgs[1])
-	}
-	if msgs[2].Subject != "" || msgs[3].Subject != "" {
-		t.Errorf("plain Warning/Error must stay subject-less: %+v %+v", msgs[2], msgs[3])
+	if msgs[1].Subject != "" || msgs[2].Subject != "" {
+		t.Errorf("plain Warning/Error must stay subject-less: %+v %+v", msgs[1], msgs[2])
 	}
 }
 
@@ -320,28 +316,21 @@ func TestDrain_TakesAndClearsAtomically(t *testing.T) {
 	}
 }
 
-// TestFileWarningOf_CarriesFile asserts the File-taking variants tag the
-// display name as the subject and carry a copy of the File; the name-only
-// variants carry none.
+// TestFileWarningOf_CarriesFile asserts FileWarningOf tags the display name
+// as the subject and carries a copy of the File without its MemberNames.
 func TestFileWarningOf_CarriesFile(t *testing.T) {
 	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
 	file := structs.File{Path: "/scan/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
+	withNames := file
+	withNames.MemberNames = structs.NewArchiveNameCollector(1)
 
-	logger.FileWarningOf(file, "Error reading file '%s'", file.Path)
-	logger.FileErrorOf(file, "failed")
-	logger.FileWarning("data.csv", "name only")
+	logger.FileWarningOf(withNames, "Error reading file '%s'", file.Path)
 
 	msgs := logger.GetMessages()
-	if len(msgs) != 3 {
-		t.Fatalf("expected 3 messages, got %d", len(msgs))
+	if len(msgs) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(msgs))
 	}
-	for i, want := range []structs.DiagLevel{structs.DiagWarning, structs.DiagError} {
-		m := msgs[i]
-		if m.Level != want || m.Subject != "notes.txt" || m.File == nil || *m.File != file {
-			t.Errorf("message %d mis-buffered: %+v (file %+v)", i, m, m.File)
-		}
-	}
-	if msgs[2].File != nil {
-		t.Errorf("FileWarning must carry no File: %+v", msgs[2].File)
+	if m := msgs[0]; m.Level != structs.DiagWarning || m.Subject != "notes.txt" || m.File == nil || *m.File != file {
+		t.Errorf("mis-buffered: %+v (file %+v)", m, m.File)
 	}
 }

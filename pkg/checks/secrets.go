@@ -372,8 +372,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.Archi
 		rec.lost = true
 	} else {
 		in.run.walks.Add(1)
-		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
-		it.Archive = archive
+		it := readers.InitArchiveIterator(ctx, archive, limits, memberFilter)
 		hasMembers := it.HasFilesToUnpack()
 		a := in.run.newArchiveStage(&rec, it)
 		for hasMembers && !a.stopped && it.HasNext() && ctx.Err() == nil {

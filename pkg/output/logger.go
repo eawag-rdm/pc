@@ -54,35 +54,18 @@ func (l *Logger) Warning(format string, args ...interface{}) {
 	l.log(structs.DiagWarning, "", nil, format, args...)
 }
 
-// FileWarning is Warning tagged with the display name (never a path) of the
-// file/archive the message is about. Use it for per-file scan diagnostics so
-// the server can surface a soft skip acknowledgement for that file.
-func (l *Logger) FileWarning(subject, format string, args ...interface{}) {
-	l.log(structs.DiagWarning, subject, nil, format, args...)
-}
-
-// FileWarningOf is FileWarning for a site that has the File at hand: the
-// subject is its display name, and the diagnostic also carries the File, so
-// two files of one name stay two.
+// FileWarningOf is Warning about one file: the subject is its display name
+// (never a path), and the diagnostic carries the File, so the server can
+// acknowledge that file and two files of one name stay two. The copy it keeps
+// has no MemberNames: a diagnostic must not pin a member-name collector.
 func (l *Logger) FileWarningOf(file structs.File, format string, args ...interface{}) {
+	file.MemberNames = nil
 	l.log(structs.DiagWarning, file.GetDisplayName(), &file, format, args...)
 }
 
 // Error prints error messages to appropriate stream
 func (l *Logger) Error(format string, args ...interface{}) {
 	l.log(structs.DiagError, "", nil, format, args...)
-}
-
-// FileError is Error tagged with the display name (never a path) of the
-// file/archive the message is about (see FileWarning).
-func (l *Logger) FileError(subject, format string, args ...interface{}) {
-	l.log(structs.DiagError, subject, nil, format, args...)
-}
-
-// FileErrorOf is FileError for a site that has the File at hand (see
-// FileWarningOf).
-func (l *Logger) FileErrorOf(file structs.File, format string, args ...interface{}) {
-	l.log(structs.DiagError, file.GetDisplayName(), &file, format, args...)
 }
 
 // Info prints info messages to appropriate stream

@@ -20,20 +20,23 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	output.GlobalLogger.ClearMessages()
 
 	// Two diagnostics for the SAME file, one for another file, one subject-less.
-	output.GlobalLogger.FileWarning("data.csv", "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
-	output.GlobalLogger.FileWarning("data.csv", "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
-	output.GlobalLogger.FileError("archive.zip", "Processing archive 'archive.zip' failed: internal error")
+	// data.csv's File is named by its name alone, like a name-only diagnostic's.
+	dataCSV := structs.File{Path: "data.csv", Name: "data.csv", RelPath: "data.csv"}
+	output.GlobalLogger.FileWarningOf(dataCSV, "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
+	output.GlobalLogger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
 	output.GlobalLogger.Warning("CKAN request failed with status code 500")
 
 	// analysis.Run hands the handler the run's WHOLE diagnostic set: what it
-	// drained from the global (the four above) plus what the check engine
-	// returned by value (the fifth). Both classes must be split the same way.
-	diags := append(output.GlobalLogger.Drain(), structs.Diagnostic{
-		Level:     structs.DiagError,
-		Message:   "Check IsFreeOfKeywords on file 'broken.zip' failed: internal error",
-		Subject:   "broken.zip",
-		Timestamp: "2026-08-13T00:00:00Z",
-	})
+	// drained from the global (the three above) plus what the check engine
+	// returned by value (the two name-only ones below). Both classes must be
+	// split the same way.
+	nameOnly := func(subject, message string) structs.Diagnostic {
+		return structs.Diagnostic{Level: structs.DiagError, Message: message, Subject: subject, Timestamp: "2026-08-13T00:00:00Z"}
+	}
+	diags := append(output.GlobalLogger.Drain(),
+		nameOnly("archive.zip", "Processing archive 'archive.zip' failed: internal error"),
+		nameOnly("broken.zip", "Check IsFreeOfKeywords on file 'broken.zip' failed: internal error"),
+	)
 
 	h := NewHandler(&config.Config{}, Config{}, discardLogger(), testPlan(&config.Config{}))
 	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)

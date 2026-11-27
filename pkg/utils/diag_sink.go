@@ -57,8 +57,9 @@ func newDiagnosticAt(level structs.DiagLevel, subject, message, stamp string) st
 
 // add records one diagnostic. file is the file it is about, nil for run-wide
 // diagnostics: the subject is its display name (never a path), and the
-// diagnostic carries a copy of it; see structs.Diagnostic for the audience
-// protocol.
+// diagnostic carries a copy of it without MemberNames, which would pin the
+// member-name collector until the report is built; see structs.Diagnostic for
+// the audience protocol.
 func (d *diagSink) add(level structs.DiagLevel, file *structs.File, format string, args ...interface{}) {
 	var subject string
 	if file != nil {
@@ -67,6 +68,7 @@ func (d *diagSink) add(level structs.DiagLevel, file *structs.File, format strin
 	item := newDiagnostic(level, subject, fmt.Sprintf(format, args...))
 	if file != nil {
 		f := *file
+		f.MemberNames = nil
 		item.File = &f
 	}
 	d.mu.Lock()

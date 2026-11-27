@@ -39,6 +39,9 @@ type Diagnostic struct {
 	Subject   string
 	// File is the file a per-file diagnostic is about, nil when the producer
 	// had only its name. The report model derives the notice's name and path
-	// from it.
+	// from it, and the server and report.Build join a diagnostic to its
+	// subject by File.Path (and RelPath for a member): a producer must pass
+	// the File value the collector produced (NewMember's for a member), not
+	// one it built itself. It holds no MemberNames.
 	File *File
 }

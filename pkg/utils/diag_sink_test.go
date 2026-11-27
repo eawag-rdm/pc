@@ -131,6 +131,20 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 // Asserting only "the returned slice was not mutated" would pin nothing - with
 // items left in place, the next add usually grows the slice into a fresh array
 // and the old one survives by luck of capacity.
+// TestDiagSinkDropsMemberNames: the File a diagnostic keeps has no
+// MemberNames, so it does not pin the member-name collector.
+func TestDiagSinkDropsMemberNames(t *testing.T) {
+	var sink diagSink
+	file := structs.File{Path: "/scan/a.zip", Name: "a.zip", MemberNames: structs.NewArchiveNameCollector(1)}
+	sink.add(structs.DiagWarning, &file, "x")
+	if d := sink.drain(); len(d) != 1 || d[0].File == nil || d[0].File.MemberNames != nil || d[0].File.Path != file.Path {
+		t.Errorf("diagnostics = %+v", d)
+	}
+	if file.MemberNames == nil {
+		t.Error("add cleared the caller's MemberNames")
+	}
+}
+
 func TestDiagSinkDrainTransfersOwnership(t *testing.T) {
 	sink := &diagSink{}
 	sink.add(structs.DiagWarning, &structs.File{Name: "a.txt"}, "first")

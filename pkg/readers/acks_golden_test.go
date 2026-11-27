@@ -100,7 +100,7 @@ type ackRun struct {
 // walkAcks drains an iterator over path with the given limits and returns its
 // skips.
 func walkAcks(path, name string, limits ArchiveLimits) ackRun {
-	u := InitArchiveIterator(context.Background(), path, name, limits, nil)
+	u := InitArchiveIterator(context.Background(), archiveAt(path, name), limits, nil)
 	defer u.Close()
 	drainMembers(u)
 	return ackRun{skips: u.Skips()}
@@ -209,7 +209,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"archive-pdf-time": func(t *testing.T) ackRun {
 		path := zipOf(t, zipMember{"a.pdf", writeMinimalPDF("text")})
-		u := InitArchiveIterator(context.Background(), path, "pdfs.zip", testMemberLimits, nil)
+		u := InitArchiveIterator(context.Background(), archiveAt(path, "pdfs.zip"), testMemberLimits, nil)
 		defer u.Close()
 		u.pdfWallTime = MaxArchivePDFTime
 		drainMembers(u)
@@ -237,7 +237,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	"member-overrun": func(t *testing.T) ackRun {
 		// Defense in depth against library bugs: no archive reaches it, so the
 		// recording path is driven directly.
-		u := InitArchiveIterator(context.Background(), "/data/a.zip", "a.zip", smallLimits, nil)
+		u := InitArchiveIterator(context.Background(), archiveAt("/data/a.zip", "a.zip"), smallLimits, nil)
 		u.skipMember(SkipOverrun, "m.txt", 77, 0)
 		return ackRun{skips: u.Skips()}
 	},
@@ -260,7 +260,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-unreadable-transient": func(t *testing.T) ackRun {
 		// A failed read a retry may clear: no fixture fails that way on demand.
-		u := InitArchiveIterator(context.Background(), "/data/a.tar", "a.tar", smallLimits, nil)
+		u := InitArchiveIterator(context.Background(), archiveAt("/data/a.tar", "a.tar"), smallLimits, nil)
 		u.recordReadSkip("m.txt", 5, &fs.PathError{Op: "read", Path: "/data/a.tar", Err: syscall.EIO})
 		return ackRun{skips: u.Skips()}
 	},
@@ -314,9 +314,9 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-pdf-timeout": func(t *testing.T) ackRun {
 		path := zipOf(t, zipMember{"slow.pdf", writeMinimalPDF("some text")})
-		warm := InitArchiveIterator(context.Background(), path, "a.zip", testMemberLimits, nil)
+		warm := InitArchiveIterator(context.Background(), archiveAt(path, "a.zip"), testMemberLimits, nil)
 		require.Contains(t, drainMembers(warm), "slow.pdf")
-		u := InitArchiveIterator(context.Background(), path, "a.zip", testMemberLimits, nil)
+		u := InitArchiveIterator(context.Background(), archiveAt(path, "a.zip"), testMemberLimits, nil)
 		defer u.Close()
 		u.pdfWallTime = MaxArchivePDFTime - time.Nanosecond
 		drainMembers(u)

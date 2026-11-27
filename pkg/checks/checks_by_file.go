@@ -497,13 +497,12 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 		return append(messages, oversizeSkip(file, "archive", fileInfo.Size(), batch.maxContentScan))
 	}
 
-	archiveIterator := readers.InitArchiveIterator(ctx, file.Path, file.Name, batch.limits, batch.admit)
+	archiveIterator := readers.InitArchiveIterator(ctx, file, batch.limits, batch.admit)
 	defer archiveIterator.Close()
 	// Dispatch's hand-off: the walk below notes the member names it passes so the
 	// name checks need no second decompression. Nil for every caller but the one
 	// dispatch routine that fuses the two walks.
 	archiveIterator.MemberNames = file.MemberNames
-	archiveIterator.Archive = file
 	hasMembers := archiveIterator.HasFilesToUnpack()
 	// The run's secrets scan, when it shares this walk, stages every member the
 	// walk yields; nil otherwise.

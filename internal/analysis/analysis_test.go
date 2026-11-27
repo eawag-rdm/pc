@@ -201,7 +201,7 @@ func TestRun_MergesGlobalAndEngineDiagnostics(t *testing.T) {
 
 	// Stands in for the packages that still emit through the global (readers,
 	// collectors, checks): emitted before Run, exactly as a collector's would be.
-	output.GlobalLogger.FileWarning("data.csv", "planted by a collector")
+	output.GlobalLogger.FileWarningOf(structs.File{Path: "/collected/data.csv", Name: "data.csv"}, "planted by a collector")
 
 	// And a file the ENGINE itself will report on: bytes that are not the
 	// archive the name claims, so the archive-file-list phase emits into the

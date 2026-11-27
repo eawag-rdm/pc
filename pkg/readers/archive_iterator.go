@@ -47,8 +47,7 @@ type UnpackedFileIterator struct {
 	MemberNames *structs.ArchiveNameCollector
 
 	// Archive is the archive as collected, which the walk's diagnostics name
-	// (FileWarningOf). Zero, they name it by ArchiveName alone. Assign it
-	// before the first HasFilesToUnpack/HasNext.
+	// (FileWarningOf); ArchivePath and ArchiveName are its Path and Name.
 	Archive structs.File
 
 	// ctx bounds a member's PDF extraction and is checked before each PDF or
@@ -174,14 +173,15 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // ctx must be non-nil: it bounds PDF member extraction and, once cancelled,
 // ends the iteration before the next PDF or OOXML member is extracted, while
 // the member walk at large is the caller's to stop.
-func InitArchiveIterator(ctx context.Context, archivePath string, archiveName string, limits ArchiveLimits, memberFilter *selector.Selector) *UnpackedFileIterator {
+func InitArchiveIterator(ctx context.Context, archive structs.File, limits ArchiveLimits, memberFilter *selector.Selector) *UnpackedFileIterator {
 	if memberFilter != nil && memberFilter.Unfiltered() {
 		memberFilter = nil
 	}
 	baseName := memberFilter != nil && memberFilter.Subject() == selector.SubjectName
 	return &UnpackedFileIterator{
-		ArchivePath:        archivePath,
-		ArchiveName:        archiveName,
+		ArchivePath:        archive.Path,
+		ArchiveName:        archive.Name,
+		Archive:            archive,
 		MaxMemberSize:      limits.MaxMemberSize,
 		ctx:                ctx,
 		memberFilter:       memberFilter,
@@ -238,14 +238,9 @@ func (u *UnpackedFileIterator) updateMemoryUsage(fileSize int) {
 	u.processedFileCount++
 }
 
-// warn reports a diagnostic about the archive: with its File when the caller
-// set Archive, else by its name.
+// warn reports a diagnostic about the archive.
 func (u *UnpackedFileIterator) warn(format string, args ...interface{}) {
-	if u.Archive.Path != "" {
-		output.GlobalLogger.FileWarningOf(u.Archive, format, args...)
-		return
-	}
-	output.GlobalLogger.FileWarning(u.ArchiveName, format, args...)
+	output.GlobalLogger.FileWarningOf(u.Archive, format, args...)
 }
 
 // container is the archive as the member Files built here point back to it:
