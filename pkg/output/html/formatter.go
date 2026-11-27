@@ -1,12 +1,14 @@
 package html
 
 import (
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"os"
 	"path/filepath"
 	"time"
+
+	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
+	"github.com/eawag-rdm/pc/pkg/output/report"
 )
 
 // HTMLFormatter handles generation of static HTML reports
@@ -17,21 +19,22 @@ func NewHTMLFormatter() *HTMLFormatter {
 	return &HTMLFormatter{}
 }
 
-// GenerateReport creates a static HTML file from the scan results
-func (h *HTMLFormatter) GenerateReport(jsonData string, outputPath string) error {
-	// Parse the JSON data to extract summary information
-	var scanResult map[string]interface{}
-	if err := json.Unmarshal([]byte(jsonData), &scanResult); err != nil {
-		return fmt.Errorf("failed to parse JSON data: %w", err)
+// GenerateReport writes r as a static HTML file: the page embeds r's JSON
+// document (the one -json prints) and its JavaScript renders it.
+func (h *HTMLFormatter) GenerateReport(r *report.Report, outputPath string) error {
+	data, err := jsonformatter.Render(r)
+	if err != nil {
+		return err
 	}
 
-	// Prepare template data - we need to pass the parsed JSON object, not the string
 	templateData := struct {
 		JSONData    template.JS
 		GeneratedAt string
 		Title       string
 	}{
-		JSONData:    template.JS(jsonData), // Use template.JS to safely embed JSON
+		// encoding/json escapes <, > and & (and U+2028/U+2029), so no text
+		// in the document can close the script element or break the literal.
+		JSONData:    template.JS(data),
 		GeneratedAt: time.Now().Format("2006-01-02 15:04:05"),
 		Title:       "Package Checker Scanner Report",
 	}
@@ -421,12 +424,12 @@ const htmlTemplate = `<!DOCTYPE html>
             <div class="sidebar-header">Navigation</div>
             <div class="navigation">
                 <div class="nav-section">
-                    <div class="nav-section-header" onclick="toggleNavSection('subjects')" id="subjects-header">
-                        <span>Subjects</span>
-                        <span class="nav-section-count" id="subjects-count">0</span>
+                    <div class="nav-section-header" onclick="toggleNavSection('files')" id="files-header">
+                        <span>Files</span>
+                        <span class="nav-section-count" id="files-count">0</span>
                     </div>
-                    <div class="nav-section-content" id="subjects-content">
-                        <!-- Subjects navigation will be populated by JavaScript -->
+                    <div class="nav-section-content" id="files-content">
+                        <!-- Files navigation will be populated by JavaScript -->
                     </div>
                 </div>
                 
@@ -514,28 +517,65 @@ const htmlTemplate = `<!DOCTYPE html>
     </div>
 
     <script>
-        // Scan data from Go template
+        // Scan data from Go template: the JSON document of pkg/output/json
         const scanData = {{.JSONData}};
-        
+
         // Global state
         let currentSection = null;
         let currentItem = null;
-        
+
         // Debug: Log the data to console
         console.log('Scan data loaded:', scanData);
-        console.log('Scanned files:', scanData.scanned ? scanData.scanned.length : 0);
-        console.log('Skipped files:', scanData.skipped ? scanData.skipped.length : 0);
-        
+
+        // Every list of the document, [] when absent
+        function list(value) {
+            return Array.isArray(value) ? value : [];
+        }
+
+        const files = list(scanData.files);
+        const repository = scanData.repository || {};
+        const summary = scanData.summary || {};
+
+        // A file's label: its path, a member's "<archive> > <path>"
+        function fileLabel(file) {
+            return file.archive ? file.archive + ' > ' + file.path : file.path;
+        }
+
+        // A notice's label: the file it is about, '' for a run-wide one
+        function noticeLabel(notice) {
+            return notice.path ? fileLabel(notice) : (notice.name || '');
+        }
+
+        // Every finding of the files and the repository, with its label
+        function allFindings() {
+            const out = [];
+            files.forEach(file => {
+                list(file.findings).forEach(finding => out.push({ label: fileLabel(file), finding: finding }));
+            });
+            list(repository.findings).forEach(finding => out.push({ label: 'Repository', finding: finding }));
+            return out;
+        }
+
+        // Every skip of the files and the repository, with its label
+        function allSkips() {
+            const out = [];
+            files.forEach(file => {
+                list(file.skipped).forEach(skip => out.push({ label: fileLabel(file), skip: skip }));
+            });
+            list(repository.skipped).forEach(skip => out.push({ label: 'Repository', skip: skip }));
+            return out;
+        }
+
         // Theme management
         function toggleTheme() {
             const body = document.body;
             const button = document.querySelector('.theme-toggle');
             const currentTheme = body.getAttribute('data-theme');
             const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-            
+
             body.setAttribute('data-theme', newTheme);
             button.textContent = newTheme === 'light' ? '🌙 Dark' : '☀️ Light';
-            
+
             localStorage.setItem('theme', newTheme);
         }
 
@@ -552,18 +592,18 @@ const htmlTemplate = `<!DOCTYPE html>
             const header = document.getElementById(sectionName + '-header');
             const content = document.getElementById(sectionName + '-content');
             const isExpanded = content.classList.contains('expanded');
-            
+
             // Close all sections first and clear all active states
             document.querySelectorAll('.nav-section-content').forEach(c => c.classList.remove('expanded'));
             document.querySelectorAll('.nav-section-header').forEach(h => h.classList.remove('active'));
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
-            
+
             if (!isExpanded) {
                 // Open this section
                 content.classList.add('expanded');
                 header.classList.add('active');
                 currentSection = sectionName;
-                
+
                 // If first time opening, select first item and set focus
                 const firstItem = content.querySelector('.nav-item');
                 if (firstItem) {
@@ -587,7 +627,7 @@ const htmlTemplate = `<!DOCTYPE html>
             // Remove active from all nav items and section headers
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
             document.querySelectorAll('.nav-section-header').forEach(h => h.classList.remove('active'));
-            
+
             // Add active to selected item and its section header
             const selectedItem = Array.from(document.querySelectorAll('.nav-item')).find(item => item.dataset.section === sectionName && item.dataset.id === itemId);
             if (selectedItem) {
@@ -598,36 +638,43 @@ const htmlTemplate = `<!DOCTYPE html>
             }
         }
 
-        // Show item details in main content area
+        // Show item details in main content area. itemId is an index into
+        // files or checks, or 'repository'; nothing is looked up by name.
         function showItemDetails(sectionName, itemId) {
             const contentTitle = document.getElementById('contentTitle');
             const contentSubtitle = document.getElementById('contentSubtitle');
             const contentDetails = document.getElementById('contentDetails');
-            
+
             let html = '';
             let title = '';
             let subtitle = '';
-            
+
             switch (sectionName) {
-                case 'subjects':
-                    const subject = scanData.details_subject_focused ? scanData.details_subject_focused.find(s => s.subject === itemId) : null;
-                    if (subject) {
-                        title = subject.subject;
-                        subtitle = subject.path || 'No path available';
-                        html = generateSubjectDetails(subject);
+                case 'files':
+                    if (itemId === 'repository') {
+                        title = 'Repository';
+                        subtitle = list(repository.findings).length + ' findings';
+                        html = generateFindingsAndSkips(repository);
+                        break;
+                    }
+                    const file = files[Number(itemId)];
+                    if (file) {
+                        title = file.name;
+                        subtitle = fileLabel(file);
+                        html = generateFileDetails(file);
                     }
                     break;
-                    
+
                 case 'checks':
-                    const check = scanData.details_check_focused ? scanData.details_check_focused.find(c => c.checkname === itemId) : null;
+                    const check = list(scanData.checks)[Number(itemId)];
                     if (check) {
-                        title = check.checkname;
-                        subtitle = (check.issues ? check.issues.length : 0) + ' issues found';
+                        title = check.check;
+                        subtitle = check.findings + ' findings';
                         html = generateCheckDetails(check);
                     }
                     break;
             }
-            
+
             contentTitle.textContent = title;
             contentSubtitle.textContent = subtitle;
             contentDetails.innerHTML = html;
@@ -644,7 +691,7 @@ const htmlTemplate = `<!DOCTYPE html>
         function filterContent() {
             const filterTerm = document.getElementById('filterBox').value.toLowerCase();
             const detailItems = document.querySelectorAll('.detail-item');
-            
+
             detailItems.forEach(item => {
                 const text = item.textContent.toLowerCase();
                 if (text.includes(filterTerm) || filterTerm === '') {
@@ -657,13 +704,13 @@ const htmlTemplate = `<!DOCTYPE html>
 
         // Keyboard navigation
         document.addEventListener('keydown', function(event) {
-            if (currentSection === 'subjects' || currentSection === 'checks') {
+            if (currentSection === 'files' || currentSection === 'checks') {
                 const content = document.getElementById(currentSection + '-content');
                 const items = content.querySelectorAll('.nav-item:not(.hidden)');
                 const activeItem = content.querySelector('.nav-item.active');
-                
+
                 if (items.length === 0) return;
-                
+
                 let currentIndex = -1;
                 if (activeItem) {
                     for (let i = 0; i < items.length; i++) {
@@ -673,9 +720,9 @@ const htmlTemplate = `<!DOCTYPE html>
                         }
                     }
                 }
-                
+
                 let newIndex = currentIndex;
-                
+
                 if (event.key === 'ArrowDown') {
                     event.preventDefault();
                     newIndex = Math.min(currentIndex + 1, items.length - 1);
@@ -683,11 +730,11 @@ const htmlTemplate = `<!DOCTYPE html>
                     event.preventDefault();
                     newIndex = Math.max(currentIndex - 1, 0);
                 }
-                
+
                 if (newIndex !== currentIndex && newIndex >= 0) {
                     const newItem = items[newIndex];
                     selectNavItem(currentSection, newItem.dataset.id);
-                    
+
                     // Scroll the selected item into view
                     newItem.scrollIntoView({
                         behavior: 'smooth',
@@ -698,62 +745,62 @@ const htmlTemplate = `<!DOCTYPE html>
             }
         });
 
-        // Show all details for simple sections (pdfs, skipped, warnings, errors)
+        // Show all details for simple sections (metadata, rules, pdfs, skipped, warnings, errors)
         function showAllDetails(sectionName) {
             // Clear active states from section headers and navigation items
             document.querySelectorAll('.nav-section-header').forEach(h => h.classList.remove('active'));
             document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
             document.getElementById(sectionName + '-header').classList.add('active');
-            
+
             currentSection = sectionName;
             currentItem = null;
-            
+
             const contentTitle = document.getElementById('contentTitle');
             const contentSubtitle = document.getElementById('contentSubtitle');
             const contentDetails = document.getElementById('contentDetails');
-            
+
             let html = '';
             let title = '';
             let subtitle = '';
-            
+
             switch (sectionName) {
                 case 'metadata':
                     title = 'Metadata';
-                    subtitle = getMetadataEntityCount() + ' entities, ' + getMetadataIssueCount() + ' issues';
+                    subtitle = list(scanData.metadata).length + ' entities, ' + (summary.metadata_findings || 0) + ' findings';
                     html = generateAllMetadataDetails();
                     break;
 
                 case 'rules':
                     title = 'Rules';
-                    subtitle = getRulesEntityCount() + ' rules, ' + getRulesIssueCount() + ' issues';
+                    subtitle = list(scanData.rules).length + ' rules';
                     html = generateAllRulesDetails();
                     break;
 
                 case 'pdfs':
                     title = 'PDF Files';
-                    subtitle = scanData.pdf_files ? scanData.pdf_files.length + ' files' : '0 files';
+                    subtitle = list(scanData.pdf_files).length + ' files';
                     html = generateAllPDFDetails();
                     break;
-                    
+
                 case 'skipped':
                     title = 'Skipped Files';
-                    subtitle = scanData.skipped ? scanData.skipped.length + ' files' : '0 files';
+                    subtitle = (summary.files_skipped || 0) + ' files, ' + allSkips().length + ' skips';
                     html = generateAllSkippedDetails();
                     break;
-                    
+
                 case 'warnings':
                     title = 'Warnings';
-                    subtitle = scanData.warnings ? scanData.warnings.length + ' warnings' : '0 warnings';
-                    html = generateAllWarningDetails();
+                    subtitle = list(scanData.warnings).length + ' warnings';
+                    html = generateAllNoticeDetails(list(scanData.warnings), 'Warning', 'No warnings found.');
                     break;
-                    
+
                 case 'errors':
                     title = 'Errors';
-                    subtitle = scanData.errors ? scanData.errors.length + ' errors' : '0 errors';
-                    html = generateAllErrorDetails();
+                    subtitle = list(scanData.errors).length + ' errors';
+                    html = generateAllNoticeDetails(list(scanData.errors), 'Error', 'No errors found.');
                     break;
             }
-            
+
             contentTitle.textContent = title;
             contentSubtitle.textContent = subtitle;
             contentDetails.innerHTML = html;
@@ -763,7 +810,7 @@ const htmlTemplate = `<!DOCTYPE html>
         document.addEventListener('DOMContentLoaded', function() {
             populateStats();
             populateNavigation();
-            
+
             // Setup filter
             document.getElementById('filterBox').addEventListener('input', filterContent);
 
@@ -775,18 +822,21 @@ const htmlTemplate = `<!DOCTYPE html>
             });
         });
 
-        // Populate statistics
+        // Populate statistics from the summary
         function populateStats() {
             const stats = [
-                { label: 'Scanned', value: scanData.scanned ? scanData.scanned.length : 0, class: 'scanned' },
-                { label: 'Issues', value: getTotalIssues(), class: 'issues' },
-                { label: 'Skipped', value: scanData.skipped ? scanData.skipped.length : 0, class: 'skipped' },
-                { label: 'Warnings', value: scanData.warnings ? scanData.warnings.length : 0, class: 'warnings' },
-                { label: 'Errors', value: scanData.errors ? scanData.errors.length : 0, class: 'errors' }
+                { label: 'Files', value: summary.files || 0, class: 'scanned' },
+                { label: 'Files with findings', value: summary.files_with_findings || 0, class: 'issues' },
+                { label: 'File findings', value: summary.file_findings || 0, class: 'issues' },
+                { label: 'Repository findings', value: summary.repository_findings || 0, class: 'issues' },
+                { label: 'Metadata findings', value: summary.metadata_findings || 0, class: 'issues' },
+                { label: 'Skipped files', value: summary.files_skipped || 0, class: 'skipped' },
+                { label: 'Warnings', value: list(scanData.warnings).length, class: 'warnings' },
+                { label: 'Errors', value: list(scanData.errors).length, class: 'errors' }
             ];
 
             const statsBar = document.getElementById('statsBar');
-            statsBar.innerHTML = stats.map(stat => 
+            statsBar.innerHTML = stats.map(stat =>
                 '<div class="stat-item">' +
                     '<span class="stat-number ' + stat.class + '">' + stat.value + '</span>' +
                     '<span>' + stat.label + '</span>' +
@@ -794,174 +844,124 @@ const htmlTemplate = `<!DOCTYPE html>
             ).join('');
         }
 
-        function getTotalIssues() {
-            let total = 0;
-            if (scanData.details_subject_focused) {
-                scanData.details_subject_focused.forEach(subject => {
-                    total += subject.issues ? subject.issues.length : 0;
-                });
-            }
-            if (scanData.details_metadata) {
-                scanData.details_metadata.forEach(ent => {
-                    total += ent.issues ? ent.issues.length : 0;
-                });
-            }
-            return total;
-        }
-
         // Populate navigation
         function populateNavigation() {
-            populateSubjectsNav();
+            populateFilesNav();
             populateChecksNav();
-            populateMetadataCount();
-            populateRulesCount();
-            populatePDFsCount();
-            populateSkippedCount();
-            populateWarningsCount();
-            populateErrorsCount();
+            document.getElementById('metadata-count').textContent = list(scanData.metadata).length;
+            document.getElementById('rules-count').textContent = list(scanData.rules).length;
+            document.getElementById('pdfs-count').textContent = list(scanData.pdf_files).length;
+            document.getElementById('skipped-count').textContent = summary.files_skipped || 0;
+            document.getElementById('warnings-count').textContent = list(scanData.warnings).length;
+            document.getElementById('errors-count').textContent = list(scanData.errors).length;
         }
 
-        // Populate subjects navigation
-        function populateSubjectsNav() {
-            const container = document.getElementById('subjects-content');
-            const countElement = document.getElementById('subjects-count');
-            let html = '';
-            
-            if (scanData.details_subject_focused && scanData.details_subject_focused.length > 0) {
-                countElement.textContent = scanData.details_subject_focused.length;
-                
-                scanData.details_subject_focused.forEach(subject => {
-                    const issueCount = subject.issues ? subject.issues.length : 0;
-                    html += '<div class="nav-item" data-section="subjects" data-id="' + escapeHtml(subject.subject) + '">';
-                    html += '<div class="nav-item-title">' + escapeHtml(subject.subject) + '</div>';
-                    html += '<div class="nav-item-subtitle">' + issueCount + ' issues</div>';
-                    html += '</div>';
-                });
-            } else {
-                countElement.textContent = '0';
-                html = '<div class="nav-item">No subjects found</div>';
+        // One nav item; id is an index or 'repository', never a name
+        function navItem(section, id, title, findings, skipped) {
+            let subtitle = findings + ' findings';
+            if (skipped > 0) {
+                subtitle += ', ' + skipped + ' skipped';
             }
-            
-            container.innerHTML = html;
+            return '<div class="nav-item" data-section="' + section + '" data-id="' + escapeHtml(String(id)) + '">' +
+                '<div class="nav-item-title">' + escapeHtml(title) + '</div>' +
+                '<div class="nav-item-subtitle">' + subtitle + '</div>' +
+                '</div>';
+        }
+
+        // Populate files navigation: the repository, then each file by index
+        function populateFilesNav() {
+            let html = navItem('files', 'repository', 'Repository', list(repository.findings).length, list(repository.skipped).length);
+            files.forEach((file, index) => {
+                html += navItem('files', index, fileLabel(file), list(file.findings).length, list(file.skipped).length);
+            });
+            document.getElementById('files-count').textContent = files.length;
+            document.getElementById('files-content').innerHTML = html;
         }
 
         // Populate checks navigation
         function populateChecksNav() {
-            const container = document.getElementById('checks-content');
-            const countElement = document.getElementById('checks-count');
+            const checks = list(scanData.checks);
             let html = '';
-            
-            if (scanData.details_check_focused && scanData.details_check_focused.length > 0) {
-                countElement.textContent = scanData.details_check_focused.length;
-                
-                scanData.details_check_focused.forEach(check => {
-                    const issueCount = check.issues ? check.issues.length : 0;
-                    html += '<div class="nav-item" data-section="checks" data-id="' + escapeHtml(check.checkname) + '">';
-                    html += '<div class="nav-item-title">' + escapeHtml(check.checkname) + '</div>';
-                    html += '<div class="nav-item-subtitle">' + issueCount + ' issues</div>';
-                    html += '</div>';
-                });
-            } else {
-                countElement.textContent = '0';
+            checks.forEach((check, index) => {
+                html += navItem('checks', index, check.check, check.findings, 0);
+            });
+            if (checks.length === 0) {
                 html = '<div class="nav-item">No checks found</div>';
             }
-            
-            container.innerHTML = html;
-        }
-
-        // Populate counts only for simple sections
-        function populatePDFsCount() {
-            const countElement = document.getElementById('pdfs-count');
-            countElement.textContent = scanData.pdf_files ? scanData.pdf_files.length : '0';
-        }
-
-        function populateSkippedCount() {
-            const countElement = document.getElementById('skipped-count');
-            countElement.textContent = scanData.skipped ? scanData.skipped.length : '0';
-        }
-
-        function populateWarningsCount() {
-            const countElement = document.getElementById('warnings-count');
-            countElement.textContent = scanData.warnings ? scanData.warnings.length : '0';
-        }
-
-        function populateErrorsCount() {
-            const countElement = document.getElementById('errors-count');
-            countElement.textContent = scanData.errors ? scanData.errors.length : '0';
+            document.getElementById('checks-count').textContent = checks.length;
+            document.getElementById('checks-content').innerHTML = html;
         }
 
         // Generate detail content functions
-        function generateSubjectDetails(subject) {
+        function generateFindingDetails(header, finding) {
+            let html = '<div class="detail-item">';
+            html += '<div class="detail-header">' + escapeHtml(header) + '</div>';
+            if (list(finding.rules).length > 0) {
+                html += '<div class="detail-path">' + escapeHtml('Rules: ' + finding.rules.join(', ')) + '</div>';
+            }
+            html += '<div class="detail-content">' + escapeHtml(finding.message) + '</div>';
+            html += '</div>';
+            return html;
+        }
+
+        function generateSkipDetails(header, skip) {
+            let html = '<div class="detail-item">';
+            html += '<div class="detail-header">' + escapeHtml(header) + '</div>';
+            html += '<div class="detail-content"><strong>Check:</strong> ' + escapeHtml(skip.check) + '</div>';
+            html += '<div class="detail-content"><strong>Reason:</strong> ' + escapeHtml(skip.reason) + '</div>';
+            html += '</div>';
+            return html;
+        }
+
+        function generateFindingsAndSkips(subject) {
             let html = '';
-            if (subject.issues && subject.issues.length > 0) {
-                subject.issues.forEach(issue => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">' + escapeHtml(issue.checkname) + '</div>';
-                    html += '<div class="detail-content">' + escapeHtml(issue.message) + '</div>';
-                    html += '</div>';
-                });
-            } else {
-                html = '<div class="detail-item"><div class="detail-content">No issues found for this subject.</div></div>';
+            list(subject.findings).forEach(finding => {
+                html += generateFindingDetails(finding.check, finding);
+            });
+            list(subject.skipped).forEach(skip => {
+                html += generateSkipDetails('Skipped', skip);
+            });
+            if (html === '') {
+                html = '<div class="detail-item"><div class="detail-content">No findings.</div></div>';
             }
             return html;
+        }
+
+        function generateFileDetails(file) {
+            let html = '<div class="detail-item">';
+            html += '<div class="detail-header">File</div>';
+            html += '<div class="detail-content"><strong>Name:</strong> ' + escapeHtml(file.name) + '</div>';
+            html += '<div class="detail-content"><strong>Path:</strong> ' + escapeHtml(file.path) + '</div>';
+            if (file.archive) {
+                html += '<div class="detail-content"><strong>Archive:</strong> ' + escapeHtml(file.archive) + '</div>';
+            }
+            html += '</div>';
+            return html + generateFindingsAndSkips(file);
         }
 
         function generateCheckDetails(check) {
             let html = '';
-            if (check.issues && check.issues.length > 0) {
-                check.issues.forEach(issue => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">' + escapeHtml(issue.subject) + '</div>';
-                    if (issue.path) {
-                        html += '<div class="detail-path">' + escapeHtml(issue.path) + '</div>';
-                    }
-                    html += '<div class="detail-content">' + escapeHtml(issue.message) + '</div>';
-                    html += '</div>';
-                });
-            } else {
-                html = '<div class="detail-item"><div class="detail-content">No issues found for this check.</div></div>';
+            allFindings().forEach(entry => {
+                if (entry.finding.check === check.check) {
+                    html += generateFindingDetails(entry.label, entry.finding);
+                }
+            });
+            if (html === '') {
+                html = '<div class="detail-item"><div class="detail-content">No findings for this check.</div></div>';
             }
-            return html;
-        }
-
-        function generateSkippedDetails(skipped) {
-            let html = '<div class="detail-item">';
-            html += '<div class="detail-header">File Details</div>';
-            if (skipped.path) {
-                html += '<div class="detail-path">' + escapeHtml(skipped.path) + '</div>';
-            }
-            html += '<div class="detail-content"><strong>Reason:</strong> ' + escapeHtml(skipped.reason) + '</div>';
-            html += '</div>';
-            return html;
-        }
-
-        function generateWarningDetails(warning) {
-            let html = '<div class="detail-item">';
-            html += '<div class="detail-header">Warning Details</div>';
-            html += '<div class="detail-content">' + escapeHtml(warning.message) + '</div>';
-            html += '</div>';
-            return html;
-        }
-
-        function generateErrorDetails(error) {
-            let html = '<div class="detail-item">';
-            html += '<div class="detail-header">Error Details</div>';
-            html += '<div class="detail-content">' + escapeHtml(error.message) + '</div>';
-            html += '</div>';
             return html;
         }
 
         // Generate all details functions for simple sections
         function generateAllPDFDetails() {
             let html = '';
-            if (scanData.pdf_files && scanData.pdf_files.length > 0) {
-                scanData.pdf_files.forEach((file, index) => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">PDF File ' + (index + 1) + '</div>';
-                    html += '<div class="detail-content">' + escapeHtml(file) + '</div>';
-                    html += '</div>';
-                });
-            } else {
+            list(scanData.pdf_files).forEach((file, index) => {
+                html += '<div class="detail-item">';
+                html += '<div class="detail-header">PDF File ' + (index + 1) + '</div>';
+                html += '<div class="detail-content">' + escapeHtml(fileLabel(file)) + '</div>';
+                html += '</div>';
+            });
+            if (html === '') {
                 html = '<div class="detail-item"><div class="detail-content">No PDF files found.</div></div>';
             }
             return html;
@@ -969,138 +969,73 @@ const htmlTemplate = `<!DOCTYPE html>
 
         function generateAllSkippedDetails() {
             let html = '';
-            if (scanData.skipped && scanData.skipped.length > 0) {
-                scanData.skipped.forEach(file => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">' + escapeHtml(file.filename) + '</div>';
-                    if (file.checkname) {
-                        html += '<div class="detail-content"><strong>Check:</strong> ' + escapeHtml(file.checkname) + '</div>';
-                    }
-                    if (file.path) {
-                        html += '<div class="detail-path">' + escapeHtml(file.path) + '</div>';
-                    }
-                    html += '<div class="detail-content"><strong>Reason:</strong> ' + escapeHtml(file.reason) + '</div>';
-                    html += '</div>';
-                });
-            } else {
+            allSkips().forEach(entry => {
+                html += generateSkipDetails(entry.label, entry.skip);
+            });
+            if (html === '') {
                 html = '<div class="detail-item"><div class="detail-content">No skipped files found.</div></div>';
             }
             return html;
         }
 
-        function generateAllWarningDetails() {
+        function generateAllNoticeDetails(notices, kind, none) {
             let html = '';
-            if (scanData.warnings && scanData.warnings.length > 0) {
-                scanData.warnings.forEach((warning, index) => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">Warning ' + (index + 1) + '</div>';
-                    html += '<div class="detail-path">' + escapeHtml(warning.timestamp) + '</div>';
-                    html += '<div class="detail-content">' + escapeHtml(warning.message) + '</div>';
-                    html += '</div>';
-                });
-            } else {
-                html = '<div class="detail-item"><div class="detail-content">No warnings found.</div></div>';
-            }
-            return html;
-        }
-
-        function generateAllErrorDetails() {
-            let html = '';
-            if (scanData.errors && scanData.errors.length > 0) {
-                scanData.errors.forEach((error, index) => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">Error ' + (index + 1) + '</div>';
-                    html += '<div class="detail-path">' + escapeHtml(error.timestamp) + '</div>';
-                    html += '<div class="detail-content">' + escapeHtml(error.message) + '</div>';
-                    html += '</div>';
-                });
-            } else {
-                html = '<div class="detail-item"><div class="detail-content">No errors found.</div></div>';
+            notices.forEach((notice, index) => {
+                html += '<div class="detail-item">';
+                html += '<div class="detail-header">' + kind + ' ' + (index + 1) + '</div>';
+                html += '<div class="detail-path">' + escapeHtml(notice.timestamp) + '</div>';
+                const label = noticeLabel(notice);
+                if (label) {
+                    html += '<div class="detail-content"><strong>File:</strong> ' + escapeHtml(label) + '</div>';
+                }
+                html += '<div class="detail-content">' + escapeHtml(notice.message) + '</div>';
+                html += '</div>';
+            });
+            if (html === '') {
+                html = '<div class="detail-item"><div class="detail-content">' + none + '</div></div>';
             }
             return html;
         }
 
         // Metadata section
-        function populateMetadataCount() {
-            const countElement = document.getElementById('metadata-count');
-            countElement.textContent = scanData.details_metadata ? scanData.details_metadata.length : '0';
-        }
-
-        function getMetadataEntityCount() {
-            return scanData.details_metadata ? scanData.details_metadata.length : 0;
-        }
-
-        function getMetadataIssueCount() {
-            let total = 0;
-            if (scanData.details_metadata) {
-                scanData.details_metadata.forEach(ent => {
-                    total += ent.issues ? ent.issues.length : 0;
-                });
-            }
-            return total;
-        }
-
         function generateAllMetadataDetails() {
             let html = '';
-            if (scanData.details_metadata && scanData.details_metadata.length > 0) {
-                scanData.details_metadata.forEach(ent => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">' + escapeHtml(ent.kind + ': ' + ent.name) + '</div>';
-                    if (ent.issues && ent.issues.length > 0) {
-                        ent.issues.forEach(issue => {
-                            html += '<div class="detail-content"><strong>' + escapeHtml(issue.checkname) + ':</strong> ' + escapeHtml(issue.message) + '</div>';
-                        });
-                    } else {
-                        html += '<div class="detail-content">No issues.</div>';
-                    }
-                    html += '</div>';
+            list(scanData.metadata).forEach(ent => {
+                html += '<div class="detail-item">';
+                html += '<div class="detail-header">' + escapeHtml(ent.kind + ': ' + ent.name) + '</div>';
+                const findings = list(ent.findings);
+                findings.forEach(finding => {
+                    html += '<div class="detail-content"><strong>' + escapeHtml(finding.check) + ':</strong> ' + escapeHtml(finding.message) + '</div>';
                 });
-            } else {
-                html = '<div class="detail-item"><div class="detail-content">No metadata issues found.</div></div>';
+                if (findings.length === 0) {
+                    html += '<div class="detail-content">No findings.</div>';
+                }
+                html += '</div>';
+            });
+            if (html === '') {
+                html = '<div class="detail-item"><div class="detail-content">No metadata findings.</div></div>';
             }
             return html;
         }
 
-        // Rules section
-        function populateRulesCount() {
-            const countElement = document.getElementById('rules-count');
-            countElement.textContent = scanData.details_rule_focused ? scanData.details_rule_focused.length : '0';
-        }
-
-        function getRulesEntityCount() {
-            return scanData.details_rule_focused ? scanData.details_rule_focused.length : 0;
-        }
-
-        function getRulesIssueCount() {
-            let total = 0;
-            if (scanData.details_rule_focused) {
-                scanData.details_rule_focused.forEach(rule => {
-                    total += rule.issue_count ? rule.issue_count : 0;
-                });
-            }
-            return total;
-        }
-
+        // Rules section: each rule with the findings that name it
         function generateAllRulesDetails() {
+            const findings = allFindings();
             let html = '';
-            if (scanData.details_rule_focused && scanData.details_rule_focused.length > 0) {
-                scanData.details_rule_focused.forEach(rule => {
-                    html += '<div class="detail-item">';
-                    html += '<div class="detail-header">' + escapeHtml(rule.rule) + '</div>';
-                    html += '<div class="detail-path">' + escapeHtml(rule.checkname) + '</div>';
-                    html += '<div class="detail-content">' + (rule.issue_count ? rule.issue_count : 0) + ' issues</div>';
-                    if (rule.subjects && rule.subjects.length > 0) {
-                        rule.subjects.forEach(subject => {
-                            const label = subject.archive_name ? subject.archive_name + ' > ' + subject.subject : subject.subject;
-                            html += '<div class="detail-content">' + escapeHtml(label) + ' (' + (subject.issue_count ? subject.issue_count : 0) + ')</div>';
-                        });
-                    } else {
-                        html += '<div class="detail-content">No subjects.</div>';
+            list(scanData.rules).forEach(rule => {
+                html += '<div class="detail-item">';
+                html += '<div class="detail-header">' + escapeHtml(rule.rule) + '</div>';
+                html += '<div class="detail-path">' + escapeHtml(rule.check) + '</div>';
+                html += '<div class="detail-content">' + rule.findings + ' findings</div>';
+                findings.forEach(entry => {
+                    if (list(entry.finding.rules).includes(rule.rule)) {
+                        html += '<div class="detail-content"><strong>' + escapeHtml(entry.label) + ':</strong> ' + escapeHtml(entry.finding.message) + '</div>';
                     }
-                    html += '</div>';
                 });
-            } else {
-                html = '<div class="detail-item"><div class="detail-content">No rule issues found.</div></div>';
+                html += '</div>';
+            });
+            if (html === '') {
+                html = '<div class="detail-item"><div class="detail-content">No rule findings.</div></div>';
             }
             return html;
         }

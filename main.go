@@ -239,24 +239,19 @@ func main() {
 					return
 				}
 
-				// Generate HTML if requested (during TUI scan); it embeds the
-				// legacy JSON shape.
+				// The TUI and the HTML report read the report model.
+				rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
+
+				// Generate HTML if requested (during TUI scan).
 				if generateHtml {
-					collectorName := generalConfig.Operation["main"].Collector
-					jsonResult, err := jsonformatter.NewJSONFormatter().FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
-					if err != nil {
-						scanErrors <- fmt.Errorf("formatting error: %v", err)
-						return
-					}
 					htmlFormatter := htmlformatter.NewHTMLFormatter()
-					if err := htmlFormatter.GenerateReport(jsonResult, *htmlOutput); err != nil {
+					if err := htmlFormatter.GenerateReport(rep, *htmlOutput); err != nil {
 						scanErrors <- fmt.Errorf("HTML generation error: %v", err)
 						return
 					}
 				}
 
-				// The TUI reads the report model.
-				scanComplete <- report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
+				scanComplete <- rep
 			}()
 
 			// Handle scan completion; the outcome is recorded before the UI
@@ -302,19 +297,13 @@ func main() {
 			os.Exit(1)
 		}
 
-		// Get collector name from config
-		collectorName := generalConfig.Operation["main"].Collector
+		// Every output reads the report model.
+		rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
 
-		// Generate HTML if requested; it embeds the legacy JSON shape.
+		// Generate HTML if requested.
 		if generateHtml {
-			formatter := jsonformatter.NewJSONFormatter()
-			jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), jsonformatter.PDFNames(res.PDFFiles), res.Diagnostics)
-			if err != nil {
-				outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
-				os.Exit(1)
-			}
 			htmlFormatter := htmlformatter.NewHTMLFormatter()
-			if err := htmlFormatter.GenerateReport(jsonResult, *htmlOutput); err != nil {
+			if err := htmlFormatter.GenerateReport(rep, *htmlOutput); err != nil {
 				outputError("html_error", fmt.Sprintf("Error generating HTML report: %v", err))
 				os.Exit(1)
 			}
@@ -323,7 +312,6 @@ func main() {
 
 		// Output to stdout based on flags
 		if *jsonOutput {
-			rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
 			out, err := jsonformatter.Render(rep)
 			if err != nil {
 				outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
@@ -331,7 +319,6 @@ func main() {
 			}
 			fmt.Println(string(out))
 		} else if *plainOutput {
-			rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, time.Now())
 			plainFormatter := plainformatter.NewPlainFormatter()
 			plainResult := plainFormatter.FormatResults(*folder_or_url, rep)
 			fmt.Print(plainResult)
