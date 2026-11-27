@@ -115,13 +115,12 @@ Tell the server which proxy it may believe:
 
 ```toml
 [server]
-trustProxyHeaders = true
-trustedProxies    = ["127.0.0.1/32"]
+trustedProxies = ["127.0.0.1/32"]
 ```
 
 - `trustedProxies` lists the address nginx connects **from**, as the server sees it. For a proxy on the same host that is often `127.0.0.1/32`. If the connection passes through a Docker network, it is an address of that network, for example `172.17.0.0/16`. The field `client_ip` in the access log shows which address the server sees.
 - Entries must be networks in CIDR form without host bits: `192.0.2.0/24` for a network, `192.0.2.7/32` for one host. IPv4 addresses written in IPv6 form (`::ffff:127.0.0.1/128`) are refused; write `127.0.0.1/32`. A wrong entry stops the server at start.
-- Without a trusted proxy, set `trustProxyHeaders = false`. The server then uses the address of the connection.
+- Without a proxy, leave `trustedProxies` empty. The server then ignores `X-Real-IP` and uses the address of the connection.
 - If the proxy is not trusted, all users share one rate limit, because every request seems to come from nginx.
 
 For a frontend that calls the server from the browser, set `allowedOrigins` to the exact address of the frontend, for example `["https://frontend.example.org"]`.

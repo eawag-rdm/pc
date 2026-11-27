@@ -142,15 +142,12 @@ func (g *GeneralConfig) ArchiveLimits() (memberSize int64, totalMemory int64, me
 // Default values for the [server] section.
 const (
 	DefaultServerListenAddress             = "127.0.0.1:8080"
-	DefaultServerPerIPRequestsPerHour      = 4
-	DefaultServerGlobalRequestsPerHour     = 20
-	DefaultServerCachedRequestLimitFactor  = 100 // cache hits count against budgets × this factor
-	DefaultServerBurstFactor               = 0.5
+	DefaultServerPerIPRequestsPerHour      = 6
+	DefaultServerGlobalRequestsPerHour     = 30
 	DefaultServerAnalysisBusyWaitSeconds   = 2
 	DefaultServerMaxTrackedRateKeys        = 10000
 	DefaultServerContactMessage            = "If you can't resolve this yourself, please contact rdm@eawag.ch."
 	DefaultServerLogClientIP               = true
-	DefaultServerTrustProxyHeaders         = true
 	DefaultServerRequestTimeoutSeconds     = 300
 	DefaultServerCkanRequestTimeoutSeconds = 10
 	DefaultServerResultCacheMaxEntries     = 500
@@ -177,16 +174,13 @@ type SMTPConfig struct {
 // ServerConfig holds the configuration for the HTTP server (the [server] section).
 type ServerConfig struct {
 	ListenAddress             string      // Address the server listens on (host:port). No setting is overridable by a flag (-config names the file, -help prints usage), so this is the sole source.
-	TrustProxyHeaders         bool        // Whether to trust proxy-set client IP headers
-	TrustedProxies            []string    // CIDRs allowed to set X-Real-IP
+	TrustedProxies            []string    // CIDRs allowed to set X-Real-IP; empty trusts no proxy header
 	AllowedClients            []string    // CIDRs allowed to reach the analyze endpoint; empty disables the allow-list
 	AllowedOrigins            []string    // CORS allow-list of origin URLs
 	PerIPRequestsPerHour      int         // Per-IP hourly request budget
 	GlobalRequestsPerHour     int         // Global hourly request budget
-	CachedRequestLimitFactor  int         // Cache-hit requests are refunded and counted against budgets × this factor; 0 disables the refund
-	BurstFactor               float64     // Additional headroom factor applied to budgets
 	AnalysisBusyWaitSeconds   int         // Seconds a busy request waits for the analysis gate before 503 (must be >= 1; default 2)
-	MaxTrackedRateKeys        int         // Limiter memory bound (max tracked rate keys)
+	MaxTrackedRateKeys        int         // Clients counted separately per hour; further clients share one counter
 	ContactMessage            string      // Contact suffix shown in error envelopes
 	LogClientIP               bool        // Whether to log the client IP
 	RequestTimeoutSeconds     int         // Hard upper bound for a whole analysis request (CKAN call + checks), in seconds
@@ -250,14 +244,11 @@ func ParseConfig(filename string) (*Config, error) {
 		},
 		Server: &ServerConfig{
 			ListenAddress:             DefaultServerListenAddress,
-			TrustProxyHeaders:         DefaultServerTrustProxyHeaders,
 			TrustedProxies:            nil,
 			AllowedClients:            nil,
 			AllowedOrigins:            nil,
 			PerIPRequestsPerHour:      DefaultServerPerIPRequestsPerHour,
 			GlobalRequestsPerHour:     DefaultServerGlobalRequestsPerHour,
-			CachedRequestLimitFactor:  DefaultServerCachedRequestLimitFactor,
-			BurstFactor:               DefaultServerBurstFactor,
 			AnalysisBusyWaitSeconds:   DefaultServerAnalysisBusyWaitSeconds,
 			MaxTrackedRateKeys:        DefaultServerMaxTrackedRateKeys,
 			ContactMessage:            DefaultServerContactMessage,
@@ -311,15 +302,11 @@ func ParseConfig(filename string) (*Config, error) {
 	} else if serverData != nil {
 		const s = "[server]"
 		add(tomlString(s, serverData, "listenAddress", &c.Server.ListenAddress))
-		add(tomlBool(s, serverData, "trustProxyHeaders", &c.Server.TrustProxyHeaders))
 		add(tomlStringSlice(s, serverData, "trustedProxies", &c.Server.TrustedProxies))
 		add(tomlStringSlice(s, serverData, "allowedClients", &c.Server.AllowedClients))
 		add(tomlStringSlice(s, serverData, "allowedOrigins", &c.Server.AllowedOrigins))
 		add(tomlInt(s, serverData, "perIPRequestsPerHour", &c.Server.PerIPRequestsPerHour))
 		add(tomlInt(s, serverData, "globalRequestsPerHour", &c.Server.GlobalRequestsPerHour))
-		add(tomlInt(s, serverData, "cachedRequestLimitFactor", &c.Server.CachedRequestLimitFactor))
-		// burstFactor may be expressed as a TOML float (0.5) or a bare int (1, 2).
-		add(tomlFloat(s, serverData, "burstFactor", &c.Server.BurstFactor))
 		add(tomlInt(s, serverData, "analysisBusyWaitSeconds", &c.Server.AnalysisBusyWaitSeconds))
 		add(tomlInt(s, serverData, "maxTrackedRateKeys", &c.Server.MaxTrackedRateKeys))
 		add(tomlString(s, serverData, "contactMessage", &c.Server.ContactMessage))
@@ -444,9 +431,8 @@ var (
 		"summaryIntroText", "summaryMaxIssuesBeforeTruncation", "summaryMinGroupSizeForTruncation",
 	}
 	serverKeys = []string{
-		"listenAddress", "trustProxyHeaders", "trustedProxies", "allowedClients",
-		"allowedOrigins", "perIPRequestsPerHour", "globalRequestsPerHour",
-		"cachedRequestLimitFactor", "burstFactor", "analysisBusyWaitSeconds",
+		"listenAddress", "trustedProxies", "allowedClients", "allowedOrigins",
+		"perIPRequestsPerHour", "globalRequestsPerHour", "analysisBusyWaitSeconds",
 		"maxTrackedRateKeys", "contactMessage", "logClientIP", "requestTimeoutSeconds",
 		"ckanRequestTimeoutSeconds", "resultCacheDir", "resultCacheMaxEntries",
 		"resultCacheMaxAgeHours", "smtp",
@@ -759,24 +745,6 @@ func tomlBool(label string, m map[string]interface{}, key string, dst *bool) err
 		return fmt.Errorf("%s %s must be a boolean, got %T", label, key, v)
 	}
 	*dst = bv
-	return nil
-}
-
-// tomlFloat sets *dst when key holds a TOML float OR a bare integer (so a
-// value like 1 is accepted as 1.0).
-func tomlFloat(label string, m map[string]interface{}, key string, dst *float64) error {
-	v, ok := m[key]
-	if !ok {
-		return nil
-	}
-	switch fv := v.(type) {
-	case float64:
-		*dst = fv
-	case int64:
-		*dst = float64(fv)
-	default:
-		return fmt.Errorf("%s %s must be a number, got %T", label, key, v)
-	}
 	return nil
 }
 

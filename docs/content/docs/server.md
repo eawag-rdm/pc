@@ -153,17 +153,25 @@ Two time limits apply to each analysis:
 
 ## Rate limits
 
-The server counts analyse requests per hour, in two ways:
+The server counts analyse requests per clock hour, in two ways:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `perIPRequestsPerHour` | 4 | Requests per client address. `0` means no limit. |
-| `globalRequestsPerHour` | 20 | Requests from all clients together. `0` means no limit. |
-| `burstFactor` | 0.5 | Extra room on top of both limits. `0.5` adds 50 %. |
-| `cachedRequestLimitFactor` | 100 | A request answered from the cache counts against limits that are this many times higher. `0` makes cache hits count like other requests. |
-| `maxTrackedRateKeys` | 10000 | The most client addresses the server keeps counters for. |
+| `perIPRequestsPerHour` | 6 | Requests per client address. `0` means no limit. |
+| `globalRequestsPerHour` | 30 | Requests from all clients together. `0` means no limit. |
+| `maxTrackedRateKeys` | 10000 | The most client addresses counted separately in one hour. All further addresses share one counter, with the limit of one client (`perIPRequestsPerHour`). |
 
-A request over a limit gets `429 rate_limited` with a `Retry-After` header.
+All counters start again at zero at the full hour. A request over a limit gets `429 rate_limited` with a `Retry-After` header: the seconds until the next full hour, rounded up. These requests do not count:
+
+- a refused request (`429`);
+- a request turned away because another analysis is running (`503 service_busy`), or whose client left while waiting;
+- a request answered from the [result cache](#result-cache), up to 100 × `perIPRequestsPerHour` per client and hour (600 with the default). Further cache hits of that client count like other requests.
+
+### Upgrading from an older version
+
+- Remove `burstFactor`, `cachedRequestLimitFactor` and `trustProxyHeaders` from `[server]`. A leftover key stops the server at start.
+- The limits used to get 50 % extra (`burstFactor = 0.5`). Now `perIPRequestsPerHour` and `globalRequestsPerHour` mean exactly the number you set. To keep the old limits, multiply your values by 1.5 (4 becomes 6, 20 becomes 30), or delete both keys to get the new defaults.
+- `X-Real-IP` is now trusted from the proxies in `trustedProxies` alone. If you had `trustProxyHeaders = false` and a non-empty `trustedProxies`, the header used to be ignored; now it is used. Empty `trustedProxies` to keep ignoring it.
 
 The limits are low on purpose: an analysis reads whole packages and can take minutes. Raise them if your users need more.
 
@@ -252,14 +260,11 @@ All keys of `[server]`. The keys for rate limits, the allow-list and the cache a
 | Key | Default | Meaning |
 |---|---|---|
 | `listenAddress` | `127.0.0.1:8080` | Address and port the server listens on. In a container use `0.0.0.0:8080`. |
-| `trustProxyHeaders` | `true` | Read the client address from `X-Real-IP` when the connection comes from a trusted proxy. |
-| `trustedProxies` | empty | Networks (CIDR) of the proxies that may set `X-Real-IP`. Empty trusts none. |
+| `trustedProxies` | empty | Networks (CIDR) of the proxies that may set `X-Real-IP`. Empty trusts none: the server then uses the address of the connection. |
 | `allowedClients` | empty | See [Allow-list](#allow-list). |
 | `allowedOrigins` | empty | Web origins that may call the server from a browser (CORS), for example `https://frontend.example.org`. For these the server answers preflight requests and allows `GET`, `POST`, `OPTIONS` and the `Authorization` header. |
-| `perIPRequestsPerHour` | 4 | See [Rate limits](#rate-limits). |
-| `globalRequestsPerHour` | 20 | See [Rate limits](#rate-limits). |
-| `cachedRequestLimitFactor` | 100 | See [Rate limits](#rate-limits). |
-| `burstFactor` | 0.5 | See [Rate limits](#rate-limits). |
+| `perIPRequestsPerHour` | 6 | See [Rate limits](#rate-limits). |
+| `globalRequestsPerHour` | 30 | See [Rate limits](#rate-limits). |
 | `maxTrackedRateKeys` | 10000 | See [Rate limits](#rate-limits). |
 | `analysisBusyWaitSeconds` | 2 | How long a request waits for a running analysis before `service_busy`. |
 | `requestTimeoutSeconds` | 300 | Time limit for a whole analysis. |

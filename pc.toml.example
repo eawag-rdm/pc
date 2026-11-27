@@ -69,25 +69,19 @@ summaryMinGroupSizeForTruncation = 3
 # [collector.CkanCollector.attrs] url.
 # Address the server listens on (host:port)
 listenAddress      = "127.0.0.1:8080"
-# Whether to trust proxy-set client IP headers (X-Real-IP)
-trustProxyHeaders  = true
-# CIDRs allowed to set X-Real-IP (only these connections are trusted as proxies)
+# CIDRs of proxies whose X-Real-IP is trusted; empty trusts no proxy header
 trustedProxies     = ["127.0.0.1/32"]
 # CIDRs allowed to reach POST /api/v1/analyze; empty (the default) admits every client
 allowedClients     = []
 # CORS allow-list of origin URLs
 allowedOrigins     = ["https://frontend.example.org"]
-# Per-IP hourly request budget
-perIPRequestsPerHour  = 4
-# Global hourly request budget
-globalRequestsPerHour = 20
-# Cache hits are refunded and counted against budgets × this factor; 0 disables the refund
-cachedRequestLimitFactor = 100
-# Additional headroom applied to the budgets (+50%)
-burstFactor           = 0.5
+# Requests per client per clock hour (IPv6 per /64); up to 100x as many cache hits are free; 0 = no limit
+perIPRequestsPerHour  = 6
+# Requests from all clients together per clock hour; 0 = no limit
+globalRequestsPerHour = 30
 # Seconds a request waits for the single analysis gate before returning service_busy (503)
 analysisBusyWaitSeconds = 2
-# Limiter memory bound (max tracked rate keys)
+# Clients counted separately per hour; clients beyond this share one counter
 maxTrackedRateKeys    = 10000
 # Contact suffix shown in error envelopes
 contactMessage        = "If you can't resolve this yourself, please contact rdm@eawag.ch."

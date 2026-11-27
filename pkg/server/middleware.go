@@ -250,61 +250,38 @@ func clientIP(r *http.Request) string {
 	return addr
 }
 
-// RateLimitGlobal enforces the global (all-clients) fixed-hourly-window cap
-// (§4). It is the INNER limiter (backstop): it runs AFTER the per-IP check, so a
-// request already rejected by its per-IP cap never reaches - and never consumes
-// - the shared global counter. It runs before any CKAN call; the token is never
-// consulted. On rejection it emits the rate_limited slog event and renders the
-// rate_limited envelope with a Retry-After header. It wraps /analyze only -
-// /health and /ready never see it.
-func (h *Handler) RateLimitGlobal(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.limiter == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		ok, count, limit, retryAfter := h.limiter.allow(globalKey, scopeGlobal)
-		if !ok {
-			// Log the GLOBAL bucket key (the key the limiter actually counts on for
-			// this scope), not the per-IP key - a scope=global event carrying a
-			// per-IP key is misleading. The per-IP path (RateLimitPerIP) logs its
-			// own clientIPKey.
-			h.logRateLimited(r, scopeGlobal, hashIPKey(globalKey), count, limit, retryAfter)
-			writeRateLimited(w, r, retryAfter)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// RateLimitPerIP enforces the per-client-IP fixed-hourly-window cap (§4). The
+// RateLimit enforces the per-client and global hourly limits (§4). The client
 // key is the proxy-aware client IP (X-Real-IP only from trustedProxies; IPv6 on
-// the /64 prefix); the token is never a key. It is the OUTER (primary) limiter:
-// it runs BEFORE the global check, so a per-IP rejection short-circuits without
-// consuming the shared global budget. It runs before the concurrency semaphore.
-func (h *Handler) RateLimitPerIP(next http.Handler) http.Handler {
+// the /64 prefix). It runs before any CKAN call and before the concurrency gate.
+// On refusal it emits the rate_limited slog event and renders the rate_limited
+// envelope with a Retry-After header. An admitted request carries its charge in
+// the context for a later refund. It wraps /analyze only.
+func (h *Handler) RateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.limiter == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
 		key := h.limiter.clientIPKey(r)
-		ok, count, limit, retryAfter := h.limiter.allow(key, scopeIP)
-		if !ok {
-			h.logRateLimited(r, scopeIP, hashIPKey(key), count, limit, retryAfter)
+		charge, scope, count, limit, retryAfter := h.limiter.take(key)
+		if charge == nil {
+			if scope == scopeGlobal {
+				key = globalKey
+			}
+			h.logRateLimited(r, scope, hashIPKey(key), count, limit, retryAfter)
 			writeRateLimited(w, r, retryAfter)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), rateChargeKey, charge)))
 	})
 }
 
 // enforceClientAllowlist refuses requests from peers outside the [server]
 // allowedClients CIDRs. It is the OUTERMOST gate on the analyze route, ahead of
-// RateLimitPerIP, so a denied request never creates a limiter entry and cannot
-// evict an honest client's counter. server.New installs it only when the
-// allow-list is non-empty; an empty list matches nothing, so an installed gate
-// would deny every request. /health and /ready are never wrapped by it.
+// RateLimit, so a denied request never creates a limiter entry and cannot push
+// an honest client into the overflow counter. server.New installs it only when
+// the allow-list is non-empty; an empty list matches nothing, so an installed
+// gate would deny every request. /health and /ready are never wrapped by it.
 //
 // A POST from an unlisted peer renders the client_not_allowed envelope (403);
 // the denial appears in the access log as an ordinary 403 request, with no
@@ -325,9 +302,9 @@ func (h *Handler) enforceClientAllowlist(next http.Handler) http.Handler {
 // is established by the kernel, while the header is set by whoever is upstream -
 // any client reaching a proxy that does not overwrite it could present an
 // allow-listed address. The gate is therefore independent of the
-// trustProxyHeaders/trustedProxies settings the limiter's own key derivation
-// uses. It fails closed: a peer address that cannot be parsed - a zoned IPv6
-// address such as fe80::1%eth0 included - is not allowed.
+// trustedProxies setting the limiter's own key derivation uses. It fails
+// closed: a peer address that cannot be parsed - a zoned IPv6 address such as
+// fe80::1%eth0 included - is not allowed.
 func (h *Handler) clientAllowed(r *http.Request) bool {
 	return containsAddr(h.allowedClients, hostIP(r.RemoteAddr))
 }
@@ -364,10 +341,13 @@ func (h *Handler) Concurrency(next http.Handler) http.Handler {
 			defer func() { <-h.sem }()
 			next.ServeHTTP(w, r)
 		case <-r.Context().Done():
-			// Client went away while waiting: nothing to serve.
+			// Client went away while waiting: nothing to serve, nothing charged.
+			h.limiter.refund(rateChargeFrom(r))
 			writeError(w, r, CodeServiceBusy)
 		case <-timer.C:
-			// Still busy after the grace period: reject with a backoff hint.
+			// Still busy after the grace period: reject with a backoff hint, and
+			// refund the rate-limit charge as no analysis ran.
+			h.limiter.refund(rateChargeFrom(r))
 			writeServiceBusy(w, r)
 		}
 	})
@@ -386,15 +366,12 @@ func writeServiceBusy(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeRateLimited renders the rate_limited envelope (429) and the Retry-After
-// header (whole seconds until the next hour boundary, §4). Retry-After is set
-// before writeError writes the status/body.
+// header (seconds until the next hour boundary, rounded up, at least 1, §4).
+// Retry-After is set before writeError writes the status/body.
 func writeRateLimited(w http.ResponseWriter, r *http.Request, retryAfter time.Duration) {
-	secs := int(retryAfter.Seconds())
-	if retryAfter > 0 && secs < 1 {
+	secs := int((retryAfter + time.Second - 1) / time.Second)
+	if secs < 1 {
 		secs = 1
-	}
-	if secs < 0 {
-		secs = 0
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	writeError(w, r, CodeRateLimited)

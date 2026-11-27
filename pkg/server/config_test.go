@@ -198,12 +198,10 @@ func TestConfig_GetVerifyTLS(t *testing.T) {
 func validServerConfig() *config.ServerConfig {
 	return &config.ServerConfig{
 		ListenAddress:             config.DefaultServerListenAddress,
-		TrustProxyHeaders:         true,
 		TrustedProxies:            []string{"127.0.0.1/32"},
 		AllowedOrigins:            []string{"https://app.example.org"},
 		PerIPRequestsPerHour:      config.DefaultServerPerIPRequestsPerHour,
 		GlobalRequestsPerHour:     config.DefaultServerGlobalRequestsPerHour,
-		BurstFactor:               config.DefaultServerBurstFactor,
 		AnalysisBusyWaitSeconds:   config.DefaultServerAnalysisBusyWaitSeconds,
 		MaxTrackedRateKeys:        config.DefaultServerMaxTrackedRateKeys,
 		ContactMessage:            config.DefaultServerContactMessage,
@@ -241,7 +239,6 @@ func TestValidateServerSettings(t *testing.T) {
 		{name: "negative perIP", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.PerIPRequestsPerHour = -1 }, wantErr: true},
 		{name: "negative global", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.GlobalRequestsPerHour = -5 }, wantErr: true},
 		{name: "zero budgets allowed (unlimited)", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.PerIPRequestsPerHour = 0; s.GlobalRequestsPerHour = 0 }, wantErr: false},
-		{name: "negative burst", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.BurstFactor = -0.5 }, wantErr: true},
 		{name: "negative analysisBusyWait", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.AnalysisBusyWaitSeconds = -1 }, wantErr: true},
 		{name: "zero analysisBusyWait rejected (loader ignores 0)", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.AnalysisBusyWaitSeconds = 0 }, wantErr: true},
 		{name: "analysisBusyWait of 1 valid", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.AnalysisBusyWaitSeconds = 1 }, wantErr: false},

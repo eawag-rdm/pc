@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// rateScope identifies which limiter rejected a request, for the rate_limited
+// rateScope names the counter that refused a request, for the rate_limited
 // slog event (§8).
 type rateScope string
 
@@ -20,237 +20,167 @@ const (
 	scopeIP     rateScope = "ip"
 )
 
-// globalKey is the single key under which the global (all-clients) counter is
-// tracked. It can never collide with an IP key (IP keys are addresses).
+// globalKey names the global counter in the rate_limited event. It can never
+// collide with an IP key (IP keys are addresses).
 const globalKey = "@global"
 
-// rateEntry is one fixed-window counter. window is the clock-hour the count
-// belongs to; a request whose hour differs resets count to zero before
-// incrementing (fixed hourly window, §4).
-type rateEntry struct {
-	window time.Time // truncated to the hour
-	count  int
-	seen   time.Time // last access, for stale-entry eviction
-}
+// overflowKey is the counter shared by every client first seen after maxKeys
+// clients are tracked in the current window.
+const overflowKey = "@overflow"
 
-// rateLimiter implements the proxy-aware, fixed-hourly-window in-memory limiter
-// from §4. It tracks a per-IP counter per key plus a single global counter, all
-// in one map guarded by one mutex. There is no token-bucket library and the
-// token is never a key. Memory is bounded by maxTrackedKeys with stale-entry
-// eviction so key rotation cannot OOM the limiter.
+// cacheHitRefundFactor caps refunded cache hits per client and window at this
+// many times perIPRequestsPerHour; past it a hit counts like any request.
+const cacheHitRefundFactor = 100
+
+// rateLimiter is the fixed hourly window from §4: one counter per client key
+// plus one global counter, all reset together when the clock hour changes. A
+// limit of 0 disables its scope. The token is never a key.
 type rateLimiter struct {
-	mu      sync.Mutex
-	entries map[string]*rateEntry
+	mu        sync.Mutex
+	window    time.Time      // current clock hour
+	perIP     map[string]int // charged requests; a key leaves at 0
+	hits      map[string]int // refunded cache hits
+	global    int
+	perIPMax  int
+	globalMax int
+	maxKeys   int
 
-	perIPLimit  int
-	globalLimit int
-
-	// Cheap budgets for cache-hit requests (main limits × cachedFactor). A hit
-	// refunds its main-budget token and is charged here instead; 0 factor
-	// disables refunds entirely.
-	cachedFactor      int
-	cachedPerIPLimit  int
-	cachedGlobalLimit int
-
-	maxTrackedKeys int
-
-	// trustProxyHeaders gates whether X-Real-IP is consulted at all; when true
-	// it is honored only for connections whose RemoteAddr is within
-	// trustedProxies.
-	trustProxyHeaders bool
-
-	// trustedProxies holds the [server] trustedProxies CIDRs: server.New parses
-	// them once at boot and installs them here after construction, and until then
-	// the empty list trusts no address. The matching semantics live on
-	// containsAddr.
+	// trustedProxies holds the [server] trustedProxies CIDRs; X-Real-IP is
+	// honoured only from these peers, so the empty list trusts none. server.New
+	// installs them after construction.
 	trustedProxies []netip.Prefix
 
 	// now is injectable so tests can drive the clock across hour boundaries.
 	now func() time.Time
 }
 
-// newRateLimiter builds a limiter from the [server] config. The effective caps
-// apply the burst factor: limit = perHour × (1 + burstFactor), rounded down,
-// with a floor of 1 so a positive per-hour budget always admits at least one
-// request (§4). A non-positive per-hour budget disables that scope (limit 0 =
-// unlimited).
-func newRateLimiter(perIPPerHour, globalPerHour int, burstFactor float64, cachedFactor int, maxTrackedKeys int, trustProxyHeaders bool) *rateLimiter {
-	if cachedFactor < 0 {
-		cachedFactor = 0
-	}
+// rateCharge is what take charged for one request, so a refund undoes exactly
+// that even if the table changed in between.
+type rateCharge struct {
+	window time.Time
+	bucket string // per-IP counter charged; "" once refunded
+}
+
+// rateChargeKey is the context key for the request's *rateCharge.
+const rateChargeKey contextKey = "rate_charge"
+
+// rateChargeFrom returns the charge RateLimit stored on r, or nil.
+func rateChargeFrom(r *http.Request) *rateCharge {
+	c, _ := r.Context().Value(rateChargeKey).(*rateCharge)
+	return c
+}
+
+func newRateLimiter(perIPMax, globalMax, maxKeys int) *rateLimiter {
 	return &rateLimiter{
-		entries:           make(map[string]*rateEntry),
-		perIPLimit:        effectiveLimit(perIPPerHour, burstFactor),
-		globalLimit:       effectiveLimit(globalPerHour, burstFactor),
-		cachedFactor:      cachedFactor,
-		cachedPerIPLimit:  effectiveLimit(perIPPerHour*cachedFactor, burstFactor),
-		cachedGlobalLimit: effectiveLimit(globalPerHour*cachedFactor, burstFactor),
-		maxTrackedKeys:    maxTrackedKeys,
-		trustProxyHeaders: trustProxyHeaders,
-		now:               time.Now,
+		perIP:     make(map[string]int),
+		hits:      make(map[string]int),
+		perIPMax:  perIPMax,
+		globalMax: globalMax,
+		maxKeys:   maxKeys,
+		now:       time.Now,
 	}
 }
 
-// effectiveLimit applies the burst factor to a per-hour budget. A non-positive
-// budget yields 0, which the limiter treats as "no limit for this scope".
-func effectiveLimit(perHour int, burstFactor float64) int {
-	if perHour <= 0 {
-		return 0
-	}
-	if burstFactor < 0 {
-		burstFactor = 0
-	}
-	limit := int(float64(perHour) * (1 + burstFactor))
-	if limit < 1 {
-		limit = 1
-	}
-	return limit
-}
-
-// allow records one request against the given key/scope and reports whether it
-// is within the effective limit. retryAfter is the duration until the next
-// clock-hour boundary, returned whether or not the request is allowed (the
-// caller only uses it on rejection). A scope whose limit is 0 is unlimited.
-func (rl *rateLimiter) allow(key string, scope rateScope) (allowed bool, count, limit int, retryAfter time.Duration) {
+// rollLocked starts a new window when the clock hour has changed. It returns
+// the time left until the next window. Caller holds rl.mu.
+func (rl *rateLimiter) rollLocked() time.Duration {
 	now := rl.now()
-	window := now.Truncate(time.Hour)
-	retryAfter = window.Add(time.Hour).Sub(now)
-
-	switch scope {
-	case scopeGlobal:
-		limit = rl.globalLimit
-	default:
-		limit = rl.perIPLimit
+	if w := now.Truncate(time.Hour); !w.Equal(rl.window) {
+		rl.window, rl.global = w, 0
+		clear(rl.perIP)
+		clear(rl.hits)
 	}
-	if limit <= 0 {
-		// Unlimited scope: never tracked, never rejected.
-		return true, 0, 0, retryAfter
-	}
+	return rl.window.Add(time.Hour).Sub(now)
+}
 
+// bucket returns key, or overflowKey when key is not in m and m already holds
+// maxKeys client keys (the overflow counter is not one of them).
+func bucket(m map[string]int, key string, maxKeys int) string {
+	if _, ok := m[key]; ok || key == overflowKey {
+		return key
+	}
+	n := len(m)
+	if _, ok := m[overflowKey]; ok {
+		n--
+	}
+	if n >= maxKeys {
+		return overflowKey
+	}
+	return key
+}
+
+// take charges one request to key and to the global counter, unless one of
+// them is full. A refused request is charged nothing and gets a nil charge;
+// scope then names the full counter, and count and limit are its state.
+// retryAfter is the time until the next window.
+func (rl *rateLimiter) take(key string) (c *rateCharge, scope rateScope, count, limit int, retryAfter time.Duration) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-
-	e, ok := rl.entries[key]
-	if !ok {
-		// Before inserting a new key, enforce the memory bound by evicting
-		// stale entries (and, if still full, the single oldest-seen entry).
-		rl.evictLocked(window)
-		e = &rateEntry{window: window}
-		rl.entries[key] = e
+	retryAfter = rl.rollLocked()
+	key = bucket(rl.perIP, key, rl.maxKeys)
+	if n := rl.perIP[key]; rl.perIPMax > 0 && n >= rl.perIPMax {
+		return nil, scopeIP, n, rl.perIPMax, retryAfter
 	}
-
-	// Fixed-window reset: a new clock-hour zeroes the counter.
-	if !e.window.Equal(window) {
-		e.window = window
-		e.count = 0
+	if rl.globalMax > 0 && rl.global >= rl.globalMax {
+		return nil, scopeGlobal, rl.global, rl.globalMax, retryAfter
 	}
-
-	e.seen = now
-	e.count++
-	count = e.count
-
-	return count <= limit, count, limit, retryAfter
+	rl.perIP[key]++
+	rl.global++
+	return &rateCharge{window: rl.window, bucket: key}, "", 0, 0, retryAfter
 }
 
-// cachedKeySuffix marks the cheap-budget counter keys for cache-hit requests.
-// NUL can never appear in an IP-derived key or in globalKey, so a cached key
-// cannot collide with a main key.
-const cachedKeySuffix = "\x00cached"
-
-// refundCached returns one main-budget token to the per-IP and global counters
-// after a response served from the result cache, charging the cheap cached
-// budgets instead. A scope whose cached budget for this window is exhausted
-// keeps its main-budget charge (the hit then counts at full price), so cache
-// traffic stays bounded - every hit still costs one CKAN package_show. Refund
-// and re-charge happen under one lock so concurrent hits cannot over-refund.
-func (rl *rateLimiter) refundCached(key string) {
-	if rl.cachedFactor <= 0 {
+// refund undoes c, for a request that got no analysis. It does nothing for a
+// nil limiter or charge, a charge already refunded, or a charge from an
+// earlier window (those counters are gone).
+func (rl *rateLimiter) refund(c *rateCharge) {
+	if rl == nil {
 		return
 	}
-	now := rl.now()
-	window := now.Truncate(time.Hour)
-
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-	rl.refundScopeLocked(key, rl.perIPLimit, rl.cachedPerIPLimit, window, now)
-	rl.refundScopeLocked(globalKey, rl.globalLimit, rl.cachedGlobalLimit, window, now)
+	rl.refundLocked(c)
 }
 
-// refundScopeLocked refunds one token for a single scope. No-op when the scope
-// is unlimited (nothing was charged), the main entry is missing/stale/zero, or
-// the cached budget is spent. Caller holds rl.mu.
-func (rl *rateLimiter) refundScopeLocked(key string, mainLimit, cachedLimit int, window, now time.Time) {
-	if mainLimit <= 0 {
+// refundCacheHit refunds a request answered from the result cache, unless its
+// counter already had cacheHitRefundFactor × perIPMax hits refunded in this
+// window. With no per-IP limit every hit is refunded.
+func (rl *rateLimiter) refundCacheHit(c *rateCharge) {
+	if rl == nil {
 		return
 	}
-	main, ok := rl.entries[key]
-	if !ok || !main.window.Equal(window) || main.count <= 0 {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if c == nil || c.bucket == "" || !c.window.Equal(rl.window) {
 		return
 	}
-
-	ck := key + cachedKeySuffix
-	c, ok := rl.entries[ck]
-	if !ok {
-		rl.evictLocked(window)
-		c = &rateEntry{window: window}
-		rl.entries[ck] = c
+	if rl.perIPMax > 0 {
+		hk := bucket(rl.hits, c.bucket, rl.maxKeys)
+		if rl.hits[hk] >= cacheHitRefundFactor*rl.perIPMax {
+			return
+		}
+		rl.hits[hk]++
 	}
-	if !c.window.Equal(window) {
-		c.window = window
-		c.count = 0
-	}
-	if c.count >= cachedLimit {
-		return
-	}
-	c.seen = now
-	c.count++
-	main.count--
+	rl.refundLocked(c)
 }
 
-// evictLocked bounds the number of tracked keys (§4). It first drops entries
-// whose window is older than the current one (stale: their counters would reset
-// anyway). If the map is still at capacity it drops the single oldest-seen
-// entry to make room for the incoming key. Caller holds rl.mu.
-func (rl *rateLimiter) evictLocked(currentWindow time.Time) {
-	if rl.maxTrackedKeys <= 0 {
+// refundLocked is refund's body. Caller holds rl.mu.
+func (rl *rateLimiter) refundLocked(c *rateCharge) {
+	if c == nil || c.bucket == "" || !c.window.Equal(rl.window) {
 		return
 	}
-
-	if len(rl.entries) < rl.maxTrackedKeys {
-		return
+	if rl.perIP[c.bucket]--; rl.perIP[c.bucket] <= 0 {
+		delete(rl.perIP, c.bucket)
 	}
-
-	// First pass: remove stale (previous-window) entries.
-	for k, e := range rl.entries {
-		if e.window.Before(currentWindow) {
-			delete(rl.entries, k)
-		}
+	if rl.global > 0 {
+		rl.global--
 	}
-
-	if len(rl.entries) < rl.maxTrackedKeys {
-		return
-	}
-
-	// Still full of current-window entries: evict the oldest-seen one so the
-	// incoming key fits. This is a rare hot-window-with-many-IPs case.
-	var oldestKey string
-	var oldestSeen time.Time
-	for k, e := range rl.entries {
-		if oldestKey == "" || e.seen.Before(oldestSeen) {
-			oldestKey = k
-			oldestSeen = e.seen
-		}
-	}
-	if oldestKey != "" {
-		delete(rl.entries, oldestKey)
-	}
+	c.bucket = ""
 }
 
 // clientIPKey returns the rate-limit key for a request: the /64 prefix for IPv6
-// or the full address for IPv4. The source address is X-Real-IP only when
-// trustProxyHeaders is set AND the connection's RemoteAddr is within a trusted
-// proxy CIDR; otherwise it is RemoteAddr. A spoofed X-Real-IP from an untrusted
-// RemoteAddr is ignored (§4).
+// or the full address for IPv4. The source address is X-Real-IP only when the
+// connection's RemoteAddr is within a trusted proxy CIDR; otherwise it is
+// RemoteAddr, so a spoofed X-Real-IP from an untrusted peer is ignored (§4).
 func (rl *rateLimiter) clientIPKey(r *http.Request) string {
 	ip := rl.clientIP(r)
 	return ipKey(ip)
@@ -264,7 +194,7 @@ func (rl *rateLimiter) clientIPKey(r *http.Request) string {
 func (rl *rateLimiter) clientIP(r *http.Request) net.IP {
 	remoteIP := hostIP(r.RemoteAddr)
 
-	if rl.trustProxyHeaders && rl.isTrustedProxy(remoteIP) {
+	if containsAddr(rl.trustedProxies, remoteIP) {
 		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
 			if parsed := net.ParseIP(realIP); parsed != nil {
 				return parsed
@@ -272,12 +202,6 @@ func (rl *rateLimiter) clientIP(r *http.Request) net.IP {
 		}
 	}
 	return remoteIP
-}
-
-// isTrustedProxy reports whether ip falls within any configured trusted-proxy
-// prefix.
-func (rl *rateLimiter) isTrustedProxy(ip net.IP) bool {
-	return containsAddr(rl.trustedProxies, ip)
 }
 
 // containsAddr reports whether ip falls inside one of prefixes - the matcher

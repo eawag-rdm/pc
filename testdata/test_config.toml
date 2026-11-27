@@ -30,14 +30,12 @@ summaryMinGroupSizeForTruncation = 3
 # allowedOrigins and trustedProxies are illustrative (both default to nil);
 # allowedClients stays commented on purpose (a live key would gate the tests).
 listenAddress           = "127.0.0.1:8080"
-trustProxyHeaders       = true
 trustedProxies          = ["127.0.0.1/32"]
 # CIDRs allowed to POST /api/v1/analyze; empty or absent admits every client
 # allowedClients          = ["127.0.0.1/32", "::1/128"]
 allowedOrigins          = ["http://localhost:3000"]
-perIPRequestsPerHour    = 4
-globalRequestsPerHour   = 20
-burstFactor             = 0.5
+perIPRequestsPerHour    = 6
+globalRequestsPerHour   = 30
 analysisBusyWaitSeconds = 2
 maxTrackedRateKeys      = 10000
 contactMessage          = "If you can't resolve this yourself, please contact rdm@eawag.ch."

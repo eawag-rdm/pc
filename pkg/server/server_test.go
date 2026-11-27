@@ -281,11 +281,11 @@ func TestNew_BadTrustedProxiesCIDR_FailsAtBoot(t *testing.T) {
 }
 
 // TestNew_TrustedProxies_ReachTheLimiter asserts the parsed prefixes are wired
-// into the limiter New builds. Without that wiring trustProxyHeaders is inert -
+// into the limiter New builds. Without that wiring trustedProxies is inert -
 // X-Real-IP is ignored and every client behind the proxy shares the proxy's
 // rate-limit bucket - and the boot succeeds silently either way.
 func TestNew_TrustedProxies_ReachTheLimiter(t *testing.T) {
-	srv, err := New(newTestServerConfigWithServerLine(t, "trustProxyHeaders = true\ntrustedProxies = [\"127.0.0.1/32\"]"))
+	srv, err := New(newTestServerConfigWithServerLine(t, `trustedProxies = ["127.0.0.1/32"]`))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -301,8 +301,8 @@ func TestNew_TrustedProxies_ReachTheLimiter(t *testing.T) {
 // TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter drives the fully wired
 // chain: an unlisted client gets 403 client_not_allowed and, because the gate is
 // the OUTERMOST analyze middleware, never reaches the rate limiter - so a flood
-// of denied requests can neither fill the limiter map nor evict honest clients'
-// counters. /health and /ready are not wrapped by the gate.
+// of denied requests can neither fill the limiter map nor push honest clients
+// into the overflow counter. /health and /ready are not wrapped by the gate.
 func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
 	srv, err := New(newTestServerConfigWithServerLine(t, `allowedClients = ["192.0.2.0/24"]`))
 	if err != nil {
@@ -326,7 +326,7 @@ func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
 		t.Errorf("unlisted client: code %q, want %q", code, CodeClientNotAllowed)
 	}
 	if got := srv.handler.limiter.trackedKeys(); got != 0 {
-		t.Errorf("denied request created %d limiter entries; the gate must run before RateLimitPerIP", got)
+		t.Errorf("denied request created %d limiter entries; the gate must run before RateLimit", got)
 	}
 
 	if rr := do("GET", "/health"); rr.Code != http.StatusOK {

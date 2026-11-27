@@ -155,14 +155,7 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 		logClientIP = s.LogClientIP
 		allowedOrigins = s.AllowedOrigins
 
-		limiter = newRateLimiter(
-			s.PerIPRequestsPerHour,
-			s.GlobalRequestsPerHour,
-			s.BurstFactor,
-			s.CachedRequestLimitFactor,
-			s.MaxTrackedRateKeys,
-			s.TrustProxyHeaders,
-		)
+		limiter = newRateLimiter(s.PerIPRequestsPerHour, s.GlobalRequestsPerHour, s.MaxTrackedRateKeys)
 		if s.AnalysisBusyWaitSeconds > 0 {
 			busyWait = time.Duration(s.AnalysisBusyWaitSeconds) * time.Second
 		}
@@ -336,11 +329,9 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if cached {
-		// Served from the result cache: cheap for us, so refund the main
-		// rate-limit tokens and charge the (much larger) cached budgets instead.
-		if h.limiter != nil {
-			h.limiter.refundCached(h.limiter.clientIPKey(r))
-		}
+		// Served from the result cache: cheap for us, so it does not count
+		// against the rate limits, up to the cache-hit cap.
+		h.limiter.refundCacheHit(rateChargeFrom(r))
 		// The expensive checks phase never ran: analysis_cached replaces
 		// analysis_done so dashboards can tell the two apart; file/skip counts
 		// are not recomputed on this path.

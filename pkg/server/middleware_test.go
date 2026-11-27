@@ -687,7 +687,6 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		trustProxy  bool
 		proxies     []string
 		allowed     []string
 		remoteAddr  string
@@ -708,17 +707,17 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 		// and denies. Anyone able to reach that proxy could otherwise set the
 		// header and let themselves in.
 		{
-			name: "trusted proxy, header inside the list", trustProxy: true, proxies: []string{"127.0.0.1/32"},
+			name: "trusted proxy, header inside the list", proxies: []string{"127.0.0.1/32"},
 			allowed: []string{allowedV4}, remoteAddr: "127.0.0.1:1111", realIP: "192.0.2.9",
 		},
 		// The header has no effect from an untrusted peer either.
 		{
-			name: "untrusted peer, spoofed header inside the list", trustProxy: true, proxies: []string{"127.0.0.1/32"},
+			name: "untrusted peer, spoofed header inside the list", proxies: []string{"127.0.0.1/32"},
 			allowed: []string{allowedV4}, remoteAddr: "198.51.100.9:1111", realIP: "192.0.2.9",
 		},
 		// The header cannot deny a listed peer either: it is not consulted at all.
 		{
-			name: "listed peer, header naming an unlisted address", trustProxy: true, proxies: []string{"192.0.2.0/24"},
+			name: "listed peer, header naming an unlisted address", proxies: []string{"192.0.2.0/24"},
 			allowed: []string{allowedV4}, remoteAddr: "192.0.2.9:1111", realIP: "198.51.100.9", wantAllowed: true,
 		},
 		// The families are disjoint after unmapping: an IPv4-only list admits no
@@ -728,7 +727,7 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 		// it: behind a reverse proxy the list controls which HOSTS may reach the
 		// endpoint.
 		{
-			name: "trusted and listed proxy without header", trustProxy: true, proxies: []string{"127.0.0.1/32"},
+			name: "trusted and listed proxy without header", proxies: []string{"127.0.0.1/32"},
 			allowed: []string{"127.0.0.1/32"}, remoteAddr: "127.0.0.1:1111", wantAllowed: true,
 		},
 		// The zone makes the peer address unparseable, so the gate fails closed -
@@ -739,7 +738,6 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := &config.ServerConfig{
-				TrustProxyHeaders:  tt.trustProxy,
 				TrustedProxies:     tt.proxies,
 				MaxTrackedRateKeys: 100,
 			}

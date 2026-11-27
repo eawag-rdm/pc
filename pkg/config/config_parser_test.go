@@ -204,13 +204,11 @@ func TestParseServerConfig(t *testing.T) {
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
 		assert.NotNil(t, config.Server)
-		assert.Equal(t, DefaultServerTrustProxyHeaders, config.Server.TrustProxyHeaders)
 		assert.Nil(t, config.Server.TrustedProxies)
 		assert.Nil(t, config.Server.AllowedClients)
 		assert.Nil(t, config.Server.AllowedOrigins)
 		assert.Equal(t, DefaultServerPerIPRequestsPerHour, config.Server.PerIPRequestsPerHour)
 		assert.Equal(t, DefaultServerGlobalRequestsPerHour, config.Server.GlobalRequestsPerHour)
-		assert.Equal(t, DefaultServerBurstFactor, config.Server.BurstFactor)
 		assert.Equal(t, DefaultServerAnalysisBusyWaitSeconds, config.Server.AnalysisBusyWaitSeconds)
 		assert.Equal(t, DefaultServerMaxTrackedRateKeys, config.Server.MaxTrackedRateKeys)
 		assert.Equal(t, DefaultServerContactMessage, config.Server.ContactMessage)
@@ -221,13 +219,11 @@ func TestParseServerConfig(t *testing.T) {
 	t.Run("OverriddenWhenPresent", func(t *testing.T) {
 		tomlContent := `
 		[server]
-		trustProxyHeaders  = false
 		trustedProxies     = ["10.0.0.0/8", "192.168.0.0/16"]
 		allowedClients     = ["192.0.2.0/24", "2001:db8::/32"]
 		allowedOrigins     = ["https://a.example.org", "https://b.example.org"]
 		perIPRequestsPerHour  = 7
 		globalRequestsPerHour = 42
-		burstFactor           = 0.25
 		analysisBusyWaitSeconds = 9
 		maxTrackedRateKeys    = 500
 		contactMessage        = "Contact ops."
@@ -239,44 +235,16 @@ func TestParseServerConfig(t *testing.T) {
 
 		config, err := ParseConfig(configFile)
 		assert.NoError(t, err)
-		assert.False(t, config.Server.TrustProxyHeaders)
 		assert.Equal(t, []string{"10.0.0.0/8", "192.168.0.0/16"}, config.Server.TrustedProxies)
 		assert.Equal(t, []string{"192.0.2.0/24", "2001:db8::/32"}, config.Server.AllowedClients)
 		assert.Equal(t, []string{"https://a.example.org", "https://b.example.org"}, config.Server.AllowedOrigins)
 		assert.Equal(t, 7, config.Server.PerIPRequestsPerHour)
 		assert.Equal(t, 42, config.Server.GlobalRequestsPerHour)
-		assert.Equal(t, 0.25, config.Server.BurstFactor)
 		assert.Equal(t, 9, config.Server.AnalysisBusyWaitSeconds)
 		assert.Equal(t, 500, config.Server.MaxTrackedRateKeys)
 		assert.Equal(t, "Contact ops.", config.Server.ContactMessage)
 		assert.False(t, config.Server.LogClientIP)
 		assert.Equal(t, 120, config.Server.RequestTimeoutSeconds)
-	})
-
-	t.Run("BurstFactorAsFloat", func(t *testing.T) {
-		tomlContent := `
-		[server]
-		burstFactor = 1.5
-		`
-		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
-
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, 1.5, config.Server.BurstFactor)
-	})
-
-	t.Run("BurstFactorAsInt", func(t *testing.T) {
-		tomlContent := `
-		[server]
-		burstFactor = 2
-		`
-		configFile := createTempConfigFile(t, tomlContent)
-		defer os.Remove(configFile)
-
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, 2.0, config.Server.BurstFactor)
 	})
 
 	t.Run("SMTPDefaultsWhenAbsent", func(t *testing.T) {
@@ -596,22 +564,6 @@ func TestParseServerConfigWrongType(t *testing.T) {
 			errSubstr: "listenAddress",
 		},
 		{
-			name: "BurstFactorString",
-			toml: `
-			[server]
-			burstFactor = "x"
-			`,
-			errSubstr: "burstFactor",
-		},
-		{
-			name: "TrustProxyHeadersString",
-			toml: `
-			[server]
-			trustProxyHeaders = "yes"
-			`,
-			errSubstr: "trustProxyHeaders",
-		},
-		{
 			name: "GlobalRequestsPerHourString",
 			toml: `
 			[server]
@@ -833,30 +785,6 @@ func TestParseServerConfigSliceElementType(t *testing.T) {
 	})
 }
 
-// TestParseServerConfigBurstFactorAcceptsIntAndFloat asserts burstFactor accepts
-// both a TOML float (0.5) and a bare int (1) without error.
-func TestParseServerConfigBurstFactorAcceptsIntAndFloat(t *testing.T) {
-	cases := []struct {
-		name string
-		toml string
-		want float64
-	}{
-		{"Float", "[server]\nburstFactor = 0.5\n", 0.5},
-		{"Int", "[server]\nburstFactor = 1\n", 1.0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			configFile := createTempConfigFile(t, tc.toml)
-			defer os.Remove(configFile)
-
-			config, err := ParseConfig(configFile)
-			assert.NoError(t, err)
-			assert.NotNil(t, config)
-			assert.Equal(t, tc.want, config.Server.BurstFactor)
-		})
-	}
-}
-
 // TestParseServerConfigMissingKeyKeepsDefault confirms a MISSING [server] key
 // still yields the built-in default with no error (only present-but-wrong-typed
 // keys are rejected).
@@ -876,7 +804,6 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 	assert.Equal(t, "0.0.0.0:9090", config.Server.ListenAddress)
 	// Missing keys keep their defaults.
 	assert.Equal(t, DefaultServerPerIPRequestsPerHour, config.Server.PerIPRequestsPerHour)
-	assert.Equal(t, DefaultServerBurstFactor, config.Server.BurstFactor)
 	assert.Equal(t, DefaultServerRequestTimeoutSeconds, config.Server.RequestTimeoutSeconds)
 	assert.Equal(t, DefaultServerSMTPPort, config.Server.SMTP.Port)
 }
@@ -1048,6 +975,10 @@ func TestParseConfigRejectsUnknownKeys(t *testing.T) {
 	}{
 		{"general", "[general]\nmaxCore = 1\n", `[general] unknown key "maxCore"`},
 		{"server", "[server]\nperIPRequestPerHour = 4\n", `[server] unknown key "perIPRequestPerHour"`},
+		// Keys removed with the rate-limiter simplification: a leftover fails the load.
+		{"removed burstFactor", "[server]\nburstFactor = 0.5\n", `[server] unknown key "burstFactor"`},
+		{"removed cachedRequestLimitFactor", "[server]\ncachedRequestLimitFactor = 100\n", `[server] unknown key "cachedRequestLimitFactor"`},
+		{"removed trustProxyHeaders", "[server]\ntrustProxyHeaders = true\n", `[server] unknown key "trustProxyHeaders"`},
 		{"smtp", "[server.smtp]\nhots = \"relay\"\n", `[server.smtp] unknown key "hots"`},
 		{"operation key", "[operation.main]\ncolector = \"LocalCollector\"\n", `[operation.main] unknown key "colector"`},
 		{"operation name", "[operation.mian]\ncollector = \"LocalCollector\"\n", "unknown section [operation.mian]"},

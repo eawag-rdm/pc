@@ -156,24 +156,15 @@ func New(cfg Config) (*Server, error) {
 
 	// Analyze endpoint. The allow-list, draining, rate-limit and concurrency
 	// gates wrap THIS route only (§4/§9): outer -> inner the analyze chain is
-	// client allow-list (only when configured) -> draining ->
-	// rate-limit(per-IP) -> rate-limit(global) -> concurrency-gate (single slot,
-	// 2s busy-wait) -> token extraction (optional) -> handler. /health and /ready
-	// bypass it entirely (a draining server must still answer healthchecks). The
-	// two client-address gates resolve DIFFERENT addresses: the allow-list matches
-	// the connection peer, the limiters key on their header-aware derived IP.
-	//
-	// Per-IP is the OUTER (primary) limit and global is the INNER (backstop), so
-	// per-IP is checked FIRST. This ordering matters because the limiter uses a
-	// fixed window and allow() increments the counter even when it rejects: if
-	// global ran first, a single IP already over its per-IP cap would still
-	// consume (and exhaust) the shared global budget on every rejected request,
-	// locking out everyone else. Putting per-IP first means a per-IP rejection
-	// short-circuits before global is ever touched - IP-primary, global-backstop.
+	// client allow-list (only when configured) -> draining -> rate limit ->
+	// concurrency-gate (single slot, 2s busy-wait) -> token extraction
+	// (optional) -> handler. /health and /ready bypass it entirely (a draining
+	// server must still answer healthchecks). The two client-address gates
+	// resolve DIFFERENT addresses: the allow-list matches the connection peer,
+	// the limiter keys on its header-aware derived IP.
 	analyze := http.Handler(ExtractToken(handler.Analyze))
 	analyze = handler.Concurrency(analyze)
-	analyze = handler.RateLimitGlobal(analyze)
-	analyze = handler.RateLimitPerIP(analyze)
+	analyze = handler.RateLimit(analyze)
 	analyze = handler.Draining(analyze)
 	if len(handler.allowedClients) > 0 {
 		analyze = handler.enforceClientAllowlist(analyze)
