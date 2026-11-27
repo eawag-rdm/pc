@@ -1,0 +1,456 @@
+{
+  "request_id": "REQ-golden-pkg",
+  "timestamp": "<masked>",
+  "scanned": [
+    {
+      "filename": "data.zip \u003e config/.env",
+      "issues": [
+        {
+          "checkname": "IsFreeOfSecrets",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "filename": "data.zip \u003e readme.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 2
+        }
+      ]
+    },
+    {
+      "filename": "data.zip",
+      "issues": [
+        {
+          "checkname": "IsValidName",
+          "issue_count": 2
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: a/notes.txt and b/notes.txt are one entry; their counts are summed (as in the CLI).
+      "filename": "notes.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 2
+        },
+        {
+          "checkname": "IsValidName",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "filename": "readme.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "filename": "repository",
+      "issues": [
+        {
+          "checkname": "IsValidName",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "filename": "results.csv",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 2
+        }
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "filename": "big.xlsx",
+      "path": "",
+      "reason": "Skipped content scan of file: container could not be parsed.",
+      "checkname": "IsFreeOfKeywords"
+    },
+    {
+      "filename": "big.xlsx",
+      "path": "",
+      "reason": "Skipped secrets scan of file: container could not be parsed.",
+      "checkname": "IsFreeOfSecrets"
+    },
+    {
+      "filename": "data.zip \u003e secret.txt",
+      "path": "",
+      "reason": "Skipped content scan of archive member: member is encrypted.",
+      "checkname": "IsFreeOfKeywords"
+    },
+    {
+      "filename": "notes.txt",
+      "path": "",
+      "reason": "Skipped content scan of file: file could not be read.",
+      "checkname": "IsFreeOfKeywords"
+    },
+    {
+      "filename": "notes.txt",
+      "path": "",
+>>> KNOWN FLAW: two diagnostics about different files both named notes.txt give ONE Readability acknowledgement: the notices are de-duplicated by display name.
+      "reason": "The file could not be fully scanned.",
+      "checkname": "Readability"
+    },
+    {
+>>> KNOWN FLAW: the file named repository and the repository share the filename "repository", and with the paths blanked nothing tells them apart.
+      "filename": "repository",
+      "path": "",
+      "reason": "Binary file detected",
+      "checkname": "IsFreeOfKeywords"
+    },
+    {
+      "filename": "repository",
+      "path": "",
+      "reason": "Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).",
+      "checkname": "IsFreeOfSecrets"
+    },
+    {
+      "filename": "results.csv",
+      "path": "",
+      "reason": "The file could not be fully scanned.",
+      "checkname": "Readability"
+    }
+  ],
+  "details_subject_focused": [
+    {
+      "subject": "config/.env",
+      "path": "",
+      "archive_name": "data.zip",
+      "issues": [
+        {
+          "checkname": "IsFreeOfSecrets",
+          "message": "Possible secret(s) detected: generic-api-key (line 1)"
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: the two data.zip archives are one subject (as in the CLI); every path is blank, so a consumer cannot split them either.
+      "subject": "data.zip",
+      "path": "",
+      "issues": [
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'data.zip' is too generic"
+        },
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'data.zip' is too generic"
+        }
+      ]
+    },
+    {
+      "subject": "notes.txt",
+      "path": "",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'password' in line 3"
+        },
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'secret' in line 7"
+        },
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'notes.txt' does not follow the naming convention"
+        }
+      ]
+    },
+    {
+      "subject": "readme.txt",
+      "path": "",
+      "archive_name": "data.zip",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'password' in line 1"
+        },
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'token' in line 2"
+        }
+      ]
+    },
+    {
+      "subject": "readme.txt",
+      "path": "",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'todo' in line 5"
+        }
+      ]
+    },
+    {
+      "subject": "repository",
+      "path": "",
+      "issues": [
+        {
+          "checkname": "HasReadme",
+          "message": "No ReadMe file found in the package."
+        },
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'repository' has no extension"
+        }
+      ]
+    },
+    {
+      "subject": "results.csv",
+      "path": "",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'confidential' in line 4"
+        },
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'internal' in line 9"
+        }
+      ]
+    }
+  ],
+  "details_check_focused": [
+    {
+      "checkname": "HasReadme",
+      "issues": [
+        {
+          "subject": "repository",
+          "path": "",
+          "message": "No ReadMe file found in the package."
+        }
+      ]
+    },
+    {
+      "checkname": "IsFreeOfKeywords",
+      "issues": [
+        {
+          "subject": "notes.txt",
+          "path": "",
+          "message": "Found keyword 'password' in line 3"
+        },
+        {
+          "subject": "notes.txt",
+          "path": "",
+          "message": "Found keyword 'secret' in line 7"
+        },
+        {
+          "subject": "readme.txt",
+          "path": "",
+          "archive_name": "data.zip",
+          "message": "Found keyword 'password' in line 1"
+        },
+        {
+          "subject": "readme.txt",
+          "path": "",
+          "archive_name": "data.zip",
+          "message": "Found keyword 'token' in line 2"
+        },
+        {
+          "subject": "readme.txt",
+          "path": "",
+          "message": "Found keyword 'todo' in line 5"
+        },
+        {
+          "subject": "results.csv",
+          "path": "",
+          "message": "Found keyword 'confidential' in line 4"
+        },
+        {
+          "subject": "results.csv",
+          "path": "",
+          "message": "Found keyword 'internal' in line 9"
+        }
+      ]
+    },
+    {
+      "checkname": "IsFreeOfSecrets",
+      "issues": [
+        {
+          "subject": "config/.env",
+          "path": "",
+          "archive_name": "data.zip",
+          "message": "Possible secret(s) detected: generic-api-key (line 1)"
+        }
+      ]
+    },
+    {
+      "checkname": "IsValidName",
+      "issues": [
+        {
+          "subject": "data.zip",
+          "path": "",
+          "message": "File name 'data.zip' is too generic"
+        },
+        {
+          "subject": "data.zip",
+          "path": "",
+          "message": "File name 'data.zip' is too generic"
+        },
+        {
+          "subject": "notes.txt",
+          "path": "",
+          "message": "File name 'notes.txt' does not follow the naming convention"
+        },
+        {
+          "subject": "repository",
+          "path": "",
+          "message": "File name 'repository' has no extension"
+        }
+      ]
+    }
+  ],
+  "details_rule_focused": [
+    {
+      "rule": "keywords",
+      "checkname": "IsFreeOfKeywords",
+      "issue_count": 7,
+      "subjects": [
+        {
+          "subject": "notes.txt",
+          "path": "",
+          "issue_count": 2
+        },
+        {
+          "subject": "readme.txt",
+          "path": "",
+          "archive_name": "data.zip",
+          "issue_count": 2
+        },
+        {
+          "subject": "readme.txt",
+          "path": "",
+          "issue_count": 1
+        },
+        {
+          "subject": "results.csv",
+          "path": "",
+          "issue_count": 2
+        }
+      ]
+    },
+    {
+      "rule": "keywords-strict",
+      "checkname": "IsFreeOfKeywords",
+      "issue_count": 1,
+      "subjects": [
+        {
+          "subject": "readme.txt",
+          "path": "",
+          "archive_name": "data.zip",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "rule": "names",
+      "checkname": "IsValidName",
+      "issue_count": 4,
+      "subjects": [
+        {
+          "subject": "data.zip",
+          "path": "",
+          "issue_count": 2
+        },
+        {
+          "subject": "notes.txt",
+          "path": "",
+          "issue_count": 1
+        },
+        {
+          "subject": "repository",
+          "path": "",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "rule": "readme",
+      "checkname": "HasReadme",
+      "issue_count": 1,
+      "subjects": [
+        {
+          "subject": "repository",
+          "path": "",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "rule": "secrets",
+      "checkname": "IsFreeOfSecrets",
+      "issue_count": 1,
+      "subjects": [
+        {
+          "subject": "config/.env",
+          "path": "",
+          "archive_name": "data.zip",
+          "issue_count": 1
+        }
+      ]
+    }
+  ],
+  "details_metadata": [
+    {
+      "kind": "package",
+      "name": "golden-pkg",
+      "issues": [
+        {
+          "checkname": "Required",
+          "message": "package \"golden-pkg\", field \"author\": required, but not set"
+        },
+        {
+          "checkname": "Required",
+          "message": "package \"golden-pkg\", field \"private\": required, but not set"
+        },
+        {
+          "checkname": "Required",
+          "message": "package \"golden-pkg\", field \"review_level\": required, but not set"
+        },
+        {
+          "checkname": "Required",
+          "message": "package \"golden-pkg\", field \"reviewed_by\": required, but not set"
+        },
+        {
+          "checkname": "Required",
+          "message": "package \"golden-pkg\", field \"status\": required, but not set"
+        },
+        {
+          "checkname": "Required",
+          "message": "package \"golden-pkg\", field \"title\": required, but not set"
+        },
+        {
+          "checkname": "Required",
+          "message": "package \"golden-pkg\", field \"usage_contact\": required, but not set"
+        }
+      ]
+    },
+    {
+      "kind": "resource",
+      "name": "report.pdf",
+      "issues": [
+        {
+          "checkname": "Required",
+          "message": "resource \"report.pdf\", field \"restricted_level\": required, but not set"
+        }
+      ]
+    }
+  ],
+  "pdf_files": [
+    "report.pdf"
+  ],
+  "errors": [],
+  "warnings": []
+}

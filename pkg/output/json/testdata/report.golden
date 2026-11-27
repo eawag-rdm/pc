@@ -1,0 +1,458 @@
+{
+  "timestamp": "<masked>",
+  "scanned": [
+    {
+      "filename": "data.zip \u003e config/.env",
+      "issues": [
+        {
+          "checkname": "IsFreeOfSecrets",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: the readme.txt members of a/data.zip and b/data.zip are one entry.
+      "filename": "data.zip \u003e readme.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 2
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: a/data.zip and b/data.zip are one entry; their counts are summed.
+      "filename": "data.zip",
+      "issues": [
+        {
+          "checkname": "IsValidName",
+          "issue_count": 2
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: a/notes.txt and b/notes.txt are one entry; their counts are summed.
+      "filename": "notes.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 2
+        },
+        {
+          "checkname": "IsValidName",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "filename": "readme.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "filename": "repository",
+      "issues": [
+        {
+          "checkname": "IsValidName",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: two CKAN resources named results.csv are one entry.
+      "filename": "results.csv",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "issue_count": 2
+        }
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "filename": "big.xlsx",
+      "path": "/scan/tables/big.xlsx",
+      "reason": "Skipped content scan of file: container could not be parsed.",
+      "checkname": "IsFreeOfKeywords"
+    },
+    {
+      "filename": "big.xlsx",
+      "path": "/scan/tables/big.xlsx",
+      "reason": "Skipped secrets scan of file: container could not be parsed.",
+      "checkname": "IsFreeOfSecrets"
+    },
+    {
+      "filename": "data.zip \u003e secret.txt",
+      "path": "/scan/a/data.zip",
+      "reason": "Skipped content scan of archive member: member is encrypted.",
+      "checkname": "IsFreeOfKeywords"
+    },
+    {
+      "filename": "notes.txt",
+      "path": "/scan/b/notes.txt",
+      "reason": "Skipped content scan of file: file could not be read.",
+      "checkname": "IsFreeOfKeywords"
+    },
+    {
+>>> KNOWN FLAW: a file named repository and the repository itself share the filename "repository"; only path tells them apart.
+      "filename": "repository",
+      "path": "",
+      "reason": "Skipped secrets scan of 1 file(s): file size exceeds maximum (1000 bytes).",
+      "checkname": "IsFreeOfSecrets"
+    },
+    {
+      "filename": "repository",
+      "path": "/scan/repository",
+      "reason": "Binary file detected",
+      "checkname": "IsFreeOfKeywords"
+    }
+  ],
+  "details_subject_focused": [
+    {
+      "subject": "config/.env",
+      "path": "/scan/b/data.zip",
+      "archive_name": "data.zip",
+      "issues": [
+        {
+          "checkname": "IsFreeOfSecrets",
+          "message": "Possible secret(s) detected: generic-api-key (line 1)"
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: the two data.zip archives are one subject with the path of the last one seen.
+      "subject": "data.zip",
+      "path": "/scan/b/data.zip",
+      "issues": [
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'data.zip' is too generic"
+        },
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'data.zip' is too generic"
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: a/notes.txt and b/notes.txt are one subject with the path of the last one seen.
+      "subject": "notes.txt",
+      "path": "/scan/b/notes.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'password' in line 3"
+        },
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'secret' in line 7"
+        },
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'notes.txt' does not follow the naming convention"
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: the readme.txt members of a/data.zip and b/data.zip are one subject with the container path of the last one seen.
+      "subject": "readme.txt",
+      "path": "/scan/b/data.zip",
+      "archive_name": "data.zip",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'password' in line 1"
+        },
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'token' in line 2"
+        }
+      ]
+    },
+    {
+      "subject": "readme.txt",
+      "path": "/scan/readme.txt",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'todo' in line 5"
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: the file named repository and the repository are one subject; its path is the last one seen (here the repository's, empty).
+      "subject": "repository",
+      "path": "",
+      "issues": [
+        {
+          "checkname": "HasReadme",
+          "message": "No ReadMe file found in the package."
+        },
+        {
+          "checkname": "IsValidName",
+          "message": "File name 'repository' has no extension"
+        }
+      ]
+    },
+    {
+>>> KNOWN FLAW: two CKAN resources named results.csv are one subject with the path of the last one seen.
+      "subject": "results.csv",
+      "path": "/store/resources/fed/cba/9876543210",
+      "issues": [
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'confidential' in line 4"
+        },
+        {
+          "checkname": "IsFreeOfKeywords",
+          "message": "Found keyword 'internal' in line 9"
+        }
+      ]
+    }
+  ],
+  "details_check_focused": [
+    {
+      "checkname": "HasReadme",
+      "issues": [
+        {
+          "subject": "repository",
+          "path": "",
+          "message": "No ReadMe file found in the package."
+        }
+      ]
+    },
+    {
+      "checkname": "IsFreeOfKeywords",
+      "issues": [
+        {
+          "subject": "notes.txt",
+          "path": "/scan/a/notes.txt",
+          "message": "Found keyword 'password' in line 3"
+        },
+        {
+          "subject": "notes.txt",
+          "path": "/scan/b/notes.txt",
+          "message": "Found keyword 'secret' in line 7"
+        },
+        {
+          "subject": "readme.txt",
+          "path": "/scan/a/data.zip",
+          "archive_name": "data.zip",
+          "message": "Found keyword 'password' in line 1"
+        },
+        {
+          "subject": "readme.txt",
+          "path": "/scan/b/data.zip",
+          "archive_name": "data.zip",
+          "message": "Found keyword 'token' in line 2"
+        },
+        {
+          "subject": "readme.txt",
+          "path": "/scan/readme.txt",
+          "message": "Found keyword 'todo' in line 5"
+        },
+        {
+          "subject": "results.csv",
+          "path": "/store/resources/abc/def/0123456789",
+          "message": "Found keyword 'confidential' in line 4"
+        },
+        {
+          "subject": "results.csv",
+          "path": "/store/resources/fed/cba/9876543210",
+          "message": "Found keyword 'internal' in line 9"
+        }
+      ]
+    },
+    {
+      "checkname": "IsFreeOfSecrets",
+      "issues": [
+        {
+          "subject": "config/.env",
+          "path": "/scan/b/data.zip",
+          "archive_name": "data.zip",
+          "message": "Possible secret(s) detected: generic-api-key (line 1)"
+        }
+      ]
+    },
+    {
+      "checkname": "IsValidName",
+      "issues": [
+        {
+          "subject": "data.zip",
+          "path": "/scan/a/data.zip",
+          "message": "File name 'data.zip' is too generic"
+        },
+        {
+          "subject": "data.zip",
+          "path": "/scan/b/data.zip",
+          "message": "File name 'data.zip' is too generic"
+        },
+        {
+          "subject": "notes.txt",
+          "path": "/scan/a/notes.txt",
+          "message": "File name 'notes.txt' does not follow the naming convention"
+        },
+        {
+          "subject": "repository",
+          "path": "/scan/repository",
+          "message": "File name 'repository' has no extension"
+        }
+      ]
+    }
+  ],
+  "details_rule_focused": [
+    {
+      "rule": "keywords",
+      "checkname": "IsFreeOfKeywords",
+      "issue_count": 7,
+      "subjects": [
+        {
+>>> KNOWN FLAW: rule subjects are merged by display name as in the subject view: notes.txt, readme.txt (two archives) and results.csv each count 2 under the path of the last one seen.
+          "subject": "notes.txt",
+          "path": "/scan/b/notes.txt",
+          "issue_count": 2
+        },
+        {
+          "subject": "readme.txt",
+          "path": "/scan/b/data.zip",
+          "archive_name": "data.zip",
+          "issue_count": 2
+        },
+        {
+          "subject": "readme.txt",
+          "path": "/scan/readme.txt",
+          "issue_count": 1
+        },
+        {
+          "subject": "results.csv",
+          "path": "/store/resources/fed/cba/9876543210",
+          "issue_count": 2
+        }
+      ]
+    },
+    {
+      "rule": "keywords-strict",
+      "checkname": "IsFreeOfKeywords",
+      "issue_count": 1,
+      "subjects": [
+        {
+          "subject": "readme.txt",
+          "path": "/scan/b/data.zip",
+          "archive_name": "data.zip",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "rule": "names",
+      "checkname": "IsValidName",
+      "issue_count": 4,
+      "subjects": [
+        {
+>>> KNOWN FLAW: the two data.zip archives are one rule subject; the file named repository is the subject "repository" with an empty path.
+          "subject": "data.zip",
+          "path": "/scan/b/data.zip",
+          "issue_count": 2
+        },
+        {
+          "subject": "notes.txt",
+          "path": "/scan/b/notes.txt",
+          "issue_count": 1
+        },
+        {
+          "subject": "repository",
+          "path": "",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "rule": "readme",
+      "checkname": "HasReadme",
+      "issue_count": 1,
+      "subjects": [
+        {
+          "subject": "repository",
+          "path": "",
+          "issue_count": 1
+        }
+      ]
+    },
+    {
+      "rule": "secrets",
+      "checkname": "IsFreeOfSecrets",
+      "issue_count": 1,
+      "subjects": [
+        {
+          "subject": "config/.env",
+          "path": "/scan/b/data.zip",
+          "archive_name": "data.zip",
+          "issue_count": 1
+        }
+      ]
+    }
+  ],
+  "details_metadata": [
+    {
+      "kind": "package",
+      "name": "pkg-one",
+      "issues": [
+        {
+          "checkname": "Required",
+          "message": "package \"pkg-one\", field \"author\": required, but not set"
+        }
+      ]
+    },
+    {
+      "kind": "resource",
+      "name": "results.csv",
+      "issues": [
+        {
+          "checkname": "Equals",
+          "message": "resource \"results.csv\", field \"restricted_level\": must be \"public\", got: private"
+        }
+      ]
+    }
+  ],
+  "pdf_files": [
+    "manual.pdf",
+    "data.zip -\u003e docs/guide.pdf"
+  ],
+  "errors": [
+    {
+      "level": "error",
+      "message": "open /store/resources/abc/def/0123456789: permission denied",
+      "timestamp": "2026-11-26T10:00:00Z",
+      "subject": "results.csv"
+    },
+    {
+      "level": "error",
+      "message": "Secrets scan could not start the scanner",
+      "timestamp": "2026-11-26T10:00:00Z"
+    }
+  ],
+  "warnings": [
+    {
+      "level": "warning",
+      "message": "a/notes.txt: invalid UTF-8, scanned as binary",
+      "timestamp": "2026-11-26T10:00:01Z",
+      "subject": "notes.txt"
+    },
+    {
+      "level": "warning",
+      "message": "b/notes.txt: invalid UTF-8, scanned as binary",
+      "timestamp": "2026-11-26T10:00:02Z",
+      "subject": "notes.txt"
+    },
+    {
+      "level": "warning",
+      "message": "CKAN answered slowly",
+      "timestamp": "2026-11-26T10:00:03Z"
+    }
+  ]
+}
