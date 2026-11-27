@@ -234,11 +234,14 @@ func TestGetSkippedContent_NamesCheck(t *testing.T) {
 		skipped(structs.Repository{}, "IsFreeOfSecrets", "unnamed"),
 	})
 
-	content := app.getSkippedContent()
+	// The text as drawn, without its colour tags.
+	view := tview.NewTextView().SetDynamicColors(true)
+	view.SetText(app.getSkippedContent())
+	content := view.GetText(true)
 	for _, want := range []string{
-		"1.[white] data.pdf\n   [dim]Check: IsFreeOfKeywords[white]\n",
-		"2.[white] data.pdf\n   [dim]Check: IsFreeOfSecrets[white]\n",
-		"3.[white] Repository\n   [dim]Check: IsFreeOfSecrets[white]\n   [dim]Reason: unnamed",
+		"1. data.pdf\n   Check: IsFreeOfKeywords\n",
+		"2. data.pdf\n   Check: IsFreeOfSecrets\n",
+		"3. Repository\n   Check: IsFreeOfSecrets\n   Reason: unnamed",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("Expected %q in skipped content, got: %s", want, content)

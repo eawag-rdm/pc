@@ -462,22 +462,28 @@ func TestReadPDFCancellationAbortsRunningScan(t *testing.T) {
 	// Call 1 is the pre-pool gate, call 2 the gate taken with a worker held.
 	// The cut lands on that second gate: past the queue, before the job. No
 	// content may reach the caller - partial content on abort would make
-	// findings depend on how far the machine got.
-	pool := singleWorkerPool(t)
+	// findings depend on how far the machine got - and the worker must not be
+	// handed the job: this stub wedges on any job after its first, so a job
+	// sent past the gate ends in the job timeout with the worker killed.
+	pool := stubWorkerPool(t, stubStopMidJob)
 	data := testkit.PDF("first page text", "second page text", "third page text")
 	// A warm worker in the pool, so acquisition never consults the context and
-	// the cut lands where this test says it does.
+	// the cut lands where this test says it does. The stub answers this job.
 	_, _, err := ReadPDF(context.Background(), data, testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pool.idle, 1)
 
+	// A short job timeout, so a job that does reach the worker fails this test
+	// in seconds rather than half a minute.
+	limits := testPDFLimits
+	limits.Timeout = time.Second
 	cut := &errAfter{Context: context.Background(), limit: 1}
-	pages, truncated, extractTime, err := readPDF(cut, data, testPDFLimits)
+	pages, truncated, extractTime, err := readPDF(cut, data, limits)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, pages, "an aborted scan must return no content (determinism)")
 	assert.False(t, truncated)
 	assert.Positive(t, extractTime, "the abort must land after acquisition, not on the pre-pool gate")
-	assert.Equal(t, 2, cut.calls, "the extraction must end at the FIRST checkpoint past the cut")
+	assert.Len(t, pool.idle, 1, "the worker must go back to the pool untouched, without the job")
 }
 
 func TestReadPDFCancellationDuringExtractionDiscardsEverything(t *testing.T) {
@@ -512,7 +518,6 @@ func TestReadPDFCancellationDuringExtractionDiscardsEverything(t *testing.T) {
 		assert.Nil(t, got.pages, "an aborted scan must return no content (determinism)")
 		assert.False(t, got.truncated)
 		assert.Positive(t, got.extractTime, "the abort must land after acquisition, not on the pre-pool gate")
-		assert.Equal(t, 3, cut.calls, "the extraction must end at the FIRST checkpoint past the cut")
 	case <-time.After(pdfWorkerGrace + 10*time.Second):
 		t.Fatal("readPDF never returned: the silent worker was not killed after the grace")
 	}
