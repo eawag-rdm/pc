@@ -310,13 +310,13 @@ func (h *Handler) clientAllowed(r *http.Request) bool {
 }
 
 // Concurrency is the single analysis serialization gate (concurrency = 1,
-// §4/§9). It is the front door to the same single slot guarded by analysisMu:
-// one analysis at a time. When the slot is busy, a request WAITS up to analysisBusyWait
-// (default 2s, from [server] analysisBusyWaitSeconds) for it to free; if it
-// frees in time the request proceeds, otherwise it is rejected with the
-// service_busy envelope (503) plus a Retry-After header so the frontend can
-// render a busy state and clients can back off. The slot is released when the
-// handler returns. There is no unbounded queue - the wait is capped.
+// §4/§9): one analysis at a time. When the slot is busy, a request WAITS up to
+// analysisBusyWait (default 2s, from [server] analysisBusyWaitSeconds) for it
+// to free; if it frees in time the request proceeds, otherwise it is rejected
+// with the service_busy envelope (503) plus a Retry-After header so the
+// frontend can render a busy state and clients can back off. The slot is
+// released when the handler returns. There is no unbounded queue - the wait is
+// capped.
 func (h *Handler) Concurrency(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.sem == nil {

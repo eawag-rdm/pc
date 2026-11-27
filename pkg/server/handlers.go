@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,24 +66,15 @@ type Handler struct {
 	// handler; Build only reads it.
 	rules map[string]report.RuleInfo
 
-	// analysisMu is the single serialization gate (concurrency = 1, §4/§9): it
-	// serializes the CKAN fetch and the analysis of Analyze. The Concurrency
-	// middleware's gate channel (sem) is the front door to this same single
-	// slot: it lets a request WAIT up to
-	// analysisBusyWait for the slot and rejects with service_busy on timeout, so
-	// the middleware gate and analysisMu are one coherent concurrency=1 gate
-	// rather than two overlapping ones.
-	analysisMu sync.Mutex
-
 	// limiter is the proxy-aware fixed-window rate limiter applied to /analyze
 	// only (§4). It is nil only in handler-isolation tests that never exercise
 	// the rate-limit middleware.
 	limiter *rateLimiter
-	// sem is the analysis gate (§4): a buffered channel of capacity 1, mirroring
-	// analysisMu's single slot. The Concurrency middleware acquires it (waiting up
-	// to analysisBusyWait) before the handler runs and releases it when the
-	// handler returns. A nil channel disables the gate (used by
-	// handler-isolation tests).
+	// sem is the single analysis gate (concurrency = 1, §4/§9): a buffered
+	// channel of capacity 1. The Concurrency middleware acquires it (waiting up
+	// to analysisBusyWait, then rejecting with service_busy) before the handler
+	// runs and releases it when the handler returns. A nil channel disables the
+	// gate (used by handler-isolation tests).
 	sem chan struct{}
 	// analysisBusyWait is how long the Concurrency middleware waits for the gate
 	// slot before rejecting with service_busy (503). Sourced from
@@ -110,7 +100,7 @@ type Handler struct {
 	draining atomic.Bool
 
 	// cache is the per-package on-disk result cache (nil = caching disabled).
-	// It is read and written only inside runAnalysis, under analysisMu.
+	// It is read and written only inside runAnalysis.
 	cache *resultCache
 
 	// alerter emails the admin list when the server returns a server-fault
@@ -121,7 +111,7 @@ type Handler struct {
 
 	// afterChecks is a test-only seam (nil in production) run immediately after
 	// the checks phase; formatting and diagnostics conversion still follow. It
-	// runs under analysisMu and must not call back into the handler.
+	// must not call back into the handler.
 	afterChecks func()
 }
 
@@ -275,9 +265,9 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), configuredRequestTimeout(h.pcConfig))
 	defer cancel()
 
-	// 6-9. Run the CKAN package_show + analysis under analysisMu (§9). The
-	// double fetch is collapsed (spec §5): package_show is the only call that
-	// yields package data.
+	// 6-9. Run the CKAN package_show + analysis (§9). The double fetch is
+	// collapsed (spec §5): package_show is the only call that yields package
+	// data.
 	requestID := GetRequestID(r)
 	start := time.Now()
 	h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_start",
@@ -403,8 +393,8 @@ func configuredCkanRequestTimeout(pcConfig *config.Config) time.Duration {
 // latency, waited out while holding the single analysis slot.
 const ckanProbeTimeoutCap = 5 * time.Second
 
-// runAnalysis performs an analysis under analysisMu and returns the formatted
-// JSON body plus the analyzed-file and skipped counts. On failure it returns an
+// runAnalysis performs an analysis and returns the formatted JSON body plus
+// the analyzed-file and skipped counts. On failure it returns an
 // empty body and a non-empty error catalogue code for the caller to render. The
 // run's diagnostics are its own (scanLog), so nothing of one request reaches
 // another's response (§6, §9). package_show is the single CKAN
@@ -413,13 +403,9 @@ const ckanProbeTimeoutCap = 5 * time.Second
 // preceded by a package_search freshness probe that can answer the request from
 // the cache.
 func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount int, cached bool, errCode, errMsg string) {
-	h.analysisMu.Lock()
-	defer h.analysisMu.Unlock()
-
 	// A cached result that the freshness probe still vouches for answers the
 	// request without the document fetch or the checks phase. The probe runs
-	// under analysisMu with everything else here, which costs nothing: the
-	// Concurrency middleware's single slot already serializes whole requests.
+	// in the Concurrency middleware's single slot with everything else here.
 	if cachedBody, hit := h.cachedIfFresh(ctx, packageID, token); hit {
 		return cachedBody, 0, 0, true, "", ""
 	}

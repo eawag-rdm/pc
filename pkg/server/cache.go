@@ -43,7 +43,7 @@ import (
 //
 // Writes happen only after a completed analysis and go through a same-dir
 // temp file + rename, so a crash can never leave a torn entry. Every call
-// except the boot-time clearEntriesDir is made under the handler's analysisMu,
+// except the boot-time clearEntriesDir is made in the handler's analysis gate,
 // so there is no concurrent access; the methods are nil-safe so a nil
 // *resultCache simply disables caching.
 type resultCache struct {
