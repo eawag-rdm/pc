@@ -400,7 +400,7 @@ func countInvocations(plan *checks.Plan) map[string]int {
 // in the archive-member scope.
 //
 // The section-less checks are the point: ReadMeContainsTOC has no section in
-// pc.toml or pc.toml.example, and HasNoWhiteSpace, HasFileNameSpecialChars and
+// pc.toml.example, and HasNoWhiteSpace, HasFileNameSpecialChars and
 // IsFileNameTooLong have none in testdata/test_config.toml. A translation
 // without default-rule synthesis deletes them silently, and this test is what
 // notices.
@@ -441,15 +441,11 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 	testdata["IsFreeOfKeywords@archive-member"] = 2
 
 	cases := map[string]map[string]int{
-		"../../pc.toml":                   unfiltered,
 		"../../pc.toml.example":           unfiltered,
 		"../../testdata/test_config.toml": testdata,
 	}
 	for path, want := range cases {
 		t.Run(path, func(t *testing.T) {
-			if _, err := os.Stat(path); os.IsNotExist(err) {
-				t.Skipf("%s is not in the tree (pc.toml is a local, gitignored config)", path)
-			}
 			cfg, err := config.LoadConfig(path)
 			if err != nil {
 				t.Fatalf("load config: %v", err)

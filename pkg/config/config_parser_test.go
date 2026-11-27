@@ -814,15 +814,11 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 // is exercised against the configs it is meant to gate.
 func TestParseShippedConfigsLoad(t *testing.T) {
 	for _, path := range []string{
-		"../../pc.toml",
 		"../../pc.toml.example",
 		"../../testdata/test_config.toml",
 		"../../docs/demo/demo.toml",
 	} {
 		t.Run(path, func(t *testing.T) {
-			if _, err := os.Stat(path); os.IsNotExist(err) {
-				t.Skipf("%s is not in the tree (pc.toml is a local, gitignored config)", path)
-			}
 			cfg, err := LoadConfig(path)
 			assert.NoError(t, err)
 			assert.NotNil(t, cfg)

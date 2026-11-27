@@ -3,7 +3,6 @@ package checks
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -454,14 +453,10 @@ func TestRuleMemberScopeGatesMembers(t *testing.T) {
 // unsupported scope.
 func TestCompileShippedConfigs(t *testing.T) {
 	for _, path := range []string{
-		"../../pc.toml",
 		"../../pc.toml.example",
 		"../../testdata/test_config.toml",
 	} {
 		t.Run(path, func(t *testing.T) {
-			if _, err := os.Stat(path); os.IsNotExist(err) {
-				t.Skipf("%s is not in the tree (pc.toml is a local, gitignored config)", path)
-			}
 			cfg, err := config.LoadConfig(path)
 			if err != nil {
 				t.Fatalf("load config: %v", err)
