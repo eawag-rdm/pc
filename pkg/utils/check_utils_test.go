@@ -47,7 +47,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	}
 	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
-			messages, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, nil, progress)
+			messages, _, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, nil, progress)
 			var notices []structs.Message
 			for _, m := range messages {
 				if m.TestName == "FilesPresent" {

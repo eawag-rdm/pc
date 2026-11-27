@@ -75,7 +75,7 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 }
 
 func (r lifetimeRun) run(ctx context.Context, progress utils.ProgressCallback) []structs.Message {
-	messages, _ := utils.ApplyAllChecks(ctx, r.cfg, r.plan, r.files, progress)
+	messages, _, _ := utils.ApplyAllChecks(ctx, r.cfg, r.plan, r.files, progress)
 	return messages
 }
 

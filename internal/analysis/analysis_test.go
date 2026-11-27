@@ -10,7 +10,6 @@ import (
 	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/helpers"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
@@ -83,7 +82,6 @@ func planFor(t *testing.T, cfg config.Config) *checks.Plan {
 // into, so each Run starts from the same point.
 func resetGlobalScanState() {
 	output.GlobalLogger.ClearMessages()
-	helpers.PDFTracker.Reset()
 }
 
 func isMetadataMessage(m structs.Message) bool {
@@ -253,5 +251,46 @@ func TestRun_SetsSevenZipDictionaryLimit(t *testing.T) {
 
 	if got := sevenzip.MaxDictionarySize(); got != 12345 {
 		t.Fatalf("dictionary limit = %d, want 12345", got)
+	}
+}
+
+// TestRun_PDFFilesPerRun pins that the PDF list is the run's own: two runs in a
+// row each report only their own PDFs, with no reset in between. The plan runs
+// no check, so no PDF is ever opened - the list is taken by name.
+func TestRun_PDFFilesPerRun(t *testing.T) {
+	plan := checks.NewPlan(nil)
+	for _, name := range []string{"first.pdf", "second.pdf"} {
+		files := []structs.File{
+			{Name: name, Path: "/nowhere/" + name, Suffix: ".pdf"},
+			{Name: "notes.txt", Path: "/nowhere/notes.txt", Suffix: ".txt"},
+		}
+		res := Run(context.Background(), config.Config{}, plan, files, nil, nil)
+		if len(res.PDFFiles) != 1 || res.PDFFiles[0] != name {
+			t.Errorf("run over %s: PDFFiles = %q, want [%q]", name, res.PDFFiles, name)
+		}
+	}
+}
+
+// TestRun_Transient pins Result.Transient: true exactly when a message of the
+// run is Transient - the flag the server's cache gate reads.
+func TestRun_Transient(t *testing.T) {
+	for _, transient := range []bool{false, true} {
+		def := checks.CheckDef{
+			Name:   "skipRepo",
+			Scopes: checks.ScopesOf(checks.ScopeRepository),
+			RunRepository: func(_ context.Context, repo structs.Repository, _ *checks.Batch, _ []*checks.BoundRule) []structs.Message {
+				return []structs.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: transient}}
+			},
+		}
+		plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
+			Def:   &def,
+			Batch: &checks.Batch{},
+			Rules: []*checks.BoundRule{{Rule: "skipRepo"}},
+		}}})
+		files := []structs.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
+		res := Run(context.Background(), config.Config{}, plan, files, buildMetadata(), nil)
+		if res.Transient != transient {
+			t.Errorf("a run whose skip has Transient=%v: Result.Transient = %v", transient, res.Transient)
+		}
 	}
 }

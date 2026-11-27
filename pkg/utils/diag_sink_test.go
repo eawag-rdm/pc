@@ -110,7 +110,7 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	})
 
 	plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeFile: {panicking}})
-	_, diags := ApplyAllChecks(ctx, config.Config{}, plan, files, nil)
+	_, diags, _ := ApplyAllChecks(ctx, config.Config{}, plan, files, nil)
 
 	if len(diags) == 0 {
 		t.Fatal("a cancelled run dropped the diagnostics its workers had already produced")
@@ -242,7 +242,7 @@ func TestProgressReturnsDiagnostics(t *testing.T) {
 	bufferedGlobal(t)
 
 	files := writeTempFiles(t, 3)
-	_, diags := ApplyAllChecks(context.Background(), config.Config{},
+	_, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
 		panickingPlan(checks.ScopeFile), files, func(structs.Progress) {})
 
 	assertPanicDiagnostic(t, diags)
@@ -269,7 +269,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	}}})
 
 	files := writeTempFiles(t, 1)
-	messages, diags := ApplyAllChecks(context.Background(), config.Config{}, plan, files, nil)
+	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, files, nil)
 	assertPanicDiagnostic(t, diags)
 	assertNotInGlobal(t, "internal error")
 	skips := panicSkips(messages)
@@ -292,7 +292,7 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	}
 	files := []structs.File{{Path: path, Name: "member.zip", IsArchive: true}}
 
-	messages, diags := ApplyAllChecks(context.Background(), config.Config{},
+	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
 		panickingPlan(checks.ScopeArchiveMember), files, nil)
 	assertPanicDiagnostic(t, diags)
 	assertNotInGlobal(t, "internal error")

@@ -135,21 +135,6 @@ func TestFileTracker_AddFileIfPDF_MultipleFiles(t *testing.T) {
 	}
 }
 
-func TestPDFTracker_GlobalInstance(t *testing.T) {
-	// Test that the global PDFTracker is properly initialized
-	if PDFTracker == nil {
-		t.Fatal("PDFTracker global instance is nil")
-	}
-
-	if PDFTracker.Header != "=== PDF Files ===" {
-		t.Errorf("Expected header '=== PDF Files ===', got '%s'", PDFTracker.Header)
-	}
-
-	if PDFTracker.files == nil {
-		t.Error("PDFTracker Files slice not initialized")
-	}
-}
-
 func TestFileTracker_EdgeCases(t *testing.T) {
 	tracker := NewFileTracker("Test")
 

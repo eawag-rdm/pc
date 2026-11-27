@@ -11,7 +11,6 @@ import (
 
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/helpers"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -296,7 +295,7 @@ func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, nu
 // for the same reason.
 func applyFileChecks(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, files []structs.File, begin func(int) func(int)) []structs.Message {
 	for _, file := range files {
-		helpers.PDFTracker.AddFileIfPDF("", file)
+		sink.pdfs.AddFileIfPDF("", file)
 	}
 	marks := sink.rules.local(checks.ScopeFile, entries)
 	workItems := filterChecksForFiles(entries, checks.ScopeFile, files, marks)
@@ -586,7 +585,7 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 		if ctx.Err() != nil {
 			break
 		}
-		helpers.PDFTracker.AddFileIfPDF(archiveFile.Name+" -> ", archivedFile)
+		sink.pdfs.AddFileIfPDF(archiveFile.Name+" -> ", archivedFile)
 
 		for _, entry := range scratch.match(entries, archivedFile) {
 			ret, failed := safeRunCheck(ctx, sink, entry, archivedFile, checks.ScopeArchiveFileList)
@@ -931,7 +930,11 @@ func noFilesNotice() structs.Message {
 // output.GlobalLogger, so a caller wanting everything must drain that too -
 // internal/analysis.Run does exactly that and returns the union. See
 // structs.Diagnostic for who may see which.
-func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File, progress ProgressCallback) ([]structs.Message, []structs.Diagnostic) {
+//
+// The third return value is the run's PDF list: top-level files named like a
+// PDF in input order, then archive members ("archive -> member") in the order
+// the archive walks reached them, which varies with the pool.
+func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File, progress ProgressCallback) ([]structs.Message, []structs.Diagnostic, []string) {
 	if plan == nil {
 		panic("utils: ApplyAllChecks requires a compiled *checks.Plan")
 	}
@@ -1032,5 +1035,5 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 	if ctx.Err() == nil {
 		diagnostics = append(diagnostics, sink.rules.diagnostics()...)
 	}
-	return messages, diagnostics
+	return messages, diagnostics, sink.pdfs.SnapshotFiles()
 }

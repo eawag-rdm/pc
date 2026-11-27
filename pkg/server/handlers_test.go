@@ -671,8 +671,8 @@ func TestAccessLog_RecordsPackageID(t *testing.T) {
 // makePDFCKAN returns a fakeCKAN whose package_show serves a single url_type=
 // "upload" PDF resource that resolves to a real file on disk under a temp
 // storage root, plus a PC config pointing at that storage root. This exercises
-// the PDFTracker append path (helpers.PDFTracker.AddFileIfPDF) and the snapshot
-// read in the handler, which is where Reviewer 1's data race lives.
+// the run's PDF list, from AddFileIfPDF in the engine to res.PDFFiles in the
+// handler.
 func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 	t.Helper()
 
@@ -715,10 +715,9 @@ func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 
 // TestHandler_Analyze_ConcurrentPDF_RaceClean drives many concurrent analyses of
 // a PDF-bearing package through the real handler. It must be green under
-// `go test -race`: the per-request reset (PDFTracker.Reset / GlobalLogger.Clear),
-// the AddFileIfPDF append during checks, and the snapshot read for the response
-// body are serialized by analysisMu, so there is no unsynchronized read of the
-// tracker's file slice and no cross-request data bleed (§6, §9).
+// `go test -race`, and each response must list only its own run's PDF: the
+// list is per run (analysis.Result.PDFFiles), and the GlobalLogger reset is
+// serialized by analysisMu, so there is no cross-request data bleed (§6, §9).
 func TestHandler_Analyze_ConcurrentPDF_RaceClean(t *testing.T) {
 	ckan, pcConfig := makePDFCKAN(t)
 	defer ckan.Close()

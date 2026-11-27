@@ -334,8 +334,8 @@ func (h *Handler) clientAllowed(r *http.Request) bool {
 
 // Concurrency is the single analysis serialization gate (concurrency = 1,
 // §4/§9). It is the front door to the same single slot guarded by analysisMu:
-// only one analysis at a time may touch the process-global GlobalLogger/
-// PDFTracker. When the slot is busy, a request WAITS up to analysisBusyWait
+// only one analysis at a time may touch the process-global GlobalLogger.
+// When the slot is busy, a request WAITS up to analysisBusyWait
 // (default 2s, from [server] analysisBusyWaitSeconds) for it to free; if it
 // frees in time the request proceeds, otherwise it is rejected with the
 // service_busy envelope (503) plus a Retry-After header so the frontend can

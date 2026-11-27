@@ -36,6 +36,16 @@ func Skip(src Source, reason string) Message {
 	return Message{Content: reason, Source: src, Skipped: true}
 }
 
+// AnyTransient reports whether any of msgs records something the scan could not read.
+func AnyTransient(msgs []Message) bool {
+	for _, m := range msgs {
+		if m.Transient {
+			return true
+		}
+	}
+	return false
+}
+
 // define a method for displaying the message
 func (m Message) Format() string {
 	switch m.Source.(type) {

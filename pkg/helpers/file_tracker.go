@@ -7,6 +7,9 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
+// FileTracker lists the files named like PDFs, in the order they were added.
+// Its zero value is ready to use. Each run owns one (the engine's run state in
+// pkg/utils); it is safe for concurrent use.
 type FileTracker struct {
 	// files is unexported on purpose: it is mutated under mu, so an exported
 	// field would be a racy bypass of SnapshotFiles.
@@ -32,22 +35,11 @@ func (ft *FileTracker) AddFileIfPDF(note string, file structs.File) {
 	}
 }
 
-// Reset clears the tracked files so the tracker can be reused. The server calls
-// this at the top of each request because PDFTracker is process-global and would
-// otherwise leak PDF notes across requests.
-func (ft *FileTracker) Reset() {
-	ft.mu.Lock()
-	defer ft.mu.Unlock()
-	ft.files = make([]string, 0)
-}
-
 // SnapshotFiles returns a copy of the tracked files taken under the tracker's
 // lock. It is the only way out of the tracker: ft.files is mutated under ft.mu
-// by Reset and AddFileIfPDF, so any unsynchronized read would be a data race.
+// by AddFileIfPDF, so any unsynchronized read would be a data race.
 func (ft *FileTracker) SnapshotFiles() []string {
 	ft.mu.Lock()
 	defer ft.mu.Unlock()
 	return append([]string(nil), ft.files...)
 }
-
-var PDFTracker = NewFileTracker("=== PDF Files ===")

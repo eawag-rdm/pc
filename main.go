@@ -19,7 +19,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/helpers"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
 	htmlformatter "github.com/eawag-rdm/pc/pkg/output/html"
@@ -245,7 +244,7 @@ func main() {
 				// Get collector name from config
 				collectorName := generalConfig.Operation["main"].Collector
 
-				jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), helpers.PDFTracker.SnapshotFiles(), res.Diagnostics)
+				jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), res.PDFFiles, res.Diagnostics)
 				if err != nil {
 					scanErrors <- fmt.Errorf("formatting error: %v", err)
 					return
@@ -319,7 +318,7 @@ func main() {
 
 		// Generate JSON result (needed for HTML and JSON output)
 		formatter := jsonformatter.NewJSONFormatter()
-		jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), helpers.PDFTracker.SnapshotFiles(), res.Diagnostics)
+		jsonResult, err := formatter.FormatResults(*folder_or_url, collectorName, res.Messages, len(files), res.PDFFiles, res.Diagnostics)
 		if err != nil {
 			outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
 			os.Exit(1)

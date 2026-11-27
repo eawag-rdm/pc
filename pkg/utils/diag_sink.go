@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/pkg/helpers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -24,11 +25,13 @@ import (
 // It is the run's whole diagnostic state, not just its list: rules carries the
 // marks the selection passes leave behind, which become diagnostics of their own
 // when the run ends. A nil rules is reporting OFF - the zero value every test
-// and benchmark sink has.
+// and benchmark sink has. pdfs is the run's PDF list (pdf_files in the
+// report); its zero value is an empty tracker, so every sink has one.
 type diagSink struct {
 	mu    sync.Mutex
 	items []structs.Diagnostic
 	rules *ruleReport
+	pdfs  helpers.FileTracker
 }
 
 // newDiagnostic is the single construction site of a structs.Diagnostic in this

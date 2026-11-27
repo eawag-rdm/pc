@@ -1,7 +1,6 @@
 // Package analysis is the single entry point for RUNNING the checks, shared by
 // the CLI and the server: callers collect files, call Run, and render its
-// Result. Taking the helpers.PDFTracker snapshot is still the caller's; the
-// global logger is drained HERE (see Run).
+// Result. The global logger is drained HERE (see Run).
 //
 // internal because the signature is provisional: it changes with the
 // check-rules rework, which makes check results value-returned.
@@ -34,6 +33,13 @@ type Result struct {
 	// watch. Frontends route these to their operator channel; structs.Diagnostic
 	// documents which of them may also be acknowledged to a depositor.
 	Diagnostics []structs.Diagnostic
+	// PDFFiles is the run's PDF list (utils.ApplyAllChecks says in which
+	// order). It belongs to this run alone: nothing carries it across runs.
+	PDFFiles []string
+	// Transient reports whether any of Messages records something the scan
+	// could not read this time, which makes the result unfit for a cache.
+	// A message a caller appends afterwards is not counted.
+	Transient bool
 }
 
 // Run executes the metadata checks and then the file check pipeline over files,
@@ -77,12 +83,15 @@ func Run(ctx context.Context, cfg config.Config, plan *checks.Plan, files []stru
 	sevenzip.SetMaxDictionarySize(uint64(totalMemory))
 
 	messages := metadata.RunChecks(md)
-	fileMessages, diagnostics := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
+	fileMessages, diagnostics, pdfs := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
+	messages = append(messages, fileMessages...)
 	// Diagnostics are GROUPED, not chronological: everything drained from the
 	// global first, then everything the engine returned. Each item carries its
 	// own emission Timestamp for a consumer that needs the real order.
 	return Result{
-		Messages:    append(messages, fileMessages...),
+		Messages:    messages,
 		Diagnostics: append(output.GlobalLogger.Drain(), diagnostics...),
+		PDFFiles:    pdfs,
+		Transient:   structs.AnyTransient(messages),
 	}
 }

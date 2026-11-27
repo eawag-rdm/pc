@@ -114,7 +114,7 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	plan := compilePlan(t, *cfg)
 
 	resetGlobalScanState()
-	want, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(structs.Progress) {})
+	want, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(structs.Progress) {})
 
 	// Only the tick is guarded - the phase announcements run unguarded on this
 	// goroutine - so panic on the tick alone: the file phase's reports with work
@@ -122,7 +122,7 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	// the counter needs no synchronisation.
 	panics := 0
 	resetGlobalScanState()
-	got, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(p structs.Progress) {
+	got, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(p structs.Progress) {
 		if p.Phase == structs.PhaseFileChecks && !p.Start {
 			panics++
 			panic("boom: simulated progress callback bug")
