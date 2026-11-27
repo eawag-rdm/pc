@@ -42,7 +42,7 @@ func bufferedGlobal(t *testing.T) {
 // still fails if the emission under test goes to the global.
 func assertNotInGlobal(t *testing.T, substr string) {
 	t.Helper()
-	for _, d := range output.GlobalLogger.GetMessages() {
+	for _, d := range output.GlobalLogger.Drain() {
 		if strings.Contains(d.Message, substr) {
 			t.Errorf("pkg/utils wrote this diagnostic to the global logger: %+v", d)
 		}

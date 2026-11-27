@@ -234,7 +234,7 @@ func TestRun_MergesGlobalAndEngineDiagnostics(t *testing.T) {
 	if !fromEngine {
 		t.Errorf("Run did not merge the diagnostics the engine returned, got %v", res.Diagnostics)
 	}
-	if buffered := output.GlobalLogger.GetMessages(); len(buffered) != 0 {
+	if buffered := output.GlobalLogger.Drain(); len(buffered) != 0 {
 		t.Errorf("Run must drain the buffer, it still holds %v", buffered)
 	}
 }

@@ -64,8 +64,7 @@ type Result struct {
 // concatenates the engine's own returned diagnostics. Frontends therefore
 // reassemble nothing; when the remaining producers move to the value channel,
 // the drain is one line to delete. The drain is Logger.Drain (take and clear
-// under one lock), never GetMessages + ClearMessages, which would drop anything
-// emitted between the two calls.
+// under one lock), so nothing emitted meanwhile is dropped.
 //
 // NOT SAFE FOR CONCURRENT USE, and the reason is not local: the drained buffer
 // is process-global, so two Runs in flight steal each other's diagnostics. The

@@ -21,8 +21,9 @@ import (
 var anchoredChecks = []string{"IsFreeOfKeywords", "IsValidName", "HasReadme"}
 
 // AnchoredChecks returns, as a copy, the checks that must be explicitly
-// configured for a config to load. Fixtures derive their anchor declarations
-// from it, so adding an anchor cannot desynchronise them.
+// configured for a config to load. Only test fixtures call it, in several
+// packages: they derive their anchor declarations from it, so adding an anchor
+// cannot desynchronise them.
 func AnchoredChecks() []string {
 	return append([]string(nil), anchoredChecks...)
 }

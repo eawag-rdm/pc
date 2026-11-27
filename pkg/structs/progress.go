@@ -32,8 +32,9 @@ var progressPhaseNames = [...]string{"file", "archive-file-list", "archive-conte
 // end, and a constant index out of an array's range does not compile.
 var _ = [1]struct{}{}[len(progressPhaseNames)-(int(phaseEnd)-1)]
 
-// String returns the phase's debug name - what a log line or a test failure
-// prints. The text a user reads is worded by the frontend.
+// String returns the phase's debug name, for test failures: the tui and
+// analysis tests print it, and the tui test walks the phase set by it. The
+// text a user reads is worded by the frontend.
 func (p ProgressPhase) String() string {
 	if i := int(p) - 1; i >= 0 && i < len(progressPhaseNames) {
 		return progressPhaseNames[i]

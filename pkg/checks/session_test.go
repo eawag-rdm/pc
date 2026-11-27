@@ -251,7 +251,7 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 			t.Errorf("unexpected message after the removal: %+v", m)
 		}
 	}
-	for _, d := range output.GlobalLogger.GetMessages() {
+	for _, d := range output.GlobalLogger.Drain() {
 		if strings.Contains(d.Message, "IsFreeOfSecrets") {
 			t.Errorf("unexpected warning after the removal: %+v", d)
 		}

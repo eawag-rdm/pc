@@ -31,7 +31,7 @@ func fixtureReport() *report.Report {
 // header, the section bar, both lists, the details of every subject and check,
 // and every other panel. Texts keep their tview tags.
 func TestTUIGolden(t *testing.T) {
-	a := NewApp(fixtureReport())
+	a := newTestApp(fixtureReport())
 	var sb strings.Builder
 	section := func(title, text string) {
 		fmt.Fprintf(&sb, "== %s ==\n%s\n", title, strings.TrimRight(text, "\n"))

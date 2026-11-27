@@ -63,32 +63,10 @@ func (l *Logger) FileWarningOf(file structs.File, format string, args ...interfa
 	l.log(structs.DiagWarning, file.GetDisplayName(), &file, format, args...)
 }
 
-// Error prints error messages to appropriate stream
-func (l *Logger) Error(format string, args ...interface{}) {
-	l.log(structs.DiagError, "", nil, format, args...)
-}
-
-// Info prints info messages to appropriate stream
-func (l *Logger) Info(format string, args ...interface{}) {
-	l.log(structs.DiagInfo, "", nil, format, args...)
-}
-
-// GetMessages returns a COPY of the captured messages, leaving the buffer
-// intact - the non-destructive peek, where Drain is the destructive take that
-// production uses. It exists for callers that must observe the buffer without
-// consuming it (chiefly tests asserting that a package wrote nothing to it).
-// The copy is what keeps the buffer out of the caller's hands.
-func (l *Logger) GetMessages() []LogMessage {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]LogMessage(nil), l.messages...)
-}
-
 // Drain takes the captured messages and clears the buffer in one critical
-// section. Callers that both read and reset - the run entry point, which turns
-// the buffer into part of its returned Result - must use this rather than
-// GetMessages followed by ClearMessages: between those two calls a diagnostic
-// emitted by a still-running goroutine would be dropped.
+// section, so a diagnostic emitted by a still-running goroutine is either in
+// this drain or left for the next one, never dropped. The run entry point
+// turns the drained buffer into part of its returned Result.
 func (l *Logger) Drain() []LogMessage {
 	l.mu.Lock()
 	defer l.mu.Unlock()

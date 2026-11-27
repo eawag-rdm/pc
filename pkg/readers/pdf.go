@@ -167,7 +167,6 @@ var pdfRuntime struct {
 	err         error
 	lastAttempt time.Time
 	cooldown    time.Duration
-	initialized atomic.Bool
 }
 
 // initFn builds the pool; a var so tests can inject init failures.
@@ -198,7 +197,6 @@ func pdfPoolSlow() (*pdfWorkerPool, error) {
 	// Stamped AFTER the attempt: a slow init must not burn its own cooldown
 	// (a failure taking longer than the window would be retried immediately).
 	pdfRuntime.lastAttempt = time.Now()
-	pdfRuntime.initialized.Store(true)
 	if err == nil && pool == nil {
 		err = errors.New("pdf runtime returned no pool")
 	}
@@ -730,13 +728,6 @@ func (l *pdfWorkerLog) tail() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return strings.TrimSpace(string(l.buf))
-}
-
-// pdfRuntimeInitialized reports whether the lazy runtime was ever started
-// (test hook for the zero-PDF-run guarantee). Atomic so the probe is safe
-// from any goroutine, without taking the init mutex.
-func pdfRuntimeInitialized() bool {
-	return pdfRuntime.initialized.Load()
 }
 
 // ctxCause is ctx.Err() with a guaranteed non-nil result: a Done channel that

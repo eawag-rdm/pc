@@ -662,7 +662,7 @@ func TestRequestNeverLeaksToken(t *testing.T) {
 	output.GlobalLogger.SetJSONMode(true)
 	output.GlobalLogger.ClearMessages()
 	_, _ = Request(context.Background(), reqURL, secretToken, true)
-	for _, m := range output.GlobalLogger.GetMessages() {
+	for _, m := range output.GlobalLogger.Drain() {
 		if strings.Contains(m.Message, secretToken) || strings.Contains(m.Message, "secret-package") {
 			t.Errorf("JSON log message leaked a secret/URL: %q", m.Message)
 		}
@@ -702,7 +702,7 @@ func TestCkanCollectorMissingAttrsNoPanic(t *testing.T) {
 					"CkanCollector": {Attrs: tt.attrs},
 				},
 			}
-			_, err := CkanCollector(context.Background(), "some-package", cfg)
+			_, err := CkanPackageShow(context.Background(), "some-package", cfg)
 			if err == nil {
 				t.Fatalf("expected an error, got nil")
 			}
@@ -743,8 +743,8 @@ func TestCkanCollectorMissingSectionNoPanic(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// CkanCollector must return an error, not panic.
-			_, err := CkanCollector(context.Background(), "pkg", tt.cfg)
+			// CkanPackageShow must return an error, not panic.
+			_, err := CkanPackageShow(context.Background(), "pkg", tt.cfg)
 			if err == nil {
 				t.Fatalf("expected an error for a missing CkanCollector section, got nil")
 			}
@@ -1198,7 +1198,7 @@ func TestRequestContextDeadlineAborts(t *testing.T) {
 	}
 }
 
-// TestRequestEscapesPackageID asserts CkanCollector url.QueryEscapes the package
+// TestRequestEscapesPackageID asserts CkanPackageShow url.QueryEscapes the package
 // id when building the package_show URL (spec §2): a crafted id arrives at CKAN
 // escaped, not as raw query syntax.
 func TestRequestEscapesPackageID(t *testing.T) {
@@ -1221,7 +1221,7 @@ func TestRequestEscapesPackageID(t *testing.T) {
 		},
 	}
 	// A space must be percent-encoded by QueryEscape (+), proving escaping ran.
-	_, _ = CkanCollector(context.Background(), "a b", cfg)
+	_, _ = CkanPackageShow(context.Background(), "a b", cfg)
 	if !strings.Contains(gotRawQuery, "id=a+b") {
 		t.Errorf("expected escaped query id=a+b, got raw query %q", gotRawQuery)
 	}

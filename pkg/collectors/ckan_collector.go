@@ -641,15 +641,3 @@ func CkanFilesFromResult(result map[string]interface{}, config config.Config) ([
 
 	return files, nil
 }
-
-// CkanCollector fetches a package's files in one step: the single package_show
-// call plus the file mapping. Callers that also need the metadata document
-// should call CkanPackageShow and CkanFilesFromResult separately to avoid a
-// second fetch.
-func CkanCollector(ctx context.Context, package_id string, config config.Config) ([]structs.File, error) {
-	result, err := CkanPackageShow(ctx, package_id, config)
-	if err != nil {
-		return nil, err
-	}
-	return CkanFilesFromResult(result, config)
-}

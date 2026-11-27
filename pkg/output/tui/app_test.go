@@ -11,6 +11,14 @@ import (
 	"github.com/rivo/tview"
 )
 
+// newTestApp is the app main.go shows when a scan ends: NewScanningApp, then
+// the report UpdateData hands the event loop.
+func newTestApp(data *report.Report) *App {
+	app := NewScanningApp()
+	app.showReport(data)
+	return app
+}
+
 // TestRulesPanelRendersRuleAttribution asserts the RENDERED details text after
 // switching to the Rules section, not the section index.
 //
@@ -27,7 +35,7 @@ func TestRulesPanelRendersRuleAttribution(t *testing.T) {
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'SECRET'", "sensitive-content"),
 	}, archive)
 
-	app := NewApp(data)
+	app := newTestApp(data)
 
 	app.selectedLeftPanel = 7
 	app.switchToSelectedLeftPanel()
@@ -60,7 +68,7 @@ func TestRulesPanelRendersRuleAttribution(t *testing.T) {
 // TestRulesPanelEmptyState pins the guard for a run without rule attribution:
 // the panel renders its own placeholder instead of an empty document.
 func TestRulesPanelEmptyState(t *testing.T) {
-	app := NewApp(buildReport(nil))
+	app := newTestApp(buildReport(nil))
 
 	app.selectedLeftPanel = 7
 	app.switchToSelectedLeftPanel()
@@ -80,7 +88,7 @@ func TestRulesPanelEmptyState(t *testing.T) {
 // last section before Rules, so one step right must land on Rules (7) and a
 // further step must not move past it.
 func TestRulesSectionIsReachable(t *testing.T) {
-	app := NewApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]structs.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", "sensitive-content"),
 	}))
 
@@ -244,9 +252,9 @@ func TestAppWithEmptyData(t *testing.T) {
 	}
 }
 
-// TestAppWithNilData pins that NewApp takes nil as an empty report.
-func TestAppWithNilData(t *testing.T) {
-	app := NewApp(nil)
+// TestScanningAppStartsEmpty pins the screen before a report arrives.
+func TestScanningAppStartsEmpty(t *testing.T) {
+	app := NewScanningApp()
 	if n := app.subjectsList.GetItemCount(); n != 0 {
 		t.Errorf("subjects list has %d items, want 0", n)
 	}
@@ -261,7 +269,7 @@ func TestAppWithNilData(t *testing.T) {
 // a rule without one.
 func TestSubjectDetailsRuleMessage(t *testing.T) {
 	file := localFile("notes.txt")
-	app := NewApp(report.Build([]structs.Message{
+	app := newTestApp(report.Build([]structs.Message{
 		found(file, "IsFreeOfKeywords", "hit 1", "words"),
 		found(file, "IsFreeOfKeywords", "hit 2", "words", "plain"),
 	}, nil, []structs.File{file}, nil, map[string]report.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
@@ -310,7 +318,7 @@ func TestAppDataCounting(t *testing.T) {
 		{Level: structs.DiagWarning, Message: "Warning 1", Timestamp: testStamp},
 	}, []structs.File{file1, file2, localFile("binary1.bin"), localFile("binary2.exe"), localFile("clean.txt")}, nil, nil, testTime)
 
-	app := NewApp(data)
+	app := newTestApp(data)
 
 	info := app.info.GetText(true)
 	for _, want := range []string{
@@ -333,7 +341,7 @@ func TestAppDataCounting(t *testing.T) {
 // its own findings.
 func TestSameNamedMembersStaySeparate(t *testing.T) {
 	zipA, zipB := localFile("a/data.zip"), localFile("b/data.zip")
-	app := NewApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]structs.Message{
 		found(memberOf(zipA, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'password' in line 1"),
 		found(memberOf(zipB, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'token' in line 2"),
 	}, zipA, zipB))
@@ -362,7 +370,7 @@ func TestSameNamedMembersStaySeparate(t *testing.T) {
 // TestRepositoryApartFromFileNamedRepository pins that a file named
 // repository and the repository are two entries with their own findings.
 func TestRepositoryApartFromFileNamedRepository(t *testing.T) {
-	app := NewApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]structs.Message{
 		found(localFile("repository"), "IsValidName", "File name 'repository' has no extension"),
 		found(structs.Repository{}, "HasReadme", "No ReadMe file found in the package."),
 	}))
@@ -409,7 +417,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 		{Level: structs.DiagError, Message: taggedName, Timestamp: testStamp},
 		{Level: structs.DiagWarning, Message: taggedName, Timestamp: testStamp},
 	}
-	app := NewApp(report.Build(msgs, diags, []structs.File{archive}, []structs.File{member}, nil, testTime))
+	app := newTestApp(report.Build(msgs, diags, []structs.File{archive}, []structs.File{member}, nil, testTime))
 
 	tests := []struct {
 		name   string
@@ -450,7 +458,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 // TestTaggedSubjectNameResolves pins that only the displayed list text is
 // escaped: selecting the entry must still open the subject's details.
 func TestTaggedSubjectNameResolves(t *testing.T) {
-	app := NewApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]structs.Message{
 		found(localFile("0first.txt"), "IsValidName", "first"),
 		found(localFile(taggedName), "IsValidName", "bad name"),
 	}))
@@ -469,7 +477,7 @@ func TestTaggedSubjectNameResolves(t *testing.T) {
 // TestTaggedCheckNameListed pins that the checks list shows a tag-like check
 // name literally.
 func TestTaggedCheckNameListed(t *testing.T) {
-	app := NewApp(buildReport([]structs.Message{found(localFile("x.txt"), taggedName, "m")}))
+	app := newTestApp(buildReport([]structs.Message{found(localFile("x.txt"), taggedName, "m")}))
 	if main, _ := app.checksList.GetItemText(0); shown(main) != taggedName+" (1)" {
 		t.Errorf("checks list entry shown as %q, want %q", shown(main), taggedName+" (1)")
 	}

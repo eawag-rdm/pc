@@ -14,9 +14,8 @@
 // literals skip the regex engine and are matched by substring scan. Under
 // ignoreCase that scan needs a case-folded subject, which the CALLER owns: it
 // puts each subject into a Scratch once and matches every selector against that
-// Scratch. Callers that match case-sensitively need no Scratch and pay nothing
-// for it; the folding is lazy, so even a Scratch caller pays nothing until a
-// fold pattern actually needs the folded bytes.
+// Scratch. The folding is lazy, so a caller pays nothing until a fold pattern
+// actually needs the folded bytes.
 //
 // The package is a leaf: it imports nothing else in this repo, so config,
 // readers and checks may all import it.
@@ -161,18 +160,16 @@ type pattern struct {
 	mode  uint8
 }
 
-func (p *pattern) match(subject string, sc *Scratch) bool {
+func (p *pattern) match(sc *Scratch) bool {
 	switch p.mode {
 	case modeLiteral:
-		return strings.Contains(subject, p.lit)
+		return strings.Contains(sc.subject, p.lit)
 	case modeLiteralFold:
-		if sc != nil {
-			if lowered, ok := sc.lowered(); ok {
-				return bytes.Contains(lowered, p.litLo)
-			}
+		if lowered, ok := sc.lowered(); ok {
+			return bytes.Contains(lowered, p.litLo)
 		}
 	}
-	return p.re.MatchString(subject)
+	return p.re.MatchString(sc.subject)
 }
 
 // Selector decides whether one subject is admitted. The zero value is the empty
@@ -344,26 +341,13 @@ func lowerASCII(s string) []byte {
 	return b
 }
 
-// Match reports whether subject is admitted: rejected by any exclude pattern,
-// otherwise admitted by any include pattern, and admitted outright when there
-// is no include pattern.
-//
-// Under ignoreCase, literal patterns fall back to the regex engine here because
-// there is no folded subject to scan. Hot loops should use a Scratch.
-func (s *Selector) Match(subject string) bool {
-	return s.admit(subject, nil)
-}
-
-// MatchScratch is Match for callers that run several selectors over one
-// subject: the subject comes from the Scratch (see Scratch.Set), which folds it
-// at most once however many selectors read it.
+// MatchScratch reports whether the Scratch's subject (see Scratch.Set) is
+// admitted: rejected by any exclude pattern, otherwise admitted by any include
+// pattern, and admitted outright when there is no include pattern. The Scratch
+// folds the subject at most once however many selectors read it.
 func (s *Selector) MatchScratch(sc *Scratch) bool {
-	return s.admit(sc.subject, sc)
-}
-
-func (s *Selector) admit(subject string, sc *Scratch) bool {
 	for i := range s.exclude {
-		if s.exclude[i].match(subject, sc) {
+		if s.exclude[i].match(sc) {
 			return false
 		}
 	}
@@ -371,7 +355,7 @@ func (s *Selector) admit(subject string, sc *Scratch) bool {
 		return true
 	}
 	for i := range s.include {
-		if s.include[i].match(subject, sc) {
+		if s.include[i].match(sc) {
 			return true
 		}
 	}
@@ -417,9 +401,6 @@ func (sc *Scratch) Set(subject string) {
 	sc.subject = subject
 	sc.valid = false
 }
-
-// Subject returns the subject the scratch currently carries.
-func (sc *Scratch) Subject() string { return sc.subject }
 
 // lowered folds the subject once per Set. ok is false when the subject holds a
 // rune that RE2's Unicode simple folding maps onto ASCII but an ASCII fold does

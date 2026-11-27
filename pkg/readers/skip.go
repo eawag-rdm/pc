@@ -86,6 +86,8 @@ var skipKindNames = [skipKindEnd]string{
 	SkipPDFTruncated:       "SkipPDFTruncated",
 }
 
+// String names the kind in the typed-skip golden the readers and checks tests
+// share (testdata/acks_skips.golden); production never formats a kind.
 func (k SkipKind) String() string {
 	if k < skipKindEnd && skipKindNames[k] != "" {
 		return skipKindNames[k]

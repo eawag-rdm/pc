@@ -271,7 +271,6 @@ func savePDFRuntime(t *testing.T) {
 	t.Helper()
 	savedInit, savedBase := initFn, pdfInitCooldown
 	savedReady := pdfRuntime.ready.Load()
-	savedInitialized := pdfRuntime.initialized.Load()
 	pdfRuntime.mu.Lock()
 	savedPool, savedErr := pdfRuntime.pool, pdfRuntime.err
 	savedAttempt, savedCooldown := pdfRuntime.lastAttempt, pdfRuntime.cooldown
@@ -283,7 +282,6 @@ func savePDFRuntime(t *testing.T) {
 		pdfRuntime.lastAttempt, pdfRuntime.cooldown = savedAttempt, savedCooldown
 		pdfRuntime.mu.Unlock()
 		pdfRuntime.ready.Store(savedReady)
-		pdfRuntime.initialized.Store(savedInitialized)
 	})
 }
 
@@ -295,6 +293,14 @@ func resetPDFRuntime() {
 	defer pdfRuntime.mu.Unlock()
 	pdfRuntime.pool, pdfRuntime.err = nil, nil
 	pdfRuntime.lastAttempt, pdfRuntime.cooldown = time.Time{}, 0
+}
+
+// pdfRuntimeInitialized reports whether the lazy runtime was ever started,
+// failed attempts included: every attempt stamps lastAttempt.
+func pdfRuntimeInitialized() bool {
+	pdfRuntime.mu.Lock()
+	defer pdfRuntime.mu.Unlock()
+	return !pdfRuntime.lastAttempt.IsZero()
 }
 
 // pdfRuntimeSnapshot reads the memoized failure state under the mutex.

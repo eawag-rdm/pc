@@ -23,6 +23,13 @@ func anchoredConfig(rules []config.RuleSpec) config.Config {
 
 // compileAnchored compiles an anchoredConfig against the real registry, the way
 // both frontends do at startup.
+// admits runs sel over one subject through a Scratch, as the dispatch does.
+func admits(sel *selector.Selector, subject string) bool {
+	var sc selector.Scratch
+	sc.Set(subject)
+	return sel.MatchScratch(&sc)
+}
+
 func compileAnchored(t *testing.T, cfg config.Config) *Plan {
 	t.Helper()
 	plan, err := Compile(&cfg, NewRegistry())
@@ -383,10 +390,10 @@ func TestBuildMemberAdmissionTwoRules(t *testing.T) {
 	}
 	// Subject "path": the union carries member-path literals, so matching it
 	// against a base name would skip every nested member.
-	if !batch.admit.Match("data/one.csv") || !batch.admit.Match("raw/two.csv") {
+	if !admits(batch.admit, "data/one.csv") || !admits(batch.admit, "raw/two.csv") {
 		t.Error("the union must admit the members of both rules, matched by PATH")
 	}
-	if batch.admit.Match("docs/three.csv") {
+	if admits(batch.admit, "docs/three.csv") {
 		t.Error("the union must skip a member no rule can match")
 	}
 	// A member rule's dispatch gate admits every ARCHIVE: the selector
@@ -431,7 +438,7 @@ func TestRuleMemberScopeGatesMembers(t *testing.T) {
 	if rule.Member == nil {
 		t.Fatal("the member gate must carry the rule's selector")
 	}
-	if !rule.Member.Match("one.csv") || rule.Member.Match("two.txt") {
+	if !admits(rule.Member, "one.csv") || admits(rule.Member, "two.txt") {
 		t.Error("the member gate must match the pattern against members")
 	}
 	// One member rule: the iterator filters through that rule's own selector.

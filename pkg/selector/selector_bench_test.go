@@ -67,10 +67,12 @@ func BenchmarkSelectorLiteral1000(b *testing.B) {
 	sel := benchSelector(b, Spec{Rule: "bench", Include: benchInclude})
 	subjects := benchSubjects(b, 1000, pathForms)
 	hits := 0
+	var sc Scratch
 	b.ReportAllocs()
 	for b.Loop() {
 		for _, s := range subjects {
-			if sel.Match(s) {
+			sc.Set(s)
+			if sel.MatchScratch(&sc) {
 				hits++
 			}
 		}
@@ -126,10 +128,12 @@ func BenchmarkSelectorRegex1000(b *testing.B) {
 	sel := benchSelector(b, Spec{Rule: "bench", Include: []string{"^temp", `\.log$`, "backup.*"}})
 	subjects := benchSubjects(b, 1000, pathForms)
 	hits := 0
+	var sc Scratch
 	b.ReportAllocs()
 	for b.Loop() {
 		for _, s := range subjects {
-			if sel.Match(s) {
+			sc.Set(s)
+			if sel.MatchScratch(&sc) {
 				hits++
 			}
 		}
@@ -147,10 +151,12 @@ func BenchmarkSelectorLiteralShort1000(b *testing.B) {
 		subjects[i] = fmt.Sprintf(shortForms[i%len(shortForms)], i, i)
 	}
 	hits := 0
+	var sc Scratch
 	b.ReportAllocs()
 	for b.Loop() {
 		for _, s := range subjects {
-			if sel.Match(s) {
+			sc.Set(s)
+			if sel.MatchScratch(&sc) {
 				hits++
 			}
 		}

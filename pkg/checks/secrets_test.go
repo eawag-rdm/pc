@@ -692,7 +692,7 @@ func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
 
 	logged := false
-	for _, d := range output.GlobalLogger.GetMessages() {
+	for _, d := range output.GlobalLogger.Drain() {
 		logged = logged || strings.Contains(d.Message, serverPath)
 	}
 	if !logged {
@@ -769,8 +769,8 @@ func TestSecretSelectorAdmission(t *testing.T) {
 				t.Fatalf("compile selectors: %v", err)
 			}
 			gate := selectors[0].Gate
-			if got := gate.Match(tt.subject); got != tt.admit {
-				t.Errorf("Match(%q) = %v, want %v", tt.subject, got, tt.admit)
+			if got := admits(&gate, tt.subject); got != tt.admit {
+				t.Errorf("admits(%q) = %v, want %v", tt.subject, got, tt.admit)
 			}
 		})
 	}
@@ -1615,7 +1615,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 		})
 	}
 	logged := false
-	for _, d := range output.GlobalLogger.GetMessages() {
+	for _, d := range output.GlobalLogger.Drain() {
 		if strings.Contains(d.Message, "not scanned") {
 			logged = true
 			if d.Subject != "" {

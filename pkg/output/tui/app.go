@@ -58,7 +58,6 @@ type App struct {
 	current                          int             // Selected entry of the active list (subjects or checks), -1 for none
 	selectedSection                  int             // Currently selected details section (0-3)
 	selectedLeftPanel                int             // Currently selected left panel (0=subjects, 1=checks)
-	isScanning                       bool            // Whether we're currently scanning
 	startupCallback                  func()          // Called when TUI starts running
 	location                         string          // Location/path being scanned (for summary)
 	summaryModal                     *tview.Flex     // Modal overlay for summary
@@ -72,23 +71,6 @@ type App struct {
 // repoEntry is the repository's entry in App.subjects.
 const repoEntry = -1
 
-func NewApp(data *report.Report) *App {
-	if data == nil {
-		data = &report.Report{}
-	}
-	app := &App{
-		app:               tview.NewApplication(),
-		data:              data,
-		current:           -1,
-		currentView:       "subjects",
-		selectedSection:   0,
-		selectedLeftPanel: 0,     // Start with subjects selected
-		isScanning:        false, // Not scanning for regular TUI
-	}
-	app.setupUI()
-	return app
-}
-
 // NewScanningApp creates a new TUI app for live scanning with progress bar
 func NewScanningApp() *App {
 	// No result yet: an empty report, whose zero timestamp reads "Scanning...".
@@ -98,8 +80,7 @@ func NewScanningApp() *App {
 		current:           -1,
 		currentView:       "subjects",
 		selectedSection:   0,
-		selectedLeftPanel: 0,    // Start with subjects selected
-		isScanning:        true, // Start in scanning mode
+		selectedLeftPanel: 0, // Start with subjects selected
 	}
 	app.setupUI()
 
@@ -160,16 +141,11 @@ func (a *App) setupUI() {
 		AddItem(a.leftPanel, 0, 1, true).
 		AddItem(a.rightPanel, 0, 1, false) // Changed ratio to give more space to left panel
 
-	// Main layout - always include progress bar (hidden when not scanning)
+	// Main layout - the progress bar always at the bottom
 	a.flex = tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(a.controls, 3, 0, false).
 		AddItem(mainContent, 0, 1, false).
 		AddItem(a.progressBar, 3, 0, false)
-
-	// Hide progress bar initially unless scanning
-	if !a.isScanning {
-		a.progressBar.SetText("")
-	}
 
 	// Populate data
 	a.populateSubjectsList()
@@ -990,23 +966,6 @@ func (a *App) getRulesContent() string {
 	return sb.String()
 }
 
-func (a *App) ShowProgressBar() {
-	if !a.isScanning {
-		a.isScanning = true
-		a.progressBar.SetText("Initializing scan...")
-		// Progress bar is always part of layout, just show it
-		a.app.QueueUpdateDraw(func() {})
-	}
-}
-
-func (a *App) HideProgressBar() {
-	if a.isScanning {
-		a.isScanning = false
-		a.progressBar.SetText("")
-		a.app.QueueUpdateDraw(func() {})
-	}
-}
-
 func (a *App) UpdateProgress(current, total int, message string) {
 	if total == 0 {
 		a.app.QueueUpdateDraw(func() { a.progressBar.SetText("Initializing scan...") })
@@ -1081,21 +1040,24 @@ func progressLabel(p structs.Progress) string {
 
 func (a *App) UpdateData(newData *report.Report) {
 	// Called from the scan goroutine: state and widgets are touched only on the event loop.
-	a.app.QueueUpdateDraw(func() {
-		a.data = newData
-		a.current = -1
+	a.app.QueueUpdateDraw(func() { a.showReport(newData) })
+}
 
-		a.populateSubjectsList()
-		a.populateChecksList()
-		a.populateLeftSections() // Update navigation counts
-		a.updateInfo()
+// showReport puts a finished report on screen; it runs on the event loop.
+func (a *App) showReport(newData *report.Report) {
+	a.data = newData
+	a.current = -1
 
-		// Auto-select first subject if available
-		a.autoSelectFirstSubject()
+	a.populateSubjectsList()
+	a.populateChecksList()
+	a.populateLeftSections() // Update navigation counts
+	a.updateInfo()
 
-		// Focus the navigation panel so user can immediately start navigating
-		a.focusSubjects()
-	})
+	// Auto-select first subject if available
+	a.autoSelectFirstSubject()
+
+	// Focus the navigation panel so user can immediately start navigating
+	a.focusSubjects()
 }
 
 func (a *App) autoSelectFirstSubject() {

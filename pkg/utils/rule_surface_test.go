@@ -402,7 +402,10 @@ include = ["^data/"]
 	if rule.Member == nil || rule.Member.Subject() != selector.SubjectPath {
 		t.Fatal("an undeclared subject must default to \"path\" at archive-member scope")
 	}
-	if !rule.Member.Match("data/one.csv") || rule.Member.Match("docs/one.csv") {
+	var nested, other selector.Scratch
+	nested.Set("data/one.csv")
+	other.Set("docs/one.csv")
+	if !rule.Member.MatchScratch(&nested) || rule.Member.MatchScratch(&other) {
 		t.Error("the member selector must match the member path")
 	}
 

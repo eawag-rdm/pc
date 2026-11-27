@@ -91,17 +91,12 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 			RunRepository: func(context.Context, structs.Repository, *checks.Batch, []*checks.BoundRule) []structs.Message {
 				if emitDiags {
 					for _, d := range f.Diagnostics {
-						// The global logger's per-file diagnostics are all
-						// warnings; the response does not show the level.
-						switch {
-						case d.File != nil:
+						// The global logger carries only warnings; the
+						// response does not show the level.
+						if d.File != nil {
 							output.GlobalLogger.FileWarningOf(*d.File, "%s", d.Message)
-						case d.Level == structs.DiagError:
-							output.GlobalLogger.Error("%s", d.Message)
-						case d.Level == structs.DiagWarning:
+						} else {
 							output.GlobalLogger.Warning("%s", d.Message)
-						default:
-							output.GlobalLogger.Info("%s", d.Message)
 						}
 					}
 				}

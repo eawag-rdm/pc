@@ -17,6 +17,13 @@ func mustCompile(t *testing.T, spec Spec) Selector {
 	return sel
 }
 
+// matches runs sel over one subject the way the dispatch does: through a Scratch.
+func matches(sel *Selector, subject string) bool {
+	var sc Scratch
+	sc.Set(subject)
+	return sel.MatchScratch(&sc)
+}
+
 func TestSelectorCompileErrors(t *testing.T) {
 	_, err := Compile(Spec{
 		Rule:    "credentials",
@@ -152,10 +159,10 @@ func TestSelectorSubjects(t *testing.T) {
 	}
 	byPath := mustCompile(t, Spec{Rule: "docs", Subject: "path", Include: []string{"^docs/"}})
 	byName := mustCompile(t, Spec{Rule: "docs", Subject: "name", Include: []string{"^docs/"}})
-	if !byPath.Match(subjectOf(&byPath)) {
+	if !matches(&byPath, subjectOf(&byPath)) {
 		t.Error(`subject "path": ^docs/ should match docs/readme.md`)
 	}
-	if byName.Match(subjectOf(&byName)) {
+	if matches(&byName, subjectOf(&byName)) {
 		t.Error(`subject "name": ^docs/ should not match readme.md`)
 	}
 }
@@ -179,9 +186,6 @@ func TestSelectorExcludeWins(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.spec.Rule = "r"
 			sel := mustCompile(t, tc.spec)
-			if got := sel.Match(tc.subject); got != tc.want {
-				t.Errorf("Match(%q) = %v, want %v", tc.subject, got, tc.want)
-			}
 			var sc Scratch
 			sc.Set(tc.subject)
 			if got := sel.MatchScratch(&sc); got != tc.want {
@@ -192,7 +196,7 @@ func TestSelectorExcludeWins(t *testing.T) {
 
 	// The zero value filters nothing.
 	var zero Selector
-	if !zero.Match("anything") || !zero.Unfiltered() {
+	if !matches(&zero, "anything") || !zero.Unfiltered() {
 		t.Error("zero Selector should admit everything and report Unfiltered")
 	}
 }
@@ -282,9 +286,6 @@ func TestSelectorLiteralFastPathEquivalence(t *testing.T) {
 		ref := newRefSelector(t, spec)
 		for _, subject := range equivalenceSubjects {
 			want := ref.match(subject)
-			if got := sel.Match(subject); got != want {
-				t.Errorf("%+v Match(%q) = %v, regex engine says %v", spec, subject, got, want)
-			}
 			sc.Set(subject)
 			if got := sel.MatchScratch(&sc); got != want {
 				t.Errorf("%+v MatchScratch(%q) = %v, regex engine says %v", spec, subject, got, want)
@@ -319,7 +320,7 @@ func TestFoldFormEquivalence(t *testing.T) {
 		t.Error(`(?i:\Qfoo) compiles - the group form no longer needs avoiding`)
 	}
 	sel := mustCompile(t, Spec{Rule: "r", IgnoreCase: true, Include: []string{`\Qa(b`}})
-	if !sel.Match("XA(BY") {
+	if !matches(&sel, "XA(BY") {
 		t.Error(`\Q pattern should compile and match case-insensitively`)
 	}
 }
@@ -389,18 +390,12 @@ func TestSelectorScratchContract(t *testing.T) {
 		for _, subject := range equivalenceSubjects {
 			want := ref.match(subject)
 			sc.Set(subject)
-			if sc.Subject() != subject {
-				t.Fatalf("Subject() = %q, want %q", sc.Subject(), subject)
-			}
 			if got := sel.MatchScratch(&sc); got != want {
 				t.Errorf("MatchScratch(%q) = %v, want %v", subject, got, want)
 			}
 			// Folding is memoized, so a second read must agree with the first.
 			if got := sel.MatchScratch(&sc); got != want {
 				t.Errorf("second MatchScratch(%q) = %v, want %v", subject, got, want)
-			}
-			if got := sel.Match(subject); got != want {
-				t.Errorf("Match(%q) = %v, want %v", subject, got, want)
 			}
 		}
 	}
@@ -486,10 +481,6 @@ func TestSelectorStatelessConcurrent(t *testing.T) {
 					sc.Set(s)
 					if got := sel.MatchScratch(&sc); got != want[i] {
 						t.Errorf("MatchScratch(%q) = %v, want %v", s, got, want[i])
-						return
-					}
-					if got := sel.Match(s); got != want[i] {
-						t.Errorf("Match(%q) = %v, want %v", s, got, want[i])
 						return
 					}
 				}
