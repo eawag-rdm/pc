@@ -1,0 +1,4 @@
+{{- /* Callout. kind: "info" (default), "warn", "plan". title: the label. */ -}}
+{{- $kind := .Get "kind" | default "info" -}}
+<div class="note{{ if ne $kind "info" }} {{ $kind }}{{ end }}"><b>{{ .Get "title" | default "Note" }}</b>
+{{ .Inner | .Page.RenderString (dict "display" "block") }}</div>

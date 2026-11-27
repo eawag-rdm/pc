@@ -1,0 +1,5 @@
+{{- /* One code block in the design's frame. Context: dict "code" "lang" "title" "copy" */ -}}
+{{- $lang := .lang | default "text" -}}
+{{- $labels := dict "bash" "shell" "sh" "shell" "toml" "TOML" "json" "JSON" "yaml" "YAML" "text" "output" "nginx" "nginx" "dockerfile" "Dockerfile" -}}
+{{- $title := .title | default (index $labels $lang) | default $lang -}}
+<div class="code"><span>{{ $title }}</span>{{ if ne .copy false }}<button class="copy" type="button">Copy</button>{{ end }}{{ transform.Highlight .code $lang }}</div>

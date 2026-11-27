@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Package Checker Scanner Report</title>
+<style>
+ 
+:root{
+  --bg:#e9edf1; --sheet:#ffffff; --ink:#0f1a24; --dim:#4d5b68; --hair:#0f1a2426;
+  --mark:#ffd21f; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0;
+  --disp:"Red Hat Display","Avenir Next","Segoe UI",system-ui,sans-serif;
+  --body:"Red Hat Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --row:38px;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
+  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5;
+  color-scheme:dark;
+}}
+:root[data-theme=dark]{
+  --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
+  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 1.0625rem/1.6 var(--body);overflow-x:hidden}
+:focus-visible{outline:3px solid var(--skip);outline-offset:2px}
+code{font-family:var(--mono);font-size:.92em}
+button,input{font:inherit;color:inherit}
+.w{max-width:1240px;margin:0 auto;padding:0 clamp(16px,3.5vw,44px)}
+
+header{display:flex;justify-content:space-between;align-items:center;gap:10px 16px;flex-wrap:wrap;padding:20px 0 16px;border-bottom:2px solid var(--ink)}
+.logo{font:900 1.7rem/1 var(--disp);letter-spacing:-.03em}
+.logo small{font:500 .82rem var(--body);color:var(--dim);letter-spacing:0;margin-left:.7em}
+.hd{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap}
+.stamp{font:400 .82rem var(--mono);color:var(--dim)}
+.sbtn{font:700 .8rem var(--body);padding:6px 12px;border:2px solid var(--ink);background:none;cursor:pointer}
+.sbtn:hover,.sbtn[aria-pressed=true]:hover{background:var(--mark);color:#0f1a24}
+.sbtn[aria-pressed=true]{background:var(--ink);color:var(--sheet)}
+
+h1{font:900 clamp(1.7rem,3.4vw,2.7rem)/1.06 var(--disp);letter-spacing:-.03em;margin:clamp(22px,4vw,44px) 0 .6em}
+h2{font:900 clamp(1.4rem,2.4vw,1.9rem)/1.1 var(--disp);letter-spacing:-.02em;margin:0 0 .7em}
+
+ 
+.sum{list-style:none;margin:0 0 clamp(20px,3vw,32px);padding:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-top:1px solid var(--ink)}
+.sum li{padding:10px 10px 10px 0;border-bottom:1px solid var(--hair);min-width:0}
+.sum b{display:block;font:900 1.9rem/1.1 var(--disp);letter-spacing:-.02em}
+.sum span{display:block;font:700 .7rem/1.3 var(--body);letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+.sum .f b{color:var(--find)}.sum .s b{color:var(--skip)}.sum .z b{color:var(--dim)}
+
+ 
+.bed{border:2px solid var(--ink);background:var(--sheet);min-width:0}
+.bedhead{display:flex;justify-content:space-between;gap:8px 18px;flex-wrap:wrap;padding:10px 14px;border-bottom:2px solid var(--ink);font:400 .86rem var(--mono)}
+.cnt{color:var(--dim)}
+.cnt b{color:var(--ink);font-weight:600;display:inline-block;min-width:1.2ch;text-align:right}
+.cnt .cf{color:var(--find)}.cnt .cs{color:var(--skip)}
+.filt{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 14px;border-bottom:1px solid var(--hair)}
+.filt input{flex:1 1 12em;min-width:0;font:400 .88rem var(--mono);padding:6px 10px;border:1.5px solid var(--dim);background:var(--sheet)}
+.filt .sbtn{font-size:.74rem;padding:5px 10px;border-width:1.5px}
+.filt output{font:400 .78rem var(--mono);color:var(--dim)}
+.bedbody{display:grid;grid-template-columns:minmax(0,11fr) minmax(0,10fr)}
+.rows,.insp{max-height:clamp(22rem,calc(100vh - 30rem),46rem);overflow-y:auto;overflow-x:hidden;min-width:0}
+.rows{border-right:2px solid var(--ink);
+  background:repeating-linear-gradient(180deg,transparent 0 9px,var(--hair) 9px 10px) 0 0/7px 100% no-repeat local}
+.rows ol{list-style:none;margin:0;padding:0}
+ 
+.row{display:block}
+.row[hidden]{display:none}
+.row>button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;height:var(--row);padding:0 12px 0 20px;border:0;border-bottom:1px solid var(--hair);background:none;color:inherit;font:400 .9rem var(--mono);text-align:left;cursor:pointer}
+.row>button:hover{background:var(--hair)}
+.row>button:focus-visible{outline-offset:-3px}
+.pth{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.mem>button{padding-left:44px}
+.row.mem>button{position:relative}
+.row.mem>button::before{content:"";position:absolute;left:26px;top:calc(var(--row)/2 - 8px);width:10px;height:10px;border-left:1px solid var(--dim);border-bottom:1px solid var(--dim)}
+.row.repo>button{font-family:var(--body);font-weight:500}
+.row.sel>button{background:color-mix(in srgb,var(--mark) 34%,transparent)}
+.tgs{display:flex;gap:6px}
+.tg{font:600 .72rem var(--body);letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border:1.5px solid currentColor;white-space:nowrap}
+.tg.f{color:var(--find)}.tg.ok{color:var(--ok)}.tg.sk{color:var(--skip)}.tg.op{color:var(--dim)}
+.lnote{margin:0;padding:12px 14px 14px 20px;font-size:.84rem;line-height:1.45;color:var(--dim)}
+
+ 
+.insp{padding:14px 16px 12px;min-height:22rem}
+.insp h3{font:600 .98rem/1.35 var(--mono);margin:0 0 2px;overflow-wrap:anywhere}
+.kind{font-size:.86rem;color:var(--dim);margin:0 0 10px}
+.insp p,.panel p{font-size:.93rem;line-height:1.5;margin:0 0 10px;max-width:68ch}
+.meta{margin:0 0 10px;font-size:.84rem;display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:1px 10px}
+.meta dt{font:600 .7rem var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding-top:.3em}
+.meta dd{margin:0;font-family:var(--mono);overflow-wrap:anywhere}
+.ck{list-style:none;margin:0 0 10px;padding:0;border-top:1px solid var(--hair);font-size:.86rem}
+.ck li{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:2px 10px;padding:6px 0;border-bottom:1px solid var(--hair)}
+.ck i{font:600 .7rem var(--body);letter-spacing:.06em;text-transform:uppercase;font-style:normal;padding-top:.25em}
+.ck .f i{color:var(--find)}.ck .ok i{color:var(--ok)}.ck .sk i{color:var(--skip)}.ck .nt i{color:var(--dim)}
+.ck b{font:600 .86rem var(--mono);overflow-wrap:anywhere}
+.ck span{display:block;overflow-wrap:anywhere}
+.ck .rl{color:var(--dim);font-size:.8rem}
+.ck .rm,.rmsg{margin-top:4px;padding:3px 0 3px 9px;border-left:3px solid var(--mark);font-size:.84rem}
+.lnk{display:block;max-width:100%;padding:0;border:0;background:none;font:600 .86rem var(--mono);text-align:left;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.lnk:hover{text-decoration-thickness:3px;text-decoration-color:var(--mark)}
+
+ 
+section{padding:clamp(28px,4vw,48px) 0;margin-top:clamp(28px,4vw,48px);border-top:2px solid var(--ink)}
+.tabs{display:flex;flex-wrap:wrap;border-bottom:2px solid var(--ink)}
+.tabs button{font:600 .9rem var(--mono);padding:9px 14px;border:2px solid transparent;border-bottom:0;background:none;color:var(--dim);cursor:pointer;margin-bottom:-2px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--ink);background:var(--sheet)}
+.tabs button span{font-weight:400;margin-left:.5em}
+.panel{padding-top:18px}
+.grp{border:2px solid var(--ink);background:var(--sheet);margin:0 0 12px}
+.grp>summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:9px 14px;cursor:pointer;list-style:none}
+.grp>summary::-webkit-details-marker{display:none}
+.grp>summary:hover{background:var(--hair)}
+.grp>summary b{font:600 .95rem var(--mono);overflow-wrap:anywhere}
+.grp>summary code{color:var(--dim);margin-left:.8em;font-size:.84rem}
+.grp>summary .rmsg{grid-column:1/-1;margin:0}
+.grp>.lz,.grp>.ck{margin:0;padding:0 14px 4px;border-top:1px solid var(--hair)}
+.grp .ck{border-top:0;margin:0}
+.grp.flat{padding:9px 14px 0}
+.grp.flat h3{font:600 .95rem var(--mono);margin:0 0 6px;overflow-wrap:anywhere}
+.none{color:var(--dim)}
+.more{font:700 .8rem var(--body);margin:8px 0 12px;padding:6px 12px;border:2px solid var(--ink);background:none;cursor:pointer}
+.more:hover{background:var(--mark);color:#0f1a24}
+.pl{list-style:none;margin:0;padding:0;border-top:1px solid var(--ink);font:400 .88rem var(--mono)}
+.pl li{padding:7px 0;border-bottom:1px solid var(--hair);overflow-wrap:anywhere}
+
+footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font-size:.92rem;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+@media (max-width:980px){
+  .sum{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media (max-width:680px){
+  .bedbody{grid-template-columns:minmax(0,1fr)}
+  .rows{border-right:0;border-bottom:2px solid var(--ink);max-height:46vh}
+  .insp{min-height:16rem;max-height:none}
+  .row>button{font-size:.82rem;padding-left:16px}
+  .row.mem>button{padding-left:36px}
+  .row.mem>button::before{left:19px}
+  .sum{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sum b{font-size:1.6rem}
+  .logo small{display:none}
+  .tabs button{padding:8px 10px;font-size:.82rem}
+}
+@media print{
+  .filt,.hd .sbtn{display:none}
+  .rows,.insp{max-height:none;overflow:visible}
+}
+</style>
+</head>
+<body>
+<div class="w">
+<header>
+  <span class="logo">pc<small>Package Checker</small></span>
+  <div class="hd">
+    <div class="stamp">Generated on 2026-11-27 12:56:48</div>
+    <button type="button" class="sbtn" id="theme">Theme: auto</button>
+  </div>
+</header>
+
+<main>
+<h1>Package Checker Scanner Report</h1>
+<ul class="sum" id="sum" aria-label="Summary"></ul>
+
+<div class="bed" id="bed" aria-label="The files of this report, with what pc found in each">
+  <div class="bedhead">
+    <span>pc -html</span>
+    <span class="cnt">rows <b id="cTot">0</b> · <span class="cf">findings <b id="cFind">0</b></span> · <span class="cs">skip notes <b id="cSkip">0</b></span></span>
+  </div>
+  <div class="filt" id="filt" hidden>
+    <input type="search" id="q" placeholder="Filter files" aria-label="Filter files" spellcheck="false" autocomplete="off">
+    <button type="button" class="sbtn" data-mode="all" aria-pressed="true">All</button>
+    <button type="button" class="sbtn" data-mode="f" aria-pressed="false">Findings</button>
+    <button type="button" class="sbtn" data-mode="s" aria-pressed="false">Skipped</button>
+    <output id="shown"></output>
+  </div>
+  <div class="bedbody">
+    <div class="rows" id="rows"><ol id="list"></ol><p class="lnote" id="lnote"></p></div>
+    <div class="insp" id="insp" aria-live="polite">
+      <noscript><h3>This report needs JavaScript</h3><p>The result is embedded in this file as JSON, but the page that shows it is drawn by a script. Run pc with <code>-plain</code> or <code>-json</code> for a report without one.</p></noscript>
+    </div>
+  </div>
+</div>
+
+<section id="views">
+  <h2>Details</h2>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Views of the result">
+    <button type="button" role="tab" data-s="checks" aria-controls="panel" aria-selected="true">Checks<span id="n-checks">0</span></button>
+    <button type="button" role="tab" data-s="rules" aria-controls="panel" aria-selected="false" tabindex="-1">Rules<span id="n-rules">0</span></button>
+    <button type="button" role="tab" data-s="metadata" aria-controls="panel" aria-selected="false" tabindex="-1">Metadata<span id="n-metadata">0</span></button>
+    <button type="button" role="tab" data-s="skipped" aria-controls="panel" aria-selected="false" tabindex="-1">Skipped files<span id="n-skipped">0</span></button>
+    <button type="button" role="tab" data-s="pdfs" aria-controls="panel" aria-selected="false" tabindex="-1">PDF files<span id="n-pdfs">0</span></button>
+    <button type="button" role="tab" data-s="warnings" aria-controls="panel" aria-selected="false" tabindex="-1">Warnings<span id="n-warnings">0</span></button>
+    <button type="button" role="tab" data-s="errors" aria-controls="panel" aria-selected="false" tabindex="-1">Errors<span id="n-errors">0</span></button>
+  </div>
+  <div class="panel" id="panel" role="tabpanel"></div>
+</section>
+</main>
+
+<footer><span>pc, Package Checker. Eawag research data management.</span><span>This file is self-contained: it loads nothing from the network.</span></footer>
+</div>
+
+<script>
+
+const scanData = {
+  "timestamp": "2026-11-27T12:56:48Z",
+  "summary": {
+    "files": 9,
+    "files_with_findings": 5,
+    "file_findings": 7,
+    "repository_findings": 1,
+    "metadata_findings": 0,
+    "files_skipped": 1
+  },
+  "files": [
+    {
+      "name": "report final (2).pdf",
+      "path": "docs/report final (2).pdf",
+      "findings": [
+        {
+          "check": "HasFileNameSpecialChars",
+          "rules": [
+            "no-special-chars"
+          ],
+          "message": "File name contains invalid character: '('"
+        }
+      ],
+      "skipped": [
+        {
+          "check": "IsFreeOfKeywords",
+          "reason": "Skipped content scan of file: PDF contains no extractable text."
+        },
+        {
+          "check": "IsFreeOfSecrets",
+          "reason": "Skipped secrets scan of file: PDF contains no extractable text."
+        }
+      ]
+    },
+    {
+      "name": "Messdaten_Zürichsee.csv",
+      "path": "Messdaten_Zürichsee.csv",
+      "findings": [
+        {
+          "check": "HasOnlyASCII",
+          "rules": [
+            "ascii-names"
+          ],
+          "message": "File name contains non-ASCII character: ü"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "cast 02 copy.csv",
+      "path": "ctd/cast 02 copy.csv",
+      "archive": "raw.zip",
+      "findings": [
+        {
+          "check": "HasNoWhiteSpace",
+          "rules": [
+            "no-whitespace"
+          ],
+          "message": "File name contains spaces."
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "export_log.txt",
+      "path": "ctd/export_log.txt",
+      "archive": "raw.zip",
+      "findings": [
+        {
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "sensitive-content"
+          ],
+          "message": "Hardcoded file paths detected 'C:\\Users\\'"
+        },
+        {
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "sensitive-content"
+          ],
+          "message": "Administrative accounts detected 'admin'"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": ".Rhistory",
+      "path": "scripts/.Rhistory",
+      "findings": [
+        {
+          "check": "IsValidName",
+          "rules": [
+            "no-junk-files"
+          ],
+          "message": "File or Folder has an invalid name: .Rhistory"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "upload.py",
+      "path": "scripts/upload.py",
+      "findings": [
+        {
+          "check": "IsFreeOfSecrets",
+          "rules": [
+            "secret-scan"
+          ],
+          "message": "Possible secret(s) detected: github-pat (line 5)"
+        }
+      ],
+      "skipped": []
+    }
+  ],
+  "repository": {
+    "findings": [
+      {
+        "check": "HasReadme",
+        "rules": [
+          "readme-present"
+        ],
+        "message": "No ReadMe file at the top level of the repository."
+      }
+    ],
+    "skipped": []
+  },
+  "metadata": [],
+  "checks": [
+    {
+      "check": "HasFileNameSpecialChars",
+      "findings": 1
+    },
+    {
+      "check": "HasNoWhiteSpace",
+      "findings": 1
+    },
+    {
+      "check": "HasOnlyASCII",
+      "findings": 1
+    },
+    {
+      "check": "HasReadme",
+      "findings": 1
+    },
+    {
+      "check": "IsFreeOfKeywords",
+      "findings": 2
+    },
+    {
+      "check": "IsFreeOfSecrets",
+      "findings": 1
+    },
+    {
+      "check": "IsValidName",
+      "findings": 1
+    }
+  ],
+  "rules": [
+    {
+      "rule": "ascii-names",
+      "check": "HasOnlyASCII",
+      "findings": 1,
+      "message": "Use only ASCII letters, digits, dashes and underscores in names."
+    },
+    {
+      "rule": "no-junk-files",
+      "check": "IsValidName",
+      "findings": 1,
+      "message": "Delete tool and editor files before you publish the package."
+    },
+    {
+      "rule": "no-special-chars",
+      "check": "HasFileNameSpecialChars",
+      "findings": 1
+    },
+    {
+      "rule": "no-whitespace",
+      "check": "HasNoWhiteSpace",
+      "findings": 1
+    },
+    {
+      "rule": "readme-present",
+      "check": "HasReadme",
+      "findings": 1,
+      "message": "Every package needs a readme at the top level that explains its files."
+    },
+    {
+      "rule": "secret-scan",
+      "check": "IsFreeOfSecrets",
+      "findings": 1,
+      "message": "Remove the credential from the file and revoke it with its issuer."
+    },
+    {
+      "rule": "sensitive-content",
+      "check": "IsFreeOfKeywords",
+      "findings": 2
+    }
+  ],
+  "pdf_files": [
+    {
+      "name": "report final (2).pdf",
+      "path": "docs/report final (2).pdf"
+    }
+  ],
+  "errors": [],
+  "warnings": []
+};
+
+const CAP = 200; 
+
+const $ = id => document.getElementById(id);
+
+
+function list(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+const files = list(scanData.files);
+const repository = scanData.repository || {};
+const summary = scanData.summary || {};
+const checks = list(scanData.checks);
+const rules = list(scanData.rules);
+
+
+const ruleMessages = new Map();
+rules.forEach(rule => {
+  if (rule.message) ruleMessages.set(rule.rule, rule.message);
+});
+
+
+
+
+
+
+const escapeBox = document.createElement('div');
+function escapeHtml(text) {
+  escapeBox.textContent = text;
+  return escapeBox.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, mark => '\u27E8U+' + mark.charCodeAt(0).toString(16).toUpperCase() + '\u27E9');
+}
+
+function plural(n, word) {
+  return n + ' ' + word + (n === 1 ? '' : 's');
+}
+
+
+function fileLabel(file) {
+  return file.archive ? file.archive + ' > ' + file.path : file.path;
+}
+
+
+function noticeLabel(notice) {
+  return notice.path ? fileLabel(notice) : (notice.name || '');
+}
+
+
+
+
+
+
+
+
+
+
+const entries = [];
+const groups = [];  
+(function () {
+  let i = 0;
+  while (i < files.length) {
+    const file = files[i];
+    let head, archive;
+    if (file.archive) {
+      archive = file.archive;
+      head = { kind: 'archive', f: -1, label: archive, members: 0 };
+    } else {
+      archive = file.path;
+      head = { kind: 'file', f: i, label: file.path, members: 0 };
+      i++;
+    }
+    const group = { p: entries.push(head) - 1, end: 0 };
+    while (archive && i < files.length && files[i].archive === archive) {
+      entries.push({ kind: 'member', f: i, label: files[i].path, members: 0 });
+      head.members++;
+      i++;
+    }
+    group.end = entries.length - 1;
+    groups.push(group);
+  }
+  const p = entries.push({ kind: 'repository', f: -1, label: 'the package as a whole', members: 0 }) - 1;
+  groups.push({ p: p, end: p });
+})();
+
+
+function subjectOf(entry) {
+  if (entry.f >= 0) return files[entry.f];
+  return entry.kind === 'repository' ? repository : {};
+}
+
+
+function fullLabel(p) {
+  const entry = entries[p];
+  if (entry.f >= 0) return fileLabel(files[entry.f]);
+  return entry.kind === 'repository' ? 'Repository' : entry.label;
+}
+
+function tagsHtml(entry) {
+  const subject = subjectOf(entry);
+  const nf = list(subject.findings).length, ns = list(subject.skipped).length;
+  let html = '';
+  if (nf) html += '<span class="tg f">' + plural(nf, 'finding') + '</span>';
+  if (ns) html += '<span class="tg sk">skipped</span>';
+  if (!nf && !ns) {
+    html = entry.members
+      ? '<span class="tg op">' + plural(entry.members, 'member') + '</span>'
+      : '<span class="tg ok">clean</span>';
+  }
+  return html;
+}
+
+function buttonHtml(p) {
+  const label = escapeHtml(entries[p].label);
+  return '<button type="button" data-p="' + p + '" title="' + label + '"><span class="pth">' + label +
+    '</span><span class="tgs">' + tagsHtml(entries[p]) + '</span></button>';
+}
+
+
+
+
+const listEl = $('list'), rowsEl = $('rows'), insp = $('insp');
+let rowEls = null; 
+
+function drawList() {
+  let html = '';
+  entries.forEach((entry, p) => {
+    const cls = entry.kind === 'member' ? 'row mem' : entry.kind === 'repository' ? 'row repo' : 'row';
+    html += '<li class="' + cls + '">' + buttonHtml(p) + '</li>';
+  });
+  listEl.innerHTML = html;
+}
+
+function allRows() {
+  if (!rowEls) rowEls = Array.prototype.slice.call(listEl.querySelectorAll('li.row'));
+  return rowEls;
+}
+
+
+function findingHtml(finding, head) {
+  const names = list(finding.rules);
+  let html = '<li class="f"><i>finding</i><div>' + head + '<span>' + escapeHtml(finding.message) + '</span>';
+  if (names.length) html += '<span class="rl">' + escapeHtml('Rules: ' + names.join(', ')) + '</span>';
+  names.forEach(name => {
+    if (ruleMessages.has(name)) {
+      html += '<span class="rm">' + escapeHtml(name + ': ' + ruleMessages.get(name)) + '</span>';
+    }
+  });
+  return html + '</div></li>';
+}
+
+function skipHtml(skip, head) {
+  return '<li class="sk"><i>skipped</i><div>' + head + '<span>' + escapeHtml(skip.reason) + '</span></div></li>';
+}
+
+function checkHead(name) {
+  return '<b>' + escapeHtml(name) + '</b>';
+}
+
+function kindText(entry, nf, ns) {
+  const kind = {
+    file: entry.members ? 'file, ' + plural(entry.members, 'member') + ' listed' : 'file',
+    member: 'archive member',
+    archive: 'archive, ' + plural(entry.members, 'member') + ' listed',
+    repository: 'repository checks'
+  }[entry.kind];
+  return kind + ' · ' + plural(nf, 'finding') + ' · ' + plural(ns, 'skip');
+}
+
+
+
+function evidenceHtml(p) {
+  const entry = entries[p], subject = subjectOf(entry);
+  const findings = list(subject.findings), skips = list(subject.skipped);
+  let html = '<h3>' + escapeHtml(fullLabel(p)) + '</h3>' +
+    '<p class="kind">' + kindText(entry, findings.length, skips.length) + '</p>';
+  if (entry.f >= 0) {
+    html += '<dl class="meta"><dt>Name</dt><dd>' + escapeHtml(subject.name) + '</dd>' +
+      '<dt>Path</dt><dd>' + escapeHtml(subject.path) + '</dd>';
+    if (subject.archive) html += '<dt>Archive</dt><dd>' + escapeHtml(subject.archive) + '</dd>';
+    html += '</dl>';
+  }
+  html += '<ul class="ck">';
+  findings.forEach(finding => { html += findingHtml(finding, checkHead(finding.check)); });
+  skips.forEach(skip => { html += skipHtml(skip, checkHead(skip.check)); });
+  if (!findings.length && !skips.length) {
+    html += entry.kind === 'archive'
+      ? '<li class="nt"><i>opened</i><div><b>No findings on the archive itself</b><span>Its members with a finding or a skip are listed below it.</span></div></li>'
+      : '<li class="ok"><i>clean</i><div><b>No findings</b><span>Nothing was skipped.</span></div></li>';
+  }
+  return html + '</ul>';
+}
+
+
+function overviewHtml() {
+  let html = '<h3>Overview</h3><p class="kind">' + plural(summary.files || 0, 'file') + ' collected</p>' +
+    '<p>' + plural(summary.file_findings || 0, 'finding') + ' in ' + plural(summary.files_with_findings || 0, 'file') + ', ' +
+    plural(summary.repository_findings || 0, 'finding') + ' for the package, ' +
+    plural(summary.files_skipped || 0, 'file') + ' skipped.</p>' +
+    '<p>Select a file on the left to see what pc found in it. Only files with a finding or a skip are listed.</p>';
+  const ne = list(scanData.errors).length, nw = list(scanData.warnings).length;
+  if (ne || nw) {
+    html += '<p>The run logged ' + plural(ne, 'error') + ' and ' + plural(nw, 'warning') + '; see the tabs below.</p>';
+  }
+  return html;
+}
+
+let selEl = null; 
+let shown = null; 
+
+
+
+function select(p) {
+  if (selEl) selEl.classList.remove('sel');
+  selEl = allRows()[p] || null;
+  if (!selEl) return;
+  selEl.classList.add('sel');
+  insp.innerHTML = evidenceHtml(p);
+  selEl.scrollIntoView({ block: 'nearest' });
+}
+
+
+let mode = 'all', term = '';
+let typing = null; 
+
+function applyFilter() {
+  const active = mode !== 'all' || term !== '';
+  if (!active && !shown) return;
+  const show = entries.map((entry, p) => {
+    const subject = subjectOf(entry);
+    if (mode === 'f' && !list(subject.findings).length) return false;
+    if (mode === 's' && !list(subject.skipped).length) return false;
+    return term === '' || fullLabel(p).toLowerCase().indexOf(term) >= 0;
+  });
+  
+  groups.forEach(group => {
+    for (let p = group.p + 1; p <= group.end && !show[group.p]; p++) {
+      if (show[p]) show[group.p] = true;
+    }
+  });
+  allRows().forEach((row, p) => { row.hidden = !show[p]; });
+  shown = active ? show : null;
+  $('shown').textContent = active ? show.filter(Boolean).length + ' of ' + plural(entries.length, 'row') : '';
+}
+
+function clearFilter() {
+  $('q').value = ''; 
+  if (!shown) return;
+  mode = 'all';
+  term = '';
+  pressMode();
+  applyFilter();
+}
+
+function pressMode() {
+  document.querySelectorAll('#filt [data-mode]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+  });
+}
+
+
+
+let findingsList = null, skipsList = null;
+
+function allFindings() {
+  if (!findingsList) {
+    findingsList = [];
+    entries.forEach((entry, p) => {
+      list(subjectOf(entry).findings).forEach(finding => findingsList.push({ p: p, finding: finding }));
+    });
+  }
+  return findingsList;
+}
+
+function allSkips() {
+  if (!skipsList) {
+    skipsList = [];
+    entries.forEach((entry, p) => {
+      list(subjectOf(entry).skipped).forEach(skip => skipsList.push({ p: p, skip: skip }));
+    });
+  }
+  return skipsList;
+}
+
+
+function rowLink(p) {
+  return '<button type="button" class="lnk" data-p="' + p + '">' + escapeHtml(fullLabel(p)) + '</button>';
+}
+
+
+
+function lazyItems(kind, n) {
+  if (kind === 'check' && checks[n]) {
+    return allFindings().filter(item => item.finding.check === checks[n].check);
+  }
+  if (kind === 'rule' && rules[n]) {
+    return allFindings().filter(item => list(item.finding.rules).includes(rules[n].rule));
+  }
+  if (kind === 'skipped') return allSkips();
+  return [];
+}
+
+function lazyHtml(kind, n, all) {
+  const items = lazyItems(kind, n);
+  if (!items.length) {
+    return '<p class="none">' + (kind === 'skipped' ? 'No skipped files.' : 'No findings.') + '</p>';
+  }
+  const upTo = all ? items.length : Math.min(items.length, CAP);
+  let html = '<ul class="ck">';
+  for (let i = 0; i < upTo; i++) {
+    const item = items[i];
+    html += item.skip
+      ? skipHtml(item.skip, rowLink(item.p) + '<span class="rl">' + escapeHtml(item.skip.check) + '</span>')
+      : findingHtml(item.finding, rowLink(item.p) + (kind === 'rule' ? '<span class="rl">' + escapeHtml(item.finding.check) + '</span>' : ''));
+  }
+  html += '</ul>';
+  if (upTo < items.length) {
+    html += '<button type="button" class="more" data-kind="' + kind + '" data-n="' + Number(n) + '">Show all ' + items.length + '</button>';
+  }
+  return html;
+}
+
+function countTag(n) {
+  return '<span class="tg ' + (n ? 'f' : 'ok') + '">' + plural(n, 'finding') + '</span>';
+}
+
+function lazyGroup(kind, n, summaryHtml) {
+  return '<details class="grp" data-kind="' + kind + '" data-n="' + n + '"><summary>' + summaryHtml +
+    '</summary><div class="lz"></div></details>';
+}
+
+function noticesHtml(notices, none) {
+  if (!notices.length) return '<p class="none">' + none + '</p>';
+  let html = '<ul class="ck">';
+  notices.forEach((notice, index) => {
+    const label = noticeLabel(notice);
+    html += '<li class="nt"><i>' + (index + 1) + '</i><div>';
+    if (label) html += '<b>File: ' + escapeHtml(label) + '</b>';
+    html += '<span>' + escapeHtml(notice.message) + '</span><span class="rl">' + escapeHtml(notice.timestamp) + '</span></div></li>';
+  });
+  return html + '</ul>';
+}
+
+function sectionHtml(name) {
+  let html = '';
+  switch (name) {
+    case 'checks':
+      checks.forEach((check, n) => {
+        html += lazyGroup('check', n, '<b>' + escapeHtml(check.check) + '</b>' + countTag(check.findings));
+      });
+      return html || '<p class="none">No checks reported a finding.</p>';
+    case 'rules':
+      rules.forEach((rule, n) => {
+        html += lazyGroup('rule', n, '<span><b>' + escapeHtml(rule.rule) + '</b><code>' + escapeHtml(rule.check) + '</code></span>' +
+          countTag(rule.findings) + (rule.message ? '<span class="rmsg">' + escapeHtml(rule.message) + '</span>' : ''));
+      });
+      return html || '<p class="none">No rule findings.</p>';
+    case 'metadata':
+      list(scanData.metadata).forEach(entity => {
+        html += '<div class="grp flat"><h3>' + escapeHtml(entity.kind + ': ' + entity.name) + '</h3><ul class="ck">';
+        const findings = list(entity.findings);
+        findings.forEach(finding => { html += findingHtml(finding, checkHead(finding.check)); });
+        if (!findings.length) html += '<li class="ok"><i>clean</i><div><b>No findings</b></div></li>';
+        html += '</ul></div>';
+      });
+      return '<p>Metadata entities: ' + list(scanData.metadata).length + ', ' +
+        plural(summary.metadata_findings || 0, 'finding') + '.</p>' + html;
+    case 'skipped':
+      return '<p>' + plural(summary.files_skipped || 0, 'file') + ' skipped, ' + plural(allSkips().length, 'skip') +
+        '. A skipped file was not read in full by the check named; it is not counted as clean.</p>' +
+        '<div class="lz">' + lazyHtml('skipped', 0, false) + '</div>';
+    case 'pdfs':
+      list(scanData.pdf_files).forEach(file => { html += '<li>' + escapeHtml(fileLabel(file)) + '</li>'; });
+      return html ? '<ul class="pl">' + html + '</ul>' : '<p class="none">No PDF files found.</p>';
+    case 'warnings':
+      return noticesHtml(list(scanData.warnings), 'No warnings.');
+    case 'errors':
+      return noticesHtml(list(scanData.errors), 'No errors.');
+  }
+  return html;
+}
+
+function showSection(name) {
+  document.querySelectorAll('#tabs [role=tab]').forEach(tab => {
+    const on = tab.dataset.s === name;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+  });
+  $('panel').innerHTML = sectionHtml(name);
+}
+
+
+function drawSummary() {
+  const stats = [
+    ['Files', summary.files || 0, ''],
+    ['Files with findings', summary.files_with_findings || 0, 'f'],
+    ['File findings', summary.file_findings || 0, 'f'],
+    ['Repository findings', summary.repository_findings || 0, 'f'],
+    ['Metadata findings', summary.metadata_findings || 0, 'f'],
+    ['Skipped files', summary.files_skipped || 0, 's'],
+    ['Warnings', list(scanData.warnings).length, 's'],
+    ['Errors', list(scanData.errors).length, 'f']
+  ];
+  $('sum').innerHTML = stats.map(stat =>
+    '<li class="' + (stat[1] ? stat[2] : 'z') + '"><b>' + stat[1] + '</b><span>' + stat[0] + '</span></li>'
+  ).join('');
+  $('n-checks').textContent = checks.length;
+  $('n-rules').textContent = rules.length;
+  $('n-metadata').textContent = list(scanData.metadata).length;
+  $('n-skipped').textContent = summary.files_skipped || 0;
+  $('n-pdfs').textContent = list(scanData.pdf_files).length;
+  $('n-warnings').textContent = list(scanData.warnings).length;
+  $('n-errors').textContent = list(scanData.errors).length;
+  $('cTot').textContent = entries.length;
+  $('cFind').textContent = allFindings().length;
+  $('cSkip').textContent = allSkips().length;
+  $('lnote').textContent = 'pc collected ' + plural(summary.files || 0, 'file') +
+    '. Only files with a finding or a skip are listed; an archive is listed for its members.';
+}
+
+const THEMES = ['auto', 'light', 'dark'];
+function setTheme(theme) {
+  const root = document.documentElement;
+  if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
+  else {
+    theme = 'auto';
+    root.removeAttribute('data-theme');
+  }
+  $('theme').textContent = 'Theme: ' + theme;
+  $('theme').dataset.theme = theme;
+}
+
+function wire() {
+  $('theme').addEventListener('click', () => {
+    const next = THEMES[(THEMES.indexOf($('theme').dataset.theme) + 1) % THEMES.length];
+    setTheme(next);
+    try { localStorage.setItem('pc-theme', next); } catch (e) {   }
+  });
+
+  
+  rowsEl.addEventListener('click', event => {
+    const button = event.target.closest('button[data-p]');
+    if (button) select(Number(button.dataset.p));
+  });
+  rowsEl.addEventListener('keydown', event => {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    const button = event.target.closest('button[data-p]');
+    if (!step || !button) return;
+    event.preventDefault();
+    const rows = allRows();
+    let p = Number(button.dataset.p) + step;
+    while (rows[p] && rows[p].hidden) p += step;
+    if (!rows[p]) return;
+    select(p);
+    rows[p].firstElementChild.focus();
+  });
+
+  $('q').addEventListener('input', () => {
+    clearTimeout(typing);
+    typing = setTimeout(() => { term = $('q').value.trim().toLowerCase(); applyFilter(); }, 120);
+  });
+  $('filt').addEventListener('click', event => {
+    const button = event.target.closest('[data-mode]');
+    if (!button) return;
+    mode = button.dataset.mode;
+    pressMode();
+    applyFilter();
+  });
+
+  const tabs = $('tabs');
+  tabs.addEventListener('click', event => {
+    const tab = event.target.closest('[role=tab]');
+    if (tab) showSection(tab.dataset.s);
+  });
+  tabs.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    const all = Array.prototype.slice.call(tabs.querySelectorAll('[role=tab]'));
+    const next = all[(all.indexOf(event.target) + (event.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
+    if (!next) return;
+    next.focus();
+    showSection(next.dataset.s);
+  });
+
+  
+  const panel = $('panel');
+  panel.addEventListener('toggle', event => {
+    const group = event.target;
+    if (!group.open || !group.dataset || !group.dataset.kind) return;
+    const box = group.querySelector('.lz');
+    if (box && !box.dataset.done) {
+      box.dataset.done = '1';
+      box.innerHTML = lazyHtml(group.dataset.kind, Number(group.dataset.n), false);
+    }
+  }, true);
+  panel.addEventListener('click', event => {
+    const more = event.target.closest('.more');
+    if (more) {
+      more.closest('.lz').innerHTML = lazyHtml(more.dataset.kind, Number(more.dataset.n), true);
+      return;
+    }
+    const link = event.target.closest('.lnk');
+    if (!link) return;
+    clearFilter();
+    select(Number(link.dataset.p));
+    $('bed').scrollIntoView({ block: 'start' });
+  });
+}
+
+(function () {
+  let theme = 'auto';
+  try { theme = localStorage.getItem('pc-theme') || 'auto'; } catch (e) {   }
+  setTheme(theme);
+  drawSummary();
+  drawList();
+  insp.innerHTML = overviewHtml();
+  $('filt').hidden = false;
+  wire();
+  showSection('checks');
+})();
+</script>
+</body>
+</html>

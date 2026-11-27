@@ -1,0 +1,13 @@
+{{ define "main" }}
+<div class="shell">
+  {{ partial "sidenav.html" . }}
+  <article id="main">
+    <p class="crumb">{{ range .Ancestors.Reverse }}{{ if not .IsHome }}<a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a> / {{ end }}{{ end }}{{ .LinkTitle }}</p>
+    <h1>{{ .Title }}</h1>
+    {{ with .Params.lede }}<p class="lede">{{ . | $.RenderString }}</p>{{ end }}
+    {{ .Content | replaceRE "<table>" "<div class=\"tbl\"><table>" | replaceRE "</table>" "</table></div>" | safeHTML }}
+    {{ partial "prevnext.html" . }}
+  </article>
+  {{ partial "toc.html" . }}
+</div>
+{{ end }}

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="{{ site.LanguageCode | default "en" }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ block "title" . }}{{ .Title }} · pc docs{{ end }}</title>
+<meta name="description" content="{{ .Description | default site.Params.description }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;900&family=Red+Hat+Mono:wght@400;600&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+{{- $kind := "docs" }}{{ if .IsHome }}{{ $kind = "home" }}{{ end }}
+{{- $css := slice (resources.Get "css/base.css") (resources.Get (printf "css/%s.css" $kind)) | resources.Concat (printf "css/%s.bundle.css" $kind) | minify | fingerprint }}
+<link rel="stylesheet" href="{{ $css.RelPermalink }}">
+</head>
+<body class="{{ $kind }}">
+<a class="skip" href="#main">Skip to content</a>
+<div class="plamp" id="plamp" aria-hidden="true"></div>
+<div class="w">
+{{ partial "header.html" . }}
+{{ block "main" . }}{{ end }}
+{{ partial "footer.html" . }}
+</div>
+{{- $js := slice (resources.Get "js/site.js") (resources.Get (printf "js/%s.js" $kind)) | resources.Concat (printf "js/%s.bundle.js" $kind) | minify | fingerprint }}
+<script src="{{ $js.RelPermalink }}"></script>
+</body>
+</html>

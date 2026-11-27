@@ -1,0 +1,56 @@
+/* DURCHLICHT (flatbed scan), shared by the landing page and the docs.
+   Colour : bed (cool grey-white / deep blue-grey) · sheet · ink · lamp (yellow) ·
+            finding (vermilion) · clean (green) · skipped (blue)
+   Type   : Red Hat Display (headings) / Red Hat Text (body) / Red Hat Mono (paths, code) */
+:root{
+  --bg:#e9edf1; --sheet:#ffffff; --ink:#0f1a24; --dim:#4d5b68; --hair:#0f1a2426;
+  --lamp:#ffd21f; --lampink:#5b4600; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0; --mark:#ffe77a;
+  --disp:"Red Hat Display","Avenir Next","Segoe UI",system-ui,sans-serif;
+  --body:"Red Hat Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
+  --lamp:#ffd84a; --lampink:#ffe58a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --mark:#6b5600;
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 1.0625rem/1.6 var(--body);overflow-x:hidden}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration-thickness:3px;text-decoration-color:var(--lamp)}
+:focus-visible{outline:3px solid var(--skip);outline-offset:2px}
+code,pre,kbd{font-family:var(--mono);font-size:.9em}
+.skip{position:absolute;left:-999px;top:8px;background:var(--ink);color:var(--bg);padding:8px 14px;z-index:30}
+.skip:focus{left:8px}
+.plamp{position:fixed;left:0;right:0;top:0;height:4px;background:var(--lamp);transform:scaleX(0);transform-origin:0 50%;z-index:20}
+.w{max-width:1320px;margin:0 auto;padding:0 clamp(16px,3vw,40px)}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:20px 0 16px;border-bottom:2px solid var(--ink)}
+.logo{font:900 1.7rem/1 var(--disp);text-decoration:none;letter-spacing:-.03em}
+.logo small{font:500 .82rem var(--body);color:var(--dim);letter-spacing:0;margin-left:.7em}
+header nav{display:flex;gap:22px;flex-wrap:wrap;font-weight:500}
+header nav a{text-decoration:none}
+header nav a:hover,header nav a[aria-current]{text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:var(--lamp)}
+
+/* code blocks */
+.code{position:relative;border:2px solid var(--ink);background:var(--sheet);margin:0 0 1.2em;min-width:0}
+.code>span{display:block;padding:6px 76px 6px 12px;border-bottom:1px solid var(--hair);font:400 .78rem var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.code .highlight{min-width:0}
+.code pre{margin:0;padding:12px;overflow-x:auto;font-size:.85rem;line-height:1.6;background:none}
+.code pre:focus-visible{outline-offset:-3px}
+.code pre code{font-size:inherit}
+.copy{position:absolute;top:0;right:0;font:700 .74rem var(--body);letter-spacing:.05em;text-transform:uppercase;padding:7px 12px;border:0;border-left:1px solid var(--hair);background:none;color:var(--ink);cursor:pointer}
+.copy:hover{background:var(--lamp);color:#0f1a24}
+/* syntax colours: comments dim, strings green, table headers and keys bold */
+.chroma .c,.chroma .c1,.chroma .ch,.chroma .cm,.chroma .cs{color:var(--dim)}
+.chroma .s,.chroma .s1,.chroma .s2,.chroma .sb,.chroma .sd,.chroma .se,.chroma .dl{color:var(--ok)}
+.chroma .k,.chroma .kn,.chroma .kd,.chroma .nt,.chroma .nb,.chroma .nf,.chroma .nl{font-weight:600}
+.chroma .err{color:inherit}
+
+footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font-size:.92rem;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+@media (max-width:760px){.logo small{display:none}}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .plamp{display:none}
+}

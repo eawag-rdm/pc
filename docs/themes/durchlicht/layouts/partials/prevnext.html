@@ -1,0 +1,10 @@
+{{- /* Previous and next page in the docs section, by weight. */ -}}
+{{- $pages := (site.GetPage "/docs").RegularPagesRecursive.ByWeight -}}
+{{- $i := -1 -}}
+{{- range $k, $p := $pages }}{{ if eq $p $ }}{{ $i = $k }}{{ end }}{{ end -}}
+{{- if ge $i 0 }}
+<nav class="pn" aria-label="Previous and next page">
+  {{- if gt $i 0 }}{{ with index $pages (sub $i 1) }}<a href="{{ .RelPermalink }}"><small>Previous</small>{{ .LinkTitle }}</a>{{ end }}{{ else }}<span></span>{{ end }}
+  {{- if lt (add $i 1) (len $pages) }}{{ with index $pages (add $i 1) }}<a href="{{ .RelPermalink }}"><small>Next</small>{{ .LinkTitle }}</a>{{ end }}{{ else }}<span></span>{{ end }}
+</nav>
+{{- end }}

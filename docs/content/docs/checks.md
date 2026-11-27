@@ -1,0 +1,296 @@
+---
+title: "Checks"
+weight: 50
+lede: "pc has nine checks. Six look at one file or archive member at a time. Three look at the package as a whole. For a CKAN package, pc also checks the package metadata."
+---
+
+## Overview
+
+| Check | Looks at | Scopes | Parameters | Needs a rule |
+|---|---|---|---|---|
+| [`HasOnlyASCII`](#hasonlyascii) | names | `file`, `archive-file-list` | none | no |
+| [`HasNoWhiteSpace`](#hasnowhitespace) | names | `archive-file-list` | none | no |
+| [`HasFileNameSpecialChars`](#hasfilenamespecialchars) | names | `file`, `archive-file-list` | none | no |
+| [`IsFileNameTooLong`](#isfilenametoolong) | names | `file`, `archive-file-list` | `maxLength` | no |
+| [`IsValidName`](#isvalidname) | names | `file`, `archive-file-list` | `disallowed_names` | yes |
+| [`IsFreeOfKeywords`](#isfreeofkeywords) | contents | `file`, `archive-member` | `keywords`, `info` | yes |
+| [`IsFreeOfSecrets`](#isfreeofsecrets) | contents | `repository` | `binary`, `timeoutSeconds`, `maxProcs`, `maxFileSize` | off without one |
+| [`HasReadme`](#hasreadme) | the package | `repository` | `readme_names` | yes |
+| [`ReadMeContainsTOC`](#readmecontainstoc) | the package | `repository` | none | no |
+
+"Needs a rule: no" means that the check runs with its built-in settings when `pc.toml` has no rule for it. [Rules](../rules/) explains scopes and rules.
+
+The example findings on this page are the texts pc prints. Most come from the [demo package](../getting-started/#try-it-on-the-demo-package).
+
+**Names in archives.** At `archive-file-list` scope a check sees the member's whole path inside the archive, for example `ctd/cast 02 copy.csv`. The character checks read the whole path, so a space in a folder name inside the archive is reported too. `IsFileNameTooLong` measures only the last part.
+
+**Folders.** When the local collector enters subfolders (`maxFolderDepth` of 1 or more), it also lists the folders themselves. The name checks run on them like on files.
+
+## HasOnlyASCII
+
+Reports a name that contains a character outside ASCII, such as `ü`, `é` or `–`. Such names can break on other systems and in download tools.
+
+The finding lists every non-ASCII character of the name.
+
+```text {title="finding"}
+Messdaten_Zürichsee.csv
+  File name contains non-ASCII character: ü
+```
+
+## HasNoWhiteSpace
+
+Reports a space in the name or path of an archive member.
+
+This check runs on archive members only. For the files of the package itself it is not needed: CKAN replaces spaces in resource names when a file is downloaded.
+
+```text {title="finding"}
+raw.zip > ctd/cast 02 copy.csv
+  File name contains spaces.
+```
+
+## HasFileNameSpecialChars
+
+Reports a name that contains a control character or one of these 23 characters:
+
+```text {title="characters"}
+~ ! @ # $ % ^ & * ( ) ` ; < > ? , [ ] { } ' "
+```
+
+The ASCII control characters (codes 0 to 31, for example a tab or a line break) are refused too.
+
+These characters have a meaning in shells, in URLs or in file systems. The finding names the first one it meets and then stops, so a name with several such characters gets one finding.
+
+```text {title="finding"}
+docs/report final (2).pdf
+  File name contains invalid character: '('
+```
+
+## IsFileNameTooLong
+
+Reports a name that is longer than `maxLength` bytes. Only the last part of a path is measured: for `ctd/export_log.txt` that is `export_log.txt`. The length is counted in bytes, so `ü` counts as two.
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `maxLength` | positive integer | 64 | Longest allowed name in bytes. |
+
+```toml
+[[rule]]
+name  = "name-length"
+check = "IsFileNameTooLong"
+  [rule.params]
+  maxLength = 64
+```
+
+```text {title="finding"}
+temperature_profiles_lake_zurich_station_ZH-01_2024-05-02_to_2024-06-04_v2.csv
+  File name is too long.
+```
+
+## IsValidName
+
+Reports files and folders that do not belong in a published package, such as `.Rhistory`, `__pycache__` or `.DS_Store`. You give the list.
+
+This check needs a rule. A rule without `disallowed_names` loads but reports nothing.
+
+| Parameter | Type | Meaning |
+|---|---|---|
+| `disallowed_names` | list of strings | Names that are not allowed. Literal strings, not patterns. |
+
+An entry is compared in three ways:
+
+- The name **equals** the entry, without regard to case. `.rhistory` matches the entry `.Rhistory`.
+- The name **ends with** the entry, with regard to case. The entry `.pyc` matches `module.pyc`, and the entry `.xls` matches `table.xls` but not `table.xlsx`.
+- For an archive member, a **folder in its path** equals the entry, without regard to case. The entry `__pycache__` matches the member `src/__pycache__/x.bin`.
+
+```toml
+[[rule]]
+name    = "no-junk-files"
+check   = "IsValidName"
+message = "Delete tool and editor files before you publish the package."
+  [rule.params]
+  disallowed_names = [".Rhistory", ".RData", "__pycache__", ".pyc", ".DS_Store"]
+```
+
+```text {title="findings"}
+scripts/.Rhistory
+  File or Folder has an invalid name: .Rhistory
+module.pyc
+  File has an invalid suffix: module.pyc
+```
+
+## IsFreeOfKeywords
+
+Searches the text of files for words you list, such as hard-coded paths, user names or project codes. This check needs a rule.
+
+| Parameter | Type | Meaning |
+|---|---|---|
+| `keywords` | list of strings | The words to find. Literal strings, matched without regard to case. Not patterns. |
+| `info` | string | The start of the finding's text. Say what kind of word was found. |
+
+A group needs both parameters. Repeat `[[rule.params]]` to have several groups with different `info` texts.
+
+```toml
+[[rule]]
+name  = "sensitive-content"
+check = "IsFreeOfKeywords"
+  [[rule.params]]
+  keywords = ["/home/", "/Users/", "C:\\Users\\", "Q:"]
+  info     = "Hardcoded file paths detected"
+  [[rule.params]]
+  keywords = ["admin", "root", "superuser"]
+  info     = "Administrative accounts detected"
+```
+
+A keyword matches anywhere in the text, also inside a longer word: `root` is found in `rootstock`. Choose keywords that are specific enough.
+
+### What is read
+
+| File | How |
+|---|---|
+| Text files | Read as they are. |
+| `.xlsx` | The text of the cells. |
+| `.docx` | Body text, tables, headers, footers, footnotes, endnotes, comments, text boxes, tracked deletions, field instructions and the targets of external links. A finding can therefore point at text that Word does not show. |
+| `.pdf` | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). |
+| Archive members | The same, for each member within the [archive limits](../configuration/#archive-limits). |
+| Other binary files | Not read. Listed as skipped. |
+
+Images are not read, also not inside PDFs: a scanned document has no text for pc.
+
+Details for Office files:
+
+- In a `.docx`, diagrams, charts, embedded objects and the glossary are not read. Text held in attributes, such as image names and alternative text, is not read either.
+- Text in a `.docx` text box is usually reported twice, because Word stores a text box twice.
+- If parts of an `.xlsx` or `.docx` cannot be read, pc scans the rest and reports the file as incomplete. Very long text is cut at a limit; the part before the cut is scanned and the cut is reported.
+
+### The findings
+
+The text is the `info`, then the keywords found, in quotes. Each parameter group gives one finding per file, and that finding lists all keywords of the group that occur:
+
+```text {title="finding"}
+raw.zip > ctd/export_log.txt
+  Hardcoded file paths detected 'C:\Users\'
+  Administrative accounts detected 'admin'
+logger.txt
+  Administrative accounts detected 'admin', 'root'
+```
+
+For documents pc adds where the keyword is. These are the three forms:
+
+| File | Text of the finding |
+|---|---|
+| text file, archive member | `<info> '<keyword>', '<keyword>'` |
+| `.xlsx`, `.docx` | `<info> '<keyword>', '<keyword>' in sheet/paragraph/table <number>` |
+| `.pdf` | `<info> '<keyword>', '<keyword>' (page <number>)` |
+
+- A keyword is listed once, however often it occurs.
+- A text file larger than 1 MiB is read in pieces. It gets one finding per keyword instead of one per group.
+- In an `.xlsx` or `.docx` the number counts blocks of text from 0. In a `.docx` each paragraph with text is one block. It is not Word's own paragraph number.
+- In a PDF the page is given. For a PDF inside an archive there is no page.
+
+When a file cannot be read, or only in part, the check reports a skip with the reason:
+
+```text {title="skip"}
+docs/report final (2).pdf [IsFreeOfKeywords]: Skipped content scan of file: PDF contains no extractable text.
+```
+
+## IsFreeOfSecrets
+
+Finds credentials in file contents: passwords, API tokens and private keys. pc does not search for them itself. It runs the [betterleaks](https://github.com/betterleaks/betterleaks) scanner, which knows the formats of real secrets and gives fewer false alarms than a keyword list.
+
+The check is **off unless `pc.toml` has a rule for it**. A rule turns it on, unless the rule sets `enabled = false`. `pc.toml.example` contains the rule with `enabled = false`.
+
+```toml
+[[rule]]
+name    = "secret-scan"
+check   = "IsFreeOfSecrets"
+message = "Remove the credential from the file and revoke it with its issuer."
+  [rule.params]
+  binary         = "betterleaks"
+  timeoutSeconds = 120
+  maxProcs       = 4
+  maxFileSize    = 0
+```
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `binary` | string | `betterleaks` | The scanner program: a name on the `PATH` or an absolute path. |
+| `timeoutSeconds` | positive integer | 120 | Longest run of the scanner process. Must not be longer than `requestTimeoutSeconds` in `[server]`. |
+| `maxProcs` | positive integer | 4 | CPU cores for the scanner. Never more than `maxCores` in `[general]`. |
+| `maxFileSize` | integer, 0 or more | 0 | A file or archive larger than this many bytes is not scanned by this rule. `0` means no limit of its own. `maxContentScanFileSize` still applies; the lower of the two counts. An archive over the limit is left out whole. The members of an archive are not measured against it; they follow `maxArchiveFileSize`. |
+
+`enabled` is a key of the rule, not a parameter. pc refuses it inside `[rule.params]`.
+
+### What you need
+
+On the command line, `betterleaks` must be installed. The Docker image of the server contains it. The scanner runs offline: it does not check a found secret against any service, and nothing leaves the machine.
+
+### How it works
+
+The scanner runs once per package. Before that, pc writes what the scanner should read into a temporary folder: the members of archives, and the text of `.pdf`, `.xlsx` and `.docx` files. All other files are given to the scanner as they are. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
+
+When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a file cannot be read completely, each of the two checks reports its own skip.
+
+`timeoutSeconds` limits the scanner process only. Preparing the files is limited by the `[general]` limits.
+
+### The finding
+
+```text {title="finding"}
+scripts/upload.py
+  Possible secret(s) detected: github-pat (line 5)
+```
+
+There is one finding per file. It names the kind of secret and the lines. **pc never prints the secret itself**, in any output. For a PDF, xlsx or docx the line number refers to the extracted text, not to a page or cell.
+
+{{< note kind="warn" title="Simple passwords are not found" >}}
+The scanner does not report short, simple passwords such as `password = hunter2`. They look too much like ordinary text. If you want those reported, add `password` as a keyword to an `IsFreeOfKeywords` rule.
+{{< /note >}}
+
+## HasReadme
+
+Reports a package that has no readme at its top level. A readme in a subfolder or inside an archive does not count. This check needs a rule, and it takes exactly one.
+
+A file is the readme when its whole name equals one of the readme names, without regard to case. These names are built in:
+
+```text {title="built-in readme names"}
+readme.md    readme.txt    readme
+read me      read me.txt   read me.md
+read-me      read-me.txt   read-me.md
+read_me      read_me.txt   read_me.md
+```
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `readme_names` | list of strings, not empty | the list above | The file names that count as the readme. Replaces the built-in list. |
+
+```toml
+[[rule]]
+name    = "readme-present"
+check   = "HasReadme"
+message = "Every package needs a readme at the top level that explains its files."
+```
+
+```text {title="finding"}
+No ReadMe file at the top level of the repository.
+```
+
+## ReadMeContainsTOC
+
+Reports files that the readme does not mention. It takes no parameters and uses the readme that `HasReadme` defines.
+
+For each collected file and folder, pc takes the name without its extension and looks for that text in the readme. `profiles_2024.csv` counts as mentioned when the readme contains `profiles_2024`. The comparison is exact: upper and lower case matter. Only the name is compared, not the folder a file is in.
+
+```text {title="finding"}
+ReadMe file is missing a complete table of contents for this repository. Missing files are: 'notes.txt', 'raw.zip'
+```
+
+The finding lists up to 10 files and then the number of further ones.
+
+- If the package has no readme, this check reports nothing. `HasReadme` reports the missing readme.
+- Members of archives are not compared.
+- A file whose name starts with a dot and has no other dot, such as `.gitignore`, is never reported.
+
+## Metadata checks for CKAN packages {#metadata}
+
+When pc scans a CKAN package, it also checks the package's metadata as used at Eawag: the format of title and author, the status, the review fields, the embargo and the restriction of resources. These checks are not configured in `pc.toml`.
+
+Their findings are in the `metadata` block of the JSON, one entry for the package and one per resource. A local folder has no metadata, so the block is empty there.

@@ -1,0 +1,21 @@
+[[rule]]
+name  = "sensitive-content"
+check = "IsFreeOfKeywords"
+  [[rule.params]]
+  keywords = ["/home/", "/Users/", "C:\\Users\\", "Q:"]
+  info     = "Hardcoded file paths detected"
+  [[rule.params]]
+  keywords = ["admin", "root", "superuser"]
+  info     = "Administrative accounts detected"
+
+[[rule]]
+# the same check again, for one folder only
+name    = "script-paths"
+check   = "IsFreeOfKeywords"
+scope   = ["file"]
+subject = "path"
+include = ["^scripts/"]
+message = "Use paths relative to the package in scripts."
+  [[rule.params]]
+  keywords = ["data/raw/"]
+  info     = "Path outside the package"

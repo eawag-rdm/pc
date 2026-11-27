@@ -1,0 +1,9 @@
+{{- $out := slice -}}
+{{- range . -}}
+  {{- if and (eq .Level 2) .ID -}}
+    {{- $out = $out | append . -}}
+  {{- else if lt .Level 2 -}}
+    {{- $out = $out | append (partial "toc-items.html" .Headings) -}}
+  {{- end -}}
+{{- end -}}
+{{- return $out -}}

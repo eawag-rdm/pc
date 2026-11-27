@@ -1,0 +1,31 @@
+{{- /* Shows a file that scripts/make-demo-report.sh generated into static/demo/, or a part of it.
+     file   name in static/demo
+     start  the excerpt begins at the first line that contains this text (default: line 1)
+     before number of lines to include before the start line
+     until  the excerpt ends at the next line that is exactly this text (default: end of file);
+            for JSON a trailing comma on that last line is cut
+     dedent number of leading spaces to cut from each line
+     lang, title  as for a code block */ -}}
+{{- $lines := split (strings.TrimRight "\n" (readFile (printf "static/demo/%s" (.Get "file")))) "\n" -}}
+{{- $s := 0 -}}
+{{- with .Get "start" -}}
+  {{- $s = -1 -}}
+  {{- range $i, $l := $lines }}{{ if and (eq $s -1) (strings.Contains $l $.Params.start) }}{{ $s = $i }}{{ end }}{{ end -}}
+  {{- if eq $s -1 }}{{ errorf "demo shortcode: %q not found in %s (%s)" $.Params.start $.Params.file $.Position }}{{ $s = 0 }}{{ end -}}
+{{- end -}}
+{{- $e := sub (len $lines) 1 -}}
+{{- with .Get "until" -}}
+  {{- $e = -1 -}}
+  {{- range $i, $l := $lines }}{{ if and (eq $e -1) (gt $i $s) (eq $l $.Params.until) }}{{ $e = $i }}{{ end }}{{ end -}}
+  {{- if eq $e -1 }}{{ errorf "demo shortcode: %q not found after the start in %s (%s)" $.Params.until $.Params.file $.Position }}{{ $e = $s }}{{ end -}}
+{{- end -}}
+{{- $s = sub $s (int (.Get "before" | default 0)) -}}
+{{- $part := first (add (sub $e $s) 1) (after $s $lines) -}}
+{{- $cut := int (.Get "dedent" | default 0) -}}
+{{- if $cut }}{{ $out := slice }}{{ range $part }}{{ $out = $out | append (strings.TrimPrefix (strings.Repeat $cut " ") .) }}{{ end }}{{ $part = $out }}{{ end -}}
+{{- $lang := .Get "lang" | default "text" -}}
+{{- if and (eq $lang "json") (.Get "until") -}}
+  {{- $n := sub (len $part) 1 -}}
+  {{- $part = (first $n $part) | append (strings.TrimSuffix "," (index $part $n)) -}}
+{{- end -}}
+{{- partial "code.html" (dict "code" (delimit $part "\n") "lang" (.Get "lang" | default "text") "title" (.Get "title")) -}}

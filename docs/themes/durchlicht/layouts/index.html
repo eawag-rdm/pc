@@ -1,0 +1,172 @@
+{{ define "title" }}pc · {{ site.Params.tagline }}{{ end }}
+{{ define "main" }}
+{{- $plain := strings.TrimRight "\n" (readFile "static/demo/plain.txt") -}}
+{{- $json := strings.TrimRight "\n" (readFile "static/demo/result.json") -}}
+<main id="main">
+<div class="hero">
+  <div>
+    <h1 class="a" style="--i:0">pc checks a research data package before it is published.</h1>
+    <p class="lede a" style="--i:1">Package Checker reads a local folder or a CKAN package and lists what the depositor should fix, such as problems in file names, sensitive words or secrets in file contents, or a missing readme.</p>
+    <ul class="facts a" style="--i:2">
+      <li><b>Reads</b><span>text files, xlsx, docx, PDF</span></li>
+      <li><b>Opens</b><span>zip, tar, tar.gz, tgz, 7z</span></li>
+      <li><b>Runs as</b><span>a command-line tool or an HTTP server</span></li>
+      <li><b>Set up in</b><span>one TOML file, shared by both</span></li>
+      <li><b>Made at</b><span>Eawag, the Swiss Federal Institute of Aquatic Science and Technology</span></li>
+    </ul>
+    <div class="cta a" style="--i:3"><a class="btn" href="#run">Run it</a><a class="btn o" href="{{ "docs/" | relURL }}">Read the docs</a></div>
+  </div>
+
+  <div class="bed a" style="--i:2" id="bed" aria-label="Example scan of the demo package, step by step">
+    <div class="bedhead">
+      <span>pc -location demo-package</span>
+      <span class="cnt">checked <b id="cDone">0</b>/12 · <span class="cf">findings <b id="cFind">0</b></span> · <span class="cs">skipped <b id="cSkip">0</b></span></span>
+    </div>
+    <div class="bedbody">
+      <div class="rows" id="rows"><div class="beam" id="beam" aria-hidden="true"></div><ol id="list"></ol></div>
+      <div class="insp" id="insp">
+        <noscript>
+          <h3>Example result</h3>
+          <p>Without JavaScript the step-by-step view is not available. The demo package has 9 files; one of them is an archive with 3 members. pc reports 7 findings in files, 1 finding for the package and 1 skipped file. The findings are a bracket in a PDF's name, a non-ASCII name, a space in an archive member's name, a hard-coded path and an account name in an archived text file, a <code>.Rhistory</code> file, and a GitHub token in <code>scripts/upload.py</code>. The package has no readme. The PDF has no text that pc could read, so it is listed as skipped.</p>
+        </noscript>
+      </div>
+    </div>
+    <div class="bedfoot" id="ctl" hidden>
+      <button type="button" id="play">Play</button>
+      <button type="button" class="o" id="again">Restart</button>
+      <input type="range" id="pos" min="0" max="14" step="1" value="0" aria-label="Scan position">
+      <p class="steplbl" id="lbl"></p>
+    </div>
+  </div>
+</div>
+
+<section id="checks">
+  <div class="sec">
+    <div class="rv">
+      <h2>What pc checks</h2>
+      <p>pc has nine checks. Six look at one file at a time, and three look at the package as a whole. For a CKAN package, pc also checks the package metadata.</p>
+      <p><a href="{{ "docs/checks/" | relURL }}">Each check in detail</a></p>
+    </div>
+    <div class="rv">
+      <table class="checks">
+        <thead><tr><th>Check</th><th>Reports</th><th>Runs on</th></tr></thead>
+        <tbody>
+          <tr><td>HasOnlyASCII</td><td>Non-ASCII characters in file and folder names.</td><td>files, archive file lists</td></tr>
+          <tr><td>HasNoWhiteSpace</td><td>Spaces in the names of archive members. CKAN replaces spaces in resource names itself.</td><td>archive file lists</td></tr>
+          <tr><td>HasFileNameSpecialChars</td><td>Characters such as <code>~!?@#$%^&amp;*;,'"()&lt;&gt;[]{}</code> in names.</td><td>files, archive file lists</td></tr>
+          <tr><td>IsFileNameTooLong</td><td>Names longer than <code>maxLength</code> bytes (default 64).</td><td>files, archive file lists</td></tr>
+          <tr><td>IsValidName</td><td>Files and folders whose name is on the disallowed list, for example <code>.Rhistory</code> or <code>__pycache__</code>.</td><td>files, archive file lists</td></tr>
+          <tr><td>IsFreeOfKeywords</td><td>Words you list in the rule, such as hard-coded paths or account names, in the text of files.</td><td>files, archive members</td></tr>
+          <tr><td>IsFreeOfSecrets</td><td>Passwords, tokens and private keys, found by the betterleaks scanner. Runs when <code>pc.toml</code> has a rule for it, unless the rule sets <code>enabled = false</code>.</td><td>package</td></tr>
+          <tr><td>HasReadme</td><td>No readme at the top level of the package.</td><td>package</td></tr>
+          <tr><td>ReadMeContainsTOC</td><td>Files the readme does not mention.</td><td>package</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="run">
+  <div class="sec">
+    <div class="rv">
+      <h2>Two ways to use pc</h2>
+      <p>You can run pc yourself on the command line, or run it as a server that another program calls. Both are built from the same code, read the same <code>pc.toml</code> and run the same checks.</p>
+      <p><a href="{{ "docs/getting-started/" | relURL }}">Getting started</a></p>
+    </div>
+    <div class="ways rv">
+      <div class="way">
+        <h3>Locally, as a command-line tool<small>pc</small></h3>
+        <p>You start a scan and read the result yourself. pc scans a folder on your machine. It can also scan a CKAN package by name when it runs where the CKAN file store is readable.</p>
+        {{ partial "code.html" (dict "code" "go build -ldflags=\"-s -w\" -o pc .\ncp pc.toml.example pc.toml\n./pc -location ./my-data" "lang" "bash" "title" "shell") }}
+        <p class="more"><a href="{{ "docs/cli/" | relURL }}">CLI reference</a></p>
+      </div>
+      <div class="way">
+        <h3>As a backend server<small>pc-server</small></h3>
+        <p>The data portal sends a package name to <code>POST /api/v1/analyze</code> and shows the answer to the depositor. The answer is JSON: the same document that <code>pc -json</code> prints, plus a <code>request_id</code>.</p>
+        {{ partial "code.html" (dict "code" "go build -o pc-server ./cmd/pc-server\n./pc-server -config ./pc.toml\n\ncurl -X POST http://localhost:8080/api/v1/analyze \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"package_id\": \"my-package\"}'" "lang" "bash" "title" "shell") }}
+        <p class="more"><a href="{{ "docs/server/" | relURL }}">Server reference</a> · <a href="{{ "docs/deployment/" | relURL }}">Deployment</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="output">
+  <div class="sec">
+    <div class="rv">
+      <h2>The CLI has four outputs</h2>
+      <p>One scan gives one result. The CLI can show it in four forms. Without an output flag you get the terminal view. Flags select plain text, JSON or an HTML report. Each tab shows one of them.</p>
+      <p>Everything in the tabs was produced by pc from the demo package in this repository. It has not been edited.</p>
+      <p><a href="{{ "docs/output/" | relURL }}">Output format reference</a></p>
+    </div>
+    <div class="outs rv">
+      <div class="tabs" role="tablist" aria-label="Outputs of the CLI">
+        <button type="button" role="tab" id="tab-tui" aria-controls="out-tui" aria-selected="true">TUI</button>
+        <button type="button" role="tab" id="tab-plain" aria-controls="out-plain" aria-selected="false" tabindex="-1">-plain</button>
+        <button type="button" role="tab" id="tab-json" aria-controls="out-json" aria-selected="false" tabindex="-1">-json</button>
+        <button type="button" role="tab" id="tab-html" aria-controls="out-html" aria-selected="false" tabindex="-1">-html</button>
+      </div>
+      <div class="panel" role="tabpanel" id="out-tui" aria-labelledby="tab-tui" tabindex="0">
+        <h3>Terminal view <code>pc -location DIR</code></h3>
+        <p>The default. An interactive view that lists the findings by file and by check. It also works over SSH.</p>
+        <figure class="shot" id="shot">
+          <img src="{{ "img/tui.gif" | relURL }}" width="1108" height="704" loading="lazy" alt="Recording of the pc terminal view: a scan runs, then the findings are browsed by file and by check.">
+          <figcaption>The recording of the terminal view is not available here.</figcaption>
+        </figure>
+      </div>
+      <div class="panel" role="tabpanel" id="out-plain" aria-labelledby="tab-plain">
+        <h3>Plain text <code>-plain</code></h3>
+        <p>A text summary on stdout. Use it in scripts, or paste it into an e-mail to the depositor.</p>
+        {{ partial "code.html" (dict "code" $plain "lang" "text" "title" "pc -config demo.toml -location demo-package -plain") }}
+      </div>
+      <div class="panel" role="tabpanel" id="out-json" aria-labelledby="tab-json">
+        <h3>JSON <code>-json</code></h3>
+        <p>The whole result as one JSON document on stdout, for other programs. <a href="{{ "demo/result.json" | relURL }}">Open the file</a>.</p>
+        {{ partial "code.html" (dict "code" $json "lang" "json" "title" "pc -config demo.toml -location demo-package -json") }}
+      </div>
+      <div class="panel" role="tabpanel" id="out-html" aria-labelledby="tab-html">
+        <h3>HTML report <code>-html FILE</code></h3>
+        <p>One self-contained HTML file that you can send to the depositor. <code>-html</code> can be combined with any of the other three. The frame below shows the real report.</p>
+        <div class="frame">
+          <span>pc -config demo.toml -location demo-package -no-tui -html report.html <a href="{{ "demo/report.html" | relURL }}">Open in its own tab</a></span>
+          <iframe data-src="{{ "demo/report.html" | relURL }}" title="HTML report that pc wrote for the demo package" loading="lazy"></iframe>
+          <noscript><iframe src="{{ "demo/report.html" | relURL }}" title="HTML report that pc wrote for the demo package" loading="lazy"></iframe></noscript>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="sec">
+    <div class="rv">
+      <h2>Rules are set in pc.toml</h2>
+      <p>A rule is one named use of a check. It says which files the check runs on, with which parameters, and what the depositor is told when it finds something.</p>
+      <p>A check that takes parameters can have several rules. In the example both rules run on the files in <code>scripts</code>, so pc adds a warning that these files can be reported by both. Here that is intended.</p>
+      <p>A <code>priority</code> per rule is planned; it is not available yet.</p>
+      <p><a href="{{ "docs/rules/" | relURL }}">Rules reference</a></p>
+    </div>
+    <div class="rv">
+    {{ partial "code.html" (dict "code" (readFile "demo/rules-example.toml" | strings.TrimRight "\n") "lang" "toml" "title" "pc.toml") }}
+    </div>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="sec">
+    <div class="rv">
+      <h2>Limits and skipped files</h2>
+      <p>pc reads file contents only up to set limits, so that one large file or a crafted archive cannot hold up a scan. You set the limits in <code>[general]</code>.</p>
+      <p>pc does not read the contents of a file over a limit. It lists the file as skipped, with the reason, and does not count it as clean.</p>
+      <p>The four files on the right are examples, measured against the default limits.</p>
+      <p><a href="{{ "docs/configuration/#general" | relURL }}">All limits</a></p>
+    </div>
+    <ul class="lim rv" id="lim">
+      <li><span class="n">casts.zip &gt; cast_08.txt</span><span class="v">2.3 MB of 10 MB</span><span class="bar" style="--v:.153"><s></s></span><span class="r">maxArchiveFileSize: the member is read.</span></li>
+      <li class="over"><span class="n">casts.zip &gt; sonar_dump.bin</span><span class="v">14.2 MB of 10 MB</span><span class="bar" style="--v:.947"><s></s></span><span class="r">maxArchiveFileSize: the member is skipped; its name is still checked.</span></li>
+      <li class="over"><span class="n">methods.pdf</span><span class="v">14 pages of 10</span><span class="bar" style="--v:.933"><s></s></span><span class="r">maxPDFPages: the PDF is skipped whole.</span></li>
+      <li><span class="n">raw_2019.7z</span><span class="v">412 members of 1000</span><span class="bar" style="--v:.275"><s></s></span><span class="r">maxArchiveMemberCount: all members are read.</span></li>
+    </ul>
+  </div>
+</section>
+</main>
+{{ end }}

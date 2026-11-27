@@ -1,0 +1,196 @@
+---
+title: "Deployment"
+weight: 80
+lede: "How to run `pc-server` in production: as a Docker container next to CKAN, behind nginx with HTTPS."
+---
+
+## Overview
+
+The repository contains a `Dockerfile` and a `docker-compose.yml` for the server. The intended setup is:
+
+- one container with `pc-server`, on the same host as CKAN or on a host that has the CKAN file store mounted;
+- nginx in front of it, which handles HTTPS and passes requests on to `127.0.0.1:8080`;
+- the configuration in one `pc.toml`, mounted into the container read-only.
+
+pc-server is a beta service for a single instance. Run **one** server. It handles one analysis at a time by design, and the result cache does not work with two servers on one folder.
+
+## What the server needs
+
+**The CKAN file store on disk.** The server does not download resource files. It reads them from the folder set as `ckan_storage_path` under `[collector.CkanCollector]`, in CKAN's default layout (`resources/<3 characters>/<3 characters>/<rest of the id>`).
+
+- Mount the file store read-only, at a path that is exactly `ckan_storage_path`.
+- The user in the container must be able to read it.
+- Cloud storage for CKAN (S3, Azure Blob) is not supported: there are no local files to read.
+
+**The CKAN API.** The server calls it for the list of resources and for the metadata.
+
+`GET /ready` tests both. If the mount is missing or stale, it answers `503 service_not_ready`.
+
+## Docker image
+
+The `Dockerfile` builds in three stages:
+
+1. **Build.** Compiles `pc-server` with Go 1.26.11 as a static binary.
+2. **betterleaks.** Downloads the secrets scanner in a fixed version and checks its SHA-256 sum. Version and sum are the build arguments `BETTERLEAKS_VERSION` and `BETTERLEAKS_SHA256`.
+3. **Runtime.** An Alpine image with the two programs, CA certificates and a user `pc` without root rights.
+
+The container starts `pc-server -config /etc/pc/pc.toml`.
+
+| Build argument | Default | Meaning |
+|---|---|---|
+| `PC_UID` | 503 | User id of the `pc` user in the container. |
+| `PC_GID` | 502 | Group id of the `pc` user. |
+
+Set both to the owner of the CKAN file store, so that the container can read the mount. The ids are fixed when the image is built. After a change, build again with `docker compose build`.
+
+## docker-compose
+
+`docker-compose.yml` in the repository is the reference. These are the parts that must fit your `pc.toml`:
+
+| In `docker-compose.yml` | Must match in `pc.toml` |
+|---|---|
+| `ports: "127.0.0.1:8080:8080"` | The port in `listenAddress`. And `listenAddress` must listen on all interfaces, written `0.0.0.0:8080` or `:8080`. With `127.0.0.1` the server cannot be reached from outside the container. |
+| `./pc.toml:/etc/pc/pc.toml:ro` | The file itself. |
+| `/nfsmount/ckan/default:/nfsmount/ckan/default:ro` | The right side must be exactly `ckan_storage_path`. |
+| `pc-cache:/var/lib/pc` | `resultCacheDir`, if you use the cache, must be inside it, for example `/var/lib/pc/cache`. |
+| `args: PC_UID, PC_GID` | The owner of the file store on the host. |
+
+```toml {title="pc.toml: the lines that matter in a container"}
+[server]
+listenAddress  = "0.0.0.0:8080"
+resultCacheDir = "/var/lib/pc/cache"
+
+[collector.CkanCollector]
+attrs = {url = "https://ckan.example.org", token = "", verify = true, ckan_storage_path = "/nfsmount/ckan/default"}
+```
+
+Start it:
+
+```bash
+docker compose up -d --build
+curl http://127.0.0.1:8080/health
+curl http://127.0.0.1:8080/ready
+```
+
+What else the compose file sets, and why:
+
+- **`restart: unless-stopped`** and a **health check** on `/health`. `/health` does not depend on CKAN, so the container is not restarted when CKAN is down for a moment.
+- **`XDG_CACHE_HOME=/var/lib/pc`.** The PDF reader compiles a WebAssembly module on first use, which takes about 3 seconds. With this setting the compiled module is kept in the volume and survives a new container. Each version of the WebAssembly runtime gets its own folder there (`wazero-v<version>-<arch>-<os>`, about 19 MB). Old folders are not removed; delete them after an update.
+- **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues and reports that the secrets scan is incomplete.
+- **Logging** with the `json-file` driver, 10 MB per file, 5 files.
+- **The network `eric-webnet`.** An external Docker network with the name `eric_webnet`. Replace it with yours or remove it.
+
+## Memory and CPU
+
+- pc uses up to `maxCores` cores (default 4). The secrets scanner and the PDF workers are separate processes, so the container can briefly use up to twice that.
+- PDF text is read in up to `min(4, maxCores)` worker processes. You see them in `ps` as `pc-server __pc-pdf-worker`. Each one needs memory of its own.
+- The tmpfs counts as memory. Size it for the largest package: the number of archives in one analysis times `maxTotalArchiveMemory`, plus the extracted text of its PDF, xlsx and docx files.
+
+### PDF worker processes
+
+- The workers are the server program itself, started again with a special argument. Starting that by hand does nothing useful.
+- Workers start when the first PDF arrives. A scan without PDFs starts none. A worker that has been idle for one to two minutes ends.
+- When the server ends, the workers end too. On Linux this also holds when the server is killed.
+- **Do not replace the program file under a running server.** Workers started afterwards are the new version. If they do not fit the running server, PDFs are skipped with the reason "PDF engine unavailable" until you restart the server. Nothing is scanned wrongly.
+
+## nginx
+
+nginx takes the HTTPS connections and passes the requests on. Use this `location` in your HTTPS server block:
+
+```nginx {title="nginx"}
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 330s;
+}
+```
+
+- **`X-Real-IP`** carries the address of the real client. The server uses it for the rate limit per address.
+- **`proxy_read_timeout`** must be at least `requestTimeoutSeconds` plus 30 seconds. With the default of 300 that is 330 seconds. Otherwise nginx gives up before the server has answered.
+
+Tell the server which proxy it may believe:
+
+```toml
+[server]
+trustProxyHeaders = true
+trustedProxies    = ["127.0.0.1/32"]
+```
+
+- `trustedProxies` lists the address nginx connects **from**, as the server sees it. For a proxy on the same host that is often `127.0.0.1/32`. If the connection passes through a Docker network, it is an address of that network, for example `172.17.0.0/16`. The field `client_ip` in the access log shows which address the server sees.
+- Entries must be networks in CIDR form without host bits: `192.0.2.0/24` for a network, `192.0.2.7/32` for one host. IPv4 addresses written in IPv6 form (`::ffff:127.0.0.1/128`) are refused; write `127.0.0.1/32`. A wrong entry stops the server at start.
+- Without a trusted proxy, set `trustProxyHeaders = false`. The server then uses the address of the connection.
+- If the proxy is not trusted, all users share one rate limit, because every request seems to come from nginx.
+
+For a frontend that calls the server from the browser, set `allowedOrigins` to the exact address of the frontend, for example `["https://frontend.example.org"]`.
+
+HTTPS is required for every setup that is not purely local, because the CKAN token is sent in a header.
+
+## Logs
+
+The server writes its log to stdout as JSON, one line per event. It writes no log files. Docker keeps and rotates the log; the compose file sets 5 files of 10 MB.
+
+- The access log has one line per request, with `request_id`, method, path, `package_id`, status and `latency_ms`.
+- The token is never logged.
+- The client address is logged only with `logClientIP = true`. It is personal data; the log rotation limits how long it is kept.
+- Details of a failed request are in the log under its `request_id`.
+- With `logClientIP = true`, a request that carries an `X-Real-IP` header also gets a field `real_ip`. It is the header as sent and is not checked against `trustedProxies`, so a client can put anything there.
+
+With plain `docker run`, set the rotation yourself:
+
+```bash
+docker run --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 ... pc-server
+```
+
+### Records about CKAN and the cache
+
+| Record | Meaning |
+|---|---|
+| `ckan_upstream_outcome` | One call to CKAN. `ckan_action` is `package_show` or `package_search`. Then either `ckan_status`, or `transport_error_class`: `transport` (no answer), `unusable_body` (an answer that cannot be used), `resource_unreadable` or `collector`. |
+| `ckan_probe_failed` | The cache could not ask CKAN whether a package has changed. The request itself succeeded with a full analysis. |
+| `scan_diagnostic` | A warning or error of a scan, with the `request_id`. |
+| `admin_alert_suppressed`, `admin_alert_failed` | An alert mail was left out or could not be sent. |
+
+Each cache check also has a field `probe_result`: `matched` (the cached result was returned), `stale` (the package has changed), `unusable` (CKAN's answer did not identify the package) or `failed`.
+
+One `stale` per change of a package is normal. **`stale` on every request for the same package means the cache never hits.** Possible causes are a search index that lags behind, or a `resultCacheMaxAgeHours` that is shorter than the time between requests. Watch this ratio: the requests all succeed, so nothing else shows the problem.
+
+## Stopping and updating
+
+On `docker stop` the server gets `SIGTERM`. It closes its listening port at once and lets the running analysis finish. New connections are refused, so `/health` and `/ready` no longer answer, and nginx answers callers with `502`. Only a request on a connection that is already open gets `503 server_restarting`. Docker waits for the time in `stop_grace_period` and then kills the container.
+
+To update: build the new image and start the container again.
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Every start empties the result cache, so results from the old version are not returned.
+
+## Built-in protections
+
+These are fixed in the server and need no setting:
+
+- Request headers must arrive within 10 seconds and may be 1 MiB at most. A request must be read within 30 seconds.
+- The time to write a response is `requestTimeoutSeconds` plus 30 seconds, so a `504 analysis_timeout` can always be sent.
+- The body of an analyse request is limited in size.
+- An unexpected failure inside a request is answered with `500 internal_error`. The server keeps running, and no internal detail reaches the caller.
+
+## Settings that are intentional
+
+Some settings of the Eawag installation look like mistakes but were chosen on purpose. Do not change them without asking the operators.
+
+| Setting | Where | Effect |
+|---|---|---|
+| `stop_grace_period: 10s` | `docker-compose.yml` | Docker waits 10 seconds for the server to stop. An analysis that is still running after that is cut off, and the caller has to send the request again. To let analyses finish, the value would have to be longer than `requestTimeoutSeconds` plus 30 seconds. |
+| Port bound to `127.0.0.1` | `docker-compose.yml` | The server can be reached only from the host itself. nginx runs on the host and connects through the loopback address. |
+| `trustedProxies = ["127.0.0.1/32"]` | `pc.toml` | Only a connection from this address may set `X-Real-IP`. |
+| `verify = true` for the CKAN collector | the live `pc.toml` | The server checks the TLS certificate of CKAN. |
+
+Two more points are fixed by design, not by a setting:
+
+- **The result cache is emptied at every start.** The server does not try to find out whether the old entries would still be valid.
+- **One analysis at a time.** There is no setting to raise this.

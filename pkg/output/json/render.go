@@ -10,7 +10,7 @@ import (
 
 // The JSON document: a 1:1 copy of report.Report. Every list is written as
 // [], never null; only archive, a finding's rules, a rule's message and a
-// notice's name, path and archive are left out when empty. docs/usage.md documents the shape.
+// notice's name, path and archive are left out when empty. docs/content/docs/output.md documents the shape.
 
 type document struct {
 	Timestamp  string   `json:"timestamp"`

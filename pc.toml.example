@@ -53,7 +53,7 @@ maxPDFPages = 10
 maxPDFFileSize = 1048576
 # Maximum size for files that read content (like IsFreeOfKeywords) (bytes) - 20MB
 maxContentScanFileSize = 20971520
-# CPU cores this process may use (0 = default 4); see usage.md
+# CPU cores this process may use (0 = default 4); see docs/content/docs/configuration.md
 maxCores = 4
 # Introductory text shown at the top of the summary (set to "" to disable)
 summaryIntroText = "We have analyzed your data package and found a few issues. Please address them and get back to us once you're done. Then, we can continue with the publication process. Feel free to get back to us, if something is unclear."

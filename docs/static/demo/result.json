@@ -1,0 +1,207 @@
+{
+  "timestamp": "2026-11-27T12:56:49Z",
+  "summary": {
+    "files": 9,
+    "files_with_findings": 5,
+    "file_findings": 7,
+    "repository_findings": 1,
+    "metadata_findings": 0,
+    "files_skipped": 1
+  },
+  "files": [
+    {
+      "name": "report final (2).pdf",
+      "path": "docs/report final (2).pdf",
+      "findings": [
+        {
+          "check": "HasFileNameSpecialChars",
+          "rules": [
+            "no-special-chars"
+          ],
+          "message": "File name contains invalid character: '('"
+        }
+      ],
+      "skipped": [
+        {
+          "check": "IsFreeOfKeywords",
+          "reason": "Skipped content scan of file: PDF contains no extractable text."
+        },
+        {
+          "check": "IsFreeOfSecrets",
+          "reason": "Skipped secrets scan of file: PDF contains no extractable text."
+        }
+      ]
+    },
+    {
+      "name": "Messdaten_Zürichsee.csv",
+      "path": "Messdaten_Zürichsee.csv",
+      "findings": [
+        {
+          "check": "HasOnlyASCII",
+          "rules": [
+            "ascii-names"
+          ],
+          "message": "File name contains non-ASCII character: ü"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "cast 02 copy.csv",
+      "path": "ctd/cast 02 copy.csv",
+      "archive": "raw.zip",
+      "findings": [
+        {
+          "check": "HasNoWhiteSpace",
+          "rules": [
+            "no-whitespace"
+          ],
+          "message": "File name contains spaces."
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "export_log.txt",
+      "path": "ctd/export_log.txt",
+      "archive": "raw.zip",
+      "findings": [
+        {
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "sensitive-content"
+          ],
+          "message": "Hardcoded file paths detected 'C:\\Users\\'"
+        },
+        {
+          "check": "IsFreeOfKeywords",
+          "rules": [
+            "sensitive-content"
+          ],
+          "message": "Administrative accounts detected 'admin'"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": ".Rhistory",
+      "path": "scripts/.Rhistory",
+      "findings": [
+        {
+          "check": "IsValidName",
+          "rules": [
+            "no-junk-files"
+          ],
+          "message": "File or Folder has an invalid name: .Rhistory"
+        }
+      ],
+      "skipped": []
+    },
+    {
+      "name": "upload.py",
+      "path": "scripts/upload.py",
+      "findings": [
+        {
+          "check": "IsFreeOfSecrets",
+          "rules": [
+            "secret-scan"
+          ],
+          "message": "Possible secret(s) detected: github-pat (line 5)"
+        }
+      ],
+      "skipped": []
+    }
+  ],
+  "repository": {
+    "findings": [
+      {
+        "check": "HasReadme",
+        "rules": [
+          "readme-present"
+        ],
+        "message": "No ReadMe file at the top level of the repository."
+      }
+    ],
+    "skipped": []
+  },
+  "metadata": [],
+  "checks": [
+    {
+      "check": "HasFileNameSpecialChars",
+      "findings": 1
+    },
+    {
+      "check": "HasNoWhiteSpace",
+      "findings": 1
+    },
+    {
+      "check": "HasOnlyASCII",
+      "findings": 1
+    },
+    {
+      "check": "HasReadme",
+      "findings": 1
+    },
+    {
+      "check": "IsFreeOfKeywords",
+      "findings": 2
+    },
+    {
+      "check": "IsFreeOfSecrets",
+      "findings": 1
+    },
+    {
+      "check": "IsValidName",
+      "findings": 1
+    }
+  ],
+  "rules": [
+    {
+      "rule": "ascii-names",
+      "check": "HasOnlyASCII",
+      "findings": 1,
+      "message": "Use only ASCII letters, digits, dashes and underscores in names."
+    },
+    {
+      "rule": "no-junk-files",
+      "check": "IsValidName",
+      "findings": 1,
+      "message": "Delete tool and editor files before you publish the package."
+    },
+    {
+      "rule": "no-special-chars",
+      "check": "HasFileNameSpecialChars",
+      "findings": 1
+    },
+    {
+      "rule": "no-whitespace",
+      "check": "HasNoWhiteSpace",
+      "findings": 1
+    },
+    {
+      "rule": "readme-present",
+      "check": "HasReadme",
+      "findings": 1,
+      "message": "Every package needs a readme at the top level that explains its files."
+    },
+    {
+      "rule": "secret-scan",
+      "check": "IsFreeOfSecrets",
+      "findings": 1,
+      "message": "Remove the credential from the file and revoke it with its issuer."
+    },
+    {
+      "rule": "sensitive-content",
+      "check": "IsFreeOfKeywords",
+      "findings": 2
+    }
+  ],
+  "pdf_files": [
+    {
+      "name": "report final (2).pdf",
+      "path": "docs/report final (2).pdf"
+    }
+  ],
+  "errors": [],
+  "warnings": []
+}

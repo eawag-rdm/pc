@@ -1,0 +1,17 @@
+{{ define "title" }}{{ .Title }} · pc{{ end }}
+{{ define "main" }}
+<div class="shell">
+  {{ partial "sidenav.html" . }}
+  <article id="main">
+    <p class="crumb">{{ .LinkTitle }}</p>
+    <h1>{{ .Title }}</h1>
+    {{ with .Params.lede }}<p class="lede">{{ . | $.RenderString }}</p>{{ end }}
+    {{ .Content }}
+    <ol class="pages">
+      {{- range .Pages.ByWeight }}
+      <li><a href="{{ .RelPermalink }}"><b>{{ .LinkTitle }}</b><span>{{ .Params.lede | $.RenderString }}</span></a></li>
+      {{- end }}
+    </ol>
+  </article>
+</div>
+{{ end }}

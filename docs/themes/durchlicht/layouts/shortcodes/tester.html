@@ -1,0 +1,18 @@
+{{- /* Live include-pattern tester. pattern: start pattern; subject: "name" or "path";
+     inner text: one file path per line. Uses the browser's regex engine. */ -}}
+{{- $n := .Ordinal -}}
+{{- $sub := .Get "subject" | default "path" -}}
+<div class="try" data-try>
+  <form onsubmit="return false">
+    <label>include pattern<input type="text" value="{{ .Get "pattern" }}" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
+    <fieldset><legend>subject</legend>
+      <label><input type="radio" name="sub{{ $n }}" value="name"{{ if eq $sub "name" }} checked{{ end }}><span>name</span></label>
+      <label><input type="radio" name="sub{{ $n }}" value="path"{{ if eq $sub "path" }} checked{{ end }}><span>path</span></label>
+    </fieldset>
+  </form>
+  <ol>
+    {{- range split (trim .Inner "\n ") "\n" }}{{ with trim . " \t" }}
+    <li><span class="s">{{ . }}</span></li>{{ end }}{{ end }}
+  </ol>
+  <p class="out" aria-live="polite">{{ .Get "hint" | .Page.RenderString }}</p>
+</div>

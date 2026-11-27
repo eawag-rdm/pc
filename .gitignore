@@ -48,3 +48,12 @@ go.work.sum
 CLAUDE.local.md
 
 *.html
+
+# private working files
+workdir/
+
+# documentation site (Hugo, in docs/): build output; its templates and the demo report are tracked
+docs/public/
+docs/resources/
+docs/.hugo_build.lock
+!docs/**/*.html

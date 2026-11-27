@@ -1,0 +1,19 @@
+{{- /* Left navigation, built from the docs section tree in weight order. */ -}}
+{{- $cur := . -}}
+{{- $docs := site.GetPage "/docs" -}}
+<nav class="side" aria-label="Documentation">
+  <details open>
+    <summary>Documentation</summary>
+    {{ template "sidenav-level" (dict "section" $docs "cur" $cur) }}
+  </details>
+</nav>
+{{- define "sidenav-level" -}}
+{{- $cur := .cur -}}
+<ol>
+  {{- range .section.Pages.ByWeight }}
+  <li><a href="{{ .RelPermalink }}"{{ if eq . $cur }} aria-current="page"{{ end }}>{{ .LinkTitle }}</a>
+    {{- if .IsSection }}{{ template "sidenav-level" (dict "section" . "cur" $cur) }}{{ end -}}
+  </li>
+  {{- end }}
+</ol>
+{{- end -}}

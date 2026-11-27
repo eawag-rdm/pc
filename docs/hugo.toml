@@ -1,0 +1,24 @@
+# pc documentation site. Build: hugo --minify (output in public/).
+baseURL = "/"
+languageCode = "en"
+title = "pc"
+theme = "durchlicht"
+disableKinds = ["taxonomy", "term", "RSS"]
+enableRobotsTXT = false
+
+[params]
+  tagline = "Package Checker"
+  description = "pc checks a research data package before it is published."
+  # Clone URL shown in Getting started (from the Go module path).
+  repoURL = "https://github.com/eawag-rdm/pc"
+
+[markup.goldmark.renderer]
+  unsafe = false
+[markup.goldmark.parser.attribute]
+  block = true
+[markup.highlight]
+  noClasses = false
+  codeFences = true
+[markup.tableOfContents]
+  startLevel = 2
+  endLevel = 2

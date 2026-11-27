@@ -1,0 +1,14 @@
+{{- /* On-page table of contents: the h2 headings of the page. */ -}}
+{{- $items := partial "toc-items.html" .Fragments.Headings -}}
+{{- if $items }}
+<aside class="toc" aria-label="On this page">
+  <details open>
+    <summary>On this page</summary>
+    <ol id="toc">
+      {{- range $items }}
+      <li><a href="#{{ .ID }}">{{ .Title | safeHTML }}</a></li>
+      {{- end }}
+    </ol>
+  </details>
+</aside>
+{{- end }}

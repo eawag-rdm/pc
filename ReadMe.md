@@ -70,14 +70,16 @@ a clear error when a required section or key is missing or wrong-typed.
 
 **The detailed guide for running and configuring both - CLI flags, TUI over
 SSH, all server endpoints, error codes and the full `[server]` reference - is
-in [docs/usage.md](docs/usage.md).**
+in the documentation under [docs/content/docs/](docs/content/docs/): [CLI](docs/content/docs/cli.md), [configuration](docs/content/docs/configuration.md), [rules](docs/content/docs/rules.md), [checks](docs/content/docs/checks.md), [output format](docs/content/docs/output.md) and [server](docs/content/docs/server.md).**
+
+`docs/` is a Hugo site: `cd docs && hugo --minify` builds it into `docs/public/`, `hugo server` previews it.
 
 ## Production deployment (server)
 
 The server speaks plain HTTP and is designed to run behind nginx with HTTPS
 termination, packaged via the provided `Dockerfile` / `docker-compose.yml`
 (read-only FileStore mount, configurable UID/GID). See
-[docs/deploy-server.md](docs/deploy-server.md).
+[docs/content/docs/deployment.md](docs/content/docs/deployment.md).
 
 ## Testing
 

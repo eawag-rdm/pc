@@ -1,0 +1,64 @@
+=== PC Scan Results ===
+Location: demo-package
+Files scanned: 9
+
+❌ Found 8 issues:
+
+📄 docs/report final (2).pdf (1 issues):
+  • File name contains invalid character: '('
+
+📄 Messdaten_Zürichsee.csv (1 issues):
+  • File name contains non-ASCII character: ü
+
+📄 raw.zip > ctd/cast 02 copy.csv (1 issues):
+  • File name contains spaces.
+
+📄 raw.zip > ctd/export_log.txt (2 issues):
+  • IsFreeOfKeywords (2 occurrences):
+    - Hardcoded file paths detected 'C:\Users\'
+    - Administrative accounts detected 'admin'
+
+📄 scripts/.Rhistory (1 issues):
+  • File or Folder has an invalid name: .Rhistory
+
+📄 scripts/upload.py (1 issues):
+  • Possible secret(s) detected: github-pat (line 5)
+
+📁 Repository Issues:
+  • No ReadMe file at the top level of the repository.
+
+What the rules mean:
+  • ascii-names: Use only ASCII letters, digits, dashes and underscores in names.
+  • no-junk-files: Delete tool and editor files before you publish the package.
+  • readme-present: Every package needs a readme at the top level that explains its files.
+  • secret-scan: Remove the credential from the file and revoke it with its issuer.
+
+=== Summary ===
+Total issues: 8
+Files with issues: 5/9
+File issues: 7
+Repository issues: 1
+Metadata issues: 0
+Skipped files: 1
+
+Issue types:
+  • HasFileNameSpecialChars: 1
+  • HasNoWhiteSpace: 1
+  • HasOnlyASCII: 1
+  • HasReadme: 1
+  • IsFreeOfKeywords: 2
+  • IsFreeOfSecrets: 1
+  • IsValidName: 1
+
+Rules:
+  • ascii-names: 1
+  • no-junk-files: 1
+  • no-special-chars: 1
+  • no-whitespace: 1
+  • readme-present: 1
+  • secret-scan: 1
+  • sensitive-content: 2
+
+⏭️  Skipped:
+  • docs/report final (2).pdf [IsFreeOfKeywords]: Skipped content scan of file: PDF contains no extractable text.
+  • docs/report final (2).pdf [IsFreeOfSecrets]: Skipped secrets scan of file: PDF contains no extractable text.

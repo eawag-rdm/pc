@@ -1,0 +1,6 @@
+# Hugo build output and caches
+/public/
+/resources/
+.hugo_build.lock
+# the repository root ignores *.html; the site's templates and the demo report are tracked
+!*.html
