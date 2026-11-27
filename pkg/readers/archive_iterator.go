@@ -909,7 +909,7 @@ func (u *UnpackedFileIterator) bufferNextZip() bool {
 		rc, err := f.Open()
 		if err != nil {
 			u.warn("Cannot open archive member '%s' -> %v", f.Name, err)
-			u.skipMember(SkipUnreadable, f.Name, int64(f.UncompressedSize64), 0)
+			u.recordReadSkip(f.Name, int64(f.UncompressedSize64), err)
 			continue
 		}
 		ok := u.tryBufferMember(f.Name, int64(f.UncompressedSize64), rc)
@@ -982,11 +982,11 @@ func (u *UnpackedFileIterator) bufferNext7z() bool {
 		rc, err := f.Open()
 		if err != nil {
 			u.warn("Cannot open archive member '%s' -> %v", f.Name, err)
-			kind, limit := SkipUnreadable, int64(0)
 			if k, ok := SevenZipSkipKind(err); ok {
-				kind, limit = k, u.maxTotalMemory
+				u.skipMember(k, f.Name, int64(f.UncompressedSize), u.maxTotalMemory)
+			} else {
+				u.recordReadSkip(f.Name, int64(f.UncompressedSize), err)
 			}
-			u.skipMember(kind, f.Name, int64(f.UncompressedSize), limit)
 			continue
 		}
 		ok := u.tryBufferMember(f.Name, int64(f.UncompressedSize), rc)
