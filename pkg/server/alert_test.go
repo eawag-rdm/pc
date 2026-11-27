@@ -247,7 +247,7 @@ func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 	a.Notify(unreadable("REQ-2"))
 	now = now.Add(10 * time.Minute)
 	a.Notify(unreadable("REQ-3"))
-	expectNoAlert(t, got)
+	expectNoAlert(t, a, got)
 
 	// Past the window the next fault delivers again and reports the tally.
 	now = now.Add(alertCooldownWindow)
@@ -293,7 +293,7 @@ func TestAlerter_CooldownIsPerPackage(t *testing.T) {
 	if seen[""] != 2 {
 		t.Errorf("expected both empty-package faults delivered (no shared bucket), got %d", seen[""])
 	}
-	expectNoAlert(t, got)
+	expectNoAlert(t, a, got)
 }
 
 // TestAlertDedup_PruneDropsExpiredEntries pins pruneLocked: window-expired
@@ -381,7 +381,7 @@ func TestAlerter_SuppressedNotifyLogsLine(t *testing.T) {
 	receiveAlert(t, got)
 	now = now.Add(time.Minute)
 	a.Notify(unreadable("REQ-SWALLOWED"))
-	expectNoAlert(t, got)
+	expectNoAlert(t, a, got)
 
 	mu.Lock()
 	out := buf.String()
@@ -417,7 +417,7 @@ func TestAlerter_InternalErrorNeverSuppressed(t *testing.T) {
 			t.Errorf("internal_error must never carry a suppression count, got %d", p.Suppressed)
 		}
 	}
-	expectNoAlert(t, got)
+	expectNoAlert(t, a, got)
 }
 
 // receiveAlert waits for the next delivered alert.

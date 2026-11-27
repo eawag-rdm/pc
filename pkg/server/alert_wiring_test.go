@@ -7,32 +7,25 @@ import (
 	"time"
 )
 
-// expectOneAlert asserts exactly one alert arrives on got with the expected
-// code, and that no second alert follows within a short settle window.
-func expectOneAlert(t *testing.T, got <-chan alertPayload, wantCode string) {
+// expectOneAlert asserts the next alert on got carries wantCode and no second
+// one is pending.
+func expectOneAlert(t *testing.T, a *alerter, got <-chan alertPayload, wantCode string) {
 	t.Helper()
-	select {
-	case p := <-got:
-		if p.Code != wantCode {
-			t.Errorf("alert code = %q, want %q", p.Code, wantCode)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("expected one alert for code %q, got none", wantCode)
+	if p := receiveAlert(t, got); p.Code != wantCode {
+		t.Errorf("alert code = %q, want %q", p.Code, wantCode)
 	}
-	select {
-	case p := <-got:
-		t.Errorf("expected exactly one alert, got a second: %+v", p)
-	case <-time.After(150 * time.Millisecond):
-	}
+	expectNoAlert(t, a, got)
 }
 
-// expectNoAlert asserts no alert arrives within a short settle window.
-func expectNoAlert(t *testing.T, got <-chan alertPayload) {
+// expectNoAlert asserts no alert is pending on got, without waiting out a
+// window: Notify queues synchronously and the one worker delivers in queue
+// order, so once a flush alert sent now comes back, any alert queued before
+// it has arrived first.
+func expectNoAlert(t *testing.T, a *alerter, got <-chan alertPayload) {
 	t.Helper()
-	select {
-	case p := <-got:
+	a.Notify(alertPayload{RequestID: "REQ-FLUSH", Code: CodeInternalError})
+	if p := receiveAlert(t, got); p.RequestID != "REQ-FLUSH" {
 		t.Errorf("expected no alert, got %+v", p)
-	case <-time.After(250 * time.Millisecond):
 	}
 }
 
@@ -64,9 +57,9 @@ func TestRenderError_AlertsOnlyOnServerFaults(t *testing.T) {
 			writeError(rr, req, tc.code)
 
 			if tc.wantAlert {
-				expectOneAlert(t, got, tc.code)
+				expectOneAlert(t, a, got, tc.code)
 			} else {
-				expectNoAlert(t, got)
+				expectNoAlert(t, a, got)
 			}
 		})
 	}
@@ -106,7 +99,7 @@ func TestRenderError_CooldownGateSeesPackageID(t *testing.T) {
 		t.Fatal("expected one resource_unreadable alert, got none")
 	}
 	// The second fault is inside the window: the gate must have swallowed it.
-	expectNoAlert(t, got)
+	expectNoAlert(t, a, got)
 }
 
 // TestRenderError_NoAlerterIsNoOp asserts renderError does not panic and simply
@@ -149,5 +142,5 @@ func TestRecover_PanicFiresExactlyOneAlert(t *testing.T) {
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 after recovered panic, got %d", rr.Code)
 	}
-	expectOneAlert(t, got, CodeInternalError)
+	expectOneAlert(t, a, got, CodeInternalError)
 }

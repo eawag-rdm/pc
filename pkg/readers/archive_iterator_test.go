@@ -1027,8 +1027,8 @@ func TestTarGzMemberNamesTruncatedStreamYieldsNoList(t *testing.T) {
 }
 
 func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
-	// The worst shape: a small tar.gz holding hundreds of thousands of zero-size
-	// members, all of them inside the walk budget. Counting only content-scan
+	// The worst shape: a small tar.gz holding more zero-size members than the
+	// 1000-name cap, all of them inside the walk budget. Counting only content-scan
 	// candidates would never reach the cap here (there are none), so the walk
 	// would run to a clean end and hand out a list as wide as the archive.
 	path := filepath.Join(t.TempDir(), "flood.tar.gz")
@@ -1037,7 +1037,7 @@ func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 	gw := gzip.NewWriter(f)
 	tw := tar.NewWriter(gw)
 	header := tar.Header{Mode: 0o600, Size: 0, Typeflag: tar.TypeReg}
-	for i := 0; i < 200_000; i++ {
+	for i := 0; i < 1_100; i++ {
 		header.Name = fmt.Sprintf("m%07d", i)
 		if err := tw.WriteHeader(&header); err != nil {
 			t.Fatalf("writing member %d: %v", i, err)

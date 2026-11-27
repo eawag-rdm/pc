@@ -1752,7 +1752,7 @@ func TestHandler_Analyze_UnusableCKANBody(t *testing.T) {
 			}
 
 			// An upstream condition is not a server fault: no admin mail.
-			expectNoAlert(t, alerts)
+			expectNoAlert(t, a, alerts)
 		})
 	}
 }
