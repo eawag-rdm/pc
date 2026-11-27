@@ -262,7 +262,7 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	token := GetTokenFromContext(r)
 
 	// 4. Determine CKAN URL (server-side only, single source = collector config).
-	ckanURL := h.serverCfg.GetCKANBaseURL(h.pcConfig)
+	ckanURL := h.ckanSettings().URL
 	if ckanURL == "" {
 		writeError(w, r, CodeInternalError)
 		return
@@ -841,27 +841,15 @@ func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, 
 }
 
 // deepCopyConfigForRequest returns a copy of pcConfig safe for concurrent use
-// by a single request: the Collectors map and the CkanCollector Attrs map are
-// duplicated so the per-request token override never mutates shared state.
+// by a single request: the CKAN settings are duplicated so the per-request
+// token override never mutates shared state.
 func deepCopyConfigForRequest(pcConfig *config.Config, token string) config.Config {
 	cfgCopy := *pcConfig
-
-	// Deep-copy the Collectors map so we don't share it with other requests.
-	newCollectors := make(map[string]*config.CollectorConfig, len(pcConfig.Collectors))
-	for name, cc := range pcConfig.Collectors {
-		newAttrs := make(map[string]interface{}, len(cc.Attrs))
-		for k, v := range cc.Attrs {
-			newAttrs[k] = v
-		}
-		newCollectors[name] = &config.CollectorConfig{Attrs: newAttrs}
+	if pcConfig.CKAN != nil {
+		ckan := *pcConfig.CKAN
+		ckan.Token = token
+		cfgCopy.CKAN = &ckan
 	}
-	cfgCopy.Collectors = newCollectors
-
-	// Override the CkanCollector token for this request only.
-	if ckanCollector, ok := cfgCopy.Collectors["CkanCollector"]; ok {
-		ckanCollector.Attrs["token"] = token
-	}
-
 	return cfgCopy
 }
 

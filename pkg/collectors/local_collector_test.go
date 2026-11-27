@@ -35,7 +35,7 @@ func TestLocalCollector(t *testing.T) {
 	}
 
 	// Call the LocalCollector function
-	collectedFiles, err := LocalCollector(tempDir, config.Config{Collectors: map[string]*config.CollectorConfig{"LocalCollector": {Attrs: map[string]interface{}{"includeFolders": false}}}})
+	collectedFiles, err := LocalCollector(tempDir, config.LocalConfig{})
 	if err != nil {
 		t.Fatalf("LocalCollector returned an error: %v", err)
 	}
@@ -54,14 +54,6 @@ func TestLocalCollector(t *testing.T) {
 			t.Errorf("Expected file size %d, got %d", file.size, collectedFiles[i].Size)
 		}
 	}
-}
-
-// TestLocalCollectorMissingSection ensures LocalCollector still runs without
-// panicking when the [collector.LocalCollector] section is absent (nil entry).
-// includeFolders defaults to false and files are still collected.
-// depthTestConfig builds a LocalCollector config with the given attrs.
-func depthTestConfig(attrs map[string]interface{}) config.Config {
-	return config.Config{Collectors: map[string]*config.CollectorConfig{"LocalCollector": {Attrs: attrs}}}
 }
 
 // depthTestTree creates root/f0.txt, root/d1/f1.txt, root/d1/d2/f2.txt.
@@ -91,7 +83,7 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 	root := depthTestTree(t)
 
 	t.Run("depth 0 is top-level only", func(t *testing.T) {
-		files, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"maxFolderDepth": int64(0)}))
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 0})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +93,7 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 	})
 
 	t.Run("depth 1 lists boundary dir but does not descend", func(t *testing.T) {
-		files, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"maxFolderDepth": int64(1)}))
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,18 +117,8 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit depth wins over includeFolders", func(t *testing.T) {
-		files, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"includeFolders": true, "maxFolderDepth": int64(0)}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := collectedNames(files); len(got) != 1 || got[0] != "f0.txt" {
-			t.Errorf("expected [f0.txt], got %v", got)
-		}
-	})
-
-	t.Run("legacy includeFolders stays unlimited", func(t *testing.T) {
-		files, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"includeFolders": true}))
+	t.Run("depth -1 is unlimited", func(t *testing.T) {
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,14 +130,7 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("legacy includeFolders must keep unlimited recursion, got %v", got)
-		}
-	})
-
-	t.Run("negative depth is an error", func(t *testing.T) {
-		_, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"maxFolderDepth": int64(-1)}))
-		if err == nil {
-			t.Error("expected error for negative maxFolderDepth")
+			t.Errorf("depth -1 must recurse without limit, got %v", got)
 		}
 	})
 }
@@ -188,7 +163,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	}
 
 	t.Run("unlimited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"includeFolders": true}))
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +182,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	})
 
 	t.Run("depth-limited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"maxFolderDepth": int64(1)}))
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,7 +202,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(dir)
-		files, err := LocalCollector(".", depthTestConfig(nil))
+		files, err := LocalCollector(".", config.LocalConfig{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,35 +212,11 @@ func TestLocalCollectorRelPath(t *testing.T) {
 
 func TestLocalCollectorMaxFileCount(t *testing.T) {
 	root := depthTestTree(t)
-	files, err := LocalCollector(root, depthTestConfig(map[string]interface{}{"includeFolders": true, "maxFileCount": int64(2)}))
+	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(files) != 2 {
 		t.Errorf("expected exactly 2 collected entries, got %v", collectedNames(files))
-	}
-}
-
-func TestLocalCollectorMissingSection(t *testing.T) {
-	tempDir := t.TempDir()
-
-	files := []string{"file1.txt", "file2.txt"}
-	for _, name := range files {
-		path := filepath.Join(tempDir, name)
-		if err := os.WriteFile(path, []byte("data"), 0644); err != nil {
-			t.Fatalf("Failed to create temp file: %v", err)
-		}
-	}
-
-	// Config has no "LocalCollector" entry at all.
-	cfg := config.Config{Collectors: map[string]*config.CollectorConfig{}}
-
-	collectedFiles, err := LocalCollector(tempDir, cfg)
-	if err != nil {
-		t.Fatalf("LocalCollector returned an error: %v", err)
-	}
-
-	if len(collectedFiles) != len(files) {
-		t.Fatalf("Expected %d files, got %d", len(files), len(collectedFiles))
 	}
 }

@@ -7,31 +7,19 @@ import (
 	"github.com/eawag-rdm/pc/pkg/config"
 )
 
-// ckanCfg builds a PC config whose CkanCollector has exactly the given attrs.
-func ckanCfg(attrs map[string]interface{}) *config.Config {
-	return &config.Config{
-		Collectors: map[string]*config.CollectorConfig{
-			"CkanCollector": {Attrs: attrs},
-		},
-	}
+// fullCkan returns a complete, valid set of CkanCollector settings.
+func fullCkan() config.CKANConfig {
+	return config.CKANConfig{URL: "https://ckan.example.org", StoragePath: "/srv/ckan/storage"}
 }
 
-// fullCkanAttrs returns a complete, valid set of CkanCollector attrs.
-func fullCkanAttrs() map[string]interface{} {
-	return map[string]interface{}{
-		"url":               "https://ckan.example.org",
-		"token":             "",
-		"verify":            false,
-		"ckan_storage_path": "/srv/ckan/storage",
-	}
-}
-
-// TestValidateCkanCollector_FailFast asserts that a missing/wrong-typed required
+// TestValidateCkanCollector_FailFast asserts that a missing required
 // CkanCollector attr is caught at validation time with a clear error naming the
-// offending attr (so it fails at BOOT instead of as a per-request 500).
+// offending attr (so it fails at BOOT instead of as a per-request 500). Wrong
+// types are refused earlier, by the config parser.
 func TestValidateCkanCollector_FailFast(t *testing.T) {
 	t.Run("complete config is valid", func(t *testing.T) {
-		if err := validateCkanCollector(ckanCfg(fullCkanAttrs())); err != nil {
+		cc := fullCkan()
+		if err := validateCkanCollector(&config.Config{CKAN: &cc}); err != nil {
 			t.Fatalf("expected valid config, got error: %v", err)
 		}
 	})
@@ -50,25 +38,21 @@ func TestValidateCkanCollector_FailFast(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		mutate  func(m map[string]interface{})
+		mutate  func(c *config.CKANConfig)
 		wantSub string
 	}{
-		{"missing url", func(m map[string]interface{}) { delete(m, "url") }, "url"},
-		{"empty url", func(m map[string]interface{}) { m["url"] = "" }, "url"},
-		{"wrong-type url", func(m map[string]interface{}) { m["url"] = 42 }, "url"},
-		{"missing token", func(m map[string]interface{}) { delete(m, "token") }, "token"},
-		{"wrong-type token", func(m map[string]interface{}) { m["token"] = true }, "token"},
-		{"missing verify", func(m map[string]interface{}) { delete(m, "verify") }, "verify"},
-		{"wrong-type verify", func(m map[string]interface{}) { m["verify"] = "yes" }, "verify"},
-		{"missing storage path", func(m map[string]interface{}) { delete(m, "ckan_storage_path") }, "ckan_storage_path"},
-		{"empty storage path", func(m map[string]interface{}) { m["ckan_storage_path"] = "  " }, "ckan_storage_path"},
-		{"wrong-type storage path", func(m map[string]interface{}) { m["ckan_storage_path"] = 1 }, "ckan_storage_path"},
+		{"missing url", func(c *config.CKANConfig) { c.URL = ""; c.Missing = []string{"url"} }, "url"},
+		{"empty url", func(c *config.CKANConfig) { c.URL = " " }, "url"},
+		{"missing token", func(c *config.CKANConfig) { c.Missing = []string{"token"} }, "token"},
+		{"missing verify", func(c *config.CKANConfig) { c.Missing = []string{"verify"} }, "verify"},
+		{"missing storage path", func(c *config.CKANConfig) { c.StoragePath = ""; c.Missing = []string{"ckan_storage_path"} }, "ckan_storage_path"},
+		{"empty storage path", func(c *config.CKANConfig) { c.StoragePath = "  " }, "ckan_storage_path"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			attrs := fullCkanAttrs()
-			tc.mutate(attrs)
-			err := validateCkanCollector(ckanCfg(attrs))
+			cc := fullCkan()
+			tc.mutate(&cc)
+			err := validateCkanCollector(&config.Config{CKAN: &cc})
 			if err == nil {
 				t.Fatalf("expected a startup error for %q", tc.name)
 			}
@@ -127,70 +111,6 @@ func TestConfig_Validate(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestConfig_GetCKANBaseURL(t *testing.T) {
-	// The collector config is the single source of truth for the CKAN URL.
-	t.Run("pc config", func(t *testing.T) {
-		cfg := Config{}
-		pcConfig := &config.Config{
-			Collectors: map[string]*config.CollectorConfig{
-				"CkanCollector": {
-					Attrs: map[string]interface{}{
-						"url": "https://ckan.example.com",
-					},
-				},
-			},
-		}
-
-		result := cfg.GetCKANBaseURL(pcConfig)
-		if result != "https://ckan.example.com" {
-			t.Errorf("Expected PC config URL, got %s", result)
-		}
-	})
-
-	// Test with empty config
-	t.Run("empty config", func(t *testing.T) {
-		cfg := Config{}
-		pcConfig := &config.Config{}
-
-		result := cfg.GetCKANBaseURL(pcConfig)
-		if result != "" {
-			t.Errorf("Expected empty string, got %s", result)
-		}
-	})
-}
-
-func TestConfig_GetVerifyTLS(t *testing.T) {
-	// The PC config's verify=false is honored
-	t.Run("pc config false", func(t *testing.T) {
-		cfg := Config{}
-		pcConfig := &config.Config{
-			Collectors: map[string]*config.CollectorConfig{
-				"CkanCollector": {
-					Attrs: map[string]interface{}{
-						"verify": false,
-					},
-				},
-			},
-		}
-
-		result := cfg.GetVerifyTLS(pcConfig)
-		if result {
-			t.Error("Expected false from PC config")
-		}
-	})
-
-	// Test default (should be true)
-	t.Run("default true", func(t *testing.T) {
-		cfg := Config{}
-		pcConfig := &config.Config{}
-
-		result := cfg.GetVerifyTLS(pcConfig)
-		if !result {
-			t.Error("Expected default true")
-		}
-	})
 }
 
 // validServerConfig returns a [server] config with all-valid defaults that

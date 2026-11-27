@@ -35,10 +35,9 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 		t.Fatalf("load test config: %v", err)
 	}
 	cfg.Server = &config.ServerConfig{ContactMessage: DefaultContactMessage, LogClientIP: true}
-	cc := cfg.Collectors["CkanCollector"]
-	cc.Attrs["url"] = server.URL
-	cc.Attrs["verify"] = false
-	cc.Attrs["ckan_storage_path"] = storage
+	cfg.CKAN.URL = server.URL
+	cfg.CKAN.Verify = false
+	cfg.CKAN.StoragePath = storage
 	return server, cfg, storage
 }
 

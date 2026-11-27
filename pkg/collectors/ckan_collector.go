@@ -11,6 +11,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -450,32 +451,26 @@ func resolveLocalResource(resourceURL, displayLabel, ckanStoragePath string) (st
 }
 
 // ckanEndpoint reads the CKAN transport settings - base URL, token and TLS
-// verification mode - out of a config, for every call that talks to CKAN.
-//
-// The nil check is not redundant with the map lookup: a missing
-// [collector.CkanCollector] section leaves a nil *CollectorConfig in the map, so
-// dereferencing .Attrs would panic. The server rejects that at boot
-// (validateCkanCollector), but the CLI path never runs boot validation, so the
-// guard has to live here.
+// verification mode - out of a config, for every call that talks to CKAN. The
+// server refuses an incomplete section at boot (validateCkanCollector), but the
+// CLI path never runs boot validation, so the check has to live here too.
 func ckanEndpoint(config config.Config) (url, token string, verify bool, err error) {
-	cc, ok := config.Collectors["CkanCollector"]
-	if !ok || cc == nil {
-		return "", "", false, fmt.Errorf("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
+	cc := config.CKAN
+	if cc == nil {
+		return "", "", false, errCkanSectionMissing
 	}
-	url, ok = cc.Attrs["url"].(string)
-	if !ok {
-		return "", "", false, fmt.Errorf("url attribute not found or not a string")
+	for _, k := range cc.Missing {
+		switch k {
+		case "url", "token":
+			return "", "", false, fmt.Errorf("%s attribute not found or not a string", k)
+		case "verify":
+			return "", "", false, fmt.Errorf("verify attribute not found or not a bool")
+		}
 	}
-	token, ok = cc.Attrs["token"].(string)
-	if !ok {
-		return "", "", false, fmt.Errorf("token attribute not found or not a string")
-	}
-	verify, ok = cc.Attrs["verify"].(bool)
-	if !ok {
-		return "", "", false, fmt.Errorf("verify attribute not found or not a bool")
-	}
-	return url, token, verify, nil
+	return cc.URL, cc.Token, cc.Verify, nil
 }
+
+var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
 
 // CkanPackageShow performs THE single CKAN package_show call for a package
 // (spec §5) and returns the parsed "result" object. The context bounds the
@@ -616,14 +611,14 @@ func CkanPackageModifiedAt(ctx context.Context, packageID string, config config.
 // (spec §5) live in resolveLocalResource; a failure there carries
 // ErrResourceUnreadable.
 func CkanFilesFromResult(result map[string]interface{}, config config.Config) ([]structs.File, error) {
-	cc, ok := config.Collectors["CkanCollector"]
-	if !ok || cc == nil {
-		return nil, fmt.Errorf("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
+	cc := config.CKAN
+	if cc == nil {
+		return nil, errCkanSectionMissing
 	}
-	localStoragePath, ok := cc.Attrs["ckan_storage_path"].(string)
-	if !ok {
+	if slices.Contains(cc.Missing, "ckan_storage_path") {
 		return nil, fmt.Errorf("ckan_storage_path attribute not found or not a string")
 	}
+	localStoragePath := cc.StoragePath
 
 	// GetCKANResources expects the full response shape, so re-wrap the result.
 	files, err := GetCKANResources(map[string]interface{}{"result": result})

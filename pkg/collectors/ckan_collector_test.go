@@ -38,27 +38,15 @@ func buildCKANJSON(pkgName string, resources []map[string]interface{}) map[strin
 
 // ckanTestConfig builds a minimal CkanCollector config pointing at srvURL.
 func ckanTestConfig(srvURL string) config.Config {
-	return config.Config{Collectors: map[string]*config.CollectorConfig{
-		"CkanCollector": {Attrs: map[string]interface{}{
-			"url": srvURL, "token": "", "verify": false, "ckan_storage_path": "",
-		}},
-	}}
+	return config.Config{CKAN: &config.CKANConfig{URL: srvURL}}
 }
 
 // TestCkanPackageShow_MissingConfig asserts a missing or nil
 // [collector.CkanCollector] section yields a clean error, not a nil-map panic.
 func TestCkanPackageShow_MissingConfig(t *testing.T) {
-	_, err := CkanPackageShow(context.Background(), "some-pkg", config.Config{
-		Collectors: map[string]*config.CollectorConfig{},
-	})
+	_, err := CkanPackageShow(context.Background(), "some-pkg", config.Config{})
 	if err == nil {
 		t.Fatal("expected an error for missing CkanCollector config, got nil")
-	}
-	_, err = CkanPackageShow(context.Background(), "some-pkg", config.Config{
-		Collectors: map[string]*config.CollectorConfig{"CkanCollector": nil},
-	})
-	if err == nil {
-		t.Fatal("expected an error for a nil CkanCollector config, got nil")
 	}
 }
 
@@ -125,7 +113,7 @@ func TestCkanPackageShow_SuccessAndEscaping(t *testing.T) {
 // test can assert the token travels with the search request.
 func probeTestConfig(srvURL, token string) config.Config {
 	cfg := ckanTestConfig(srvURL)
-	cfg.Collectors["CkanCollector"].Attrs["token"] = token
+	cfg.CKAN.Token = token
 	return cfg
 }
 
@@ -318,11 +306,9 @@ func TestCkanPackageModifiedAt_Failures(t *testing.T) {
 	})
 
 	t.Run("missing config", func(t *testing.T) {
-		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", config.Config{
-			Collectors: map[string]*config.CollectorConfig{"CkanCollector": nil},
-		})
+		_, ok, err := CkanPackageModifiedAt(context.Background(), "pkg", config.Config{})
 		if ok || err == nil {
-			t.Fatalf("expected an error for a nil CkanCollector config, got ok=%v err=%v", ok, err)
+			t.Fatalf("expected an error for a missing CkanCollector config, got ok=%v err=%v", ok, err)
 		}
 	})
 }
@@ -445,9 +431,7 @@ func TestCkanCollectorRelPath(t *testing.T) {
 	})
 	result := jsonMap["result"].(map[string]interface{})
 
-	cfg := config.Config{Collectors: map[string]*config.CollectorConfig{
-		"CkanCollector": {Attrs: map[string]interface{}{"ckan_storage_path": root}},
-	}}
+	cfg := config.Config{CKAN: &config.CKANConfig{StoragePath: root}}
 
 	files, err := CkanFilesFromResult(result, cfg)
 	if err != nil {
@@ -675,33 +659,29 @@ func TestRequestNeverLeaksToken(t *testing.T) {
 func TestCkanCollectorMissingAttrsNoPanic(t *testing.T) {
 	tests := []struct {
 		name            string
-		attrs           map[string]interface{}
+		missing         []string
 		wantErrContains string
 	}{
 		{
 			name:            "url missing",
-			attrs:           map[string]interface{}{},
-			wantErrContains: "url attribute",
+			missing:         []string{"url", "token", "verify", "ckan_storage_path"},
+			wantErrContains: "url attribute not found or not a string",
 		},
 		{
 			name:            "token missing",
-			attrs:           map[string]interface{}{"url": "http://example.invalid"},
-			wantErrContains: "token attribute",
+			missing:         []string{"token", "verify", "ckan_storage_path"},
+			wantErrContains: "token attribute not found or not a string",
 		},
 		{
 			name:            "verify missing",
-			attrs:           map[string]interface{}{"url": "http://example.invalid", "token": ""},
-			wantErrContains: "verify attribute",
+			missing:         []string{"verify", "ckan_storage_path"},
+			wantErrContains: "verify attribute not found or not a bool",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.Config{
-				Collectors: map[string]*config.CollectorConfig{
-					"CkanCollector": {Attrs: tt.attrs},
-				},
-			}
+			cfg := config.Config{CKAN: &config.CKANConfig{URL: "http://example.invalid", Missing: tt.missing}}
 			_, err := CkanPackageShow(context.Background(), "some-package", cfg)
 			if err == nil {
 				t.Fatalf("expected an error, got nil")
@@ -722,22 +702,8 @@ func TestCkanCollectorMissingSectionNoPanic(t *testing.T) {
 		cfg  config.Config
 	}{
 		{
-			name: "nil Collectors map",
+			name: "no CKAN section",
 			cfg:  config.Config{},
-		},
-		{
-			name: "Collectors map without CkanCollector entry",
-			cfg: config.Config{
-				Collectors: map[string]*config.CollectorConfig{},
-			},
-		},
-		{
-			name: "CkanCollector entry is a nil pointer",
-			cfg: config.Config{
-				Collectors: map[string]*config.CollectorConfig{
-					"CkanCollector": nil,
-				},
-			},
 		},
 	}
 
@@ -1118,16 +1084,7 @@ func TestCkanPackageShowUnusableBody(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			cfg := config.Config{
-				Collectors: map[string]*config.CollectorConfig{
-					"CkanCollector": {Attrs: map[string]interface{}{
-						"url":               srv.URL,
-						"token":             "secret-token",
-						"verify":            false,
-						"ckan_storage_path": "",
-					}},
-				},
-			}
+			cfg := config.Config{CKAN: &config.CKANConfig{URL: srv.URL, Token: "secret-token"}}
 
 			_, err := CkanPackageShow(context.Background(), "secret-pkg", cfg)
 			if err == nil {
@@ -1210,16 +1167,7 @@ func TestRequestEscapesPackageID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cfg := config.Config{
-		Collectors: map[string]*config.CollectorConfig{
-			"CkanCollector": {Attrs: map[string]interface{}{
-				"url":               srv.URL,
-				"token":             "",
-				"verify":            false,
-				"ckan_storage_path": "",
-			}},
-		},
-	}
+	cfg := config.Config{CKAN: &config.CKANConfig{URL: srv.URL}}
 	// A space must be percent-encoded by QueryEscape (+), proving escaping ran.
 	_, _ = CkanPackageShow(context.Background(), "a b", cfg)
 	if !strings.Contains(gotRawQuery, "id=a+b") {

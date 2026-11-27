@@ -105,7 +105,7 @@ func contractHandler(t *testing.T, cacheable bool) (h *Handler, storage string) 
 	t.Cleanup(output.GlobalLogger.ClearMessages)
 	ckan, storage := contractCKAN(t)
 	cfg := ckanPCConfig(ckan.URL)
-	cfg.Collectors["CkanCollector"].Attrs["ckan_storage_path"] = storage
+	cfg.CKAN.StoragePath = storage
 	return NewHandler(cfg, Config{}, discardLogger(), fixturePlan(f)), storage
 }
 

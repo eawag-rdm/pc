@@ -218,9 +218,8 @@ func (s *Server) ListenAndServe() error {
 	log.Printf("PC Server starting on %s", s.httpServer.Addr)
 	log.Printf("PC Config loaded from: %s", s.serverCfg.ConfigPath)
 
-	ckanURL := s.serverCfg.GetCKANBaseURL(s.pcConfig)
-	if ckanURL != "" {
-		log.Printf("CKAN URL: %s", ckanURL)
+	if s.pcConfig != nil && s.pcConfig.CKAN != nil && s.pcConfig.CKAN.URL != "" {
+		log.Printf("CKAN URL: %s", s.pcConfig.CKAN.URL)
 	}
 
 	return s.httpServer.ListenAndServe()

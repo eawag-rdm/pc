@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/config"
@@ -204,38 +205,36 @@ func (c Config) LoadPCConfig() (*config.Config, error) {
 
 // validateCkanCollector fails fast at boot if the [collector.CkanCollector]
 // section is missing any attr the analyze path requires (spec §5). Without this,
-// a missing TOML key only surfaces per request as an opaque
-// internal_error 500 from the collector's type assertions
-// (ckan_collector.go: url/token/verify/ckan_storage_path). Validating here turns
-// those latent 500s into a clear, actionable startup error.
+// a missing TOML key only surfaces per request as an opaque internal_error 500
+// from the collector. Validating here turns those latent 500s into a clear,
+// actionable startup error. The attr types are checked by the config parser.
 func validateCkanCollector(pcConfig *config.Config) error {
 	if pcConfig == nil {
 		return fmt.Errorf("CkanCollector configuration is missing: PC config is nil")
 	}
-	cc, ok := pcConfig.Collectors["CkanCollector"]
-	if !ok || cc == nil {
+	cc := pcConfig.CKAN
+	if cc == nil {
 		return fmt.Errorf("CkanCollector configuration is missing: add a [collector.CkanCollector] section with url, token, verify and ckan_storage_path attrs")
 	}
 
 	// url: required, non-empty string. Single source of the CKAN base URL.
-	if url, ok := cc.Attrs["url"].(string); !ok || strings.TrimSpace(url) == "" {
+	if strings.TrimSpace(cc.URL) == "" {
 		return fmt.Errorf("CkanCollector.attrs.url is required and must be a non-empty string (the CKAN base URL)")
 	}
 
-	// token: required to be present as a string. An empty value is allowed (it
-	// means "no server-side token / public-package access"), but the key must be
-	// a string so the collector's token type assertion never fails at request time.
-	if _, ok := cc.Attrs["token"].(string); !ok {
+	// token: required to be present. An empty value is allowed (it means "no
+	// server-side token / public-package access").
+	if slices.Contains(cc.Missing, "token") {
 		return fmt.Errorf("CkanCollector.attrs.token is required and must be a string (use \"\" for no server-side token)")
 	}
 
-	// verify: required, must be a bool (TLS-verification policy for CKAN calls).
-	if _, ok := cc.Attrs["verify"].(bool); !ok {
+	// verify: required (TLS-verification policy for CKAN calls).
+	if slices.Contains(cc.Missing, "verify") {
 		return fmt.Errorf("CkanCollector.attrs.verify is required and must be a bool")
 	}
 
 	// ckan_storage_path: required, non-empty string (the mounted FileStore root).
-	if p, ok := cc.Attrs["ckan_storage_path"].(string); !ok || strings.TrimSpace(p) == "" {
+	if strings.TrimSpace(cc.StoragePath) == "" {
 		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path is required and must be a non-empty string (the mounted CKAN storage root)")
 	}
 
@@ -253,33 +252,7 @@ func validateCkanCollector(pcConfig *config.Config) error {
 // memory. Called by New after validateCkanCollector (which only requires the
 // key to EXIST as a string; "" stays valid).
 func scrubConfigToken(pcConfig *config.Config) {
-	if cc, ok := pcConfig.Collectors["CkanCollector"]; ok && cc != nil {
-		cc.Attrs["token"] = ""
+	if pcConfig.CKAN != nil {
+		pcConfig.CKAN.Token = ""
 	}
-}
-
-// GetCKANBaseURL returns the CKAN base URL from the PC config. The collector
-// config (`[collector.CkanCollector.attrs] url`) is the single source of truth.
-func (c Config) GetCKANBaseURL(pcConfig *config.Config) string {
-	if ckanCollector, ok := pcConfig.Collectors["CkanCollector"]; ok {
-		if url, ok := ckanCollector.Attrs["url"].(string); ok {
-			return url
-		}
-	}
-
-	return ""
-}
-
-// GetVerifyTLS returns whether TLS should be verified for CKAN API calls: the
-// CkanCollector "verify" attr, the one the analyze path reads too, so the
-// readiness probe and an analysis never disagree. validateCkanCollector makes
-// the attr required at boot; the secure default (true) only covers a config
-// built in code without it.
-func (c Config) GetVerifyTLS(pcConfig *config.Config) bool {
-	if ckanCollector, ok := pcConfig.Collectors["CkanCollector"]; ok {
-		if verify, ok := ckanCollector.Attrs["verify"].(bool); ok {
-			return verify
-		}
-	}
-	return true
 }

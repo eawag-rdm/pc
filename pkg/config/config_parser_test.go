@@ -30,7 +30,8 @@ func TestConfigFile(t *testing.T) {
 	// Check if the config file is loaded correctly: the checks are configured
 	// as [[rule]] sections since the rules migration.
 	assert.Equal(t, 5, len(cfg.Rules))
-	assert.Equal(t, 2, len(cfg.Collectors))
+	assert.Equal(t, &CKANConfig{URL: "https://example.com", Verify: true, StoragePath: "/nfsmount/ckan/default"}, cfg.CKAN)
+	assert.Equal(t, LocalConfig{MaxFolderDepth: -1}, cfg.Local)
 
 	rule := func(name string) RuleSpec {
 		for _, r := range cfg.Rules {
@@ -88,10 +89,8 @@ func TestParseConfig(t *testing.T) {
 	assert.NotNil(t, config)
 
 	// Validate the parsed data
-	collectorConfig, ok := config.Collectors["CkanCollector"]
-	assert.True(t, ok)
-	assert.Equal(t, "https://ckan.example.org", collectorConfig.Attrs["url"])
-	assert.Equal(t, "", collectorConfig.Attrs["token"])
+	// The attrs the file left out are named, for the front ends to refuse.
+	assert.Equal(t, &CKANConfig{URL: "https://ckan.example.org", Missing: []string{"verify", "ckan_storage_path"}}, config.CKAN)
 
 	operationConfig, ok := config.Operation["main"]
 	assert.True(t, ok)
@@ -269,18 +268,25 @@ func TestParseServerConfig(t *testing.T) {
 }
 
 func TestParseCollectorAttrTypes(t *testing.T) {
-	t.Run("IntegerAttrKept", func(t *testing.T) {
-		configFile := createTempConfigFile(t, `
-		[collector.LocalCollector]
-		attrs = {maxFolderDepth = 3, maxFileCount = 500, includeFolders = true}
-		`)
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		attrs := config.Collectors["LocalCollector"].Attrs
-		assert.Equal(t, int64(3), attrs["maxFolderDepth"])
-		assert.Equal(t, int64(500), attrs["maxFileCount"])
-		assert.Equal(t, true, attrs["includeFolders"])
-	})
+	// includeFolders = true means unlimited depth unless maxFolderDepth says
+	// otherwise; a missing section is the zero value (top level, no cap).
+	for name, tc := range map[string]struct {
+		toml string
+		want LocalConfig
+	}{
+		"explicit depth wins over includeFolders": {"[collector.LocalCollector]\nattrs = {maxFolderDepth = 3, maxFileCount = 500, includeFolders = true}\n", LocalConfig{MaxFolderDepth: 3, MaxFileCount: 500}},
+		"explicit depth 0 wins too":               {"[collector.LocalCollector]\nattrs = {maxFolderDepth = 0, includeFolders = true}\n", LocalConfig{}},
+		"includeFolders alone is unlimited":       {"[collector.LocalCollector]\nattrs = {includeFolders = true}\n", LocalConfig{MaxFolderDepth: -1}},
+		"includeFolders false":                    {"[collector.LocalCollector]\nattrs = {includeFolders = false}\n", LocalConfig{}},
+		"no section":                              {"", LocalConfig{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configFile := createTempConfigFile(t, tc.toml)
+			config, err := ParseConfig(configFile)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.want, config.Local)
+		})
+	}
 
 	t.Run("UnsupportedTypeFailsFast", func(t *testing.T) {
 		configFile := createTempConfigFile(t, `

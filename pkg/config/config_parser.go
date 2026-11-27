@@ -37,8 +37,22 @@ type RuleSpec struct {
 	Params []map[string]interface{}
 }
 
-type CollectorConfig struct {
-	Attrs map[string]interface{}
+// CKANConfig is [collector.CkanCollector] attrs.
+type CKANConfig struct {
+	URL         string // CKAN base URL
+	Token       string // CKAN API token
+	Verify      bool   // verify CKAN's TLS certificate
+	StoragePath string // mounted FileStore root (ckan_storage_path)
+	// Missing names the attrs the file left out (url, token, verify,
+	// ckan_storage_path, in that order). Each front end refuses the ones it
+	// needs, in its own words.
+	Missing []string
+}
+
+// LocalConfig is [collector.LocalCollector] attrs, resolved.
+type LocalConfig struct {
+	MaxFolderDepth int   // 0: top level only, N: descend N levels, -1: unlimited (includeFolders = true without maxFolderDepth)
+	MaxFileCount   int64 // stop the walk after this many entries; 0: no cap
 }
 
 type OperationConfig struct {
@@ -192,11 +206,12 @@ type ServerConfig struct {
 }
 
 type Config struct {
-	General    *GeneralConfig
-	Server     *ServerConfig
-	Rules      []RuleSpec // [[rule]] sections, in config order
-	Operation  map[string]*OperationConfig
-	Collectors map[string]*CollectorConfig
+	General   *GeneralConfig
+	Server    *ServerConfig
+	Rules     []RuleSpec // [[rule]] sections, in config order
+	Operation map[string]*OperationConfig
+	CKAN      *CKANConfig // nil without a [collector.CkanCollector] section
+	Local     LocalConfig
 }
 
 // ParseConfigNew parses the TOML file into a ConfigNew structure
@@ -262,8 +277,7 @@ func ParseConfig(filename string) (*Config, error) {
 				Port: DefaultServerSMTPPort,
 			},
 		},
-		Operation:  map[string]*OperationConfig{},
-		Collectors: map[string]*CollectorConfig{},
+		Operation: map[string]*OperationConfig{},
 	}
 
 	// Every key outside [[rule]] is read through a typed getter that overrides
@@ -348,8 +362,8 @@ func ParseConfig(filename string) (*Config, error) {
 		}
 	}
 
-	// checkKnownKeys has refused unknown collectors and attrs, so every attr
-	// here is one a collector reads; each keeps the type the collector asserts.
+	// checkKnownKeys has refused unknown collectors and attrs. The attrs are
+	// read in key order, so joined faults are reported in that order.
 	if collectorData, err := section(raw, "collector", "[collector]"); err != nil {
 		add(err)
 	} else if collectorData != nil {
@@ -360,32 +374,35 @@ func ParseConfig(filename string) (*Config, error) {
 				add(err)
 				continue
 			}
-			cc := &CollectorConfig{Attrs: make(map[string]interface{})}
 			attrs, err := section(sectionMap, "attrs", s+" attrs")
 			add(err)
 			label := s + " attrs:"
-			for _, k := range sortedKeys(attrs) {
-				var err error
-				switch k {
-				case "includeFolders", "verify":
-					var v bool
-					if err = tomlBool(label, attrs, k, &v); err == nil {
-						cc.Attrs[k] = v
-					}
-				case "maxFolderDepth", "maxFileCount":
-					var v int64
-					if err = tomlSize(label, attrs, k, &v); err == nil {
-						cc.Attrs[k] = v
-					}
-				default: // url, token, ckan_storage_path
-					var v string
-					if err = tomlString(label, attrs, k, &v); err == nil {
-						cc.Attrs[k] = v
+			switch name {
+			case "CkanCollector":
+				cc := &CKANConfig{}
+				add(tomlString(label, attrs, "ckan_storage_path", &cc.StoragePath))
+				add(tomlString(label, attrs, "token", &cc.Token))
+				add(tomlString(label, attrs, "url", &cc.URL))
+				add(tomlBool(label, attrs, "verify", &cc.Verify))
+				for _, k := range collectorAttrs[name] {
+					if _, ok := attrs[k]; !ok {
+						cc.Missing = append(cc.Missing, k)
 					}
 				}
-				add(err)
+				c.CKAN = cc
+			case "LocalCollector":
+				// includeFolders is the legacy switch for unlimited recursion; an
+				// explicit maxFolderDepth wins over it.
+				var include bool
+				add(tomlBool(label, attrs, "includeFolders", &include))
+				add(tomlSize(label, attrs, "maxFileCount", &c.Local.MaxFileCount))
+				var depth int64
+				if include {
+					depth = -1
+				}
+				add(tomlSize(label, attrs, "maxFolderDepth", &depth))
+				c.Local.MaxFolderDepth = int(depth)
 			}
-			c.Collectors[name] = cc
 		}
 	}
 

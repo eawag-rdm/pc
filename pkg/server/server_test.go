@@ -110,11 +110,7 @@ func TestNew_ScrubsConfigToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New failed: %v", err)
 	}
-	got, ok := srv.pcConfig.Collectors["CkanCollector"].Attrs["token"].(string)
-	if !ok {
-		t.Fatal("token attr is no longer a string after boot")
-	}
-	if got != "" {
+	if got := srv.pcConfig.CKAN.Token; got != "" {
 		t.Errorf("config token survived boot as %q; the server must blank it", got)
 	}
 }

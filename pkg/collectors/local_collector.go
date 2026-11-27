@@ -11,44 +11,8 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// localCollectorAttrs holds the resolved [collector.LocalCollector] attrs.
-// depth: 0 = top-level files only (default), N = descend N directory levels,
-// -1 = unlimited. maxFileCount: stop the walk once this many entries are
-// collected (0 = no cap).
-type localCollectorAttrs struct {
-	depth        int
-	maxFileCount int64
-}
-
-// localAttrsFrom resolves the attrs. includeFolders (legacy bool) without
-// maxFolderDepth keeps its old meaning of unlimited recursion; an explicit
-// maxFolderDepth always wins.
-func localAttrsFrom(cfg config.Config) (localCollectorAttrs, error) {
-	a := localCollectorAttrs{}
-	cc, ok := cfg.Collectors["LocalCollector"]
-	if !ok || cc == nil || cc.Attrs == nil {
-		return a, nil
-	}
-	if v, _ := cc.Attrs["includeFolders"].(bool); v {
-		a.depth = -1
-	}
-	if v, ok := cc.Attrs["maxFolderDepth"].(int64); ok {
-		if v < 0 {
-			return a, fmt.Errorf("[collector.LocalCollector] attrs.maxFolderDepth must be >= 0, got %d", v)
-		}
-		a.depth = int(v)
-	}
-	if v, ok := cc.Attrs["maxFileCount"].(int64); ok {
-		if v < 0 {
-			return a, fmt.Errorf("[collector.LocalCollector] attrs.maxFileCount must be >= 0, got %d", v)
-		}
-		a.maxFileCount = v
-	}
-	return a, nil
-}
-
 // read all files from a local directory
-func LocalCollector(path string, config config.Config) ([]structs.File, error) {
+func LocalCollector(path string, attrs config.LocalConfig) ([]structs.File, error) {
 	// Clean the path
 	cleanPath := filepath.Clean(path)
 
@@ -58,11 +22,6 @@ func LocalCollector(path string, config config.Config) ([]structs.File, error) {
 			return nil, fmt.Errorf("path does not exist: %s", cleanPath)
 		}
 		return nil, fmt.Errorf("cannot access path %s: %w", cleanPath, err)
-	}
-
-	attrs, err := localAttrsFrom(config)
-	if err != nil {
-		return nil, err
 	}
 
 	foundFiles := []structs.File{}
@@ -79,7 +38,7 @@ func LocalCollector(path string, config config.Config) ([]structs.File, error) {
 		}
 	}
 
-	err = filepath.WalkDir(cleanPath, func(currentPath string, d os.DirEntry, err error) error {
+	err := filepath.WalkDir(cleanPath, func(currentPath string, d os.DirEntry, err error) error {
 		if err != nil {
 			output.GlobalLogger.Warning("Warning: error accessing %s: %v", currentPath, err)
 			return nil // Continue walking despite errors
@@ -91,15 +50,15 @@ func LocalCollector(path string, config config.Config) ([]structs.File, error) {
 		}
 
 		// SkipAll (not a no-op continue) so the cap bounds worst-case I/O.
-		if attrs.maxFileCount > 0 && int64(len(foundFiles)) >= attrs.maxFileCount {
-			output.GlobalLogger.Warning("LocalCollector: maxFileCount (%d) reached; remaining entries under '%s' are not collected", attrs.maxFileCount, cleanPath)
+		if attrs.MaxFileCount > 0 && int64(len(foundFiles)) >= attrs.MaxFileCount {
+			output.GlobalLogger.Warning("LocalCollector: maxFileCount (%d) reached; remaining entries under '%s' are not collected", attrs.MaxFileCount, cleanPath)
 			return filepath.SkipAll
 		}
 
 		rel := filepath.ToSlash(strings.TrimPrefix(currentPath, rootPrefix))
 
 		if d.IsDir() {
-			if attrs.depth == 0 {
+			if attrs.MaxFolderDepth == 0 {
 				// Top-level-only mode: directories are neither listed nor entered.
 				return filepath.SkipDir
 			}
@@ -107,7 +66,7 @@ func LocalCollector(path string, config config.Config) ([]structs.File, error) {
 			dir.RelPath = rel
 			dir.IsDir = true
 			foundFiles = append(foundFiles, dir)
-			if attrs.depth > 0 && strings.Count(rel, "/") >= attrs.depth {
+			if attrs.MaxFolderDepth > 0 && strings.Count(rel, "/") >= attrs.MaxFolderDepth {
 				// Boundary-depth directory: listed but not descended.
 				return filepath.SkipDir
 			}

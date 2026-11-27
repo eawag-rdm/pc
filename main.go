@@ -153,7 +153,7 @@ func main() {
 
 	// Decide which collector to use
 	if op.Collector == "LocalCollector" {
-		files, filesErr = collectors.LocalCollector(*folder_or_url, *generalConfig)
+		files, filesErr = collectors.LocalCollector(*folder_or_url, generalConfig.Local)
 		if filesErr != nil {
 			outputError("collector_error", filesErr.Error())
 			os.Exit(1)

@@ -340,15 +340,7 @@ func ckanPCConfig(ckanURL string) *config.Config {
 				{"readme_names": []string{"readme.md", "readme.txt"}},
 			},
 		}},
-		Collectors: map[string]*config.CollectorConfig{
-			"CkanCollector": {
-				Attrs: map[string]interface{}{
-					"url":               ckanURL,
-					"verify":            false,
-					"ckan_storage_path": "/tmp/ckan-test-storage",
-				},
-			},
-		},
+		CKAN: &config.CKANConfig{URL: ckanURL, StoragePath: "/tmp/ckan-test-storage"},
 	}
 }
 
@@ -655,10 +647,9 @@ func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 		t.Fatalf("load test config: %v", err)
 	}
 	cfg.Server = &config.ServerConfig{ContactMessage: DefaultContactMessage, LogClientIP: true}
-	cc := cfg.Collectors["CkanCollector"]
-	cc.Attrs["url"] = server.URL
-	cc.Attrs["verify"] = false
-	cc.Attrs["ckan_storage_path"] = storage
+	cfg.CKAN.URL = server.URL
+	cfg.CKAN.Verify = false
+	cfg.CKAN.StoragePath = storage
 	return server, cfg
 }
 
@@ -1383,7 +1374,7 @@ func TestHandler_Analyze_TokenForwarding(t *testing.T) {
 
 	// Simulate an operator who put a real token in the TOML for CLI use.
 	cfg := ckanPCConfig(ckan.URL)
-	cfg.Collectors["CkanCollector"].Attrs["token"] = "toml-secret"
+	cfg.CKAN.Token = "toml-secret"
 	handler := NewHandler(cfg, Config{}, discardLogger(), testPlan(cfg))
 
 	// Path 1: Bearer token present -> forwarded verbatim.
@@ -1772,7 +1763,7 @@ func TestHandler_Analyze_MissingUpload_ResourceUnreadable(t *testing.T) {
 	defer ckan.Close()
 
 	cfg := ckanPCConfig(ckan.URL)
-	cfg.Collectors["CkanCollector"].Attrs["ckan_storage_path"] = t.TempDir()
+	cfg.CKAN.StoragePath = t.TempDir()
 	handler := NewHandler(cfg, Config{}, discardLogger(), testPlan(cfg))
 
 	rr := analyzeWithToken(handler, "upload-pkg", "tok")

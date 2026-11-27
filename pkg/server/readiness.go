@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // readinessTTL is how long a /ready probe result is cached (§1). Load balancers
@@ -54,7 +56,8 @@ func newReadinessChecker(h *Handler) *readinessChecker {
 		now: time.Now,
 	}
 	rc.probe = func(ctx context.Context) bool {
-		return probeCKAN(ctx, h.ckanURL(), h.verifyTLS()) && probeStorage(h.storagePath())
+		cc := h.ckanSettings()
+		return probeCKAN(ctx, cc.URL, cc.Verify) && probeStorage(cc.StoragePath)
 	}
 	return rc
 }
@@ -167,25 +170,11 @@ func probeStorage(storagePath string) bool {
 	return true
 }
 
-// ckanURL returns the CKAN base URL from the collector config (single source).
-func (h *Handler) ckanURL() string {
-	return h.serverCfg.GetCKANBaseURL(h.pcConfig)
-}
-
-// verifyTLS resolves the TLS-verification policy for CKAN calls.
-func (h *Handler) verifyTLS() bool {
-	return h.serverCfg.GetVerifyTLS(h.pcConfig)
-}
-
-// storagePath returns the configured CKAN storage mount path, or "" if unset.
-func (h *Handler) storagePath() string {
-	if h.pcConfig == nil {
-		return ""
+// ckanSettings returns the [collector.CkanCollector] settings, or the zero
+// value (no URL, no storage path: not ready) when there are none.
+func (h *Handler) ckanSettings() config.CKANConfig {
+	if h.pcConfig == nil || h.pcConfig.CKAN == nil {
+		return config.CKANConfig{}
 	}
-	if cc, ok := h.pcConfig.Collectors["CkanCollector"]; ok {
-		if p, ok := cc.Attrs["ckan_storage_path"].(string); ok {
-			return p
-		}
-	}
-	return ""
+	return *h.pcConfig.CKAN
 }

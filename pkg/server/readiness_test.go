@@ -20,15 +20,7 @@ import (
 func readyPCConfig(ckanURL, storagePath string) *config.Config {
 	return &config.Config{
 		Server: &config.ServerConfig{ContactMessage: DefaultContactMessage},
-		Collectors: map[string]*config.CollectorConfig{
-			"CkanCollector": {
-				Attrs: map[string]interface{}{
-					"url":               ckanURL,
-					"verify":            false,
-					"ckan_storage_path": storagePath,
-				},
-			},
-		},
+		CKAN:   &config.CKANConfig{URL: ckanURL, StoragePath: storagePath},
 	}
 }
 
@@ -67,11 +59,10 @@ func TestReadyAndAnalyzeShareVerify(t *testing.T) {
 
 	for _, verify := range []bool{false, true} {
 		pc := readyPCConfig(ckan.URL, t.TempDir())
-		pc.Collectors["CkanCollector"].Attrs["verify"] = verify
-		pc.Collectors["CkanCollector"].Attrs["token"] = ""
+		pc.CKAN.Verify = verify
 		h := NewHandler(pc, Config{}, discardLogger(), testPlan(pc))
 
-		ready := probeCKAN(context.Background(), h.ckanURL(), h.verifyTLS())
+		ready := probeCKAN(context.Background(), h.ckanSettings().URL, h.ckanSettings().Verify)
 		_, err := collectors.CkanPackageShow(context.Background(), "pkg", *pc)
 		analyzed := err == nil
 		if ready != !verify || analyzed != !verify {
