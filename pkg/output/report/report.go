@@ -87,9 +87,12 @@ type Ref struct {
 	Name, Path, Archive string
 }
 
-// Notice is a diagnostic about the run. Name is the file it concerns, if any.
+// Notice is a diagnostic about the run. Name, Path and Archive name the file
+// it concerns the way Subject does; a diagnostic that knows only the file's
+// display name has just Name, a run-wide one none.
 type Notice struct {
-	Message, Timestamp, Name string
+	Message, Timestamp  string
+	Name, Path, Archive string
 }
 
 // Summary holds the counts every output shows. Files counts the collected
@@ -269,6 +272,9 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 
 	for _, d := range diags {
 		n := Notice{Message: d.Message, Timestamp: d.Timestamp, Name: d.Subject}
+		if d.File != nil {
+			_, n.Name, n.Path, n.Archive = b.locate(*d.File)
+		}
 		switch d.Level {
 		case structs.DiagError:
 			r.Errors = append(r.Errors, n)

@@ -133,10 +133,13 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 // and the old one survives by luck of capacity.
 func TestDiagSinkDrainTransfersOwnership(t *testing.T) {
 	sink := &diagSink{}
-	sink.add(structs.DiagWarning, "a.txt", "first")
+	sink.add(structs.DiagWarning, &structs.File{Name: "a.txt"}, "first")
 	first := sink.drain()
 	if len(first) != 1 || first[0].Message != "first" {
 		t.Fatalf("drain did not return the diagnostic: %v", first)
+	}
+	if d := first[0]; d.Subject != "a.txt" || d.File == nil || d.File.Name != "a.txt" {
+		t.Fatalf("the diagnostic must name and carry its file: %+v", d)
 	}
 
 	// Empty afterwards: a second drain must not re-report what the first took.
@@ -145,7 +148,7 @@ func TestDiagSinkDrainTransfersOwnership(t *testing.T) {
 	}
 
 	// And a later add starts a fresh run's worth, invisible to the old owner.
-	sink.add(structs.DiagError, "b.txt", "second")
+	sink.add(structs.DiagError, &structs.File{Name: "b.txt"}, "second")
 	if len(first) != 1 || first[0].Message != "first" {
 		t.Fatalf("drained slice was mutated by a later add: %v", first)
 	}

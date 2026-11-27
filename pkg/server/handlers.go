@@ -643,10 +643,13 @@ const unscannedReason = "The file could not be fully scanned."
 
 // convertScanDiagnostics splits this analysis's diagnostics by audience: every
 // raw message (which may carry absolute paths and OS error text) is logged via
-// slog keyed by request_id, and each distinct affected file (identified by the
-// diagnostic's Subject display name) yields ONE soft, path-free skip
-// acknowledgement for the response. Subject-less diagnostics (CKAN/transport/
-// config notes) are log-only - see structs.Diagnostic for that protocol.
+// slog keyed by request_id, and each distinct affected file yields ONE soft
+// skip acknowledgement for the response, sourced at that file. A file is
+// identified by its File (path, and member path inside an archive), so two
+// files of one name get one acknowledgement each; a diagnostic that carries
+// only a display name is identified by that name. Subject-less diagnostics
+// (CKAN/transport/config notes) are log-only - see structs.Diagnostic for that
+// protocol.
 //
 // diags comes from analysis.Run, which has already drained the buffered
 // GlobalLogger into it, so both the engine's own diagnostics and those of the
@@ -656,8 +659,9 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 	if len(diags) == 0 {
 		return nil
 	}
+	type fileID struct{ path, member, name string }
 	var soft []structs.Message
-	seen := make(map[string]struct{}, len(diags))
+	seen := make(map[fileID]struct{}, len(diags))
 	for _, d := range diags {
 		level := slog.LevelWarn
 		switch d.Level {
@@ -675,11 +679,18 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 		if d.Subject == "" {
 			continue
 		}
-		if _, dup := seen[d.Subject]; dup {
+		id, source := fileID{name: d.Subject}, structs.File{Name: d.Subject}
+		if d.File != nil {
+			id, source = fileID{path: d.File.Path}, *d.File
+			if d.File.ArchiveName != "" {
+				id.member = d.File.RelPath
+			}
+		}
+		if _, dup := seen[id]; dup {
 			continue
 		}
-		seen[d.Subject] = struct{}{}
-		skip := structs.Skip(structs.File{Name: d.Subject}, unscannedReason)
+		seen[id] = struct{}{}
+		skip := structs.Skip(source, unscannedReason)
 		skip.TestName = "Readability"
 		soft = append(soft, skip)
 	}

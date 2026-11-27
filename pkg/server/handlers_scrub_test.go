@@ -71,6 +71,40 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	}
 }
 
+// TestConvertScanDiagnostics_SameNameTwoFiles: two files of one display name
+// are two files, and each gets its own acknowledgement sourced at it (Q10);
+// two diagnostics about one file still give one, and a member is not its
+// archive.
+func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
+	notesA := structs.File{Path: "/store/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
+	notesB := structs.File{Path: "/store/b/notes.txt", Name: "notes.txt", RelPath: "b/notes.txt", DisplayName: "notes.txt"}
+	archive := structs.File{Path: "/store/data.zip", Name: "data.zip", RelPath: "data.zip", DisplayName: "data.zip"}
+	member := structs.NewMember(archive, "data.zip", 1)
+	diag := func(f structs.File, msg string) structs.Diagnostic {
+		return structs.Diagnostic{Level: structs.DiagWarning, Message: msg, Subject: f.GetDisplayName(), File: &f}
+	}
+	diags := []structs.Diagnostic{
+		diag(notesA, "first"), diag(notesB, "second"), diag(notesA, "again"),
+		diag(archive, "archive"), diag(member, "member"),
+	}
+
+	h := NewHandler(&config.Config{}, Config{}, discardLogger(), testPlan(&config.Config{}))
+	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)
+
+	var got []string
+	for _, m := range soft {
+		f := m.Source.(structs.File)
+		if m.Content != unscannedReason {
+			t.Errorf("acknowledgement text changed: %q", m.Content)
+		}
+		got = append(got, f.ArchiveName+"|"+f.RelPath)
+	}
+	want := []string{"|a/notes.txt", "|b/notes.txt", "|data.zip", "data.zip|data.zip"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("acknowledgements = %q, want %q", got, want)
+	}
+}
+
 // TestScrubMessagePaths asserts absolute FileStore paths are blanked on
 // outgoing messages while non-file sources are untouched.
 func TestScrubMessagePaths(t *testing.T) {

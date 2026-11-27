@@ -135,10 +135,10 @@ func Build() Fixture {
 	return Fixture{
 		Messages: msgs,
 		Diagnostics: []structs.Diagnostic{
-			{Level: structs.DiagError, Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Subject: "results.csv"},
+			{Level: structs.DiagError, Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Subject: "results.csv", File: &resultsOne},
 			{Level: structs.DiagError, Message: "Secrets scan could not start the scanner", Timestamp: "2026-11-26T10:00:00Z"},
-			{Level: structs.DiagWarning, Message: "a/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:01Z", Subject: "notes.txt"},
-			{Level: structs.DiagWarning, Message: "b/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:02Z", Subject: "notes.txt"},
+			{Level: structs.DiagWarning, Message: "a/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:01Z", Subject: "notes.txt", File: &notesA},
+			{Level: structs.DiagWarning, Message: "b/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:02Z", Subject: "notes.txt", File: &notesB},
 			{Level: structs.DiagWarning, Message: "CKAN answered slowly", Timestamp: "2026-11-26T10:00:03Z"},
 			{Level: structs.DiagInfo, Message: "PDF pool started", Timestamp: "2026-11-26T10:00:04Z"},
 		},

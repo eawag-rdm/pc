@@ -320,7 +320,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
-		output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
+		output.GlobalLogger.FileWarningOf(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
 		skip := structs.Skip(f, fileStatFailedReason)
 		skip.Transient = readers.IsTransientReadError(err)
 		return []structs.Message{skip}
@@ -335,7 +335,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 	text, skips, ok := extractFileText(ctx, f, limits)
 	if !ok {
 		if err := in.addFile(i); err != nil {
-			output.GlobalLogger.FileWarning(f.GetDisplayName(), "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
+			output.GlobalLogger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
 			skip := structs.Skip(f, fileStatFailedReason)
 			skip.Transient = readers.IsTransientReadError(err)
 			return []structs.Message{skip}
@@ -373,6 +373,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.Archi
 	} else {
 		in.run.walks.Add(1)
 		it := readers.InitArchiveIterator(ctx, archive.Path, archive.Name, limits, memberFilter)
+		it.Archive = archive
 		hasMembers := it.HasFilesToUnpack()
 		a := in.run.newArchiveStage(&rec, it)
 		for hasMembers && !a.stopped && it.HasNext() && ctx.Err() == nil {

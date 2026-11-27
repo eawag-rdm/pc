@@ -46,6 +46,11 @@ type UnpackedFileIterator struct {
 	// collected.
 	MemberNames *structs.ArchiveNameCollector
 
+	// Archive is the archive as collected, which the walk's diagnostics name
+	// (FileWarningOf). Zero, they name it by ArchiveName alone. Assign it
+	// before the first HasFilesToUnpack/HasNext.
+	Archive structs.File
+
 	// ctx bounds a member's PDF extraction and is checked before each PDF or
 	// OOXML member is extracted. Stored rather than threaded because one
 	// iterator serves one request, so it outlives nothing.
@@ -233,6 +238,16 @@ func (u *UnpackedFileIterator) updateMemoryUsage(fileSize int) {
 	u.processedFileCount++
 }
 
+// warn reports a diagnostic about the archive: with its File when the caller
+// set Archive, else by its name.
+func (u *UnpackedFileIterator) warn(format string, args ...interface{}) {
+	if u.Archive.Path != "" {
+		output.GlobalLogger.FileWarningOf(u.Archive, format, args...)
+		return
+	}
+	output.GlobalLogger.FileWarning(u.ArchiveName, format, args...)
+}
+
 // container is the archive as the member Files built here point back to it:
 // its path and its Name (not a display name), so a member's ArchiveName is the
 // iterator's ArchiveName.
@@ -311,7 +326,7 @@ func (u *UnpackedFileIterator) findFirstTar() bool {
 	if u.tarReader == nil {
 		file, err := os.Open(u.ArchivePath)
 		if err != nil {
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Error (archive content checks) opening tar file '%s' -> %v", u.ArchiveName, err)
+			u.warn("Error (archive content checks) opening tar file '%s' -> %v", u.ArchiveName, err)
 			u.recordUnreadableArchive(err)
 			u.iterationEnded = true
 			return false
@@ -326,7 +341,7 @@ func (u *UnpackedFileIterator) findFirstTarGz() bool {
 	if u.tarReader == nil {
 		file, err := os.Open(u.ArchivePath)
 		if err != nil {
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Error (archive content checks) opening tar.gz file '%s' -> %v", u.ArchiveName, err)
+			u.warn("Error (archive content checks) opening tar.gz file '%s' -> %v", u.ArchiveName, err)
 			u.recordUnreadableArchive(err)
 			u.iterationEnded = true
 			return false
@@ -335,7 +350,7 @@ func (u *UnpackedFileIterator) findFirstTarGz() bool {
 
 		gzipReader, err := gzip.NewReader(file)
 		if err != nil {
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Error (archive content checks) creating gzip reader for '%s' -> %v", u.ArchiveName, err)
+			u.warn("Error (archive content checks) creating gzip reader for '%s' -> %v", u.ArchiveName, err)
 			u.recordUnreadableArchive(err)
 			u.iterationEnded = true
 			return false
@@ -579,7 +594,7 @@ func (u *UnpackedFileIterator) tryBufferOOXMLMember(name string, declared int64,
 		return false
 	}
 	if err != nil {
-		output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot parse %s member '%s' -> %v", kind, name, err)
+		u.warn("Cannot parse %s member '%s' -> %v", kind, name, err)
 		u.skipMember(SkipOOXMLUnparsable, name, declared, 0)
 		return false
 	}
@@ -742,7 +757,7 @@ func (u *UnpackedFileIterator) tryBufferPDFMember(name string, declared int64, r
 		if !byName {
 			return false // content-routed non-PDF: silent, like any binary member
 		}
-		output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot parse PDF member '%s' -> %v", name, err)
+		u.warn("Cannot parse PDF member '%s' -> %v", name, err)
 		u.skipMember(SkipPDFUnparsable, name, declared, 0)
 		return false
 	}
@@ -882,7 +897,7 @@ func (u *UnpackedFileIterator) bufferNextZip() bool {
 
 		rc, err := f.Open()
 		if err != nil {
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot open archive member '%s' -> %v", f.Name, err)
+			u.warn("Cannot open archive member '%s' -> %v", f.Name, err)
 			u.skipMember(SkipUnreadable, f.Name, int64(f.UncompressedSize64), 0)
 			continue
 		}
@@ -951,7 +966,7 @@ func (u *UnpackedFileIterator) bufferNext7z() bool {
 
 		rc, err := f.Open()
 		if err != nil {
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Cannot open archive member '%s' -> %v", f.Name, err)
+			u.warn("Cannot open archive member '%s' -> %v", f.Name, err)
 			kind, limit := SkipUnreadable, int64(0)
 			if k, ok := SevenZipSkipKind(err); ok {
 				kind, limit = k, u.maxTotalMemory
@@ -980,7 +995,7 @@ func (u *UnpackedFileIterator) findFirst7z() bool {
 	if u.sevenZipReader == nil {
 		reader, err := sevenzip.OpenReader(u.ArchivePath)
 		if err != nil {
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Error (archive content checks) opening 7z file '%s' -> %v", u.ArchiveName, err)
+			u.warn("Error (archive content checks) opening 7z file '%s' -> %v", u.ArchiveName, err)
 			u.recordUnreadableArchive(err)
 			u.iterationEnded = true
 			return false
@@ -1062,7 +1077,7 @@ func (u *UnpackedFileIterator) findFirstZip() bool {
 	if u.zipReader == nil {
 		reader, err := zip.OpenReader(u.ArchivePath)
 		if err != nil {
-			output.GlobalLogger.FileWarning(u.ArchiveName, "Error (archive content checks) opening zip file '%s' -> %v", u.ArchiveName, err)
+			u.warn("Error (archive content checks) opening zip file '%s' -> %v", u.ArchiveName, err)
 			u.recordUnreadableArchive(err)
 			u.iterationEnded = true
 			return false
@@ -1148,7 +1163,7 @@ func (u *UnpackedFileIterator) HasFilesToUnpack() bool {
 	case archive7z:
 		found = u.findFirst7z()
 	default:
-		output.GlobalLogger.FileWarning(u.ArchiveName, "Unsupported archive type '%s'", u.ArchiveName)
+		u.warn("Unsupported archive type '%s'", u.ArchiveName)
 		u.iterationEnded = true
 	}
 	// Consumers never call HasNext after a false here, so release fds now.

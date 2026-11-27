@@ -319,3 +319,29 @@ func TestDrain_TakesAndClearsAtomically(t *testing.T) {
 		t.Errorf("the first drain's slice was mutated: %v", drained)
 	}
 }
+
+// TestFileWarningOf_CarriesFile asserts the File-taking variants tag the
+// display name as the subject and carry a copy of the File; the name-only
+// variants carry none.
+func TestFileWarningOf_CarriesFile(t *testing.T) {
+	logger := &Logger{jsonMode: true, messages: []LogMessage{}}
+	file := structs.File{Path: "/scan/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
+
+	logger.FileWarningOf(file, "Error reading file '%s'", file.Path)
+	logger.FileErrorOf(file, "failed")
+	logger.FileWarning("data.csv", "name only")
+
+	msgs := logger.GetMessages()
+	if len(msgs) != 3 {
+		t.Fatalf("expected 3 messages, got %d", len(msgs))
+	}
+	for i, want := range []structs.DiagLevel{structs.DiagWarning, structs.DiagError} {
+		m := msgs[i]
+		if m.Level != want || m.Subject != "notes.txt" || m.File == nil || *m.File != file {
+			t.Errorf("message %d mis-buffered: %+v (file %+v)", i, m, m.File)
+		}
+	}
+	if msgs[2].File != nil {
+		t.Errorf("FileWarning must carry no File: %+v", msgs[2].File)
+	}
+}

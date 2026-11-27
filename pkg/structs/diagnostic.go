@@ -26,7 +26,8 @@ const (
 //   - Subject != "": concerns one file, named by its display name, never a
 //     path. The raw text still goes to the operator only, but the server
 //     additionally emits ONE path-free "not scanned" acknowledgement per
-//     distinct subject into the depositor-facing response.
+//     distinct file (File when set, else Subject) into the depositor-facing
+//     response.
 //
 // WIRE SHAPE. The json tags are the server/CLI response shape: output.LogMessage
 // is an alias of this type, so a diagnostic travels from the engine into the
@@ -43,4 +44,8 @@ type Diagnostic struct {
 	// Timestamp is RFC3339, stamped when the diagnostic is emitted.
 	Timestamp string `json:"timestamp"`
 	Subject   string `json:"subject,omitempty"`
+	// File is the file a per-file diagnostic is about, nil when the producer
+	// had only its name. It is never serialized; the report model derives the
+	// notice's name and path from it.
+	File *File `json:"-"`
 }

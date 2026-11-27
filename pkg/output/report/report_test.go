@@ -141,14 +141,18 @@ func TestBuildFixtureRest(t *testing.T) {
 	}
 
 	wantErrors := []Notice{
-		{Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Name: "results.csv"},
+		{Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Name: "results.csv", Path: "results.csv"},
 		{Message: "Secrets scan could not start the scanner", Timestamp: "2026-11-26T10:00:00Z"},
 	}
 	if !slices.Equal(r.Errors, wantErrors) {
 		t.Errorf("errors = %+v", r.Errors)
 	}
-	if len(r.Warnings) != 3 || r.Warnings[0].Name != "notes.txt" || r.Warnings[2].Message != "CKAN answered slowly" {
+	// The two notes.txt warnings name their own files (Q10).
+	if len(r.Warnings) != 3 || r.Warnings[0].Path != "a/notes.txt" || r.Warnings[1].Path != "b/notes.txt" || r.Warnings[2].Message != "CKAN answered slowly" {
 		t.Errorf("warnings = %+v (info must be dropped, order kept)", r.Warnings)
+	}
+	if w := r.Warnings[0]; w.Name != "notes.txt" || w.Archive != "" {
+		t.Errorf("warning 0 named %+v", w)
 	}
 }
 
@@ -393,5 +397,23 @@ func BenchmarkBuild(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Build(msgs, nil, files, nil, now)
+	}
+}
+
+// TestBuildNoticeNames: a notice with a File is named like a subject, a member
+// with its archive's path; one with only a display name keeps just that.
+func TestBuildNoticeNames(t *testing.T) {
+	archive := top("a/data.zip")
+	member := structs.NewMember(archive, "docs/x.txt", 1)
+	diags := []structs.Diagnostic{
+		{Level: structs.DiagWarning, Message: "m", Subject: member.GetDisplayName(), File: &member},
+		{Level: structs.DiagError, Message: "n", Subject: "only.txt"},
+	}
+	r := Build(nil, diags, []structs.File{archive}, nil, now)
+	if want := []Notice{{Message: "m", Name: "x.txt", Path: "docs/x.txt", Archive: "a/data.zip"}}; !slices.Equal(r.Warnings, want) {
+		t.Errorf("warnings = %+v, want %+v", r.Warnings, want)
+	}
+	if want := []Notice{{Message: "n", Name: "only.txt"}}; !slices.Equal(r.Errors, want) {
+		t.Errorf("errors = %+v, want %+v", r.Errors, want)
 	}
 }

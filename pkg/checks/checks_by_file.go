@@ -483,7 +483,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	// This prevents conflicting behavior where archive is listed as "skipped" but contents still scanned
 	fileInfo, err := os.Stat(file.Path)
 	if err != nil {
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error getting file info '%s': %v", file.Path, err)
+		output.GlobalLogger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
 		// One of a format this pass does not handle is acknowledged at file scope.
 		if !readers.IsSupportedArchive(file.Name) {
 			return messages
@@ -503,6 +503,7 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	// name checks need no second decompression. Nil for every caller but the one
 	// dispatch routine that fuses the two walks.
 	archiveIterator.MemberNames = file.MemberNames
+	archiveIterator.Archive = file
 	hasMembers := archiveIterator.HasFilesToUnpack()
 	// The run's secrets scan, when it shares this walk, stages every member the
 	// walk yields; nil otherwise.
@@ -614,7 +615,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 	// Check file size limit for content scanning
 	fileInfo, err := os.Stat(file.Path)
 	if err != nil {
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error getting file info '%s': %v", file.Path, err)
+		output.GlobalLogger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
 		return append(messages, fileReadSkip(file, err)...)
 	}
 	// Collectors list directories and special files too; only a regular file has
@@ -660,7 +661,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 
 	isText, err := isTextFile(file.Path, file.Name)
 	if err != nil {
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error reading file '%s': %v", file.Path, err)
+		output.GlobalLogger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
 		return append(messages, fileReadSkip(file, err)...)
 	}
 
@@ -672,7 +673,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 		// Use regular reading for smaller files
 		content, err := os.ReadFile(file.Path)
 		if err != nil {
-			output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error reading file '%s': %v", file.Path, err)
+			output.GlobalLogger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
 			return append(messages, fileReadSkip(file, err)...)
 		}
 		body := [][]byte{content}
@@ -762,7 +763,7 @@ func streamKeywords(ctx context.Context, file structs.File, size int64, batch *B
 		}
 	})
 	if err != nil {
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error streaming file '%s': %v", file.Path, err)
+		output.GlobalLogger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
 		if errors.Is(err, errStreamTooLarge) {
 			// As at the content-scan gate: an archive is left to the archive pass.
 			if file.IsArchive {

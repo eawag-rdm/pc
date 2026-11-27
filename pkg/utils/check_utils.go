@@ -455,7 +455,7 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 // this function runs in a bare worker goroutine where an unrecovered panic
 // would kill the process.
 func processArchiveFileList(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFile structs.File) []structs.Message {
-	messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", archiveFile.GetDisplayName(), func() []structs.Message {
+	messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []structs.Message {
 		return archiveFileListChecks(ctx, sink, cfg, entries, archiveFile)
 	})
 	if panicked {
@@ -550,7 +550,7 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Confi
 	maxMembers, maxTotalMemory := archiveWalkLimits(cfg)
 	fileList, truncated, err := readers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
 	if err != nil {
-		sink.add(structs.DiagWarning, archiveFile.GetDisplayName(), "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
+		sink.add(structs.DiagWarning, &archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err, maxTotalMemory))
 	}
 	if truncated {
@@ -737,7 +737,7 @@ func streamListWorkItem(sink *diagSink, cfg config.Config, listEntries, memberEn
 			// one guard for both scopes is the intent - a panic in either half
 			// discards this archive's findings as a unit rather than leaving
 			// half of them to stand for the archive.
-			messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", archiveFile.GetDisplayName(), func() []structs.Message {
+			messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []structs.Message {
 				return streamListArchiveChecks(ctx, sink, cfg, listEntries, memberEntries, archiveFile)
 			})
 			if panicked {
@@ -857,7 +857,7 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 			return messages
 		}
 		testName := entry.Def.Name
-		ret, panicked := safeRun(sink, "Check "+testName, "", func() []structs.Message {
+		ret, panicked := safeRun(sink, "Check "+testName, nil, func() []structs.Message {
 			return entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules)
 		})
 		if panicked {
@@ -983,7 +983,7 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 				// drop the tick and keep scanning.
 				defer func() {
 					if r := recover(); r != nil {
-						logPanic(sink, "Progress callback", "", r)
+						logPanic(sink, "Progress callback", nil, r)
 					}
 				}()
 				testsRun = current

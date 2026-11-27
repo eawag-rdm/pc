@@ -137,11 +137,11 @@ func (wp *workerPool) processWorkItem(work workItem) []structs.Message {
 
 // logPanic reports a recovered check panic. The panic value and stack go to
 // stderr for the operator; the run's sink gets only a short, path-free notice -
-// tagged with subject (a display name) when the failure concerns one file, so
-// the server can acknowledge that file as unscanned.
-func logPanic(sink *diagSink, what, subject string, recovered interface{}) {
+// tagged with file (nil for none) when the failure concerns one file, so the
+// server can acknowledge that file as unscanned.
+func logPanic(sink *diagSink, what string, file *structs.File, recovered interface{}) {
 	log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-	sink.add(structs.DiagError, subject, "%s failed: internal error", what)
+	sink.add(structs.DiagError, file, "%s failed: internal error", what)
 }
 
 // safeRun is the canonical panic guard around check execution: it runs fn and
@@ -150,10 +150,10 @@ func logPanic(sink *diagSink, what, subject string, recovered interface{}) {
 // without this a single buggy check (or unreadable/crafted archive) kills the
 // whole process. On a panic fn's messages are discarded and panicked is set;
 // the caller acknowledges the checks that could not finish.
-func safeRun(sink *diagSink, what, subject string, fn func() []structs.Message) (messages []structs.Message, panicked bool) {
+func safeRun(sink *diagSink, what string, file *structs.File, fn func() []structs.Message) (messages []structs.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(sink, what, subject, r)
+			logPanic(sink, what, file, r)
 			messages, panicked = nil, true
 		}
 	}()
@@ -185,7 +185,7 @@ func panicSkip(source structs.Source, name, reason string) structs.Message {
 func safeRunCheck(ctx context.Context, sink *diagSink, entry checks.PlanEntry, file structs.File, scope checks.Scope) (messages []structs.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(sink, "Check "+entry.Def.Name+" on file '"+file.Name+"'", file.GetDisplayName(), r)
+			logPanic(sink, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)
 			messages = []structs.Message{panicSkip(file, entry.Def.Name, checkPanicReason)}
 			panicked = true
 		}

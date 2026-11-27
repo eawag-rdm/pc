@@ -73,7 +73,7 @@ func extractOOXML(file structs.File, limits readers.ArchiveLimits, kind string) 
 		return fileText{}, []readers.Skip{{Kind: readers.SkipOOXMLDeclared, Limit: limits.MaxMemberSize, Limit2: limits.MaxTotalMemory}}, true
 	}
 	if err != nil {
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error reading %s file '%s': %v", kind, file.Path, err)
+		output.GlobalLogger.FileWarningOf(file, "Error reading %s file '%s': %v", kind, file.Path, err)
 		if readers.IsTransientReadError(err) {
 			return fileText{}, []readers.Skip{{Kind: readers.SkipUnreadable, Transient: true}}, true
 		}
@@ -128,7 +128,7 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 		return []readers.Skip{{Kind: kind, Limit: limit}}
 	}
 	readAck := func(err error) []readers.Skip {
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error reading file '%s': %v", file.Path, err)
+		output.GlobalLogger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
 		return []readers.Skip{{Kind: readers.SkipUnreadable, Transient: readers.IsTransientReadError(err)}}
 	}
 
@@ -186,7 +186,7 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 	case errors.Is(err, readers.ErrPDFTooManyPages):
 		return fileText{}, skip(readers.SkipPDFPages, int64(limits.MaxPages)), true
 	case errors.Is(err, readers.ErrPDFRuntime):
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "PDF engine unavailable: %v", err)
+		output.GlobalLogger.FileWarningOf(file, "PDF engine unavailable: %v", err)
 		return fileText{}, []readers.Skip{{Kind: readers.SkipPDFEngine, Transient: true}}, true
 	case errors.Is(err, readers.ErrPDFPassword):
 		return fileText{}, skip(readers.SkipPDFPassword, 0), true
@@ -199,7 +199,7 @@ func extractPDF(ctx context.Context, file structs.File, al readers.ArchiveLimits
 		// request it would appear in is already dead.
 		return fileText{}, nil, true
 	case err != nil:
-		output.GlobalLogger.FileWarning(file.GetDisplayName(), "Error reading PDF '%s': %v", file.Path, err)
+		output.GlobalLogger.FileWarningOf(file, "Error reading PDF '%s': %v", file.Path, err)
 		return fileText{}, skip(readers.SkipPDFUnparsable, 0), true
 	}
 	if totalTextLen(pages) == 0 {
