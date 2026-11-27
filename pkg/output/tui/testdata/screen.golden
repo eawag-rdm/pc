@@ -248,7 +248,7 @@ IsValidName (4)
 [cyan]1. Equals[white]
    resource "results.csv", field "restricted_level": must be "public", got: private
 == panel Rules ==
-[yellow]Rule Issues (14):[white]
+[yellow]Rule Issues (13):[white]
 
 [green]keywords (7)[white]
 Sensitive words were found. Remove or anonymise them before you publish.

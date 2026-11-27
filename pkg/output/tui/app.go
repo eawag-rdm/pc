@@ -925,13 +925,18 @@ func (a *App) getRulesContent() string {
 		return "[dim]No rule attribution[white]"
 	}
 
-	// The subjects of each rule, in the report's order: one pass over the
-	// findings.
+	// The subjects of each rule, in the report's order, and the number of
+	// findings that name a rule (one finding of two rules counts once): one
+	// pass over the findings.
 	hits := make(map[string][]ruleHit, len(a.data.Rules))
 	counts := make(map[string]int)
+	total := 0
 	add := func(label string, fs []report.Finding) {
 		clear(counts)
 		for _, f := range fs {
+			if len(f.Rules) > 0 {
+				total++
+			}
 			for _, rule := range f.Rules {
 				counts[rule]++
 			}
@@ -947,9 +952,8 @@ func (a *App) getRulesContent() string {
 	}
 	add(repositoryLabel, a.data.Repository.Findings)
 
-	total, subjects := 0, 0
+	subjects := 0
 	for _, rule := range a.data.Rules {
-		total += rule.Findings
 		subjects += len(hits[rule.Rule])
 	}
 

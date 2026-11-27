@@ -39,7 +39,7 @@ func TestRulesPanelRendersRuleAttribution(t *testing.T) {
 	rendered := app.detailsContent.GetText(true)
 
 	for _, want := range []string{
-		"Rule Issues (2)", // aggregate over the rules' counts
+		"Rule Issues (2)", // the findings that name a rule
 		"sensitive-content",
 		"IsFreeOfKeywords",
 		"archive.zip > inner.txt",
