@@ -99,8 +99,9 @@ include = ["^notebooks/"]
 ```
 
 - `name` - operator-chosen, and unique across the whole run. It names the rule
-  in the diagnostics and in the rule-focused results. The `default:` prefix is
-  reserved for the rules pc synthesizes itself and is refused on a declared rule.
+  in the diagnostics and in the findings and `rules[]` of the result. The
+  `default:` prefix is reserved for the rules pc synthesizes itself and is
+  refused on a declared rule.
 - `check` - the check the rule instantiates.
 - `scope` - the dispatch phases the rule runs in: `file`, `archive-file-list`,
   `archive-member`, `repository`. Omitted means the check's own scopes, which
@@ -530,16 +531,16 @@ a skip is `check` and `reason`. A metadata finding has no `rules`.
   Message and reason texts are as the checks wrote them.
 - **Order:** files by path (case-insensitive, then exact), each archive's
   members right after it, sorted the same way; findings by check, then in the
-  order the check reported them; `checks` and `rules` by name; notices in the
-  order they were emitted.
+  order the check reported them; `checks` and `rules` by name; notices
+  grouped, not by time: first those of the readers, collectors and checks,
+  then the check engine's own, each group in the order it was emitted (every
+  notice carries its own `timestamp`).
 - **Counts:** `files_with_findings` and `files_skipped` count top-level files,
-  a member counting for its archive. A finding that names several rules counts
-  under each of them in `rules`; `checks` is the authoritative finding count.
-  A rule that found nothing, and the synthesized `default:` rules, do not
-  appear.
-
-The TUI and `-html` still read an older internal layout; they move to this
-document in later steps.
+  a member counting for its archive, never a folder (a folder's findings are
+  listed and count in `file_findings`). A finding that names several rules
+  counts under each of them in `rules`; `checks` is the authoritative finding
+  count. A rule that found nothing, and the synthesized `default:` rules, do
+  not appear.
 
 ### Using the CLI against CKAN
 
@@ -608,7 +609,7 @@ ssh -t rdm@production-ckan "export TERM=xterm-256color && sudo -u ckan /usr/loca
 - **Garbled display:** try `TERM=screen`, `TERM=xterm`, or `TERM=vt100`.
 - **Colors:** `TERM=xterm-256color` for full color.
 - **Persistent sessions:** run inside `tmux`.
-- **Clipboard (press `c` to copy the summary):** uses OSC 52 escape sequences.
+- **Clipboard (press `x` to copy the summary):** uses OSC 52 escape sequences.
   Works by default in kitty, alacritty and Windows Terminal; iTerm2 needs
   "Applications in terminal may access clipboard" enabled; GNOME Terminal does
   not support it. For tmux add to `~/.tmux.conf`:
