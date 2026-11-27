@@ -17,10 +17,10 @@ type FileTracker struct {
 	mu    sync.Mutex
 }
 
-// AddFileIfPDF records file if its name ends in ".pdf". A member is recorded
-// as the File the walk built for it, ArchiveName and all.
+// AddFileIfPDF records file if its name ends in ".pdf", ignoring case. A
+// member is recorded as the File the walk built for it, ArchiveName and all.
 func (ft *FileTracker) AddFileIfPDF(file structs.File) {
-	if file.Suffix != ".pdf" && !strings.HasSuffix(file.Name, ".pdf") {
+	if !strings.EqualFold(file.Suffix, ".pdf") && !hasSuffixFold(file.Name, ".pdf") {
 		return
 	}
 	ft.mu.Lock()
@@ -35,4 +35,9 @@ func (ft *FileTracker) SnapshotFiles() []structs.File {
 	ft.mu.Lock()
 	defer ft.mu.Unlock()
 	return append([]structs.File(nil), ft.files...)
+}
+
+// hasSuffixFold reports whether s ends in suffix, ignoring case.
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }

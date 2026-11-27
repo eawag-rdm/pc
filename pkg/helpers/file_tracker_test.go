@@ -72,11 +72,16 @@ func TestFileTracker_AddFileIfPDF_NonPDF(t *testing.T) {
 
 func TestFileTracker_AddFileIfPDF_CaseInsensitive(t *testing.T) {
 	var tracker FileTracker
-	tracker.AddFileIfPDF(structs.File{Name: "document.PDF", Path: "/path/document.PDF", Suffix: ".PDF"})
+	for _, file := range []structs.File{
+		{Name: "document.PDF", Path: "/path/document.PDF", Suffix: ".PDF"},
+		{Name: "scan.Pdf", Path: "/path/scan.Pdf", Suffix: ".Pdf"},
+		{Name: "docs/report.PDF"}, // a member name, no Suffix set
+	} {
+		tracker.AddFileIfPDF(file)
+	}
 
-	// Current implementation is case-sensitive, so this should not match
-	if got := tracker.SnapshotFiles(); len(got) != 0 {
-		t.Errorf("Expected 0 files for uppercase PDF (case-sensitive), got %d", len(got))
+	if got := names(tracker.SnapshotFiles()); !slices.Equal(got, []string{"document.PDF", "scan.Pdf", "docs/report.PDF"}) {
+		t.Errorf("Expected every PDF whatever its case, got %q", got)
 	}
 }
 
