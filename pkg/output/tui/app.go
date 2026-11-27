@@ -212,7 +212,7 @@ func (a *App) populateSubjectsList() {
 			continue
 		}
 		f := &a.data.Files[e]
-		a.subjectsList.AddItem(fmt.Sprintf("%s (%d)", safeText(subjectLabel(f)), len(f.Findings)), "", 0, nil)
+		a.subjectsList.AddItem(fmt.Sprintf("%s (%d)", safeText(report.Label(f.Archive, f.Path)), len(f.Findings)), "", 0, nil)
 	}
 
 	// Set up selection change handler for automatic details update
@@ -242,22 +242,6 @@ func (a *App) populateChecksList() {
 			}
 		}
 	})
-}
-
-// subjectLabel names a file by its path, a member as "<archive> > <path>".
-func subjectLabel(s *report.Subject) string {
-	if s.Archive != "" {
-		return s.Archive + " > " + s.Path
-	}
-	return s.Path
-}
-
-// refLabel names a PDF the way subjectLabel names a subject.
-func refLabel(r report.Ref) string {
-	if r.Archive != "" {
-		return r.Archive + " > " + r.Path
-	}
-	return r.Path
 }
 
 // repositoryLabel names the repository wherever a subject's label stands.
@@ -676,7 +660,7 @@ func (a *App) showCheckDetails() {
 	}
 	for i := range a.data.Files {
 		if f := &a.data.Files[i]; len(f.Findings) > 0 {
-			write(safeText(subjectLabel(f)), f.Findings)
+			write(safeText(report.Label(f.Archive, f.Path)), f.Findings)
 		}
 	}
 	write(repositoryLabel, a.data.Repository.Findings)
@@ -714,7 +698,7 @@ func (a *App) getPDFsContent() string {
 
 	sb.WriteString(fmt.Sprintf("[yellow]PDF Files (%d):[white]\n\n", len(a.data.PDFFiles)))
 	for i, file := range a.data.PDFFiles {
-		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(refLabel(file))))
+		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(report.Label(file.Archive, file.Path))))
 	}
 	return sb.String()
 }
@@ -861,7 +845,7 @@ func (a *App) getSkippedContent() string {
 	}
 	for i := range a.data.Files {
 		if f := &a.data.Files[i]; len(f.Skipped) > 0 {
-			write(safeText(subjectLabel(f)), f.Skipped)
+			write(safeText(report.Label(f.Archive, f.Path)), f.Skipped)
 		}
 	}
 	write(repositoryLabel, a.data.Repository.Skipped)
@@ -958,7 +942,7 @@ func (a *App) getRulesContent() string {
 	}
 	for i := range a.data.Files {
 		if f := &a.data.Files[i]; len(f.Findings) > 0 {
-			add(safeText(subjectLabel(f)), f.Findings)
+			add(safeText(report.Label(f.Archive, f.Path)), f.Findings)
 		}
 	}
 	add(repositoryLabel, a.data.Repository.Findings)

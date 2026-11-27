@@ -46,7 +46,7 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 		if len(file.Findings) == 0 {
 			continue
 		}
-		output.WriteString(fmt.Sprintf("📄 %s (%d issues):\n", pcoutput.TermSafe(label(file.Archive, file.Path)), len(file.Findings)))
+		output.WriteString(fmt.Sprintf("📄 %s (%d issues):\n", pcoutput.TermSafe(report.Label(file.Archive, file.Path)), len(file.Findings)))
 		// The findings are sorted by check: each run of one check is a group.
 		for i := 0; i < len(file.Findings); {
 			j := i + 1
@@ -143,15 +143,6 @@ func (f *PlainFormatter) FormatResults(location string, r *report.Report) string
 	return output.String()
 }
 
-// label names a file or an archive member: its path, a member's after its
-// archive's path.
-func label(archive, path string) string {
-	if archive != "" {
-		return archive + " > " + path
-	}
-	return path
-}
-
 // writeSkippedSection renders the skips as a non-issue section: the files'
 // in the report's order, then the repository's. Skips are never counted as
 // issues; the count in the heading is the report's count of skipped files.
@@ -166,7 +157,7 @@ func writeSkippedSection(output *strings.Builder, r *report.Report) {
 	}
 	for _, file := range r.Files {
 		for _, sk := range file.Skipped {
-			line(label(file.Archive, file.Path), sk)
+			line(report.Label(file.Archive, file.Path), sk)
 		}
 	}
 	for _, sk := range r.Repository.Skipped {
@@ -189,7 +180,7 @@ func writeDiagnosticsSection(output *strings.Builder, r *report.Report) {
 		for _, n := range level.notices {
 			name := n.Name
 			if n.Path != "" {
-				name = label(n.Archive, n.Path)
+				name = report.Label(n.Archive, n.Path)
 			}
 			if name != "" {
 				fmt.Fprintf(output, "%s%s: %s\n", level.prefix, pcoutput.TermSafe(name), pcoutput.TermSafe(n.Message))

@@ -19,15 +19,13 @@ type SummaryGenerator struct {
 
 // IssueItem represents a single issue for the summary
 type IssueItem struct {
-	Subject     string // the file's path, the archive's path for a member, or "Repository"
-	ArchivePath string // the member's path inside the archive (empty if not from archive)
-	Message     string // the issue content (without archive suffix)
+	Subject string // the file's label (report.Label) or "Repository"
+	Message string // the issue content
 }
 
 // groupedIssue wraps an issue with computed grouping keys for pattern detection
 type groupedIssue struct {
 	issue      IssueItem
-	fullPath   string // "archive -> path/file" or just "path/file"
 	parentPath string // parent directory for path-based grouping
 	messageKey string // normalized message for message-based grouping
 	index      int    // original index for stable ordering
@@ -141,11 +139,7 @@ func (sg *SummaryGenerator) issuesByCheck() map[string][]IssueItem {
 	for i := range sg.data.Files {
 		f := &sg.data.Files[i]
 		for _, finding := range f.Findings {
-			item := IssueItem{Subject: f.Path, Message: finding.Message}
-			if f.Archive != "" {
-				item.Subject, item.ArchivePath = f.Archive, f.Path
-			}
-			byCheck[finding.Check] = append(byCheck[finding.Check], item)
+			byCheck[finding.Check] = append(byCheck[finding.Check], IssueItem{Subject: report.Label(f.Archive, f.Path), Message: finding.Message})
 		}
 	}
 	for _, finding := range sg.data.Repository.Findings {
@@ -197,15 +191,8 @@ func computeGroupingKeys(issue IssueItem, index int) groupedIssue {
 		index: index,
 	}
 
-	// Build full path
-	if issue.ArchivePath != "" {
-		gi.fullPath = issue.Subject + " -> " + issue.ArchivePath
-	} else {
-		gi.fullPath = issue.Subject
-	}
-
 	// Extract parent path
-	gi.parentPath = extractParentPath(gi.fullPath)
+	gi.parentPath = extractParentPath(issue.Subject)
 
 	// Normalize message for grouping
 	gi.messageKey = normalizeMessageKey(issue.Message)
@@ -214,7 +201,7 @@ func computeGroupingKeys(issue IssueItem, index int) groupedIssue {
 }
 
 // extractParentPath returns the parent directory portion of a path
-// "archive.zip -> folder/subfolder/file.txt" -> "archive.zip -> folder/subfolder"
+// "archive.zip > folder/subfolder/file.txt" -> "archive.zip > folder/subfolder"
 // "folder/file.txt" -> "folder"
 func extractParentPath(path string) string {
 	lastSlash := strings.LastIndex(path, "/")
@@ -323,16 +310,7 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 func formatIssueItem(item IssueItem) string {
 	var sb strings.Builder
 	sb.WriteString("  - ")
-
-	if item.ArchivePath != "" {
-		// Archive issue: "archive.zip -> inner/file.txt: message"
-		sb.WriteString(output.TermSafe(item.Subject))
-		sb.WriteString(" -> ")
-		sb.WriteString(output.TermSafe(item.ArchivePath))
-	} else {
-		// File or repository issue
-		sb.WriteString(output.TermSafe(item.Subject))
-	}
+	sb.WriteString(output.TermSafe(item.Subject))
 
 	// Add message if present and different from subject
 	if item.Message != "" && item.Message != item.Subject {

@@ -18,12 +18,6 @@ var tuiNotes = []outputtest.Note{
 		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart (docs/plan-output-json.md, open point 1)."},
 }
 
-// summaryNotes name today's known flaws where the summary golden shows them.
-var summaryNotes = []outputtest.Note{
-	{Contains: "  - a/data.zip -> readme.txt",
-		Text: "members are written \"archive -> member\" here and \"archive > member\" everywhere else."},
-}
-
 // fixtureReport is what main.go hands the TUI: the fixture's report.
 func fixtureReport() *report.Report {
 	f := outputtest.Build()
@@ -82,5 +76,5 @@ func TestTUIGolden(t *testing.T) {
 // default truncation settings.
 func TestSummaryGolden(t *testing.T) {
 	sg := NewSummaryGenerator(fixtureReport(), "/scan", "Intro.", 5, 3)
-	outputtest.Golden(t, "testdata/summary.golden", sg.Generate(), summaryNotes)
+	outputtest.Golden(t, "testdata/summary.golden", sg.Generate(), nil)
 }

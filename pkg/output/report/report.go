@@ -109,6 +109,15 @@ type Ref struct {
 	Name, Path, Archive string
 }
 
+// Label is how every output names a file: its path, a member as
+// "<archive> > <path>".
+func Label(archive, path string) string {
+	if archive != "" {
+		return archive + " > " + path
+	}
+	return path
+}
+
 // Notice is a diagnostic about the run. Name, Path and Archive name the file
 // it concerns the way Subject does; a diagnostic that knows only the file's
 // display name has just Name, a run-wide one none.

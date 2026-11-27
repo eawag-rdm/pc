@@ -103,10 +103,10 @@ func TestSummaryGenerator_Generate_ArchiveNesting(t *testing.T) {
 	result := sg.Generate()
 
 	// Check archive nesting format
-	if !strings.Contains(result, "archive.zip -> secrets/config.txt") {
+	if !strings.Contains(result, "archive.zip > secrets/config.txt") {
 		t.Errorf("Missing archive nesting for first issue in '%s'", result)
 	}
-	if !strings.Contains(result, "data.tar.gz -> backup/settings.ini") {
+	if !strings.Contains(result, "data.tar.gz > backup/settings.ini") {
 		t.Errorf("Missing archive nesting for second issue in '%s'", result)
 	}
 
@@ -150,7 +150,7 @@ func TestSummaryGenerator_Generate_MixedIssues(t *testing.T) {
 	}
 
 	// Archive issue with nesting
-	if !strings.Contains(result, "archive.zip -> nested/file.txt") {
+	if !strings.Contains(result, "archive.zip > nested/file.txt") {
 		t.Error("Missing archive nested issue")
 	}
 
@@ -182,13 +182,12 @@ func TestFormatIssueItem_Regular(t *testing.T) {
 
 func TestFormatIssueItem_Archive(t *testing.T) {
 	item := IssueItem{
-		Subject:     "archive.zip",
-		ArchivePath: "inner/file.txt",
-		Message:     "Found issue",
+		Subject: "archive.zip > inner/file.txt",
+		Message: "Found issue",
 	}
 
 	result := formatIssueItem(item)
-	expected := "  - archive.zip -> inner/file.txt: Found issue\n"
+	expected := "  - archive.zip > inner/file.txt: Found issue\n"
 
 	if result != expected {
 		t.Errorf("Expected '%s', got '%s'", expected, result)
@@ -214,11 +213,11 @@ func TestExtractParentPath(t *testing.T) {
 		input    string
 		expected string
 	}{
-		{"archive.zip -> folder/subfolder/file.txt", "archive.zip -> folder/subfolder"},
+		{"archive.zip > folder/subfolder/file.txt", "archive.zip > folder/subfolder"},
 		{"folder/file.txt", "folder"},
 		{"file.txt", ""},
-		{"archive.zip -> Level0/2022-09-02T122044.xml", "archive.zip -> Level0"},
-		{"Lake Hallwil data.zip -> Level0/not used/file.xml", "Lake Hallwil data.zip -> Level0/not used"},
+		{"archive.zip > Level0/2022-09-02T122044.xml", "archive.zip > Level0"},
+		{"Lake Hallwil data.zip > Level0/not used/file.xml", "Lake Hallwil data.zip > Level0/not used"},
 	}
 
 	for _, tt := range tests {
@@ -266,7 +265,7 @@ func TestTruncation_SameParentPath(t *testing.T) {
 	}
 
 	// Should mention the parent path
-	if !strings.Contains(result, "data.zip -> Level0/not used") {
+	if !strings.Contains(result, "data.zip > Level0/not used") {
 		t.Errorf("Expected parent path in truncation message, got:\n%s", result)
 	}
 }
@@ -297,7 +296,7 @@ func TestTruncation_DifferentMessageTypes(t *testing.T) {
 	}
 
 	// Both groups should reference the parent path
-	if !strings.Contains(result, "data.zip -> Level0") {
+	if !strings.Contains(result, "data.zip > Level0") {
 		t.Errorf("Expected parent path in truncation message, got:\n%s", result)
 	}
 }
@@ -471,7 +470,7 @@ func TestSummaryCleanOutputUnchanged(t *testing.T) {
 	const want = "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: locx\nTimestamp: 2024-01-14T10:30:00Z\n\n" +
 		"## Metadata Issues\n\n### resourcex: resx (1 issue)\n  - metax\n\n## Issues by Type\n\n" +
 		"### Checkx (2 issues)\n  - dirx/a.txt: msgx\n  ... and 1 more in \"dirx\" with \"msgx\"\n\n" +
-		"### Other (1 issue)\n  - archx.zip -> innerx.txt: foundx\n\n---\nTotal: 3 issues in 3 of 3 files, 0 repository issues, 1 metadata issue\n"
+		"### Other (1 issue)\n  - archx.zip > innerx.txt: foundx\n\n---\nTotal: 3 issues in 3 of 3 files, 0 repository issues, 1 metadata issue\n"
 	if got := summaryFixture("x"); got != want {
 		t.Errorf("summary changed:\ngot  %q\nwant %q", got, want)
 	}

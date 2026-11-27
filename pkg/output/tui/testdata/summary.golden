@@ -18,17 +18,16 @@ Timestamp: 2024-01-14T10:30:00Z
   - Repository: No ReadMe file found in the package.
 
 ### IsFreeOfKeywords (7 issues)
->>> KNOWN FLAW: members are written "archive -> member" here and "archive > member" everywhere else.
-  - a/data.zip -> readme.txt: Found keyword 'password' in line 1
+  - a/data.zip > readme.txt: Found keyword 'password' in line 1
   - a/notes.txt: Found keyword 'password' in line 3
-  - b/data.zip -> readme.txt: Found keyword 'token' in line 2
+  - b/data.zip > readme.txt: Found keyword 'token' in line 2
   - b/notes.txt: Found keyword 'secret' in line 7
   - readme.txt: Found keyword 'todo' in line 5
   - results.csv: Found keyword 'confidential' in line 4
   - results.csv: Found keyword 'internal' in line 9
 
 ### IsFreeOfSecrets (1 issue)
-  - b/data.zip -> config/.env: Possible secret(s) detected: generic-api-key (line 1)
+  - b/data.zip > config/.env: Possible secret(s) detected: generic-api-key (line 1)
 
 ### IsValidName (4 issues)
   - a/data.zip: File name 'data.zip' is too generic
