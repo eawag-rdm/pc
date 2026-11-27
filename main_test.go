@@ -573,6 +573,52 @@ func TestNonexistentLocation(t *testing.T) {
 	}
 }
 
+// TestLocationPathForms pins that the location is taken as given: a relative
+// path that climbs with "..", a folder whose name contains "..", and an
+// absolute path all scan, with no warning about the path.
+func TestLocationPathForms(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := createTestConfigFile(t, tempDir)
+	workDir := filepath.Join(tempDir, "work")
+	dataDir := filepath.Join(tempDir, "x..y")
+	for _, dir := range []string{workDir, dataDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "readme.md"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, location := range []string{"../x..y", dataDir} {
+		t.Run(location, func(t *testing.T) {
+			cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", location, "-json")
+			cmd.Dir = workDir
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("scan of %q failed: %v\nOutput: %s", location, err, output)
+			}
+			var result struct {
+				Summary struct {
+					Files int `json:"files"`
+				} `json:"summary"`
+				Warnings []struct {
+					Message string `json:"message"`
+				} `json:"warnings"`
+			}
+			if err := json.Unmarshal(output, &result); err != nil {
+				t.Fatalf("output is not valid JSON: %v\nOutput: %s", err, output)
+			}
+			if result.Summary.Files != 1 {
+				t.Errorf("want 1 file scanned, got %d", result.Summary.Files)
+			}
+			if len(result.Warnings) != 0 {
+				t.Errorf("want no warnings, got %+v", result.Warnings)
+			}
+		})
+	}
+}
+
 func TestEmptyDirectory(t *testing.T) {
 	tempDir := t.TempDir()
 

@@ -11,26 +11,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-// validatePath ensures the path is safe and doesn't contain directory traversal patterns
-func validatePath(path string) error {
-	// Clean the path to resolve any ".." or "." components
-	cleanPath := filepath.Clean(path)
-
-	// Check for directory traversal patterns
-	if strings.Contains(cleanPath, "..") {
-		return fmt.Errorf("path contains directory traversal patterns: %s", path)
-	}
-
-	// Check for absolute paths outside of reasonable bounds (security consideration)
-	if filepath.IsAbs(cleanPath) {
-		// Allow absolute paths but warn about potential risks
-		// In a production environment, you might want to restrict this further
-		output.GlobalLogger.Warning("Warning: Using absolute path: %s", cleanPath)
-	}
-
-	return nil
-}
-
 // localCollectorAttrs holds the resolved [collector.LocalCollector] attrs.
 // depth: 0 = top-level files only (default), N = descend N directory levels,
 // -1 = unlimited. maxFileCount: stop the walk once this many entries are
@@ -69,11 +49,6 @@ func localAttrsFrom(cfg config.Config) (localCollectorAttrs, error) {
 
 // read all files from a local directory
 func LocalCollector(path string, config config.Config) ([]structs.File, error) {
-	// Validate the input path
-	if err := validatePath(path); err != nil {
-		return nil, fmt.Errorf("invalid path: %w", err)
-	}
-
 	// Clean the path
 	cleanPath := filepath.Clean(path)
 
