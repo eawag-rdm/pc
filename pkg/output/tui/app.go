@@ -862,7 +862,7 @@ func (a *App) getWarningsContent() string {
 
 	sb.WriteString(fmt.Sprintf("[yellow]Warnings (%d):[white]\n\n", len(a.data.Warnings)))
 	for i, warning := range a.data.Warnings {
-		sb.WriteString(fmt.Sprintf("[yellow]%d.[white] %s %s\n", i+1, safeText("["+warning.Timestamp+"]"), safeText(warning.Message)))
+		sb.WriteString(fmt.Sprintf("[yellow]%d.[white] %s %s\n", i+1, safeText("["+warning.Timestamp+"]"), noticeText(warning)))
 	}
 	return sb.String()
 }
@@ -877,9 +877,22 @@ func (a *App) getErrorsContent() string {
 
 	sb.WriteString(fmt.Sprintf("[red]Errors (%d):[white]\n\n", len(a.data.Errors)))
 	for i, err := range a.data.Errors {
-		sb.WriteString(fmt.Sprintf("[red]%d.[white] %s %s\n", i+1, safeText("["+err.Timestamp+"]"), safeText(err.Message)))
+		sb.WriteString(fmt.Sprintf("[red]%d.[white] %s %s\n", i+1, safeText("["+err.Timestamp+"]"), noticeText(err)))
 	}
 	return sb.String()
+}
+
+// noticeText is a notice's message, after the file it concerns when it names
+// one, as plain and HTML show it.
+func noticeText(n report.Notice) string {
+	name := n.Name
+	if n.Path != "" {
+		name = report.Label(n.Archive, n.Path)
+	}
+	if name == "" {
+		return safeText(n.Message)
+	}
+	return safeText(name + ": " + n.Message)
 }
 
 func (a *App) showMetadataDetails() {

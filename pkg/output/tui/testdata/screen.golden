@@ -229,13 +229,13 @@ IsValidName (4)
 == panel Warnings ==
 [yellow]Warnings (3):[white]
 
-[yellow]1.[white] [͏2026-11-26T10:00:01Z] a/notes.txt: invalid UTF-8, scanned as binary
-[yellow]2.[white] [͏2026-11-26T10:00:02Z] b/notes.txt: invalid UTF-8, scanned as binary
+[yellow]1.[white] [͏2026-11-26T10:00:01Z] a/notes.txt: a/notes.txt: invalid UTF-8, scanned as binary
+[yellow]2.[white] [͏2026-11-26T10:00:02Z] b/notes.txt: b/notes.txt: invalid UTF-8, scanned as binary
 [yellow]3.[white] [͏2026-11-26T10:00:03Z] CKAN answered slowly
 == panel Errors ==
 [red]Errors (2):[white]
 
-[red]1.[white] [͏2026-11-26T10:00:00Z] open /store/resources/abc/def/0123456789: permission denied
+[red]1.[white] [͏2026-11-26T10:00:00Z] results.csv: open /store/resources/abc/def/0123456789: permission denied
 [red]2.[white] [͏2026-11-26T10:00:00Z] Secrets scan could not start the scanner
 == panel Metadata ==
 [yellow]Metadata Issues (2):[white]
