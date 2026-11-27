@@ -70,9 +70,9 @@ func (sg *SummaryGenerator) Generate() string {
 	if sg.location != "" {
 		sb.WriteString(fmt.Sprintf("Location: %s\n", output.TermSafe(sg.location)))
 	}
-	if !sg.data.Timestamp.IsZero() {
-		sb.WriteString(fmt.Sprintf("Timestamp: %s\n", stamp(sg.data.Timestamp)))
-	}
+	// A scan still running has no timestamp: the line says so, so a copy
+	// made mid-scan does not read as a finished clean run.
+	sb.WriteString(fmt.Sprintf("Timestamp: %s\n", stamp(sg.data.Timestamp)))
 	sb.WriteString("\n")
 
 	counts := sg.data.Summary

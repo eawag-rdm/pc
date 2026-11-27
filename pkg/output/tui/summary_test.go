@@ -32,6 +32,15 @@ func TestSummaryGenerator_Generate_NoIssues(t *testing.T) {
 	}
 }
 
+// TestSummaryGenerator_Generate_Scanning: a summary copied mid-scan (the empty
+// report of NewScanningApp, no timestamp yet) says the scan is still running.
+func TestSummaryGenerator_Generate_Scanning(t *testing.T) {
+	result := NewSummaryGenerator(NewScanningApp().data, "test-package", "", 5, 3).Generate()
+	if !strings.Contains(result, "Timestamp: Scanning...\n") {
+		t.Errorf("Expected the scanning marker in output, got '%s'", result)
+	}
+}
+
 func TestSummaryGenerator_Generate_SingleCheck(t *testing.T) {
 	data := buildReport([]structs.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
