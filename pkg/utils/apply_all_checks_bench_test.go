@@ -27,7 +27,7 @@ var benchPipelineDiagnostics []structs.Diagnostic
 // benchContentScanCap is the workload's content-scan gate. It sits far above
 // every fixture body and below the one .tar.gz the tree writes over it, so the
 // measurement covers the archive dispatch refuses beside the ones it admits;
-// the default gate (1 GiB) would need a fixture no benchmark can write.
+// the default gate (20 MiB) would need a far larger fixture.
 const benchContentScanCap = 64 * 1024
 
 // benchPipelineConfig is the end-to-end workload: the parameterised checks are

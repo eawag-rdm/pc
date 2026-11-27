@@ -51,8 +51,8 @@ maxArchiveMemberCount = 1000
 maxPDFPages = 10
 # Max PDF size (bytes) - 1MB; a larger PDF is not read at all (0 = default, not unlimited)
 maxPDFFileSize = 1048576
-# Maximum size for files that read content (like IsFreeOfKeywords) (bytes) - 20MB
-maxContentScanFileSize = 20971520
+# Maximum size for files that read content (like IsFreeOfKeywords) (bytes) - 1GB (0 = default 20MB, not unlimited)
+maxContentScanFileSize = 1073741824
 # CPU cores this process may use (0 = default 4); see docs/content/docs/configuration.md
 maxCores = 4
 # Introductory text shown at the top of the summary (set to "" to disable)

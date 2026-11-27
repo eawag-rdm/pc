@@ -56,13 +56,13 @@ const (
 
 // Default archive-unpacking limits (see GeneralConfig.ArchiveLimits).
 const (
-	DefaultMaxArchiveFileSize     = 10 * 1024 * 1024   // per archive member (bytes)
-	DefaultMaxTotalArchiveMemory  = 100 * 1024 * 1024  // per archive (bytes)
-	DefaultMaxArchiveMemberCount  = 1000               // unpack candidates per archive
-	DefaultMaxContentScanFileSize = 1024 * 1024 * 1024 // whole-file content scan gate (bytes)
-	DefaultMaxPDFPages            = 10                 // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
-	DefaultMaxPDFFileSize         = 1024 * 1024        // PDF admission gate (bytes); larger PDFs are not read at all
-	DefaultMaxCores               = 4                  // CPU cores pc may use; every pool and the leak scanner size from it
+	DefaultMaxArchiveFileSize     = 10 * 1024 * 1024  // per archive member (bytes)
+	DefaultMaxTotalArchiveMemory  = 100 * 1024 * 1024 // per archive (bytes)
+	DefaultMaxArchiveMemberCount  = 1000              // unpack candidates per archive
+	DefaultMaxContentScanFileSize = 20 * 1024 * 1024  // whole-file content scan gate (bytes)
+	DefaultMaxPDFPages            = 10                // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
+	DefaultMaxPDFFileSize         = 1024 * 1024       // PDF admission gate (bytes); larger PDFs are not read at all
+	DefaultMaxCores               = 4                 // CPU cores pc may use; every pool and the leak scanner size from it
 )
 
 type GeneralConfig struct {

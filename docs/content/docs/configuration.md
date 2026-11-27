@@ -38,7 +38,7 @@ Sizes are in bytes. The column "Built-in" is the value pc uses when the key is m
 | `maxArchiveMemberCount` | 1000 | 1000 | Most members per archive. `0` means 1000, not "no limit". |
 | `maxPDFPages` | 10 | 10 | A PDF with more pages is skipped whole. `0` means 10. |
 | `maxPDFFileSize` | 1 MiB | 1 MiB | A larger PDF is not read at all. `0` means 1 MiB. |
-| `maxContentScanFileSize` | 1 GiB | 20 MiB | A larger file is not read for the keyword check or the secrets scan. |
+| `maxContentScanFileSize` | 20 MiB | 1 GiB | A larger file is not read for the keyword check or the secrets scan. `0` means 20 MiB. |
 | `maxCores` | 4 | 4 | CPU cores pc may use. `0` means 4. |
 | `summaryIntroText` | a standard text | the same text | First paragraph of the copy-and-paste summary in the terminal view. `""` leaves it out. |
 | `summaryMaxIssuesBeforeTruncation` | 5 | 5 | The summary shows this many findings of a group, then "... and X more". |
@@ -51,7 +51,7 @@ maxTotalArchiveMemory = 536870912
 maxArchiveMemberCount = 1000
 maxPDFPages = 10
 maxPDFFileSize = 1048576
-maxContentScanFileSize = 20971520
+maxContentScanFileSize = 1073741824
 maxCores = 4
 ```
 
