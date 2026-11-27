@@ -270,6 +270,4 @@ All keys of `[server]`. The keys for rate limits, the allow-list and the cache a
 | `resultCacheMaxEntries` | 500 | See [Result cache](#result-cache). |
 | `resultCacheMaxAgeHours` | 0 | See [Result cache](#result-cache). |
 
-{{< note kind="warn" title="Check the spelling of the keys" >}}
-The server ignores a key it does not know. `listenaddress` with a small `a` has no effect, and the server listens on `127.0.0.1:8080`. In a container it can then not be reached from outside.
-{{< /note >}}
+A key the server does not know, such as `listenaddress` with a small `a`, stops the start with an error that names the key.

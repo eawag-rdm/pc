@@ -69,10 +69,10 @@ func TestParseConfig(t *testing.T) {
 	// Create a temporary TOML file for testing
 	tomlContent := `
 	[operation.main]
-	collector = "collector1"
+	collector = "CkanCollector"
 
-	[collector.collector1]
-	attrs = { "key1" = "value1", "key2" = ["value2", "value3"] }
+	[collector.CkanCollector]
+	attrs = { "url" = "https://ckan.example.org", "token" = "" }
 	`
 	tmpFile, err := os.CreateTemp("", "test_config_*.toml")
 	assert.NoError(t, err)
@@ -91,14 +91,14 @@ func TestParseConfig(t *testing.T) {
 	assert.NotNil(t, config)
 
 	// Validate the parsed data
-	collectorConfig, ok := config.Collectors["collector1"]
+	collectorConfig, ok := config.Collectors["CkanCollector"]
 	assert.True(t, ok)
-	assert.Equal(t, "value1", collectorConfig.Attrs["key1"])
-	assert.ElementsMatch(t, []string{"value2", "value3"}, collectorConfig.Attrs["key2"])
+	assert.Equal(t, "https://ckan.example.org", collectorConfig.Attrs["url"])
+	assert.Equal(t, "", collectorConfig.Attrs["token"])
 
 	operationConfig, ok := config.Operation["main"]
 	assert.True(t, ok)
-	assert.Equal(t, "collector1", operationConfig.Collector)
+	assert.Equal(t, "CkanCollector", operationConfig.Collector)
 
 }
 
@@ -873,6 +873,7 @@ func TestParseShippedConfigsLoad(t *testing.T) {
 		"../../pc.toml",
 		"../../pc.toml.example",
 		"../../testdata/test_config.toml",
+		"../../docs/demo/demo.toml",
 	} {
 		t.Run(path, func(t *testing.T) {
 			if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -1015,6 +1016,46 @@ func TestParseConfigRejectsUnknownTopLevel(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unknown top-level config key(s): test") {
 		t.Fatalf("a leftover [test.X] section must be a load error naming the key: %v", err)
 	}
+}
+
+// TestParseConfigRejectsUnknownKeys pins that a misspelled key, operation or
+// collector section outside [[rule]] fails the load instead of being silently
+// inert, and that every fault is reported in one load.
+func TestParseConfigRejectsUnknownKeys(t *testing.T) {
+	cases := []struct {
+		name, toml, want string
+	}{
+		{"general", "[general]\nmaxCore = 1\n", `[general] unknown key "maxCore"`},
+		{"server", "[server]\nperIPRequestPerHour = 4\n", `[server] unknown key "perIPRequestPerHour"`},
+		{"smtp", "[server.smtp]\nhots = \"relay\"\n", `[server.smtp] unknown key "hots"`},
+		{"operation key", "[operation.main]\ncolector = \"LocalCollector\"\n", `[operation.main] unknown key "colector"`},
+		{"operation name", "[operation.mian]\ncollector = \"LocalCollector\"\n", "unknown section [operation.mian]"},
+		{"collector name", "[collector.LocalColector]\nattrs = {maxFolderDepth = 3}\n", "unknown section [collector.LocalColector]"},
+		{"collector section key", "[collector.LocalCollector]\natrs = {maxFolderDepth = 3}\n", `[collector.LocalCollector] unknown key "atrs"`},
+		{"local attr", "[collector.LocalCollector]\nattrs = {maxFolderDepht = 0}\n", `[collector.LocalCollector] attrs: unknown key "maxFolderDepht"`},
+		{"ckan attr", "[collector.CkanCollector]\nattrs = {verify = true, verfy = false}\n", `[collector.CkanCollector] attrs: unknown key "verfy"`},
+		{"ckan attrs table", "[collector.CkanCollector.attrs]\nurl = \"https://x\"\ntokn = \"\"\n", `[collector.CkanCollector] attrs: unknown key "tokn"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadTOML(t, tc.toml)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want a load error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+
+	t.Run("all faults in one load", func(t *testing.T) {
+		_, err := loadTOML(t, "[general]\nmaxCore = 1\n[server]\nlistenaddress = \"x\"\n[server.smtp]\nhots = \"relay\"\n")
+		if err == nil {
+			t.Fatal("expected a load error")
+		}
+		for _, want := range []string{`"maxCore"`, `"listenaddress"`, `"hots"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("aggregated error must name %s: %v", want, err)
+			}
+		}
+	})
 }
 
 // TestRuleDecodeAggregatesErrors pins that every faulty [[rule]] is reported

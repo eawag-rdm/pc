@@ -141,6 +141,8 @@ pc checks the configuration before it scans anything. How strict it is depends o
 **Checked strictly. pc does not start if it finds one of these:**
 
 - an unknown top-level table, for example the old `[test.<CheckName>]` tables;
+- an unknown key in `[general]`, `[server]`, `[server.smtp]`, `[operation.main]`, a collector section or a collector's `attrs`, for example `maxCore` instead of `maxCores`;
+- an operation other than `[operation.main]`, or a collector other than `[collector.LocalCollector]` and `[collector.CkanCollector]`;
 - anything wrong inside a `[[rule]]`: see [What pc refuses to load](../rules/#what-pc-refuses-to-load);
 - a missing rule for `IsFreeOfKeywords`, `IsValidName` or `HasReadme`;
 - a negative `maxArchiveMemberCount`, `maxPDFPages`, `maxPDFFileSize` or `maxCores`;
@@ -150,9 +152,9 @@ pc checks the configuration before it scans anything. How strict it is depends o
 - a value of the wrong type in `[server]` or `[server.smtp]`. This stops the CLI too, although the CLI does not use these sections;
 - for the server only: a `[server]` value that is out of range.
 
-{{< note kind="warn" title="Not checked: misspelled keys outside rules" >}}
-pc ignores keys it does not know in `[general]`, `[server]`, `[server.smtp]` and in a collector's `attrs`. A misspelled key has no effect and causes no error. For example, `listenaddress` with a small `a` is ignored, and the server listens on its default address `127.0.0.1:8080`.
+pc reports all unknown keys of a file at once.
 
+{{< note kind="warn" title="Not checked: some values of the wrong type" >}}
 The byte sizes `maxArchiveFileSize`, `maxTotalArchiveMemory` and `maxContentScanFileSize` keep their built-in value when the value has the wrong type, as in `maxArchiveFileSize = "10MB"`. The same holds for `summaryIntroText`, `summaryMaxIssuesBeforeTruncation` and `summaryMinGroupSizeForTruncation`: a value of the wrong type is ignored without a message.
 
 After a change, compare the file with `pc.toml.example` key by key.

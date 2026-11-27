@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -215,6 +216,9 @@ func ParseConfig(filename string) (*Config, error) {
 	if len(unknownTop) > 0 {
 		sort.Strings(unknownTop) // map order is random; the reported keys must not be
 		return nil, fmt.Errorf("unknown top-level config key(s): %s", strings.Join(unknownTop, ", "))
+	}
+	if err := checkKnownKeys(raw); err != nil {
+		return nil, err
 	}
 
 	c := &Config{
@@ -464,6 +468,96 @@ func ParseConfig(filename string) (*Config, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// The keys each section accepts. Any other key fails the load: TOML accepts
+// every key, so a typo like maxCore = 1 would otherwise be silently inert.
+// [[rule]] tables are checked by parseRuleSpec.
+var (
+	generalKeys = []string{
+		"maxArchiveFileSize", "maxTotalArchiveMemory", "maxArchiveMemberCount",
+		"maxPDFPages", "maxPDFFileSize", "maxContentScanFileSize", "maxCores",
+		"summaryIntroText", "summaryMaxIssuesBeforeTruncation", "summaryMinGroupSizeForTruncation",
+	}
+	serverKeys = []string{
+		"listenAddress", "trustProxyHeaders", "trustedProxies", "allowedClients",
+		"allowedOrigins", "perIPRequestsPerHour", "globalRequestsPerHour",
+		"cachedRequestLimitFactor", "burstFactor", "analysisBusyWaitSeconds",
+		"maxTrackedRateKeys", "contactMessage", "logClientIP", "requestTimeoutSeconds",
+		"ckanRequestTimeoutSeconds", "resultCacheDir", "resultCacheMaxEntries",
+		"resultCacheMaxAgeHours", "smtp",
+	}
+	smtpKeys      = []string{"host", "port", "from", "to"}
+	operationKeys = []string{"collector"}
+	collectorKeys = []string{"attrs"}
+	// collectorAttrs names the known collectors and the attrs each one reads.
+	collectorAttrs = map[string][]string{
+		"LocalCollector": {"includeFolders", "maxFolderDepth", "maxFileCount"},
+		"CkanCollector":  {"url", "token", "verify", "ckan_storage_path"},
+	}
+)
+
+// checkKnownKeys refuses every unknown key, operation and collector section
+// outside [[rule]], all of them in one error. A section of the wrong shape (not
+// a table) is left to the value parsing that follows.
+func checkKnownKeys(raw map[string]interface{}) error {
+	var errs []error
+	unknown := func(section string, m map[string]interface{}, known []string) {
+		for _, key := range sortedKeys(m) {
+			if !slices.Contains(known, key) {
+				errs = append(errs, fmt.Errorf("%s unknown key %q", section, key))
+			}
+		}
+	}
+	if general, ok := raw["general"].(map[string]interface{}); ok {
+		unknown("[general]", general, generalKeys)
+	}
+	if server, ok := raw["server"].(map[string]interface{}); ok {
+		unknown("[server]", server, serverKeys)
+		if smtp, ok := server["smtp"].(map[string]interface{}); ok {
+			unknown("[server.smtp]", smtp, smtpKeys)
+		}
+	}
+	if operations, ok := raw["operation"].(map[string]interface{}); ok {
+		for _, name := range sortedKeys(operations) {
+			if name != "main" {
+				errs = append(errs, fmt.Errorf("unknown section [operation.%s]: the only operation is [operation.main]", name))
+				continue
+			}
+			if op, ok := operations[name].(map[string]interface{}); ok {
+				unknown("[operation.main]", op, operationKeys)
+			}
+		}
+	}
+	if collectors, ok := raw["collector"].(map[string]interface{}); ok {
+		for _, name := range sortedKeys(collectors) {
+			attrs, known := collectorAttrs[name]
+			if !known {
+				errs = append(errs, fmt.Errorf("unknown section [collector.%s]: the collectors are CkanCollector and LocalCollector", name))
+				continue
+			}
+			section, ok := collectors[name].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			unknown(fmt.Sprintf("[collector.%s]", name), section, collectorKeys)
+			if a, ok := section["attrs"].(map[string]interface{}); ok {
+				unknown(fmt.Sprintf("[collector.%s] attrs:", name), a, attrs)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// sortedKeys returns the keys of m in sorted order: map order is random, the
+// reported keys must not be.
+func sortedKeys(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // parseRuleSpec decodes one [[rule]] table. name and check are required; every
