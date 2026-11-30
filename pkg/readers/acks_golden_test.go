@@ -111,7 +111,7 @@ func walkAcks(path, name string, limits ArchiveLimits) ackRun {
 // walkMember is walkAcks over a zip holding the one member, whose bytes come
 // from a compressor: their length is the member size the skip carries.
 func walkMember(t *testing.T, name string, data []byte, limits ArchiveLimits) ackRun {
-	run := walkAcks(zipOf(t, zipMember{name, data}), "a.zip", limits)
+	run := walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{name, string(data)}), "a.zip", limits)
 	run.fixtureSize = int64(len(data))
 	return run
 }
@@ -124,10 +124,6 @@ var smallLimits = ArchiveLimits{
 	MaxMemberCount: 7,
 	MaxPDFPages:    5,
 	MaxPDFFileSize: 64 * 1024,
-}
-
-func zipOf(t *testing.T, members ...zipMember) string {
-	return writeZipFixture(t, members)
 }
 
 // encryptedPDF is a minimal PDF under the standard security handler whose
@@ -186,18 +182,15 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"archive-walk-cap": func(t *testing.T) ackRun {
 		path := filepath.Join(t.TempDir(), "flood.tar.gz")
-		writeTarGzFixture(t, path, []struct {
-			name    string
-			content []byte
-		}{{"a.txt", bytes.Repeat([]byte("x"), 13000)}}) // over 4 x 3000
+		testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", strings.Repeat("x", 13000)}}...) // over 4 x 3000
 		return walkAcks(path, "flood.tar.gz", smallLimits)
 	},
 	"archive-member-count": func(t *testing.T) ackRun {
-		var members []zipMember
+		var members []testkit.Member
 		for _, n := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
-			members = append(members, zipMember{n + ".txt", []byte("text " + n + "\n")})
+			members = append(members, testkit.Member{n + ".txt", string([]byte("text " + n + "\n"))})
 		}
-		return walkAcks(zipOf(t, members...), "many.zip", smallLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), members...), "many.zip", smallLimits)
 	},
 	"archive-ooxml-budget": func(t *testing.T) ackRun {
 		// Every inner entry is charged at least 4 KiB: four or more are over
@@ -206,10 +199,10 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		limits := testMemberLimits
 		limits.MaxTotalMemory = 3500
 		require.Less(t, len(xlsx), 3500, "the member itself must fit the memory budget")
-		return walkAcks(zipOf(t, zipMember{"a.xlsx", xlsx}), "books.zip", limits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.xlsx", string(xlsx)}), "books.zip", limits)
 	},
 	"archive-pdf-time": func(t *testing.T) ackRun {
-		path := zipOf(t, zipMember{"a.pdf", testkit.PDF("text")})
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))})
 		u := newWalker(context.Background(), nil, archiveAt(path, "pdfs.zip"), testMemberLimits, nil)
 		u.pdfTime = MaxArchivePDFTime
 		drainMembers(u)
@@ -220,18 +213,18 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		resetPDFRuntime()
 		pdfInitCooldown = 10 * time.Second
 		initFn = func() (*pdfWorkerPool, error) { return nil, errors.New("wasm init failed") }
-		return walkAcks(zipOf(t, zipMember{"a.pdf", testkit.PDF("text")}), "pdfs.zip", testMemberLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))}), "pdfs.zip", testMemberLimits)
 	},
 
 	"member-size": func(t *testing.T) ackRun {
-		return walkAcks(zipOf(t, zipMember{"dir/big.txt", bytes.Repeat([]byte("x"), 1500)}), "a.zip", smallLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}), "a.zip", smallLimits)
 	},
 	"member-memory": func(t *testing.T) ackRun {
-		return walkAcks(zipOf(t,
-			zipMember{"a.txt", bytes.Repeat([]byte("a"), 900)},
-			zipMember{"b.txt", bytes.Repeat([]byte("b"), 900)},
-			zipMember{"c.txt", bytes.Repeat([]byte("c"), 900)},
-			zipMember{"d.txt", bytes.Repeat([]byte("d"), 900)},
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"),
+			testkit.Member{"a.txt", strings.Repeat("a", 900)},
+			testkit.Member{"b.txt", strings.Repeat("b", 900)},
+			testkit.Member{"c.txt", strings.Repeat("c", 900)},
+			testkit.Member{"d.txt", strings.Repeat("d", 900)},
 		), "a.zip", smallLimits)
 	},
 	"member-nameless": func(t *testing.T) ackRun {
@@ -286,11 +279,11 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		_, err = w.Write([]byte{0x07, 0xff, 0xff, 0xff, 0, 0, 0, 0})
 		require.NoError(t, err)
 		require.NoError(t, zw.Close())
-		return walkAcks(zipOf(t, zipMember{"bomb.xlsx", raw.Bytes()}), "a.zip", smallLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"bomb.xlsx", raw.String()}), "a.zip", smallLimits)
 	},
 	"member-ooxml-unparsable": func(t *testing.T) ackRun {
-		doc := zipMember{docxDocPart, []byte(docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`))}
-		return walkMember(t, "dup.docx", buildDOCX(t, doc, doc), testMemberLimits)
+		doc := testkit.Member{docxDocPart, docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`)}
+		return walkMember(t, "dup.docx", testkit.Zip(t, doc, doc), testMemberLimits)
 	},
 	"member-ooxml-incomplete-workbook": func(t *testing.T) ackRun {
 		bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
@@ -298,7 +291,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return walkMember(t, "bad.xlsx", xlsx, testMemberLimits)
 	},
 	"member-ooxml-incomplete-document": func(t *testing.T) ackRun {
-		docx := buildDOCX(t, zipMember{docxDocPart, docxPara("password")}, zipMember{"word/header1.xml", nil})
+		docx := testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")}, testkit.Member{"word/header1.xml", ""})
 		return walkMember(t, "report.docx", docx, testMemberLimits)
 	},
 	"member-ooxml-truncated": func(t *testing.T) ackRun {
@@ -309,13 +302,13 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	"member-pdf-too-large": func(t *testing.T) ackRun {
 		limits := testMemberLimits
 		limits.MaxPDFFileSize = 100
-		return walkAcks(zipOf(t, zipMember{"big.pdf", testkit.PDF("text")}), "a.zip", limits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"big.pdf", string(testkit.PDF("text"))}), "a.zip", limits)
 	},
 	"member-pdf-password": func(t *testing.T) ackRun {
-		return walkAcks(zipOf(t, zipMember{"locked.pdf", encryptedPDF()}), "a.zip", testMemberLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"locked.pdf", string(encryptedPDF())}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-timeout": func(t *testing.T) ackRun {
-		path := zipOf(t, zipMember{"slow.pdf", testkit.PDF("some text")})
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"slow.pdf", string(testkit.PDF("some text"))})
 		warm := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), testMemberLimits, nil)
 		require.Contains(t, drainMembers(warm), "slow.pdf")
 		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), testMemberLimits, nil)
@@ -325,18 +318,18 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-pdf-crashed": func(t *testing.T) ackRun {
 		stubWorkerPool(t, stubDieMidJob)
-		return walkAcks(zipOf(t, zipMember{"a.pdf", testkit.PDF("text")}), "a.zip", testMemberLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-pages": func(t *testing.T) ackRun {
 		limits := testMemberLimits
 		limits.MaxPDFPages = 1
-		return walkAcks(zipOf(t, zipMember{"two.pdf", testkit.PDF("one", "two")}), "a.zip", limits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"two.pdf", string(testkit.PDF("one", "two"))}), "a.zip", limits)
 	},
 	"member-pdf-unparsable": func(t *testing.T) ackRun {
-		return walkAcks(zipOf(t, zipMember{"bad.pdf", []byte("%PDF-1.4\nthis is not a pdf body\n")}), "a.zip", testMemberLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"bad.pdf", "%PDF-1.4\nthis is not a pdf body\n"}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-no-text": func(t *testing.T) ackRun {
-		return walkAcks(zipOf(t, zipMember{"scan.pdf", testkit.PDF("", "")}), "a.zip", testMemberLimits)
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"scan.pdf", string(testkit.PDF("", ""))}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-truncated": func(t *testing.T) ackRun {
 		pdf := writeFlatePDF(t, strings.Repeat("secret filler words ", 5000))

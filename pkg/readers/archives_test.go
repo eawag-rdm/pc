@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/stretchr/testify/assert"
 )
@@ -423,18 +425,12 @@ func TestReadArchiveFileListFailsClosed(t *testing.T) {
 // expansion stops the walk on the byte budget, before the member cap could ever
 // fire - the gzip-bomb case a member count alone never catches.
 func TestReadTarGzFileListWalkCap(t *testing.T) {
-	members := []struct {
-		name    string
-		content []byte
-	}{}
+	members := []testkit.Member{}
 	for _, name := range []string{"m1.txt", "m2.txt", "m3.txt", "m4.txt"} {
-		members = append(members, struct {
-			name    string
-			content []byte
-		}{name, bytes.Repeat([]byte("A"), 100*1024)})
+		members = append(members, testkit.Member{name, strings.Repeat("A", 100*1024)})
 	}
 	path := filepath.Join(t.TempDir(), "bomb.tar.gz")
-	writeTarGzFixture(t, path, members)
+	testkit.WriteTarGz(t, path, members...)
 
 	// Budget 4 x 64 KiB = 256 KiB: the third member's declared size busts it.
 	list, truncated, err := ReadTarGzFileListWithDisplayName(path, "bomb.tar.gz", 1000, 64*1024)
@@ -482,18 +478,12 @@ func TestReadTarGzFileListHeaderPreCheck(t *testing.T) {
 // members against a tiny budget trip the byte cap inside tar.Next (padding and
 // header blocks are charged too), which must read as truncation, not an error.
 func TestReadTarGzFileListWalkCapDuringRead(t *testing.T) {
-	var members []struct {
-		name    string
-		content []byte
-	}
+	var members []testkit.Member
 	for i := 0; i < 8; i++ {
-		members = append(members, struct {
-			name    string
-			content []byte
-		}{fmt.Sprintf("m%d.txt", i), []byte("x")})
+		members = append(members, testkit.Member{fmt.Sprintf("m%d.txt", i), "x"})
 	}
 	path := filepath.Join(t.TempDir(), "many.tar.gz")
-	writeTarGzFixture(t, path, members)
+	testkit.WriteTarGz(t, path, members...)
 
 	list, truncated, err := ReadTarGzFileListWithDisplayName(path, "many.tar.gz", 1000, 500)
 	assert.NoError(t, err)
@@ -506,10 +496,7 @@ func TestReadTarGzFileListWalkCapDuringRead(t *testing.T) {
 // every tar.gz.
 func TestReadTarGzFileListBudgetSaturates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "small.tar.gz")
-	writeTarGzFixture(t, path, []struct {
-		name    string
-		content []byte
-	}{{"a.txt", []byte("hello")}})
+	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "hello"}}...)
 
 	list, truncated, err := ReadTarGzFileListWithDisplayName(path, "small.tar.gz", 1000, math.MaxInt64)
 	assert.NoError(t, err)

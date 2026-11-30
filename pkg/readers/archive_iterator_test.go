@@ -21,6 +21,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/stretchr/testify/assert"
@@ -410,10 +411,10 @@ func TestAdmitMemberEmptyName(t *testing.T) {
 // TestArchiveMemberFilterSubject: the walk matches the subject the filter
 // declares - the full member path, or its base name for subject "name".
 func TestArchiveMemberFilterSubject(t *testing.T) {
-	archive := buildMemberZip(t, map[string][]byte{
-		"sub/notes.txt": []byte("member text\n"),
-		"sub/data.csv":  []byte("a,b\n"),
-	})
+	archive := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
+		{"sub/notes.txt", "member text\n"},
+		{"sub/data.csv", "a,b\n"},
+	}...)
 	members := func(t *testing.T, spec selector.Spec) []string {
 		t.Helper()
 		sel, err := selector.Compile(spec)
@@ -647,37 +648,10 @@ func TestArchiveIterator_7zDeclaredSizeGate(t *testing.T) {
 	assert.NotEmpty(t, ok)
 }
 
-func writeTarGzFixture(t *testing.T, path string, members []struct {
-	name    string
-	content []byte
-}) {
-	t.Helper()
-	f, err := os.Create(path)
-	assert.NoError(t, err)
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	for _, m := range members {
-		assert.NoError(t, tw.WriteHeader(&tar.Header{
-			Name:     m.name,
-			Mode:     0o600,
-			Size:     int64(len(m.content)),
-			Typeflag: tar.TypeReg,
-		}))
-		_, err = tw.Write(m.content)
-		assert.NoError(t, err)
-	}
-	assert.NoError(t, tw.Close())
-	assert.NoError(t, gw.Close())
-	assert.NoError(t, f.Close())
-}
-
 func TestTarGzNormalScan(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ok.tar.gz")
 	text := []byte(strings.Repeat("text line\n", 1000))
-	writeTarGzFixture(t, path, []struct {
-		name    string
-		content []byte
-	}{{"a.txt", text}, {"b.txt", text}})
+	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", string(text)}, {"b.txt", string(text)}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "ok.tar.gz"), testLimits(1024*1024), nil)
 	members := nfi.drain(nil)
@@ -692,12 +666,9 @@ func TestTarGzNormalScan(t *testing.T) {
 // extension and .tgz reach their readers instead of the unsupported branch.
 func TestArchiveIteratorOpensCaseFoldedAndTgzNames(t *testing.T) {
 	text := []byte("text line\n")
-	zipPath := buildMemberZip(t, map[string][]byte{"a.txt": text})
+	zipPath := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"a.txt", string(text)}}...)
 	tgzPath := filepath.Join(t.TempDir(), "data.tgz")
-	writeTarGzFixture(t, tgzPath, []struct {
-		name    string
-		content []byte
-	}{{"a.txt", text}})
+	testkit.WriteTarGz(t, tgzPath, []testkit.Member{{"a.txt", string(text)}}...)
 
 	for _, tc := range []struct{ path, name string }{{zipPath, "B.ZIP"}, {tgzPath, "data.tgz"}} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -716,10 +687,7 @@ func TestTarGzWalkCapStopsIteration(t *testing.T) {
 	// with an archive-level acknowledgement instead of decompressing all 6 MB.
 	path := filepath.Join(t.TempDir(), "big.tar.gz")
 	big := bytes.Repeat([]byte("A"), 2*1024*1024)
-	writeTarGzFixture(t, path, []struct {
-		name    string
-		content []byte
-	}{{"m1.txt", big}, {"m2.txt", big}, {"m3.txt", big}})
+	testkit.WriteTarGz(t, path, []testkit.Member{{"m1.txt", string(big)}, {"m2.txt", string(big)}, {"m3.txt", string(big)}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "big.tar.gz"), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}, nil)
 	assert.Empty(t, nfi.drain(nil))
@@ -739,10 +707,7 @@ func TestTarGzWalkCapSingleHugeMember(t *testing.T) {
 	// One member alone busts the cap: the header pre-check stops the scan
 	// before ANY of its content is decompressed.
 	path := filepath.Join(t.TempDir(), "huge.tar.gz")
-	writeTarGzFixture(t, path, []struct {
-		name    string
-		content []byte
-	}{{"huge.txt", bytes.Repeat([]byte("B"), 20*1024*1024)}})
+	testkit.WriteTarGz(t, path, []testkit.Member{{"huge.txt", strings.Repeat("B", 20*1024*1024)}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "huge.tar.gz"), ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}, nil)
 	assert.Empty(t, nfi.drain(nil))
@@ -783,10 +748,7 @@ func TestTarGzWalkCapBudgetSaturates(t *testing.T) {
 	// wrapping it, which would stop every tar.gz at its first member (or, for
 	// budgets that wrap to around MinInt64, never stop one at all).
 	path := filepath.Join(t.TempDir(), "small.tar.gz")
-	writeTarGzFixture(t, path, []struct {
-		name    string
-		content []byte
-	}{{"a.txt", []byte("hello")}})
+	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "hello"}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "small.tar.gz"),
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: math.MaxInt64, MaxMemberCount: 1000}, nil)
@@ -922,17 +884,11 @@ func TestTarGzMemberNamesMatchFileList(t *testing.T) {
 func TestTarGzMemberNamesCapTruncates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "capped.tar.gz")
 	text := []byte(strings.Repeat("line\n", 200))
-	var members []struct {
-		name    string
-		content []byte
-	}
+	var members []testkit.Member
 	for i := 0; i < 8; i++ {
-		members = append(members, struct {
-			name    string
-			content []byte
-		}{fmt.Sprintf("m%d.txt", i), text})
+		members = append(members, testkit.Member{fmt.Sprintf("m%d.txt", i), string(text)})
 	}
-	writeTarGzFixture(t, path, members)
+	testkit.WriteTarGz(t, path, members...)
 
 	collector := structs.NewArchiveNameCollector(3)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "capped.tar.gz"),
@@ -948,10 +904,7 @@ func TestTarGzMemberNamesCapTruncates(t *testing.T) {
 func TestTarGzMemberNamesTruncatedStreamYieldsNoList(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cut.tar.gz")
 	text := []byte(strings.Repeat("line\n", 200))
-	writeTarGzFixture(t, path, []struct {
-		name    string
-		content []byte
-	}{{"a.txt", text}, {"b.txt", text}, {"c.txt", text}})
+	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", string(text)}, {"b.txt", string(text)}, {"c.txt", string(text)}}...)
 	// A truncated upload: the compressed stream stops mid-archive, so the walk
 	// runs out of data instead of reaching the end-of-archive marker.
 	info, err := os.Stat(path)
@@ -999,32 +952,15 @@ func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 	assert.Nil(t, names, "the collected names must be released, not held for the rest of the walk")
 }
 
-// buildMemberZip writes a zip archive with the given members to a temp path.
-func buildMemberZip(t *testing.T, members map[string][]byte) string {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for name, data := range members {
-		w, err := zw.Create(name)
-		assert.NoError(t, err)
-		_, err = w.Write(data)
-		assert.NoError(t, err)
-	}
-	assert.NoError(t, zw.Close())
-	path := filepath.Join(t.TempDir(), "members.zip")
-	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
-	return path
-}
-
 func TestOOXMLMemberExtraction(t *testing.T) {
 	xlsxData := buildAmplifiedXLSX(t)
 	docxData, err := os.ReadFile("../../testdata/test.docx")
 	assert.NoError(t, err)
-	path := buildMemberZip(t, map[string][]byte{
-		"report.xlsx": xlsxData,
-		"notes.docx":  docxData,
-		"plain.txt":   []byte("ordinary text content\n"),
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
+		{"report.xlsx", string(xlsxData)},
+		{"notes.docx", string(docxData)},
+		{"plain.txt", "ordinary text content\n"},
+	}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 		testLimits(10*1024*1024), nil)
@@ -1042,7 +978,7 @@ func TestOOXMLMemberExtraction(t *testing.T) {
 // A cancelled caller ends the walk before an OOXML member is parsed, silently.
 // The live-context control is TestOOXMLMemberExtraction.
 func TestOOXMLMemberCancelledContext(t *testing.T) {
-	path := buildMemberZip(t, map[string][]byte{"report.xlsx": buildAmplifiedXLSX(t)})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"report.xlsx", string(buildAmplifiedXLSX(t))}}...)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	nfi := newWalker(ctx, nil, archiveAt(path, "members.zip"),
@@ -1064,23 +1000,8 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 		require.NoError(t, err)
 		return declaredTotal(zr), declaredTotal(zr) + int64(len(zr.File))*entryCharge
 	}
-	type member struct {
-		name string
-		data []byte
-	}
-	writeZip := func(members ...member) string {
-		var buf bytes.Buffer
-		zw := zip.NewWriter(&buf)
-		for _, m := range members {
-			w, err := zw.Create(m.name)
-			require.NoError(t, err)
-			_, err = w.Write(m.data)
-			require.NoError(t, err)
-		}
-		require.NoError(t, zw.Close())
-		path := filepath.Join(t.TempDir(), "members.zip")
-		require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
-		return path
+	writeZip := func(members ...testkit.Member) string {
+		return testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), members...)
 	}
 	walk := func(path string, maxTotal int64) (map[string]string, []Skip, int64) {
 		nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
@@ -1091,7 +1012,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 		}
 		return got, nfi.skips, nfi.ooxmlCharged
 	}
-	plain := member{"plain.txt", []byte("ordinary text content\n")}
+	plain := testkit.Member{"plain.txt", "ordinary text content\n"}
 
 	// Stickiness: a text-less workbook padded with empty rows out-charges the
 	// text one. The budget admits three text-less members with room left for
@@ -1105,8 +1026,8 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	remaining := 4*limit - 3*ce
 	require.GreaterOrEqual(t, remaining, ct, "the text workbook must fit what remains")
 	require.Less(t, remaining, ce, "the fourth text-less workbook must not fit")
-	path := writeZip(member{"e1.xlsx", empty}, member{"e2.xlsx", empty}, member{"e3.xlsx", empty},
-		member{"e4.xlsx", empty}, member{"text.xlsx", withText}, plain)
+	path := writeZip(testkit.Member{"e1.xlsx", string(empty)}, testkit.Member{"e2.xlsx", string(empty)}, testkit.Member{"e3.xlsx", string(empty)},
+		testkit.Member{"e4.xlsx", string(empty)}, testkit.Member{"text.xlsx", string(withText)}, plain)
 
 	got, msgs, charged := walk(path, limit)
 	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
@@ -1143,7 +1064,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	df, cf := charge(floor)
 	limit = cf * 5 / 8 // budget 2.5 members
 	require.Greater(t, 4*limit, 100*df)
-	path = writeZip(member{"f1.xlsx", floor}, member{"f2.xlsx", floor}, member{"f3.xlsx", floor}, plain)
+	path = writeZip(testkit.Member{"f1.xlsx", string(floor)}, testkit.Member{"f2.xlsx", string(floor)}, testkit.Member{"f3.xlsx", string(floor)}, plain)
 
 	got, msgs, charged = walk(path, limit)
 	assert.Equal(t, map[string]string{"plain.txt": "ordinary text content\n"}, got)
@@ -1153,12 +1074,12 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 
 	// A docx is charged only the parts its reader decompresses: three reports
 	// whose images alone would exceed the budget are all scanned.
-	report := buildDOCX(t, zipMember{docxDocPart, docxPara("password")},
-		zipMember{"word/media/image1.png", bytes.Repeat([]byte{'x'}, 6000)})
+	report := testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")},
+		testkit.Member{"word/media/image1.png", strings.Repeat("x", 6000)})
 	_, cd := charge(report)
 	limit = 8000
 	require.Greater(t, 3*cd, 4*limit, "charged in full, the images would stop the scan")
-	path = writeZip(member{"r1.docx", report}, member{"r2.docx", report}, member{"r3.docx", report}, plain)
+	path = writeZip(testkit.Member{"r1.docx", string(report)}, testkit.Member{"r2.docx", string(report)}, testkit.Member{"r3.docx", string(report)}, plain)
 
 	got, msgs, charged = walk(path, limit)
 	for _, name := range []string{"r1.docx", "r2.docx", "r3.docx"} {
@@ -1172,7 +1093,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
 	// Amplified container: small zip entries, ~400 KB extracted. Member cap
 	// 16 KB -> truncated ack, partial text scanned, charge stays bounded.
-	path := buildMemberZip(t, map[string][]byte{"big.xlsx": buildAmplifiedXLSX(t)})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"big.xlsx", string(buildAmplifiedXLSX(t))}}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 		testLimits(16*1024), nil)
 	count := 0
@@ -1195,10 +1116,10 @@ func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
 func TestOOXMLMemberRowErrorAck(t *testing.T) {
 	sst := `<sst><si><t>alpha</t></si></sst>`
 	bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
-	path := buildMemberZip(t, map[string][]byte{
-		"mixed.xlsx":   buildXLSX(t, zip.Deflate, sst, []string{`<row r="1"><c r="A1" t="s"><v>0</v></c></row>` + bad}, 1),
-		"onlybad.xlsx": buildXLSX(t, zip.Deflate, sst, []string{bad}, 1),
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
+		{"mixed.xlsx", string(buildXLSX(t, zip.Deflate, sst, []string{`<row r="1"><c r="A1" t="s"><v>0</v></c></row>` + bad}, 1))},
+		{"onlybad.xlsx", string(buildXLSX(t, zip.Deflate, sst, []string{bad}, 1))},
+	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 		testLimits(10*1024*1024), nil)
 	got := map[string][]byte{}
@@ -1219,11 +1140,11 @@ func TestOOXMLMemberRowErrorAck(t *testing.T) {
 // A docx member with a damaged header is acknowledged as incomplete; the rest
 // of the document and the later members are still scanned.
 func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
-	path := buildMemberZip(t, map[string][]byte{
-		"report.docx": buildDOCX(t, zipMember{docxDocPart, docxPara("password")}, zipMember{"word/header1.xml", nil},
-			zipMember{"word/footer1.xml", docxPara("footer")}),
-		"plain.txt": []byte("ordinary text content\n"),
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
+		{"report.docx", string(testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")}, testkit.Member{"word/header1.xml", ""},
+			testkit.Member{"word/footer1.xml", docxPara("footer")}))},
+		{"plain.txt", "ordinary text content\n"},
+	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 		testLimits(10*1024*1024), nil)
 	got := map[string][]byte{}
@@ -1257,10 +1178,10 @@ func TestOOXMLMemberGateReject(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NoError(t, zw.Close())
 
-	path := buildMemberZip(t, map[string][]byte{
-		"bomb.xlsx": raw.Bytes(),
-		"safe.txt":  []byte("still scanned\n"),
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
+		{"bomb.xlsx", raw.String()},
+		{"safe.txt", "still scanned\n"},
+	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 		testLimits(10*1024*1024), nil)
 	var names []string
@@ -1279,7 +1200,7 @@ func TestOOXMLMemberGateReject(t *testing.T) {
 }
 
 func TestOOXMLMemberMisnamedTextFallback(t *testing.T) {
-	path := buildMemberZip(t, map[string][]byte{"data.xlsx": []byte("csv,misnamed,as,xlsx\nplain,text\n")})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"data.xlsx", "csv,misnamed,as,xlsx\nplain,text\n"}}...)
 	members, _ := walkAll(context.Background(), archiveAt(path, "members.zip"), testLimits(10*1024*1024), nil)
 	require.Len(t, members, 1)
 	assert.Equal(t, "data.xlsx", members[0].Name)
@@ -1356,17 +1277,11 @@ func TestMemberCountLimitTarInline(t *testing.T) {
 func TestMemberCountLimitTarGz(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "many.tar.gz")
 	text := []byte(strings.Repeat("line\n", 200))
-	var members []struct {
-		name    string
-		content []byte
-	}
+	var members []testkit.Member
 	for i := 0; i < 8; i++ {
-		members = append(members, struct {
-			name    string
-			content []byte
-		}{fmt.Sprintf("m%d.txt", i), text})
+		members = append(members, testkit.Member{fmt.Sprintf("m%d.txt", i), string(text)})
 	}
-	writeTarGzFixture(t, path, members)
+	testkit.WriteTarGz(t, path, members...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "many.tar.gz"),
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 3}, nil)
@@ -1637,28 +1552,11 @@ func namelessArchive(t *testing.T, ext string) string {
 	if ext == ".7z" {
 		return sevenZipStored(t, namelessMembers)
 	}
-	var buf bytes.Buffer
-	if ext == ".zip" {
-		zw := zip.NewWriter(&buf)
-		for _, m := range namelessMembers {
-			w, err := zw.Create(m.name)
-			require.NoError(t, err)
-			_, err = w.Write([]byte(m.text))
-			require.NoError(t, err)
-		}
-		require.NoError(t, zw.Close())
-	} else {
-		tw := tar.NewWriter(&buf)
-		for _, m := range namelessMembers {
-			require.NoError(t, tw.WriteHeader(&tar.Header{Name: m.name, Mode: 0o600, Size: int64(len(m.text)), Typeflag: tar.TypeReg}))
-			_, err := tw.Write([]byte(m.text))
-			require.NoError(t, err)
-		}
-		require.NoError(t, tw.Close())
+	members := make([]testkit.Member, 0, len(namelessMembers))
+	for _, m := range namelessMembers {
+		members = append(members, testkit.Member{m.name, m.text})
 	}
-	path := filepath.Join(t.TempDir(), "nameless"+ext)
-	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
-	return path
+	return testkit.WriteFile(t, filepath.Join(t.TempDir(), "nameless"+ext), testkit.Archive(t, ext[1:], members...))
 }
 
 // sevenZipStored is a 7z holding each member stored (Copy coder) in a folder

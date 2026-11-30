@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/eawag-rdm/pc/internal/testkit"
 )
 
 // BenchmarkReadDOCX parses a realistic document: 2,000 formatted paragraphs
@@ -39,9 +41,9 @@ func BenchmarkReadDOCX(b *testing.B) {
 			fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image%d.png"/>`, i, i)
 		}
 	}
-	data := buildDOCX(b,
-		zipMember{docxDocPart, []byte(docxBody(body.String()))},
-		zipMember{docxRelsPart, []byte(docxRels(rels.String()))})
+	data := testkit.Zip(b,
+		testkit.Member{docxDocPart, docxBody(body.String())},
+		testkit.Member{docxRelsPart, docxRels(rels.String())})
 	limits := ArchiveLimits{MaxMemberSize: 100 * 1024 * 1024, MaxTotalMemory: 1024 * 1024 * 1024}
 
 	b.ReportAllocs()

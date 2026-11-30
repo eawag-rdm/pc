@@ -21,27 +21,6 @@ import (
 	"github.com/eawag-rdm/pc/internal/testkit"
 )
 
-type zipMember struct {
-	name string
-	data []byte
-}
-
-func writeZipFixture(t *testing.T, members []zipMember) string {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for _, m := range members {
-		w, err := zw.Create(m.name)
-		assert.NoError(t, err)
-		_, err = w.Write(m.data)
-		assert.NoError(t, err)
-	}
-	assert.NoError(t, zw.Close())
-	path := filepath.Join(t.TempDir(), "fixture.zip")
-	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
-	return path
-}
-
 var testMemberLimits = ArchiveLimits{
 	MaxMemberSize:  10 * 1024 * 1024,
 	MaxTotalMemory: 100 * 1024 * 1024,
@@ -100,10 +79,9 @@ func writeFlatePDF(t *testing.T, text string) []byte {
 
 func TestPDFMemberExtractedInZip(t *testing.T) {
 	pdf := testkit.PDF("clean cover", "archived secret token here")
-	path := writeZipFixture(t, []zipMember{
-		{"docs/report.pdf", pdf},
-		{"readme.txt", []byte("plain text\n")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"docs/report.pdf", string(pdf)},
+		{"readme.txt", "plain text\n"}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.Contains(t, got, "docs/report.pdf")
@@ -119,7 +97,7 @@ func TestPDFMemberExtractedInZip(t *testing.T) {
 // member read: one exactly at it is extracted, one byte over it is skipped.
 func TestPDFMemberSizeLimitIsInclusive(t *testing.T) {
 	pdf := testkit.PDF("archived secret token here")
-	path := writeZipFixture(t, []zipMember{{"doc.pdf", pdf}})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"doc.pdf", string(pdf)}}...)
 	for _, tc := range []struct {
 		name  string
 		limit int64
@@ -144,10 +122,9 @@ func TestPDFMemberSizeLimitIsInclusive(t *testing.T) {
 func TestPDFMemberZeroPageLimitFailsClosed(t *testing.T) {
 	limits := testMemberLimits
 	limits.MaxPDFPages = 0
-	path := writeZipFixture(t, []zipMember{
-		{"doc.pdf", testkit.PDF("hidden text")},
-		{"readme.txt", []byte("plain text\n")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(testkit.PDF("hidden text"))},
+		{"readme.txt", "plain text\n"}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), limits, nil)
 	got := drainMembers(u)
 	assert.NotContains(t, got, "doc.pdf", "PDF member must fail closed without a page limit")
@@ -165,10 +142,9 @@ func TestPDFMemberCancelledScanStaysSilent(t *testing.T) {
 	// TestPDFMemberCancelledZipWalkStops' subject.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	path := writeZipFixture(t, []zipMember{
-		{"doc.pdf", testkit.PDF("archived secret token here")},
-		{"readme.txt", []byte("plain text\n")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(testkit.PDF("archived secret token here"))},
+		{"readme.txt", "plain text\n"}}...)
 	u := newWalker(ctx, nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	assert.Empty(t, drainMembers(u), "a cancelled scan must yield nothing from the PDF member on")
 	assert.Empty(t, u.skips, "an extractable PDF member skipped for cancellation adds no ack")
@@ -180,10 +156,9 @@ func TestPDFMemberCancelledZipWalkStops(t *testing.T) {
 	// nobody.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	path := writeZipFixture(t, []zipMember{
-		{"doc.pdf", testkit.PDF("archived secret token here")},
-		{"readme.txt", []byte("plain text\n")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(testkit.PDF("archived secret token here"))},
+		{"readme.txt", "plain text\n"}}...)
 
 	u := newWalker(ctx, nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	assert.Empty(t, drainMembers(u), "the member behind the cancellation point must not be yielded")
@@ -195,14 +170,10 @@ func TestPDFMemberCancelledTarGzWalkStops(t *testing.T) {
 	// member, so the loop has to leave on the ended iteration instead of
 	// pulling the next member's body through the gzip reader for nobody.
 	path := filepath.Join(t.TempDir(), "cancelled.tar.gz")
-	writeTarGzFixture(t, path, []struct {
-		name    string
-		content []byte
-	}{
-		{"a.txt", []byte("plain text\n")},
-		{"doc.pdf", testkit.PDF("archived secret token here")},
-		{"big.txt", bytes.Repeat([]byte("t"), 1024*1024)},
-	})
+	testkit.WriteTarGz(t, path, []testkit.Member{
+		{"a.txt", "plain text\n"},
+		{"doc.pdf", string(testkit.PDF("archived secret token here"))},
+		{"big.txt", strings.Repeat("t", 1024*1024)}}...)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -221,7 +192,7 @@ func TestPDFMemberTimeoutClampedToRemainingBudget(t *testing.T) {
 	// spent before the worker reaches its first deadline check, so the clamp
 	// shows up as a timed-out member however fast the machine is - where a
 	// member handed the full DefaultPDFTimeout extracts this document.
-	path := writeZipFixture(t, []zipMember{{"slow.pdf", testkit.PDF("some text")}})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"slow.pdf", string(testkit.PDF("some text"))}}...)
 	// A warm worker first: what the clamp does to the extraction is the
 	// subject, not what starting a process costs.
 	warm := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
@@ -243,7 +214,7 @@ func TestPDFMemberEngineUnavailableTransient(t *testing.T) {
 	pdfInitCooldown = 10 * time.Second
 	initFn = func() (*pdfWorkerPool, error) { return nil, errors.New("wasm init failed") }
 
-	path := writeZipFixture(t, []zipMember{{"doc.pdf", testkit.PDF("some text")}})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"doc.pdf", string(testkit.PDF("some text"))}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	assert.NotContains(t, drainMembers(u), "doc.pdf")
 
@@ -258,10 +229,9 @@ func TestPDFMemberWorkerCrashIsMemberLevel(t *testing.T) {
 	// timeout, cacheably, and the next PDF member still gets a worker.
 	stubWorkerPool(t, stubDieMidJob)
 
-	path := writeZipFixture(t, []zipMember{
-		{"a.pdf", testkit.PDF("first pdf")},
-		{"b.pdf", testkit.PDF("second pdf")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"a.pdf", string(testkit.PDF("first pdf"))},
+		{"b.pdf", string(testkit.PDF("second pdf"))}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.NotContains(t, got, "a.pdf")
@@ -277,11 +247,10 @@ func TestPDFMemberWorkerCrashIsMemberLevel(t *testing.T) {
 }
 
 func TestPDFMemberWallClockBudgetBreaker(t *testing.T) {
-	path := writeZipFixture(t, []zipMember{
-		{"a.pdf", testkit.PDF("first pdf")},
-		{"keep.txt", []byte("still scanned\n")},
-		{"b.pdf", testkit.PDF("second pdf")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"a.pdf", string(testkit.PDF("first pdf"))},
+		{"keep.txt", "still scanned\n"},
+		{"b.pdf", string(testkit.PDF("second pdf"))}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	u.pdfTime = MaxArchivePDFTime // budget already exhausted
 	got := drainMembers(u)
@@ -298,10 +267,9 @@ func TestPDFMemberWallClockBudgetBreaker(t *testing.T) {
 func TestPDFMemberImageOnlyNotYielded(t *testing.T) {
 	// Three pages, no text: placeholder pages must not merge into a member
 	// of bare newlines.
-	path := writeZipFixture(t, []zipMember{
-		{"scan.pdf", testkit.PDF("", "", "")},
-		{"readme.txt", []byte("plain text\n")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"scan.pdf", string(testkit.PDF("", "", ""))},
+		{"readme.txt", "plain text\n"}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.NotContains(t, got, "scan.pdf")
@@ -319,10 +287,10 @@ func TestContentRoutedPDFMemberScanned(t *testing.T) {
 	// The extension is the attacker's to choose: a genuine PDF named
 	// without .pdf must still be extracted, not dropped as binary.
 	pdf := testkit.PDF("secret token in a renamed pdf")
-	path := writeZipFixture(t, []zipMember{
-		{"attachment", pdf},
-		{"report.pdf ", pdf}, // trailing space: extractors normalize it away
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"attachment", string(pdf)},
+		{"report.pdf ", string(pdf)}, // trailing space: extractors normalize it away
+	}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.Contains(t, string(got["attachment"]), "secret token")
@@ -335,15 +303,14 @@ func TestContentRoutedPDFMemberScanned(t *testing.T) {
 // members misnamed .pdf or .docx included.
 func TestIteratorExtracted(t *testing.T) {
 	pdf := testkit.PDF("text of a pdf")
-	docx := buildDOCX(t, zipMember{"word/document.xml", docxPara("text of a docx")})
-	path := writeZipFixture(t, []zipMember{
-		{"doc.pdf", pdf},
-		{"attachment", pdf},
-		{"notes.pdf", []byte("plain text misnamed pdf\n")},
-		{"fake.docx", []byte("plain text misnamed docx\n")},
-		{"plain.txt", []byte("plain text\n")},
-		{"real.docx", docx},
-	})
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", docxPara("text of a docx")})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(pdf)},
+		{"attachment", string(pdf)},
+		{"notes.pdf", "plain text misnamed pdf\n"},
+		{"fake.docx", "plain text misnamed docx\n"},
+		{"plain.txt", "plain text\n"},
+		{"real.docx", string(docx)}}...)
 	want := map[string]bool{"doc.pdf": true, "attachment": true, "notes.pdf": false, "fake.docx": false, "plain.txt": false, "real.docx": true}
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := map[string]bool{}
@@ -358,7 +325,7 @@ func TestContentRoutedNonPDFStaysSilent(t *testing.T) {
 	// parse, and must stay as silent as any other binary member.
 	junk := append(bytes.Repeat([]byte{0x00, 0x13}, 64), []byte("%PDF-1.4 not really")...)
 	junk = append(junk, bytes.Repeat([]byte{0x42, 0x00}, 512)...)
-	path := writeZipFixture(t, []zipMember{{"blob.bin", junk}})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"blob.bin", string(junk)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.NotContains(t, got, "blob.bin")
@@ -367,10 +334,9 @@ func TestContentRoutedNonPDFStaysSilent(t *testing.T) {
 
 func TestPDFMemberMisnamedBinarySilent(t *testing.T) {
 	junk := bytes.Repeat([]byte{0x00, 0x13, 0x42, 0x99}, 2048) // no magic, not text
-	path := writeZipFixture(t, []zipMember{
-		{"fake.pdf", junk},
-		{"readme.txt", []byte("plain text\n")},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"fake.pdf", string(junk)},
+		{"readme.txt", "plain text\n"}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.NotContains(t, got, "fake.pdf")
@@ -380,7 +346,7 @@ func TestPDFMemberMisnamedBinarySilent(t *testing.T) {
 
 func TestPDFMemberMisnamedTextBuffered(t *testing.T) {
 	text := []byte("plain text with a secret keyword inside\n" + strings.Repeat("filler line\n", 200))
-	path := writeZipFixture(t, []zipMember{{"notes.pdf", text}})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"notes.pdf", string(text)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.Equal(t, text, got["notes.pdf"], "text member misnamed .pdf must be raw-buffered in full")
@@ -394,7 +360,7 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 	assert.Less(t, len(pdf), 4096, "fixture must stay under the member size gate")
 	limits := testMemberLimits
 	limits.MaxMemberSize = 4096
-	path := writeZipFixture(t, []zipMember{{"dense.pdf", pdf}})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"dense.pdf", string(pdf)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), limits, nil)
 	got := drainMembers(u)
 	assert.Contains(t, got, "dense.pdf")
@@ -410,10 +376,9 @@ func TestPDFMemberChargeAffectsNextMember(t *testing.T) {
 	bigText := bytes.Repeat([]byte("x"), len(pdf)+64)
 	limits := testMemberLimits
 	limits.MaxTotalMemory = int64(len(pdf) + 64)
-	path := writeZipFixture(t, []zipMember{
-		{"doc.pdf", pdf},
-		{"big.txt", bigText},
-	})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(pdf)},
+		{"big.txt", string(bigText)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), limits, nil)
 	got := drainMembers(u)
 	assert.Contains(t, got, "doc.pdf")
@@ -427,20 +392,20 @@ func TestPDFMemberChargeAffectsNextMember(t *testing.T) {
 // writeLyingZip stores members whose header over-declares the uncompressed
 // size by one byte - extractors hand the recipient the complete file, so a
 // silent skip here would be pure scan evasion.
-func writeLyingZip(t *testing.T, members []zipMember) string {
+func writeLyingZip(t *testing.T, members []testkit.Member) string {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, m := range members {
 		w, err := zw.CreateRaw(&zip.FileHeader{
-			Name:               m.name,
+			Name:               m[0],
 			Method:             zip.Store,
-			CRC32:              crc32.ChecksumIEEE(m.data),
-			CompressedSize64:   uint64(len(m.data)),
-			UncompressedSize64: uint64(len(m.data)) + 1,
+			CRC32:              crc32.ChecksumIEEE([]byte(m[1])),
+			CompressedSize64:   uint64(len(m[1])),
+			UncompressedSize64: uint64(len(m[1])) + 1,
 		})
 		assert.NoError(t, err)
-		_, err = w.Write(m.data)
+		_, err = w.Write([]byte(m[1]))
 		assert.NoError(t, err)
 	}
 	assert.NoError(t, zw.Close())
@@ -453,11 +418,10 @@ func TestOverDeclaredMembersStillScanned(t *testing.T) {
 	xlsx, err := os.ReadFile("../../testdata/test.xlsx")
 	assert.NoError(t, err)
 
-	path := writeLyingZip(t, []zipMember{
-		{"report.pdf", testkit.PDF("archived secret token here")},
-		{"sheet.xlsx", xlsx},
-		{"notes.txt", []byte("plain secret text\n")},
-	})
+	path := writeLyingZip(t, []testkit.Member{
+		{"report.pdf", string(testkit.PDF("archived secret token here"))},
+		{"sheet.xlsx", string(xlsx)},
+		{"notes.txt", "plain secret text\n"}})
 	u := newWalker(context.Background(), nil, archiveAt(path, "lying.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 
@@ -474,10 +438,9 @@ func TestOverDeclaredMembersStillScanned(t *testing.T) {
 // of this test into a no-op.
 func TestZeroPDFArchiveKeepsRuntimeLazy(t *testing.T) {
 	if os.Getenv("PC_LAZY_PDF_CHILD") == "1" {
-		path := writeZipFixture(t, []zipMember{
-			{"readme.txt", []byte("plain text\n")},
-			{"data.csv", []byte("a,b\n1,2\n")},
-		})
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+			{"readme.txt", "plain text\n"},
+			{"data.csv", "a,b\n1,2\n"}}...)
 		u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 		got := drainMembers(u)
 		assert.Len(t, got, 2)
