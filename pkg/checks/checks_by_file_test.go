@@ -1753,7 +1753,8 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 // TestIsFreeOfKeywords_RoutesOnNameNotPath pins content routing on the file
 // name: a CKAN FileStore path has no extension, only the resource name does.
 // Routing on the path sends OOXML to the binary skip, a PDF to the raw scan
-// (no page cited), and text that fails the content sniff to the binary skip.
+// (which finds its PDF syntax), and text that fails the content sniff to the
+// binary skip.
 func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 	read := func(path string) []byte {
 		data, err := os.ReadFile(path)
@@ -1766,11 +1767,11 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 		name    string
 		data    []byte
 		keyword string
-		cite    string // extra text the finding must carry
+		raw     string // a keyword only the raw bytes hold: no finding for it
 	}{
 		{"test.xlsx", read("../../testdata/test.xlsx"), "column2", ""},
 		{"test.docx", read("../../testdata/test.docx"), "page", ""},
-		{"doc.pdf", testkit.PDF("clean first page", "the password lives here"), "password", "(page 2)"},
+		{"doc.pdf", testkit.PDF("clean first page", "the password lives here"), "password", "endstream"},
 		// Control bytes fail the sniff; only the .txt name marks it as text.
 		{"notes.txt", append([]byte("password=hunter2\n"), bytes.Repeat([]byte{0x01}, 40)...), "password", ""},
 	}
@@ -1785,12 +1786,20 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{tt.keyword}), ScopeFile, file)
 			found := false
 			for _, m := range msgs {
-				if !m.Skipped && strings.Contains(strings.ToLower(m.Content), tt.keyword) && strings.Contains(m.Content, tt.cite) {
+				if !m.Skipped && strings.Contains(strings.ToLower(m.Content), tt.keyword) {
 					found = true
 				}
 			}
 			if !found {
 				t.Errorf("keyword %q must be detected in %s at an extensionless path, got %v", tt.keyword, tt.name, msgs)
+			}
+			if tt.raw == "" {
+				return
+			}
+			for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{tt.raw}), ScopeFile, file) {
+				if !m.Skipped {
+					t.Errorf("%s at an extensionless path was scanned raw: %v", tt.name, m)
+				}
 			}
 		})
 	}

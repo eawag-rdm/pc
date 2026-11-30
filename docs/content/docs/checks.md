@@ -174,17 +174,15 @@ logger.txt
   Administrative accounts detected 'admin', 'root'
 ```
 
-For a PDF pc adds the page where the keyword is. These are the two forms:
+Every file gets the same form, whatever its type:
 
-| File | Text of the finding |
-|---|---|
-| text file, archive member, `.xlsx`, `.docx` | `<info> '<keyword>', '<keyword>'` |
-| `.pdf` | `<info> '<keyword>', '<keyword>' (page <number>)` |
+```text
+<info> '<keyword>', '<keyword>'
+```
 
 - A keyword is listed once, however often it occurs.
 - A text file larger than 1 MiB is read in pieces. It gets one finding per keyword instead of one per group.
-- An `.xlsx` or `.docx` gets one finding per group for the whole file, like a text file, however many sheets or paragraphs hold the keywords.
-- In a PDF the page is given. For a PDF inside an archive there is no page.
+- An `.xlsx`, `.docx` or `.pdf` gets one finding per group for the whole file, like a text file, however many sheets, paragraphs or pages hold the keywords. No sheet, paragraph or page is named.
 
 When a file cannot be read, or only in part, the check reports a skip with the reason:
 

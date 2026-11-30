@@ -609,13 +609,13 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 }
 
 // readPDF extracts the text of a PDF archive member and yields it as ONE
-// concatenated block (page attribution is lost for members - same documented
-// trade-off as OOXML sheet indexing). The magic is sniffed from a small prefix
-// BEFORE committing to the full member read, so a binary member merely named
-// .pdf costs at most PDFMagicWindow decompressed bytes, like the generic sniff
-// path. Extracted text is charged to the archive budget and the extraction cap
-// is the remaining budget; a per-archive wall-clock budget (MaxArchivePDFTime)
-// bounds crafted many-PDF archives.
+// concatenated block, as a top-level PDF is scanned: no page is cited. The
+// magic is sniffed from a small prefix BEFORE committing to the full member
+// read, so a binary member merely named .pdf costs at most PDFMagicWindow
+// decompressed bytes, like the generic sniff path. Extracted text is charged
+// to the archive budget and the extraction cap is the remaining budget; a
+// per-archive wall-clock budget (MaxArchivePDFTime) bounds crafted many-PDF
+// archives.
 //
 // consumed carries bytes already read from r (the caller's sniff). byName is
 // true when the .pdf extension routed the member here: content-routed members

@@ -751,8 +751,8 @@ func totalPageBytes(pages [][]byte) int64 {
 	return n
 }
 
-// ReadPDF extracts per-page text (findings can cite "page N"; archive members
-// flatten the blocks). Pages beyond limits.MaxPages and text beyond
+// ReadPDF extracts the text of each page, one entry per page in document
+// order; callers scan the pages joined into one body. Pages beyond limits.MaxPages and text beyond
 // limits.MaxTextBytes truncate (partial content is still returned for
 // scanning); the timeout aborts with ErrPDFTimeout and no content. Unreadable
 // single pages are skipped, the rest of the document still scans.

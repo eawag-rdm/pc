@@ -17,7 +17,6 @@ import (
 // fileText is the text pc extracts from a top-level container file.
 type fileText struct {
 	units [][]byte // OOXML: one per block; PDF: one per page
-	paged bool     // units are PDF pages
 }
 
 // extractFileText returns the text of a top-level OOXML or PDF file and what
@@ -211,5 +210,5 @@ func extractPDF(ctx context.Context, logger *output.Logger, file structs.File, a
 	if truncated {
 		skips = []readers.Skip{{Kind: readers.SkipPDFTruncated, Limit: int64(limits.MaxPages), Limit2: limits.MaxTextBytes}}
 	}
-	return fileText{units: pages, paged: true}, skips, true
+	return fileText{units: pages}, skips, true
 }

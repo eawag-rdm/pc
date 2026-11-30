@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,17 +32,31 @@ func writePDFFixture(t *testing.T, data []byte) structs.File {
 	return structs.File{Path: path, Name: "doc.pdf"}
 }
 
-func TestKeywordDetectedInPDFWithPageNumber(t *testing.T) {
+// TestTopLevelPDFReportsLikeTextFile: a top-level PDF is reported like a text
+// file with the same text - one finding per rule, each keyword quoted once, no
+// page cited - however many pages the keywords are spread over.
+func TestTopLevelPDFReportsLikeTextFile(t *testing.T) {
+	text := findingsOf(t, "notes.txt", []byte("a Password here\nnothing\nPASSWORD again\nroot and password\n"))
+	if len(text) != 1 {
+		t.Fatalf("the text file: want one finding, got %q", text)
+	}
+	got := findingsOf(t, "notes.pdf", testkit.PDF("a Password here", "nothing", "PASSWORD again", "root and password"))
+	if !slices.Equal(got, text) {
+		t.Errorf("findings %q, want the text file's %q", got, text)
+	}
+}
+
+func TestKeywordDetectedInPDF(t *testing.T) {
 	file := writePDFFixture(t, testkit.PDF("clean first page", "the password lives here"))
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(m.Content, "password") && strings.Contains(m.Content, "(page 2)") {
+		if !m.Skipped && strings.Contains(m.Content, "password") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("keyword on page 2 must be found and cited with its page, got %v", msgs)
+		t.Errorf("keyword on page 2 must be found, got %v", msgs)
 	}
 
 	// Negative control.
@@ -283,11 +298,11 @@ func TestPDFMagicWindowBoundary(t *testing.T) {
 	// PDFium accepts the magic at offsets up to 1024 and rejects 1025, so
 	// the routing window must be exactly 1028 bytes: narrower would be a
 	// prepend-evasion hole, wider would send the engine files it cannot
-	// read. Findings from the PDF path cite a page; the generic fallthrough
-	// never does, which is how the routing decision is observable. (Either
-	// way the keyword is found here - the fixture's content streams are
-	// uncompressed, so the fallthrough still catches it. A real PDF with
-	// Flate streams would hide it, which is why the window matters.)
+	// read. The PDF path scans the extracted text; the generic fallthrough
+	// scans the raw bytes and so finds the PDF syntax ("endstream"), which is
+	// how the routing decision is observable. (A text keyword is found either
+	// way here - the fixture's content streams are uncompressed. A real PDF
+	// with Flate streams would hide it, which is why the window matters.)
 	for _, tc := range []struct {
 		offset     int
 		viaPDFPath bool
@@ -295,15 +310,15 @@ func TestPDFMagicWindowBoundary(t *testing.T) {
 		t.Run(fmt.Sprintf("offset%d", tc.offset), func(t *testing.T) {
 			data := append(bytes.Repeat([]byte{' '}, tc.offset), testkit.PDF("hidden password here")...)
 			file := writePDFFixture(t, data)
-			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-			citedPage := false
+			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"endstream"}), ScopeFile, file)
+			raw := false
 			for _, m := range msgs {
-				if !m.Skipped && strings.Contains(m.Content, "(page ") {
-					citedPage = true
+				if !m.Skipped && strings.Contains(m.Content, "endstream") {
+					raw = true
 				}
 			}
-			if citedPage != tc.viaPDFPath {
-				t.Errorf("magic at offset %d: extracted via PDF path=%v, want %v (msgs %v)", tc.offset, citedPage, tc.viaPDFPath, msgs)
+			if raw == tc.viaPDFPath {
+				t.Errorf("magic at offset %d: extracted via PDF path=%v, want %v (msgs %v)", tc.offset, !raw, tc.viaPDFPath, msgs)
 			}
 		})
 	}

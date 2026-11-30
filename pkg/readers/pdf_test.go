@@ -96,7 +96,7 @@ func TestReadPDFTextCap(t *testing.T) {
 func TestReadPDFDamagedMiddlePageKeepsIndexes(t *testing.T) {
 	// Middle Kids entry points at a nonexistent object. Whether PDFium
 	// surfaces that as a load error or as an empty page, the damaged page
-	// must keep a placeholder so later pages still cite the right "page N".
+	// must keep a placeholder so later pages keep their index.
 	data := testkit.PDF("first page text", "second page text", "third page text")
 	data = bytes.Replace(data, []byte("/Kids [3 0 R 5 0 R 7 0 R]"), []byte("/Kids [3 0 R 99 0 R 7 0 R]"), 1)
 	pages, truncated, err := ReadPDF(context.Background(), nil, data, testPDFLimits)

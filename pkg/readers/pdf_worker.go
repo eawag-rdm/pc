@@ -382,7 +382,7 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 				return nil, false, pdfErrTimeout, ""
 			}
 			// Unreadable page: scan the rest, but keep its placeholder so
-			// later findings still cite the right "page N".
+			// later pages keep their index.
 			pages = append(pages, nil)
 			continue
 		}
@@ -418,8 +418,8 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 				break
 			}
 		} else {
-			// Keep page indexes aligned with the document for "page N"
-			// reporting even when a page carries no text.
+			// Keep page indexes aligned with the document even when a page
+			// carries no text.
 			pages = append(pages, nil)
 		}
 	}

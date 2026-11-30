@@ -123,9 +123,9 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 
 // TestScanKeywordsStopsBetweenBodyEntries pins the SECOND cancellation point,
 // the one the archive test cannot reach: an archive hands over one body entry
-// per member, so only a multi-entry body (OOXML blocks, PDF pages) exercises
-// the loop inside scanKeywords. Cut it after the second entry and the later
-// entries' findings must be absent while the earlier ones stand.
+// per member, so only a multi-entry body exercises the loop inside
+// scanKeywords. Cut it after the second entry and the later entries' findings
+// must be absent while the earlier ones stand.
 func TestScanKeywordsStopsBetweenBodyEntries(t *testing.T) {
 	body := [][]byte{
 		[]byte("page one mentions a password"),
@@ -135,14 +135,14 @@ func TestScanKeywordsStopsBetweenBodyEntries(t *testing.T) {
 	}
 	set := keywordSet{matcher: optimization.NewMatcher([]string{"password"}), info: "Possible credentials in file"}
 
-	full := scanKeywords(context.Background(), set, body, lowerAll(body), reportPaged)
+	full := scanKeywords(context.Background(), set, body, lowerAll(body), reportJoined)
 	if len(full) != len(body) {
 		t.Fatalf("expected one finding per body entry, got %d for %d entries", len(full), len(body))
 	}
 
 	// limit 2: the first two Err() calls report alive, so entries 0 and 1 scan
 	// and the third call cuts the loop.
-	cut := scanKeywords(&errAfter{Context: context.Background(), limit: 2}, set, body, lowerAll(body), reportPaged)
+	cut := scanKeywords(&errAfter{Context: context.Background(), limit: 2}, set, body, lowerAll(body), reportJoined)
 	if len(cut) != 2 {
 		t.Errorf("cancelled scan returned %d findings, want the 2 collected before the cut: %v", len(cut), cut)
 	}

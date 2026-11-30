@@ -360,9 +360,9 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 }
 
 // scanKeywords matches one bound set against every body entry and reports each
-// finding the way the acquisition demands. ctx is observed per body entry
-// (OOXML blocks, PDF pages) - never inside the byte scan - and a fired ctx
-// returns the findings collected so far.
+// finding the way the acquisition demands. ctx is observed per body entry -
+// never inside the byte scan - and a fired ctx returns the findings collected
+// so far.
 //
 // The findings carry NO Source: boxing a File into one costs an allocation, so
 // the caller stamps it through sourceAll and the acquisition pays for one box
@@ -386,13 +386,7 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, r
 			}
 			continue
 		}
-		found := joinMatches(matches)
-		switch report {
-		case reportPaged:
-			messages = append(messages, structs.Message{Content: fmt.Sprintf("%s '%s' (page %d)", set.info, found, idx+1)})
-		default:
-			messages = append(messages, structs.Message{Content: set.info + " '" + found + "'"})
-		}
+		messages = append(messages, structs.Message{Content: set.info + " '" + joinMatches(matches) + "'"})
 	}
 	return messages
 }
@@ -638,16 +632,13 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 		if len(text.units) == 0 {
 			return notes
 		}
-		body, report := text.units, reportPaged
-		if !text.paged {
-			// An xlsx or docx reports like a text file: its blocks are one
-			// body, joined as an archive member's are, so a rule reports once
-			// per file and not once per block.
-			body, report = [][]byte{bytes.Join(text.units, []byte("\n"))}, reportJoined
-		}
+		// An xlsx, docx or PDF reports like a text file: its blocks or pages
+		// are one body, joined as an archive member's are, so a rule reports
+		// once per file and not once per block or page.
+		body := [][]byte{bytes.Join(text.units, []byte("\n"))}
 		lowered := lowerAll(body)
 		var src structs.Source // the file boxed once, shared by every finding
-		return scanUnits(ctx, notes, file, batch, rules, body, lowered, report, &src)
+		return scanUnits(ctx, notes, file, batch, rules, body, lowered, reportJoined, &src)
 	}
 
 	isText, err := isTextFile(file.Path, file.Name)
