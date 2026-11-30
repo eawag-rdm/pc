@@ -43,7 +43,7 @@ func TestCkanResources(t *testing.T) {
 	}
 
 	// Call the function to test
-	files, err := ckanResources(&doc.Result)
+	files, _, err := ckanResources(&doc.Result)
 	if err != nil {
 		t.Fatalf("ckanResources returned an error: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestCkanResourcesMalformedAndSkips(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			files, err := ckanResources(buildPackage(t, pkg, []map[string]interface{}{tt.resource}))
+			files, _, err := ckanResources(buildPackage(t, pkg, []map[string]interface{}{tt.resource}))
 
 			if tt.wantErr {
 				if err == nil {
@@ -375,7 +375,7 @@ func TestGetLocalResourcePath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := getLocalResourcePath(tt.resourceURL, tt.ckanStoragePath, nil)
+			got, err := getLocalResourcePath(tt.resourceURL, tt.ckanStoragePath)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -450,7 +450,7 @@ func TestGetLocalResourcePathContainment(t *testing.T) {
 	const root = "/srv/ckan/storage"
 
 	url := "https://opendata.eawag.ch/dataset/d/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md"
-	got, err := getLocalResourcePath(url, root, nil)
+	got, err := getLocalResourcePath(url, root)
 	if err != nil {
 		if errors.Is(err, ErrResourceUnreadable) {
 			t.Fatalf("normal path was wrongly rejected as escaping: %v", err)
@@ -463,6 +463,27 @@ func TestGetLocalResourcePathContainment(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, filepath.Clean(root+"/resources")+string(os.PathSeparator)) {
 		t.Errorf("resolved path %q is not under the storage root", got)
+	}
+}
+
+// TestResolveLocalResourceUnmappableURL: an upload URL that names no stored
+// file (too few path segments, an id too short to shard) is the same fault as
+// a missing file - resource_unreadable - not a File.Path holding the URL.
+func TestResolveLocalResourceUnmappableURL(t *testing.T) {
+	for _, url := range []string{
+		"https://opendata.eawag.ch/download/readme.md",
+		"https://opendata.eawag.ch/dataset/d/resource/abc/download/readme.md",
+	} {
+		const resID = "0d3c9a17-5e2b-4f80-9c61-7a4be2d1f003"
+		got, err := resolveLocalResource(url, "readme.md", resID, t.TempDir())
+		if !errors.Is(err, ErrResourceUnreadable) {
+			t.Errorf("%s: got path %q, err %v; want an error wrapping ErrResourceUnreadable", url, got, err)
+			continue
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "readme.md") || !strings.Contains(msg, resID) || strings.Contains(msg, url) {
+			t.Errorf("error %q must name the resource and its id, not its URL", msg)
+		}
 	}
 }
 
@@ -480,7 +501,7 @@ func TestResolveLocalResourceMissingOnDisk(t *testing.T) {
 	url := "https://opendata.eawag.ch/dataset/d/resource/" + resID + "/download/readme.md"
 
 	t.Run("missing file yields resource_unreadable sentinel", func(t *testing.T) {
-		got, err := resolveLocalResource(url, "readme.md", root, nil)
+		got, err := resolveLocalResource(url, "readme.md", resID, root)
 		if err == nil {
 			t.Fatalf("expected an error for a missing file, got nil (path=%q)", got)
 		}
@@ -502,7 +523,7 @@ func TestResolveLocalResourceMissingOnDisk(t *testing.T) {
 			t.Fatalf("failed to write file: %v", err)
 		}
 
-		got, err := resolveLocalResource(url, "readme.md", root, nil)
+		got, err := resolveLocalResource(url, "readme.md", resID, root)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

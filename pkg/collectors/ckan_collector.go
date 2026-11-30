@@ -61,9 +61,11 @@ func packageLabel(pkg *ckan.Package) string {
 }
 
 // ckanResources returns the package's upload resources as files, each still
-// carrying its CKAN download URL as Path.
-func ckanResources(pkg *ckan.Package) ([]structs.File, error) {
+// carrying its CKAN download URL as Path, and the resource ids in the same
+// order.
+func ckanResources(pkg *ckan.Package) ([]structs.File, []string, error) {
 	files := []structs.File{}
+	ids := []string{}
 	pkgName := packageLabel(pkg)
 
 	for _, res := range pkg.Resources {
@@ -74,7 +76,7 @@ func ckanResources(pkg *ckan.Package) ([]structs.File, error) {
 		// A resource missing BOTH url_type and url is malformed: stop collection
 		// and tell the user exactly which resource so they can fix it.
 		if res.URLType.Empty() && res.URL.Empty() {
-			return nil, &MalformedResourceError{Msg: fmt.Sprintf(
+			return nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
 				"The resource '%s' in package '%s' is malformed and can not be processed. "+
 					"The url_type is missing. Files should have a URL type 'upload', "+
 					"external links should carry a URL, and DataStore resources use 'datastore'. "+
@@ -89,7 +91,7 @@ func ckanResources(pkg *ckan.Package) ([]structs.File, error) {
 			resURL, okURL := res.URL.Str()
 			size, okSize := res.Size.Num()
 			if !okName || !okURL || !okSize {
-				return nil, &MalformedResourceError{Msg: fmt.Sprintf(
+				return nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
 					"The resource '%s' in package '%s' is an upload but is missing required "+
 						"metadata (name, url or size) and can not be processed. "+
 						"Something must have gone wrong creating this resource. Please recreate/reupload it.",
@@ -106,21 +108,26 @@ func ckanResources(pkg *ckan.Package) ([]structs.File, error) {
 				"", // archiveName (not in archive)
 			)
 			files = append(files, file)
+			id, _ := res.ID.Str()
+			if id == "" {
+				id = "<unknown>"
+			}
+			ids = append(ids, id)
 		}
 	}
-	return files, nil
+	return files, ids, nil
 }
 
 // getLocalResourcePath translates a CKAN resource download URL into the local
 // FileStore path under ckanStoragePath, following CKAN's id-sharding layout
 // (resources/<id[:3]>/<id[3:6]>/<id[6:]>).
 //
-// It returns "" with a nil error when the URL is malformed (caller treats this
-// as "not resolvable, skip"), preserving the previous best-effort behaviour.
+// It returns "" with a nil error when the URL names no stored upload (the
+// caller refuses it as unreadable).
 // It returns a non-nil error wrapping ErrResourceUnreadable when the resolved
 // path escapes the configured storage root (path containment, spec §5) so the
 // caller cannot read a file outside the mounted share.
-func getLocalResourcePath(resourceURL string, ckanStoragePath string, logger *output.Logger) (string, error) {
+func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	parsedURL, err := neturl.Parse(resourceURL)
 	if err != nil {
@@ -128,15 +135,13 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string, logger *ou
 	}
 	parts := strings.Split(parsedURL.Path, "/")
 	if len(parts) <= 4 {
-		logger.Warning("Error: resource URL has invalid format '%s' - are the resources restricted?", resourceURL)
-		return "", nil // Return empty string instead of panicking
+		return "", nil
 	}
 	resourceID := parts[4]
 
-	// Validate resourceID has at least 6 characters
+	// Sharding needs at least 6 characters.
 	if len(resourceID) < 6 {
-		logger.Warning("Error: resource ID '%s' is too short (needs at least 6 characters)", resourceID)
-		return "", nil // Return empty string instead of panicking
+		return "", nil
 	}
 
 	// Slice out parts: rsc_1, rsc_2, rsc_3
@@ -196,18 +201,20 @@ func containWithinRoot(root, resolved string) (string, bool) {
 }
 
 // resolveLocalResource resolves an upload resource's local path and confirms the
-// file exists on disk. A missing file (spec §5) yields an error wrapping
-// ErrResourceUnreadable so the caller can map it to "resource_unreadable"
-// instead of silently skipping or panicking.
-func resolveLocalResource(resourceURL, displayLabel, ckanStoragePath string, logger *output.Logger) (string, error) {
-	path, err := getLocalResourcePath(resourceURL, ckanStoragePath, logger)
+// file exists on disk. A URL that names no stored file and a missing file (spec
+// §5) both yield an error wrapping ErrResourceUnreadable so the caller can map
+// it to "resource_unreadable" instead of silently skipping or panicking.
+func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath string) (string, error) {
+	path, err := getLocalResourcePath(resourceURL, ckanStoragePath)
 	if err != nil {
 		return "", err
 	}
-	// An unresolvable URL (empty path) is left as-is: there is no local file to
-	// stat and the previous behaviour kept the original URL in File.Path.
 	if path == "" {
-		return resourceURL, nil
+		//lint:ignore ST1005 user-facing message shown verbatim to the end user
+		return "", fmt.Errorf(
+			"The file for resource '%s' (id '%s') could not be located in storage: its URL names no stored upload: %w",
+			displayLabel, resourceID, ErrResourceUnreadable,
+		)
 	}
 	if _, statErr := os.Stat(path); statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
@@ -261,9 +268,10 @@ type Collected struct {
 // CollectCkan maps an already-fetched package to its upload files, resolved to
 // their local FileStore paths, and to its metadata. It performs no network IO.
 // Path containment and the missing-on-disk check (spec §5) live in
-// resolveLocalResource; a failure there carries ErrResourceUnreadable. A
-// resource URL it cannot map is reported to logger.
-func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig, logger *output.Logger) (Collected, error) {
+// resolveLocalResource; a failure there, a resource URL it cannot map
+// included, carries ErrResourceUnreadable. The logger parameter is unused:
+// nothing here is only logged any more.
+func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig, _ *output.Logger) (Collected, error) {
 	if cc == nil {
 		return Collected{}, errCkanSectionMissing
 	}
@@ -276,12 +284,12 @@ func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig, logger *output.Logger
 		return Collected{}, fmt.Errorf("ckan_storage_path attribute must be a non-empty string")
 	}
 
-	files, err := ckanResources(pkg)
+	files, ids, err := ckanResources(pkg)
 	if err != nil {
 		return Collected{}, err
 	}
 	for i, file := range files {
-		localPath, err := resolveLocalResource(file.Path, file.GetDisplayName(), cc.StoragePath, logger)
+		localPath, err := resolveLocalResource(file.Path, file.GetDisplayName(), ids[i], cc.StoragePath)
 		if err != nil {
 			return Collected{}, err
 		}
