@@ -102,19 +102,13 @@ func New(cfg Config) (*Server, error) {
 	logger.Info("ignoring [collector.CkanCollector] token: the server authenticates CKAN calls with per-request Bearer tokens only")
 
 	// Create handler
-	handler := NewHandler(pcConfig, cfg, logger, plan, ckan)
+	handler := NewHandler(pcConfig, logger, plan, ckan)
 	handler.allowedClients = allowedClients
 	if len(allowedClients) > 0 {
 		logger.Info("client allow-list enabled", slog.Int("entries", len(allowedClients)))
 	}
 	// NewHandler builds the limiter without proxy trust, so the prefixes parsed
-	// above are installed here: the [server] strings are parsed exactly once. The
-	// limiter is the only consumer that ACTS on X-Real-IP (the access log merely
-	// records it), so a configured list without a limiter would trust nobody -
-	// refused rather than ignored.
-	if len(trustedProxies) > 0 && handler.limiter == nil {
-		return nil, fmt.Errorf("invalid PC config: server trustedProxies requires the rate limiter, which this configuration does not build")
-	}
+	// above are installed here: the [server] strings are parsed exactly once.
 	handler.limiter.trustedProxies = trustedProxies
 
 	// Optional per-package result cache (§ result caching): keyed on CKAN's

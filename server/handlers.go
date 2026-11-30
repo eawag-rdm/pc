@@ -41,8 +41,7 @@ var packageIDPattern = regexp.MustCompile(`^[a-z0-9_-]{2,100}$`)
 
 // Handler processes HTTP requests for the PC server
 type Handler struct {
-	pcConfig  *config.Config
-	serverCfg Config
+	pcConfig *config.Config
 	// ckan is the client for the configured CKAN; nil in handler tests without one.
 	ckan *sources.CKANClient
 
@@ -120,7 +119,7 @@ type Handler struct {
 // panics on a nil plan. The two [server] CIDR lists are NOT wired here: server.New
 // parses them and installs the trusted-proxy prefixes and the client allow-list
 // on the constructed handler. ckan is the client for the configured CKAN.
-func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) *Handler {
+func NewHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) *Handler {
 	if plan == nil {
 		panic("server: NewHandler requires a compiled *checks.Plan")
 	}
@@ -155,7 +154,6 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 
 	h := &Handler{
 		pcConfig:         pcConfig,
-		serverCfg:        serverCfg,
 		ckan:             ckan,
 		logger:           logger,
 		plan:             plan,

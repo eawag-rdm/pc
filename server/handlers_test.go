@@ -86,7 +86,7 @@ func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *che
 			panic("server test client: " + err.Error())
 		}
 	}
-	return NewHandler(pcConfig, Config{}, logger, plan, ckan)
+	return NewHandler(pcConfig, logger, plan, ckan)
 }
 
 // discardLogger returns a slog logger that throws away output, for tests that
