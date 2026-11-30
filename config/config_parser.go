@@ -584,51 +584,18 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 		}
 	}
 
-	str := func(key string, dst *string) error {
-		v, ok := table[key]
-		if !ok {
-			return nil
-		}
-		sv, ok := v.(string)
-		if !ok {
-			return fmt.Errorf("%s: %s must be a string, got %T", label, key, v)
-		}
-		*dst = sv
-		return nil
-	}
-	boolean := func(key string, dst *bool) error {
-		v, ok := table[key]
-		if !ok {
-			return nil
-		}
-		bv, ok := v.(bool)
-		if !ok {
-			return fmt.Errorf("%s: %s must be a boolean, got %T", label, key, v)
-		}
-		*dst = bv
-		return nil
-	}
-	strs := func(key string, dst *[]string) error {
-		v, ok := table[key]
-		if !ok {
-			return nil
-		}
-		list, err := stringSlice(v)
-		if err != nil {
-			return fmt.Errorf("%s: %s %v", label, key, err)
-		}
-		*dst = list
-		return nil
-	}
-
 	spec := RuleSpec{Enabled: true}
 	// Every decode step runs; their faults are joined, so a rule with several
 	// wrong-typed keys reports all of them in one load.
+	// The shared getters join label and key with a space; rule faults read
+	// "rule \"x\": key ...".
+	l := label + ":"
 	if err := errors.Join(
-		str("name", &spec.Name), str("check", &spec.Check), str("subject", &spec.Subject),
-		str("message", &spec.Message),
-		boolean("enabled", &spec.Enabled), boolean("ignoreCase", &spec.IgnoreCase),
-		strs("scope", &spec.Scope), strs("include", &spec.Include), strs("exclude", &spec.Exclude),
+		tomlString(l, table, "name", &spec.Name), tomlString(l, table, "check", &spec.Check),
+		tomlString(l, table, "subject", &spec.Subject), tomlString(l, table, "message", &spec.Message),
+		tomlBool(l, table, "enabled", &spec.Enabled), tomlBool(l, table, "ignoreCase", &spec.IgnoreCase),
+		tomlStringSlice(l, table, "scope", &spec.Scope), tomlStringSlice(l, table, "include", &spec.Include),
+		tomlStringSlice(l, table, "exclude", &spec.Exclude),
 	); err != nil {
 		return RuleSpec{}, err
 	}
