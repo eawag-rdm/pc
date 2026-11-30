@@ -201,11 +201,8 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 		if f.IsDir {
 			continue
 		}
-		size := f.Size
-		if size <= 0 {
-			size = structs.GetFileSize(f.Path)
-		}
-		if size > sizeLimit {
+		// The size on disk: a CKAN File.Size is resource metadata.
+		if structs.GetFileSize(f.Path) > sizeLimit {
 			oversized++
 			continue
 		}

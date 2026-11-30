@@ -266,6 +266,29 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	}
 }
 
+// TestIsFreeOfSecretsSizeGateReadsTheDisk: the gate measures the file on
+// disk, not the size the collector recorded - for CKAN, resource metadata that
+// may understate the FileStore file.
+func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "big.txt")
+	testkit.WriteFile(t, big, []byte(strings.Repeat("x", 2048)))
+	cfg := secretsTestConfig(&config.GeneralConfig{
+		MaxArchiveFileSize:     10 * 1024 * 1024,
+		MaxTotalArchiveMemory:  100 * 1024 * 1024,
+		MaxContentScanFileSize: 1024,
+	})
+	files := []structs.File{{Path: big, Name: "big.txt", Size: 5}} // the record understates it
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
+
+	if len(msgs) != 1 || !msgs[0].Skipped || !strings.Contains(msgs[0].Content, "of 1 file:") {
+		t.Fatalf("expected one aggregate skip for the oversized file, got %v", msgs)
+	}
+	if len(fake.paths) != 0 {
+		t.Errorf("an oversized file reached the scanner: %v", fake.paths)
+	}
+}
+
 // TestIsFreeOfSecretsRuleSizeGateArchive pins WHERE the rule's cap is measured
 // on an archive: on the container, before extraction - so an archive over the
 // cap contributes no member to the scan, however small the member is.
@@ -1914,19 +1937,27 @@ func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	docx := testkit.WriteZip(t, filepath.Join(t.TempDir(), "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = abc")}}...)
 	file := structs.ToFile(docx, "", -1, "")
+	understated := file
+	understated.Size = 1 // a recorded size under the file's own
 	tests := []struct {
 		name        string
 		cfg         config.Config
 		otherLimits bool
 		want        int
+		file        *structs.File // nil: file
 	}{
-		{"read", keywordsAndSecrets(0), false, 1},
-		{"over every maxFileSize", keywordsAndSecrets(file.Size - 1), false, 0},
-		{"excluded by every selector", keywordsAndSecrets(0, `\.docx$`), false, 0},
-		{"other limits", keywordsAndSecrets(0), true, 0},
+		{"read", keywordsAndSecrets(0), false, 1, nil},
+		{"over every maxFileSize", keywordsAndSecrets(file.Size - 1), false, 0, nil},
+		{"over every maxFileSize on disk", keywordsAndSecrets(file.Size - 1), false, 0, &understated},
+		{"excluded by every selector", keywordsAndSecrets(0, `\.docx$`), false, 0, nil},
+		{"other limits", keywordsAndSecrets(0), true, 0, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			file := file
+			if tt.file != nil {
+				file = *tt.file
+			}
 			sess := beginRun(t, tt.cfg, &goScanner{})
 			kw := runEntry(t, sess, ScopeFile, "IsFreeOfKeywords")
 			batch := *kw.Batch

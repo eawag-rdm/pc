@@ -307,16 +307,13 @@ type secretGate struct {
 
 // admits reports whether some secrets rule reads f, by the predicate its
 // repository phase applies before it stages a file: not a directory, admitted
-// by the rule's selector, and within its size limit - the size the collector
-// recorded, or else the file's own.
+// by the rule's selector, and within its size limit - measured on disk, as
+// that phase measures it.
 func (st *secretStage) admits(f structs.File) bool {
 	if f.IsDir || len(st.gates) == 0 {
 		return false
 	}
-	size := f.Size
-	if size <= 0 {
-		size = structs.GetFileSize(f.Path)
-	}
+	size := structs.GetFileSize(f.Path)
 	var subjects Subjects
 	subjects.Set(f)
 	for i := range st.gates {
