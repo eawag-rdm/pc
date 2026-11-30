@@ -3,7 +3,6 @@ package readers
 import (
 	"archive/tar"
 	"archive/zip"
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -38,56 +37,10 @@ const (
 	ackSkipsPath  = "../../testdata/acks_skips.golden"
 )
 
-type ackGolden struct {
-	subject   string
-	transient bool
-	content   string
-}
-
-func loadAckGolden(t *testing.T) map[string]ackGolden {
-	t.Helper()
-	f, err := os.Open(ackGoldenPath)
-	require.NoError(t, err)
-	defer f.Close()
-	out := map[string]ackGolden{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := sc.Text()
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		cols := strings.Split(line, "\t")
-		require.Len(t, cols, 4, "golden line %q", line)
-		require.Contains(t, []string{"transient", "cached"}, cols[2], "golden line %q", line)
-		_, dup := out[cols[0]]
-		require.False(t, dup, "duplicate golden id %q", cols[0])
-		out[cols[0]] = ackGolden{subject: cols[1], transient: cols[2] == "transient", content: cols[3]}
-	}
-	require.NoError(t, sc.Err())
-	return out
-}
-
-// loadAckSkips reads ackSkipsPath: id, then the Skip's kind and level by
-// name, member, size, limit and limit2, tab-separated, one line per id. A size
-// of "fixture" is the length of a fixture built with a compressor, which the
-// producer computes.
-func loadAckSkips(t *testing.T) map[string]string {
-	t.Helper()
-	raw, err := os.ReadFile(ackSkipsPath)
-	require.NoError(t, err)
-	out := map[string]string{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		id, rest, _ := strings.Cut(line, "\t")
-		out[id] = rest
-	}
-	return out
-}
-
 // formatAckSkip is a skip as ackSkipsPath holds it, after the id, with size
-// in its column. Transient is left out: the golden table holds it.
+// in its column: the Skip's kind and level by name, member, size, limit and
+// limit2. A size of "fixture" is the length of a fixture built with a
+// compressor, which the producer computes. Transient is left out: the golden table holds it.
 func formatAckSkip(s Skip, size string) string {
 	return strings.Join([]string{s.Kind.String(), s.Level.String(), s.Member, size,
 		strconv.FormatInt(s.Limit, 10), strconv.FormatInt(s.Limit2, 10)}, "\t")
@@ -343,8 +296,8 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 // the typed table the checks tests word into the golden sentences, and its
 // subject and Transient flag to the golden table itself.
 func TestReaderAcksMatchGolden(t *testing.T) {
-	golden := loadAckGolden(t)
-	typed := loadAckSkips(t)
+	golden := testkit.LoadAckGolden(t, ackGoldenPath)
+	typed := testkit.LoadTable(t, ackSkipsPath)
 	for id := range typed {
 		if readerAckProducers[id] == nil {
 			t.Errorf("typed skip %q has no producer", id)
@@ -362,18 +315,18 @@ func TestReaderAcksMatchGolden(t *testing.T) {
 				assert.Equal(t, run.fixtureSize, s.Size, "the member size is the fixture's length")
 				size = "fixture"
 			}
-			assert.Equal(t, typed[id], formatAckSkip(s, size), "typed skip of %q", id)
-			assert.Equal(t, want.transient, s.Transient)
+			assert.Equal(t, strings.Join(typed[id], "\t"), formatAckSkip(s, size), "typed skip of %q", id)
+			assert.Equal(t, want.Transient, s.Transient)
 			switch {
-			case want.subject == "archive":
+			case want.Subject == "archive":
 				// The archive itself, or a member without a name, which has
 				// nothing else to be named by; the typed table pins the level.
 				assert.Empty(t, s.Member)
-			case strings.HasPrefix(want.subject, "member:"):
+			case strings.HasPrefix(want.Subject, "member:"):
 				assert.Equal(t, SkipMember, s.Level)
-				assert.Equal(t, strings.TrimPrefix(want.subject, "member:"), s.Member)
+				assert.Equal(t, strings.TrimPrefix(want.Subject, "member:"), s.Member)
 			default:
-				t.Fatalf("subject %q is not one the iterator records", want.subject)
+				t.Fatalf("subject %q is not one the iterator records", want.Subject)
 			}
 		})
 	}

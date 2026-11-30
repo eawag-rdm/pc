@@ -280,6 +280,55 @@ func Tool(t testing.TB, name string) string {
 	return path
 }
 
+// AckGolden is one line of the acknowledgement table the readers and the
+// checks tests share (testdata/acks.golden): the subject ("archive",
+// "member:" plus the member path, "file" or "repository"), whether the
+// acknowledgement is transient, and its sentence.
+type AckGolden struct {
+	Subject   string
+	Transient bool
+	Content   string
+}
+
+// LoadAckGolden reads the acknowledgement table at path, by id. Each line is
+// id, subject, "transient" or "cached", and the sentence, tab-separated;
+// empty lines and lines starting with # are skipped.
+func LoadAckGolden(t testing.TB, path string) map[string]AckGolden {
+	t.Helper()
+	out := map[string]AckGolden{}
+	for id, cols := range LoadTable(t, path) {
+		if len(cols) != 3 || (cols[1] != "transient" && cols[1] != "cached") {
+			t.Fatalf("%s: malformed line for %q: %q", path, id, cols)
+		}
+		out[id] = AckGolden{Subject: cols[0], Transient: cols[1] == "transient", Content: cols[2]}
+	}
+	return out
+}
+
+// LoadTable reads a tab-separated table keyed by its first column (such as
+// the typed-skip table testdata/acks_skips.golden): by id, the other columns
+// of its line. Empty lines and lines starting with # are skipped; a repeated
+// id fails the test.
+func LoadTable(t testing.TB, path string) map[string][]string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		cols := strings.Split(line, "\t")
+		if _, dup := out[cols[0]]; dup {
+			t.Fatalf("%s: duplicate id %q", path, cols[0])
+		}
+		out[cols[0]] = cols[1:]
+	}
+	return out
+}
+
 // Upload is one uploaded resource of a fake CKAN package.
 type Upload struct {
 	ID   string // at least 7 characters: the FileStore shards by its prefix

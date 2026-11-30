@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -27,41 +26,6 @@ const (
 	ackGoldenPath = "../../testdata/acks.golden"
 	ackSkipsPath  = "../../testdata/acks_skips.golden"
 )
-
-type ackGolden struct {
-	subject   string
-	transient bool
-	content   string
-}
-
-func loadAckGolden(t *testing.T) map[string]ackGolden {
-	t.Helper()
-	f, err := os.Open(ackGoldenPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	out := map[string]ackGolden{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := sc.Text()
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		cols := strings.Split(line, "\t")
-		if len(cols) != 4 || (cols[2] != "transient" && cols[2] != "cached") {
-			t.Fatalf("malformed golden line %q", line)
-		}
-		if _, dup := out[cols[0]]; dup {
-			t.Fatalf("duplicate golden id %q", cols[0])
-		}
-		out[cols[0]] = ackGolden{subject: cols[1], transient: cols[2] == "transient", content: cols[3]}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
 
 // ackRun is what one producer hands back: the acknowledgements, and the file
 // the check or extractor was handed.
@@ -114,10 +78,6 @@ func writeAckFile(t *testing.T, name string, data []byte) structs.File {
 // loadAckSkips reads ackSkipsPath into the skips it holds, by id.
 func loadAckSkips(t *testing.T) map[string]readers.Skip {
 	t.Helper()
-	raw, err := os.ReadFile(ackSkipsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	kinds := map[string]readers.SkipKind{}
 	for _, k := range allSkipKinds() {
 		kinds[k.String()] = k
@@ -127,29 +87,26 @@ func loadAckSkips(t *testing.T) map[string]readers.Skip {
 		levels[l.String()] = l
 	}
 	out := map[string]readers.Skip{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	for id, cols := range testkit.LoadTable(t, ackSkipsPath) {
+		if len(cols) != 6 {
+			t.Fatalf("malformed typed skip %q: %q", id, cols)
 		}
-		cols := strings.Split(line, "\t")
-		if len(cols) != 7 {
-			t.Fatalf("malformed typed skip %q", line)
-		}
-		kind, kok := kinds[cols[1]]
-		level, lok := levels[cols[2]]
+		kind, kok := kinds[cols[0]]
+		level, lok := levels[cols[1]]
 		if !kok || !lok {
-			t.Fatalf("unknown kind or level in typed skip %q", line)
+			t.Fatalf("unknown kind or level in typed skip %q: %q", id, cols)
 		}
-		if cols[4] == "fixture" {
-			cols[4] = "0" // worded by no member kind; the readers tests check it
+		if cols[3] == "fixture" {
+			cols[3] = "0" // worded by no member kind; the readers tests check it
 		}
 		var n [3]int64
-		for i, c := range cols[4:] {
+		for i, c := range cols[3:] {
+			var err error
 			if n[i], err = strconv.ParseInt(c, 10, 64); err != nil {
-				t.Fatalf("typed skip %q: %v", line, err)
+				t.Fatalf("typed skip %q: %v", id, err)
 			}
 		}
-		out[cols[0]] = readers.Skip{Kind: kind, Level: level, Member: cols[3], Size: n[0], Limit: n[1], Limit2: n[2]}
+		out[id] = readers.Skip{Kind: kind, Level: level, Member: cols[2], Size: n[0], Limit: n[1], Limit2: n[2]}
 	}
 	return out
 }
@@ -425,7 +382,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 }
 
-func assertAckMatches(t *testing.T, want ackGolden, run ackRun) {
+func assertAckMatches(t *testing.T, want testkit.AckGolden, run ackRun) {
 	t.Helper()
 	if len(run.msgs) != 1 {
 		t.Fatalf("want exactly one acknowledgement, got %+v", run.msgs)
@@ -434,35 +391,35 @@ func assertAckMatches(t *testing.T, want ackGolden, run ackRun) {
 	if !m.Skipped {
 		t.Errorf("not marked Skipped: %+v", m)
 	}
-	if m.Content != want.content {
-		t.Errorf("content\n got %q\nwant %q", m.Content, want.content)
+	if m.Content != want.Content {
+		t.Errorf("content\n got %q\nwant %q", m.Content, want.Content)
 	}
-	if m.Transient != want.transient {
-		t.Errorf("Transient = %v, want %v", m.Transient, want.transient)
+	if m.Transient != want.Transient {
+		t.Errorf("Transient = %v, want %v", m.Transient, want.Transient)
 	}
 	switch {
-	case want.subject == "repository":
+	case want.Subject == "repository":
 		if _, ok := m.Source.(structs.Repository); !ok {
 			t.Errorf("source %#v, want the repository", m.Source)
 		}
-	case want.subject == "file":
+	case want.Subject == "file":
 		if src, ok := m.Source.(structs.File); !ok || src != run.file {
 			t.Errorf("source %#v, want the file itself %#v", m.Source, run.file)
 		}
-	case want.subject == "archive":
+	case want.Subject == "archive":
 		if src, ok := m.Source.(structs.File); !ok || src != run.file {
 			t.Errorf("source %#v, want the archive itself %#v", m.Source, run.file)
 		}
-	case strings.HasPrefix(want.subject, "member:"):
+	case strings.HasPrefix(want.Subject, "member:"):
 		// A member points back to the archive by its display name, as the
 		// member a finding is reported on does.
 		src, ok := m.Source.(structs.File)
-		name := strings.TrimPrefix(want.subject, "member:")
+		name := strings.TrimPrefix(want.Subject, "member:")
 		if !ok || src.Path != run.file.Path || src.Name != name || src.RelPath != name || src.ArchiveName != run.file.GetDisplayName() {
 			t.Errorf("source %#v, want member %q of %q", m.Source, name, run.file.GetDisplayName())
 		}
 	default:
-		t.Fatalf("unknown subject %q", want.subject)
+		t.Fatalf("unknown subject %q", want.Subject)
 	}
 }
 
@@ -470,12 +427,12 @@ func assertAckMatches(t *testing.T, want ackGolden, run ackRun) {
 // some of the iterator's as the checks hand them on, sentence by sentence, to
 // the shared golden table.
 func TestCheckAcksMatchGolden(t *testing.T) {
-	golden := loadAckGolden(t)
+	golden := testkit.LoadAckGolden(t, ackGoldenPath)
 	typed := loadAckSkips(t)
 	iterator := map[string]func(t *testing.T) ackRun{}
 	for id, s := range typed {
 		iterator[id] = func(t *testing.T) ackRun {
-			s.Transient = golden[id].transient
+			s.Transient = golden[id].Transient
 			// A display name apart from the Name, as a CKAN resource has.
 			return typedAcks(structs.File{Path: "/data/a.zip", Name: "a.zip", DisplayName: "Survey archive", Size: 42}, s)
 		}
