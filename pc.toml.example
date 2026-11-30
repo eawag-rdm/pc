@@ -15,6 +15,7 @@
 #              IsFreeOfSecrets          repository
 #              HasReadme                repository
 #              ReadMeContainsTOC        repository
+#              IsNotPublisherPDF        file
 #   scope      dispatch phases, default = the check's own
 #              (file, archive-file-list, archive-member, repository)
 #   subject    what patterns match: "name" | "path"; per scope:
@@ -35,10 +36,10 @@
 # ignoreCase is set. keywords/disallowed_names/readme_names are literal
 # strings, never regexes. A repeated [[rule.params]] block declares several
 # parameter sets on one rule. Most checks without a rule run with defaults (not
-# IsFreeOfSecrets: its synthesized rule is disabled); IsFreeOfKeywords,
-# IsValidName and HasReadme must be declared. One rule per parameter set: two
-# rules of one check binding the same parameters where they gate the same
-# strings, under the same ignoreCase, are refused.
+# IsFreeOfSecrets and IsNotPublisherPDF: their synthesized rules are disabled);
+# IsFreeOfKeywords, IsValidName and HasReadme must be declared. One rule per
+# parameter set: two rules of one check binding the same parameters where they
+# gate the same strings, under the same ignoreCase, are refused.
 #####################################################################################
 
 [general]
@@ -168,6 +169,12 @@ enabled  = false
   maxProcs = 4
   # max bytes a top-level file or archive container may have to be scanned by this rule (0 = no limit); archive members follow [general] maxArchiveFileSize
   maxFileSize = 0
+
+[[rule]]
+# Publisher's versions of journal articles: a known publisher's DOI in the PDF's own metadata
+name     = "publisher-pdfs"
+check    = "IsNotPublisherPDF"
+priority = "should"
 
 [[rule]]
 # Invalid/special characters in file names

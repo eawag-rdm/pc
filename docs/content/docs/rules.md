@@ -6,14 +6,14 @@ lede: "A rule is one named use of a check. It sets which check runs, on which fi
 
 ## What a rule is
 
-pc has nine [checks](../checks/). Rules decide how they are used. Each rule has a name, and each finding names the rule that produced it.
+pc has ten [checks](../checks/). Rules decide how they are used. Each rule has a name, and each finding names the rule that produced it.
 
 A check that takes parameters can have several rules. For example, one keyword rule can look for hard-coded paths in every file while a second one looks for other words in one folder.
 
 A check without a rule still runs. pc adds a rule named `default:<CheckName>` with the check's built-in settings, so deleting a rule does not switch a check off. There are two exceptions:
 
 - `IsFreeOfKeywords`, `IsValidName` and `HasReadme` need a rule. Without one, pc does not start.
-- `IsFreeOfSecrets` is off unless you declare a rule for it. A declared rule runs unless it sets `enabled = false`.
+- `IsFreeOfSecrets` and `IsNotPublisherPDF` are off unless you declare a rule for them. A declared rule runs unless it sets `enabled = false`.
 
 ## A first rule
 
@@ -59,7 +59,7 @@ A scope is a stage of the scan. pc has four:
 
 | Scope | What the check sees |
 |---|---|
-| `file` | One collected file or folder: its name, and for the keyword check its content. |
+| `file` | One collected file or folder: its name, and for `IsFreeOfKeywords` and `IsNotPublisherPDF` its content. |
 | `archive-file-list` | One entry of an archive's list of members: its name and path, not its content. |
 | `archive-member` | The content of an archive member. |
 | `repository` | The whole package at once. |

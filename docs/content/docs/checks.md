@@ -1,7 +1,7 @@
 ---
 title: "Checks"
 weight: 50
-lede: "pc has nine checks. Six look at one file or archive member at a time. Three look at the package as a whole. For a CKAN package, pc also checks the package metadata."
+lede: "pc has ten checks. Seven look at one file or archive member at a time. Three look at the package as a whole. For a CKAN package, pc also checks the package metadata."
 ---
 
 ## Overview
@@ -15,6 +15,7 @@ lede: "pc has nine checks. Six look at one file or archive member at a time. Thr
 | [`IsValidName`](#isvalidname) | names | `file`, `archive-file-list` | `disallowed_names` | yes |
 | [`IsFreeOfKeywords`](#isfreeofkeywords) | contents | `file`, `archive-member` | `keywords`, `info` | yes |
 | [`IsFreeOfSecrets`](#isfreeofsecrets) | contents | `repository` | `binary`, `timeoutSeconds`, `maxProcs`, `maxFileSize` | off without one |
+| [`IsNotPublisherPDF`](#isnotpublisherpdf) | contents | `file` | none | off without one |
 | [`HasReadme`](#hasreadme) | the package | `repository` | `readme_names` | yes |
 | [`ReadMeContainsTOC`](#readmecontainstoc) | the package | `repository` | none | no |
 
@@ -241,6 +242,37 @@ There is one finding per file. It names the kind of secret and the lines. **pc n
 {{< note kind="warn" title="Simple passwords are not found" >}}
 The scanner does not report short, simple passwords such as `password = hunter2`. They look too much like ordinary text. If you want those reported, add `password` as a keyword to an `IsFreeOfKeywords` rule.
 {{< /note >}}
+
+## IsNotPublisherPDF
+
+Reports a PDF that looks like a journal article as the publisher made it: its built-in metadata names the DOI of a known publisher. A publisher's version often may not be republished. An accepted manuscript is fine.
+
+The check is **off unless `pc.toml` has a rule for it**. A rule turns it on, unless the rule sets `enabled = false`. The check takes no parameters.
+
+```toml
+[[rule]]
+name     = "publisher-pdfs"
+check    = "IsNotPublisherPDF"
+priority = "should"
+```
+
+```text {title="finding"}
+papers/watres-2020.pdf
+  Looks like the publisher's version of an article (Elsevier, DOI 10.1016/j.watres.2020.115498). Check its licence before republishing; otherwise use the accepted manuscript or a DOI link.
+```
+
+### What counts
+
+- Only a file whose name ends in `.pdf`, in any case.
+- The DOI must come from the PDF's own metadata: the document's XMP packet, the Info keys `/doi`, `/WPS-ARTICLEDOI`, `/Subject` and `/Keywords`, or the Crossmark link on the first page. A DOI in the text, in a reference list or in a `doi.org` link does not count, so a report that cites papers is not reported. The XMP packet of an embedded figure does not count either.
+- The publisher must be in pc's built-in list of subscription and hybrid publishers, such as Elsevier, Springer Nature, Wiley, Taylor & Francis or the American Chemical Society. Open-access-only publishers (MDPI, Frontiers, PLOS, Copernicus, BMC), preprint servers and data repositories are not in the list.
+- A PDF whose XMP marks it as an accepted manuscript or an author's original (`jav:journal_article_version` `AM` or `AO`) is not reported. A proof (`P`) is.
+
+### How it works
+
+pc reads only the first and the last 256 KiB of the PDF and searches the raw bytes. It parses and decompresses nothing. So the check also works on PDFs over `maxPDFFileSize` or `maxPDFPages`, and it costs little time. A PDF whose metadata is compressed, or that names no DOI, is not found.
+
+A PDF inside an archive is not checked. A file that cannot be read gives no finding; the run's log notes it.
 
 ## HasReadme
 
