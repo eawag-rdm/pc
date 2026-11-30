@@ -479,7 +479,8 @@ func TestSummaryCleanOutputUnchanged(t *testing.T) {
 	const want = "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: locx\nTimestamp: 2024-01-14T10:30:00Z\n\n" +
 		"## Metadata Issues\n\n### resourcex: resx (1 issue)\n  - metax\n\n## Issues by Type\n\n" +
 		"### Checkx (2 issues)\n  - dirx/a.txt: msgx\n  ... and 1 more in \"dirx\" with \"msgx\"\n\n" +
-		"### Other (1 issue)\n  - archx.zip > innerx.txt: foundx\n\n---\nTotal: 3 issues in 3 of 3 files, 0 repository issues, 1 metadata issue\n"
+		"### Other (1 issue)\n  - archx.zip > innerx.txt: foundx\n\n---\nTotal: 3 issues in 3 of 3 files, 0 repository issues, 1 metadata issue\n" +
+		"By priority: Must fix 1, Should fix 3, Recommended to fix 0\n"
 	if got := summaryFixture("x"); got != want {
 		t.Errorf("summary changed:\ngot  %q\nwant %q", got, want)
 	}

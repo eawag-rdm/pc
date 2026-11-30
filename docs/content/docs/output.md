@@ -178,7 +178,7 @@ The blocks, from top to bottom:
 
 ![Recording of the pc terminal view: a scan runs, then the findings are browsed by file and by check.](../../img/tui.gif)
 
-The left side lists what you can look at: files with findings ("Subjects"), checks, skipped files, warnings and errors. The right side shows the details of the selected entry.
+The left side lists what you can look at: files with findings ("Subjects"), checks, skipped files, warnings and errors. The right side shows the details of the selected entry. Each finding there shows its priority, and the box at the top counts the findings per priority.
 
 | Key | Action |
 |---|---|

@@ -134,7 +134,7 @@ func (a *App) setupUI() {
 		AddItem(a.leftContent, 0, 1, true)
 
 	a.rightPanel = tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(a.info, 7, 0, false).
+		AddItem(a.info, 8, 0, false).
 		AddItem(a.detailsContent, 0, 1, false)
 
 	mainContent := tview.NewFlex().
@@ -239,10 +239,12 @@ func (a *App) updateInfo() {
 			"Timestamp: %s\n"+
 			"Files: %d  |  With findings: %d  |  Skipped: %d\n"+
 			"Findings: %d in files  |  %d repository  |  %d metadata\n"+
+			"%s\n"+
 			"Errors: %d  |  Warnings: %d",
 		stamp(a.data.Timestamp),
 		s.Files, s.FilesWithFindings, s.FilesSkipped,
 		s.FileFindings, s.RepositoryFindings, s.MetadataFindings,
+		output.PriorityCounts(s.ByPriority, priorityText),
 		len(a.data.Errors),
 		len(a.data.Warnings),
 	)
@@ -570,7 +572,7 @@ func (a *App) showSubjectDetails() {
 	// A rule's message is shown under the first finding that names the rule.
 	var shown map[string]bool
 	for i, issue := range findings {
-		sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", i+1, safeText(issue.Check)))
+		sb.WriteString(fmt.Sprintf("\n[cyan]%d.[white] %s [cyan]%s[white]\n", i+1, priorityTag(issue.Priority), safeText(issue.Check)))
 		sb.WriteString("   ")
 		sb.WriteString(safeText(issue.Message))
 		sb.WriteString("\n")
@@ -590,6 +592,24 @@ func (a *App) showSubjectDetails() {
 	}
 
 	a.detailsContent.SetText(sb.String())
+}
+
+// priorityColors colours the levels by position, most urgent first; the
+// levels past the list stay plain, so renaming a level changes nothing.
+var priorityColors = [...]string{"red", "yellow"}
+
+// priorityText is text in p's colour.
+func priorityText(p model.Priority, text string) string {
+	color := "white"
+	if i := slices.Index(model.Priorities(), p); i >= 0 && i < len(priorityColors) {
+		color = priorityColors[i]
+	}
+	return "[" + color + "]" + safeText(text) + "[white]"
+}
+
+// priorityTag is p's label in brackets and in p's colour, e.g. [Must fix].
+func priorityTag(p model.Priority) string {
+	return priorityText(p, "["+p.Label()+"]")
 }
 
 // ruleMessage is the message of the rule named name, "" when it has none.
@@ -628,7 +648,7 @@ func (a *App) showCheckDetails() {
 				continue
 			}
 			n++
-			sb.WriteString(fmt.Sprintf("\n[cyan]%d. %s[white]\n", n, label))
+			sb.WriteString(fmt.Sprintf("\n[cyan]%d.[white] %s [cyan]%s[white]\n", n, priorityTag(f.Priority), label))
 			sb.WriteString("   ")
 			sb.WriteString(safeText(f.Message))
 			sb.WriteString("\n")
@@ -889,7 +909,7 @@ func (a *App) getMetadataContent() string {
 	for _, ent := range a.data.Metadata {
 		sb.WriteString(fmt.Sprintf("\n[green]%s: %s[white]\n", safeText(ent.Kind), safeText(ent.Name)))
 		for i, issue := range ent.Findings {
-			sb.WriteString(fmt.Sprintf("[cyan]%d. %s[white]\n", i+1, safeText(issue.Check)))
+			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [cyan]%s[white]\n", i+1, priorityTag(issue.Priority), safeText(issue.Check)))
 			sb.WriteString("   ")
 			sb.WriteString(safeText(issue.Message))
 			sb.WriteString("\n")
@@ -959,6 +979,9 @@ func (a *App) getRulesContent() string {
 		sb.WriteString("[dim]Check: ")
 		sb.WriteString(safeText(rule.Check))
 		sb.WriteString("[white]\n")
+		sb.WriteString("[dim]Priority:[white] ")
+		sb.WriteString(priorityText(rule.Priority, rule.Priority.Label()))
+		sb.WriteString("\n")
 		for i, hit := range hits[rule.Rule] {
 			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [dim](%d)[white]\n", i+1, hit.label, hit.n))
 		}

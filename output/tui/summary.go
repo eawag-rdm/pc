@@ -128,6 +128,7 @@ func (sg *summaryGenerator) generate() string {
 	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s\n",
 		plural(counts.FileFindings, "issue"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),
 		plural(counts.RepositoryFindings, "repository issue"), plural(counts.MetadataFindings, "metadata issue")))
+	sb.WriteString("By priority: " + output.PriorityCounts(counts.ByPriority, nil) + "\n")
 
 	return sb.String()
 }
