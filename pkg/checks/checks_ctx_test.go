@@ -48,9 +48,14 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 		}
 	}
 
-	// one_of_each holds the keyword "password" in more than one member, so a cut
-	// between members is observable as a shorter finding list.
-	archive := structs.File{Path: "../../testdata/archives/one_of_each.zip", Name: "one_of_each.zip", DisplayName: "one_of_each.zip", IsArchive: true}
+	// Five small members, each holding the keyword "password", so a cut between
+	// members is observable as a shorter finding list.
+	var members []testkit.Member
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
+		members = append(members, testkit.Member{name, "the password of " + name + "\n"})
+	}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "five.zip"), members...)
+	archive := structs.File{Path: path, Name: "five.zip", DisplayName: "five.zip", IsArchive: true}
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember)
 
 	findings := func(ctx context.Context) []string {
