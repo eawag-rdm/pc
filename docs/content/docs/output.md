@@ -205,7 +205,7 @@ The view needs a terminal. In a script or over SSH without a terminal, use `-pla
 pc -config demo.toml -location demo-package -no-tui -html report.html
 ```
 
-The report shows the same findings, skips, counts and rule messages as the other outputs. [Open the report for the demo package](../../demo/report.html).
+The report shows the same findings, skips, counts, priorities and rule messages as the other outputs. [Open the report for the demo package](../../demo/report.html).
 
 - `-html` can be combined with every other output. With `-no-tui` pc writes the file and prints nothing to stdout.
 - The line `HTML report generated: report.html` goes to stderr.

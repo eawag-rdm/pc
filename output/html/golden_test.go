@@ -181,7 +181,7 @@ const out = { timers: queue.length, rows: rows().length, overview: byId('insp').
 if (cfg.script) out.custom = new Function('api', cfg.script)(api);
 api.drain();
 const html = out.html = { list: byId('list').innerHTML,
-  stats: byId('sum').innerHTML, skippedCount: String(byId('n-skipped').textContent),
+  stats: byId('sum').innerHTML, priorities: byId('pri').innerHTML, skippedCount: String(byId('n-skipped').textContent),
   counts: [byId('cTot'), byId('cFind'), byId('cSkip')].map(e => e.textContent).join('/') };
 Object.keys(cfg.show || {}).forEach(key => { api.click(api.row(cfg.show[key])); html[key] = byId('insp').innerHTML; });
 api.click(rows().length - 1);
@@ -282,6 +282,12 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"list", `<li class="row repo">`, ""},
 		{"stats", `<li class=""><b>12</b><span>Files</span></li>`, ""},
 		{"stats", `<li class="s"><b>4</b><span>Skipped files</span></li>`, ""},
+		// The findings per priority, the levels coloured by position.
+		{"priorities", `<li class="p0"><b>5</b><span>Must fix</span></li><li class="p1"><b>6</b><span>Should fix</span></li><li class="p2"><b>4</b><span>Recommended to fix</span></li>`, ""},
+		{"a", `<b>IsFreeOfKeywords</b><em class="pr p1">Should fix</em><span>`, ""},
+		{"b", `<b>IsFreeOfKeywords</b><em class="pr p0">Must fix</em><span>`, ""},
+		{"metadata", `<b>Required</b><em class="pr p0">Must fix</em>`, ""},
+		{"rules", `<code>IsValidName</code><em class="pr p2">Recommended to fix</em></span>`, ""},
 		{"skippedCount", "4", ""}, // files_skipped, not the skip notices
 		{"checks", `data-kind="check" data-n="0"`, ""},
 		{"byCheck", "No ReadMe file found in the package.", ""},

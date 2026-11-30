@@ -13,7 +13,7 @@
             is fetched: the report is one file and opens without a network. */
 :root{
   --bg:#e9edf1; --sheet:#ffffff; --ink:#0f1a24; --dim:#4d5b68; --hair:#0f1a2426;
-  --mark:#ffd21f; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0;
+  --mark:#ffd21f; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0; --warn:#9a5b00;
   --disp:"Red Hat Display","Avenir Next","Segoe UI",system-ui,sans-serif;
   --body:"Red Hat Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
@@ -22,12 +22,12 @@
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
-  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5;
+  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --warn:#f2b84b;
   color-scheme:dark;
 }}
 :root[data-theme=dark]{
   --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
-  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5;
+  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --warn:#f2b84b;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
@@ -55,6 +55,10 @@ h2{font:900 clamp(1.4rem,2.4vw,1.9rem)/1.1 var(--disp);letter-spacing:-.02em;mar
 .sum b{display:block;font:900 1.9rem/1.1 var(--disp);letter-spacing:-.02em}
 .sum span{display:block;font:700 .7rem/1.3 var(--body);letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
 .sum .f b{color:var(--find)}.sum .s b{color:var(--skip)}.sum .z b{color:var(--dim)}
+/* the findings per priority, under the counts; the levels are coloured by position */
+.sum.pri{margin-top:calc(-1 * clamp(20px,3vw,32px));border-top:0}
+.sum .p0 b,.pr.p0{color:var(--find)}.sum .p1 b,.pr.p1{color:var(--warn)}
+.pr{font:600 .68rem var(--body);letter-spacing:.05em;text-transform:uppercase;font-style:normal;padding:1px 6px;margin-left:.6em;border:1.5px solid currentColor;color:var(--dim);white-space:nowrap}
 
 /* the files and the evidence panel */
 .bed{border:2px solid var(--ink);background:var(--sheet);min-width:0}
@@ -167,6 +171,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <main>
 <h1>{{.Title}}</h1>
 <ul class="sum" id="sum" aria-label="Summary"></ul>
+<ul class="sum pri" id="pri" aria-label="Findings by priority"></ul>
 
 <div class="bed" id="bed" aria-label="The files of this report, with what pc found in each">
   <div class="bedhead">
@@ -224,6 +229,17 @@ const repository = scanData.repository || {};
 const summary = scanData.summary || {};
 const checks = list(scanData.checks);
 const rules = list(scanData.rules);
+
+// The priority levels, most urgent first, with their labels: from Go
+const priorities = list({{priorities}});
+const priorityRank = new Map(priorities.map((level, i) => [level.priority, i]));
+
+// A priority's badge; nothing for a priority the page does not know
+function priorityHtml(name) {
+  const i = priorityRank.get(name);
+  if (i === undefined) return '';
+  return '<em class="pr p' + i + '">' + escapeHtml(priorities[i].label) + '</em>';
+}
 
 // Each rule's message by rule name; rules without one are absent
 const ruleMessages = new Map();
@@ -350,7 +366,7 @@ function allRows() {
 // ---- the evidence panel ------------------------------------------------------
 function findingHtml(finding, head) {
   const names = list(finding.rules);
-  let html = '<li class="f"><i>finding</i><div>' + head + '<span>' + escapeHtml(finding.message) + '</span>';
+  let html = '<li class="f"><i>finding</i><div>' + head + priorityHtml(finding.priority) + '<span>' + escapeHtml(finding.message) + '</span>';
   if (names.length) html += '<span class="rl">' + escapeHtml('Rules: ' + names.join(', ')) + '</span>';
   names.forEach(name => {
     if (ruleMessages.has(name)) {
@@ -562,7 +578,7 @@ function sectionHtml(name) {
       return html || '<p class="none">No checks reported a finding.</p>';
     case 'rules':
       rules.forEach((rule, n) => {
-        html += lazyGroup('rule', n, '<span><b>' + escapeHtml(rule.rule) + '</b><code>' + escapeHtml(rule.check) + '</code></span>' +
+        html += lazyGroup('rule', n, '<span><b>' + escapeHtml(rule.rule) + '</b><code>' + escapeHtml(rule.check) + '</code>' + priorityHtml(rule.priority) + '</span>' +
           countTag(rule.findings) + (rule.message ? '<span class="rmsg">' + escapeHtml(rule.message) + '</span>' : ''));
       });
       return html || '<p class="none">No rule findings.</p>';
@@ -615,6 +631,11 @@ function drawSummary() {
   $('sum').innerHTML = stats.map(stat =>
     '<li class="' + (stat[1] ? stat[2] : 'z') + '"><b>' + stat[1] + '</b><span>' + stat[0] + '</span></li>'
   ).join('');
+  $('pri').innerHTML = list(summary.by_priority).filter(count => priorityRank.has(count.priority)).map(count => {
+    const i = priorityRank.get(count.priority);
+    return '<li class="' + (count.findings ? 'p' + i : 'z') + '"><b>' + Number(count.findings) + '</b><span>' +
+      escapeHtml(priorities[i].label) + '</span></li>';
+  }).join('');
   $('n-checks').textContent = checks.length;
   $('n-rules').textContent = rules.length;
   $('n-metadata').textContent = list(scanData.metadata).length;

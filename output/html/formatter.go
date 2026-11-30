@@ -2,12 +2,14 @@ package html
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/eawag-rdm/pc/model"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
 )
@@ -41,7 +43,7 @@ func (h *Formatter) GenerateReport(r *report.Report, outputPath string) error {
 	}
 
 	// Create the HTML template
-	tmpl := template.Must(template.New("report").Parse(htmlTemplate))
+	tmpl := template.Must(template.New("report").Funcs(template.FuncMap{"priorities": priorities}).Parse(htmlTemplate))
 
 	// Ensure output directory exists
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
@@ -61,6 +63,21 @@ func (h *Formatter) GenerateReport(r *report.Report, outputPath string) error {
 	}
 
 	return nil
+}
+
+// priorities is the levels, most urgent first, with their labels, as a JSON
+// list for the page to show the document's priority names by.
+func priorities() (template.JS, error) {
+	type level struct {
+		Priority string `json:"priority"`
+		Label    string `json:"label"`
+	}
+	levels := make([]level, 0, len(model.Priorities()))
+	for _, p := range model.Priorities() {
+		levels = append(levels, level{p.String(), p.Label()})
+	}
+	out, err := json.Marshal(levels)
+	return template.JS(out), err
 }
 
 // htmlTemplate is the page: the report's files as a list beside a panel that
