@@ -160,7 +160,7 @@ func main() {
 			outputError("collector_error", "Please provide a CKAN package name (use the location flag '-location')")
 			os.Exit(1)
 		}
-		client, err := sources.NewCkanClient(generalConfig.CKAN)
+		client, err := sources.NewCKANClient(generalConfig.CKAN)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)

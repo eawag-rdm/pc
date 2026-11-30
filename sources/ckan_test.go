@@ -11,7 +11,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eawag-rdm/pc/config"
 )
+
+// newClient returns the client for a CKAN at url.
+func newClient(t *testing.T, url string, verify bool) *CKANClient {
+	t.Helper()
+	c, err := NewCKANClient(&config.CKANConfig{URL: url, Verify: verify, StoragePath: "/srv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
 
 // TestPackageShow_SuccessAndEscaping asserts the happy path returns the
 // result object and query-escapes the package id.
@@ -23,7 +35,7 @@ func TestPackageShow_SuccessAndEscaping(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pkg, err := New(srv.URL, false).PackageShow(context.Background(), "a&evil=1", "")
+	pkg, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "a&evil=1", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -52,7 +64,7 @@ func TestModifiedAt_SuccessAndEscaping(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	modified, ok, err := New(srv.URL, false).ModifiedAt(context.Background(), "a&evil=1", "probe-token")
+	modified, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "a&evil=1", "probe-token")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -102,7 +114,7 @@ func TestModifiedAt_SolrTermEscaping(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, err := New(srv.URL, false).ModifiedAt(context.Background(), `a" OR name:*`, ""); err != nil {
+	if _, _, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), `a" OR name:*`, ""); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if want := `(name:"a\" OR name:*" OR id:"a\" OR name:*")`; gotFq != want {
@@ -132,7 +144,7 @@ func TestModifiedAt_UnusableResults(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			modified, ok, err := New(srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
+			modified, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
 			if err != nil {
 				t.Errorf("an ambiguous search is not an error, got %v", err)
 			}
@@ -155,13 +167,13 @@ func TestModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := New(srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
+		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
-		var ckanErr *Error
+		var ckanErr *CKANError
 		if !errors.As(err, &ckanErr) {
-			t.Fatalf("expected *Error, got %T (%v)", err, err)
+			t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 		}
 		if ckanErr.StatusCode != http.StatusInternalServerError {
 			t.Errorf("StatusCode = %d, want 500", ckanErr.StatusCode)
@@ -174,7 +186,7 @@ func TestModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := New(srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
+		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
@@ -191,13 +203,13 @@ func TestModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := New(srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
+		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
-		var ckanErr *Error
+		var ckanErr *CKANError
 		if !errors.As(err, &ckanErr) {
-			t.Fatalf("expected *Error, got %T (%v)", err, err)
+			t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 		}
 		if ckanErr.Detail != unusableDetailSearchMalformedJSON {
 			t.Errorf("Detail = %q, want %q", ckanErr.Detail, unusableDetailSearchMalformedJSON)
@@ -210,13 +222,13 @@ func TestModifiedAt_Failures(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, ok, err := New(srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
+		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
 		if ok {
 			t.Error("a failed probe must not be usable")
 		}
-		var ckanErr *Error
+		var ckanErr *CKANError
 		if !errors.As(err, &ckanErr) {
-			t.Fatalf("expected *Error, got %T (%v)", err, err)
+			t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 		}
 		if ckanErr.Detail != unusableDetailSearchNoResult {
 			t.Errorf("Detail = %q, want %q", ckanErr.Detail, unusableDetailSearchNoResult)
@@ -236,7 +248,7 @@ func TestCallNeverLeaksToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := New(srv.URL, true)
+	client := newClient(t, srv.URL, true)
 
 	_, reqErr := client.PackageShow(context.Background(), "secret-package", secretToken)
 
@@ -249,7 +261,7 @@ func TestCallNeverLeaksToken(t *testing.T) {
 }
 
 // TestCallReturnsError asserts the single package_show call surfaces a
-// structured *Error carrying the effective HTTP status, including the
+// structured *CKANError carrying the effective HTTP status, including the
 // HTTP-200-with-success:false case which CKAN uses for authorization/not-found
 // (spec §3, §5). The error message never leaks the token or the URL.
 func TestCallReturnsError(t *testing.T) {
@@ -300,13 +312,13 @@ func TestCallReturnsError(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+			_, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
 			if err == nil {
 				t.Fatalf("expected an error, got nil")
 			}
-			var ckanErr *Error
+			var ckanErr *CKANError
 			if !errors.As(err, &ckanErr) {
-				t.Fatalf("expected *Error, got %T (%v)", err, err)
+				t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 			}
 			if ckanErr.StatusCode != tt.wantStatus {
 				t.Errorf("StatusCode = %d, want %d", ckanErr.StatusCode, tt.wantStatus)
@@ -322,19 +334,19 @@ func TestCallReturnsError(t *testing.T) {
 }
 
 // TestCallTransportError asserts a connection failure surfaces a transport
-// *Error (mapped to ckan_unavailable by the server), with no secret leak.
+// *CKANError (mapped to ckan_unavailable by the server), with no secret leak.
 func TestCallTransportError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	client := New(srv.URL, false)
+	client := newClient(t, srv.URL, false)
 	srv.Close() // close so the connection is refused
 
 	_, err := client.PackageShow(context.Background(), "secret-pkg", "secret-token")
 	if err == nil {
 		t.Fatalf("expected a transport error, got nil")
 	}
-	var ckanErr *Error
+	var ckanErr *CKANError
 	if !errors.As(err, &ckanErr) {
-		t.Fatalf("expected *Error, got %T (%v)", err, err)
+		t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 	}
 	if !ckanErr.Transport {
 		t.Errorf("expected Transport=true, got %+v", ckanErr)
@@ -345,7 +357,7 @@ func TestCallTransportError(t *testing.T) {
 }
 
 // TestCallBodyReadFailure asserts that a connection dying mid-body (HTTP 200
-// received, but the response body cut short) surfaces a transport *Error -
+// received, but the response body cut short) surfaces a transport *CKANError -
 // the same class as a failed dial - rather than a raw read error the server
 // would map to internal_error.
 func TestCallBodyReadFailure(t *testing.T) {
@@ -358,13 +370,13 @@ func TestCallBodyReadFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+	_, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
 	if err == nil {
 		t.Fatalf("expected a transport error, got nil")
 	}
-	var ckanErr *Error
+	var ckanErr *CKANError
 	if !errors.As(err, &ckanErr) {
-		t.Fatalf("expected *Error, got %T (%v)", err, err)
+		t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 	}
 	if !ckanErr.Transport {
 		t.Errorf("expected Transport=true, got %+v", ckanErr)
@@ -375,7 +387,7 @@ func TestCallBodyReadFailure(t *testing.T) {
 }
 
 // TestCallOversizedBody asserts that a response body exceeding
-// maxResponseBytes is rejected as an UNUSABLE *Error instead of being
+// maxResponseBytes is rejected as an UNUSABLE *CKANError instead of being
 // read into memory unbounded. It is deliberately not a transport error: a
 // response did arrive (nothing failed at the socket level), it is simply
 // unusable - the server maps both to ckan_unavailable but logs them apart.
@@ -390,13 +402,13 @@ func TestCallOversizedBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+	_, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
 	if err == nil {
 		t.Fatalf("expected an error, got nil")
 	}
-	var ckanErr *Error
+	var ckanErr *CKANError
 	if !errors.As(err, &ckanErr) {
-		t.Fatalf("expected *Error, got %T (%v)", err, err)
+		t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 	}
 	if !ckanErr.Unusable {
 		t.Errorf("expected Unusable=true, got %+v", ckanErr)
@@ -417,7 +429,7 @@ func TestCallOversizedBody(t *testing.T) {
 
 // TestPackageShowUnusableBody asserts a CKAN 200 whose body cannot be used -
 // malformed JSON, or valid JSON with no "result" object - surfaces a structured
-// *Error{Unusable:true} rather than a bare fmt.Errorf. This is what lets the
+// *CKANError{Unusable:true} rather than a bare fmt.Errorf. This is what lets the
 // server classify it as an upstream condition (ckan_unavailable, no admin
 // alert). Error() must carry the safe Detail (the CLI prints it and has no
 // server log to fall back on) and must leak neither the token nor the URL.
@@ -438,13 +450,13 @@ func TestPackageShowUnusableBody(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, err := New(srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
+			_, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
 			if err == nil {
 				t.Fatalf("expected an error for an unusable body, got nil")
 			}
-			var ckanErr *Error
+			var ckanErr *CKANError
 			if !errors.As(err, &ckanErr) {
-				t.Fatalf("expected *Error, got %T (%v)", err, err)
+				t.Fatalf("expected *CKANError, got %T (%v)", err, err)
 			}
 			if !ckanErr.Unusable {
 				t.Errorf("expected Unusable=true, got %+v", ckanErr)
@@ -472,7 +484,7 @@ func TestPackageShowUnusableBody(t *testing.T) {
 // TestCallContextDeadlineAborts asserts that an expired/cancelled context
 // aborts the in-flight CKAN call instead of blocking on a hung socket: against a
 // server that never responds, Request returns promptly (well before any
-// server-side WriteTimeout) with a transport *Error (spec §2). Without
+// server-side WriteTimeout) with a transport *CKANError (spec §2). Without
 // http.NewRequestWithContext this test would hang.
 func TestCallContextDeadlineAborts(t *testing.T) {
 	block := make(chan struct{})
@@ -488,15 +500,15 @@ func TestCallContextDeadlineAborts(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := New(srv.URL, false).PackageShow(ctx, "hang-pkg", "secret-token")
+	_, err := newClient(t, srv.URL, false).PackageShow(ctx, "hang-pkg", "secret-token")
 	elapsed := time.Since(start)
 
 	if err == nil {
 		t.Fatalf("expected a transport error from the cancelled context, got nil")
 	}
-	var ckanErr *Error
+	var ckanErr *CKANError
 	if !errors.As(err, &ckanErr) || !ckanErr.Transport {
-		t.Fatalf("expected a transport *Error, got %T (%v)", err, err)
+		t.Fatalf("expected a transport *CKANError, got %T (%v)", err, err)
 	}
 	// The deadline is 100ms; allow generous slack but prove it did not hang.
 	if elapsed > 5*time.Second {
@@ -523,7 +535,7 @@ func TestCallReusesConnection(t *testing.T) {
 		ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
 			GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
 		})
-		if _, err := New(srv.URL, false).PackageShow(ctx, "pkg", ""); err != nil {
+		if _, err := newClient(t, srv.URL, false).PackageShow(ctx, "pkg", ""); err != nil {
 			t.Fatalf("PackageShow failed: %v", err)
 		}
 		return reused
@@ -548,13 +560,13 @@ func TestCallVerifyTLSSelectsVerifyingClient(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, true).PackageShow(context.Background(), "pkg", "")
-	var ckanErr *Error
+	_, err := newClient(t, srv.URL, true).PackageShow(context.Background(), "pkg", "")
+	var ckanErr *CKANError
 	if !errors.As(err, &ckanErr) || !ckanErr.Transport {
 		t.Fatalf("verifyTLS=true against a self-signed cert: want transport Error, got %v", err)
 	}
 
-	if _, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", ""); err != nil {
+	if _, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "pkg", ""); err != nil {
 		t.Fatalf("verifyTLS=false against a self-signed cert: want success, got %v", err)
 	}
 }
@@ -570,7 +582,7 @@ func TestPackageShowDecodesLeniently(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pkg, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", "")
+	pkg, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "pkg", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -615,7 +627,7 @@ func TestPackageShowExactKeys(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pkg, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", "")
+	pkg, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "pkg", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -649,29 +661,29 @@ func TestPackageShowExactKeys(t *testing.T) {
 func TestPackageShowEnvelope(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
-		want Error // zero: a usable package without resources
+		want CKANError // zero: a usable package without resources
 	}{
-		"array body":         {`[1]`, Error{Unusable: true, Detail: unusableDetailMalformedJSON}},
-		"null body":          {`null`, Error{Unusable: true, Detail: unusableDetailNoResult}},
-		"string result":      {`{"success":true,"result":"x"}`, Error{Unusable: true, Detail: unusableDetailNoResult}},
-		"null result":        {`{"success":true,"result":null}`, Error{Unusable: true, Detail: unusableDetailNoResult}},
-		"error not a table":  {`{"success":false,"error":"x","result":{}}`, Error{StatusCode: http.StatusInternalServerError, StatusFromBody: true}},
-		"resources a string": {`{"success":true,"result":{"resources":"none"}}`, Error{}},
-		"huge unread number": {`{"success":true,"result":{"extra":1e400}}`, Error{}},
+		"array body":         {`[1]`, CKANError{Unusable: true, Detail: unusableDetailMalformedJSON}},
+		"null body":          {`null`, CKANError{Unusable: true, Detail: unusableDetailNoResult}},
+		"string result":      {`{"success":true,"result":"x"}`, CKANError{Unusable: true, Detail: unusableDetailNoResult}},
+		"null result":        {`{"success":true,"result":null}`, CKANError{Unusable: true, Detail: unusableDetailNoResult}},
+		"error not a table":  {`{"success":false,"error":"x","result":{}}`, CKANError{StatusCode: http.StatusInternalServerError, StatusFromBody: true}},
+		"resources a string": {`{"success":true,"result":{"resources":"none"}}`, CKANError{}},
+		"huge unread number": {`{"success":true,"result":{"extra":1e400}}`, CKANError{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				io.WriteString(w, tc.body)
 			}))
 			defer srv.Close()
-			pkg, err := New(srv.URL, false).PackageShow(context.Background(), "pkg", "")
-			if tc.want == (Error{}) {
+			pkg, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "pkg", "")
+			if tc.want == (CKANError{}) {
 				if err != nil || pkg == nil || pkg.Resources != nil {
 					t.Fatalf("want a package without resources, got %+v, %v", pkg, err)
 				}
 				return
 			}
-			var ckanErr *Error
+			var ckanErr *CKANError
 			if !errors.As(err, &ckanErr) || *ckanErr != tc.want {
 				t.Fatalf("err = %v, want %+v", err, tc.want)
 			}

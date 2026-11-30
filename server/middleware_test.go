@@ -116,7 +116,7 @@ func TestExtractToken_CaseInsensitiveBearer(t *testing.T) {
 // TestRequestContext_GeneratesIDAndHeader verifies the middleware generates a
 // request_id, exposes it via context, and echoes it in X-Request-Id.
 func TestRequestContext_GeneratesIDAndHeader(t *testing.T) {
-	handler := NewHandler(&config.Config{Server: &config.ServerConfig{ContactMessage: "C"}}, Config{}, discardLogger(), testPlan(&config.Config{Server: &config.ServerConfig{ContactMessage: "C"}}))
+	handler := testHandler(&config.Config{Server: &config.ServerConfig{ContactMessage: "C"}}, discardLogger())
 
 	var ctxID string
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +152,7 @@ func TestAccessLog_NeverLogsToken(t *testing.T) {
 	var mu sync.Mutex
 	logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
 
-	handler := NewHandler(&config.Config{Server: &config.ServerConfig{LogClientIP: true}}, Config{}, logger, testPlan(&config.Config{Server: &config.ServerConfig{LogClientIP: true}}))
+	handler := testHandler(&config.Config{Server: &config.ServerConfig{LogClientIP: true}}, logger)
 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Token is in the context, as it would be after ExtractToken.
@@ -207,7 +207,7 @@ func corsHandler(origin string) *Handler {
 	cfg := &config.Config{
 		Server: &config.ServerConfig{AllowedOrigins: []string{origin}},
 	}
-	return NewHandler(cfg, Config{}, discardLogger(), testPlan(cfg))
+	return testHandler(cfg, discardLogger())
 }
 
 // TestCORS_PreflightAllowedOrigin asserts an OPTIONS preflight from an allowed
@@ -337,7 +337,7 @@ func containsString(vs []string, s string) bool {
 // X-Request-Id header RequestContext sets) and it must equal the header value
 // (spec §3).
 func TestRecover_PanicBecomesInternalError(t *testing.T) {
-	h := NewHandler(&config.Config{Server: &config.ServerConfig{}}, Config{}, discardLogger(), testPlan(&config.Config{Server: &config.ServerConfig{}}))
+	h := testHandler(&config.Config{Server: &config.ServerConfig{}}, discardLogger())
 
 	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("kaboom")
@@ -384,7 +384,7 @@ func TestRecover_PanicBecomesInternalError(t *testing.T) {
 func TestRecover_PanicLogCarriesRequestID(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	h := NewHandler(&config.Config{Server: &config.ServerConfig{}}, Config{}, logger, testPlan(&config.Config{Server: &config.ServerConfig{}}))
+	h := testHandler(&config.Config{Server: &config.ServerConfig{}}, logger)
 
 	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("kaboom")
@@ -497,7 +497,7 @@ func TestEnforceKnownRoutes_KnownRoutePassesThrough(t *testing.T) {
 }
 
 func TestDraining_RejectsNewRequests(t *testing.T) {
-	h := NewHandler(&config.Config{Server: &config.ServerConfig{}}, Config{}, discardLogger(), testPlan(&config.Config{Server: &config.ServerConfig{}}))
+	h := testHandler(&config.Config{Server: &config.ServerConfig{}}, discardLogger())
 
 	called := false
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -556,7 +556,7 @@ func TestAccessLog_SkipsSuccessfulProbes(t *testing.T) {
 			var buf bytes.Buffer
 			var mu sync.Mutex
 			logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
-			handler := NewHandler(&config.Config{Server: &config.ServerConfig{}}, Config{}, logger, testPlan(&config.Config{Server: &config.ServerConfig{}}))
+			handler := testHandler(&config.Config{Server: &config.ServerConfig{}}, logger)
 
 			inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tt.status)
@@ -608,7 +608,7 @@ func TestAccessLog_RealIP(t *testing.T) {
 			var mu sync.Mutex
 			logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
 			cfg := &config.Config{Server: &config.ServerConfig{LogClientIP: tt.logClientIP}}
-			handler := NewHandler(cfg, Config{}, logger, testPlan(cfg))
+			handler := testHandler(cfg, logger)
 
 			inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
@@ -654,7 +654,7 @@ func allowlistHandler(t *testing.T, srv *config.ServerConfig, cidrs ...string) *
 	if srv == nil {
 		t.Fatal("allowlistHandler needs a [server] config; without one no limiter is built")
 	}
-	h := NewHandler(&config.Config{Server: srv}, Config{}, discardLogger(), testPlan(&config.Config{Server: srv}))
+	h := testHandler(&config.Config{Server: srv}, discardLogger())
 	if h.limiter != nil {
 		proxies, err := parsePrefixList("trustedProxies", srv.TrustedProxies)
 		if err != nil {

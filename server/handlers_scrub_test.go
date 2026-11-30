@@ -39,7 +39,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 		nameOnly("broken.zip", "Check IsFreeOfKeywords on file 'broken.zip' failed: internal error"),
 	)
 
-	h := NewHandler(&config.Config{}, Config{}, discardLogger(), testPlan(&config.Config{}))
+	h := testHandler(&config.Config{}, discardLogger())
 	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)
 
 	if len(soft) != 3 {
@@ -94,7 +94,7 @@ func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 		diag(archive, "archive"), diag(member, "member"),
 	}
 
-	h := NewHandler(&config.Config{}, Config{}, discardLogger(), testPlan(&config.Config{}))
+	h := testHandler(&config.Config{}, discardLogger())
 	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)
 
 	var got []string

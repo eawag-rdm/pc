@@ -101,7 +101,7 @@ func contractHandler(t *testing.T, cacheable bool) (h *Handler, storage string) 
 	ckan, storage := contractCKAN(t)
 	cfg := ckanPCConfig(ckan.URL)
 	cfg.CKAN.StoragePath = storage
-	return NewHandler(cfg, Config{}, discardLogger(), fixturePlan(f)), storage
+	return testHandlerWithPlan(cfg, discardLogger(), fixturePlan(f)), storage
 }
 
 // fixturePaths is every File.Path the fixture hands the server: its files,

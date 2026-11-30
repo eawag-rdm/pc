@@ -108,7 +108,7 @@ func (rc *readinessChecker) isReady() bool {
 
 // probeCKAN reports whether the CKAN Action API is reachable (sources.Ping),
 // bounded by readinessProbeTimeout. No client (no CKAN URL) is not reachable.
-func probeCKAN(ctx context.Context, c *sources.Client) bool {
+func probeCKAN(ctx context.Context, c *sources.CKANClient) bool {
 	if c == nil {
 		return false
 	}

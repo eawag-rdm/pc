@@ -43,8 +43,8 @@ var packageIDPattern = regexp.MustCompile(`^[a-z0-9_-]{2,100}$`)
 type Handler struct {
 	pcConfig  *config.Config
 	serverCfg Config
-	// ckan is the client for the configured CKAN; nil without a CKAN URL.
-	ckan *sources.Client
+	// ckan is the client for the configured CKAN; nil in handler tests without one.
+	ckan *sources.CKANClient
 
 	// logger is the slog JSON handler used for request/access and lifecycle
 	// logging. It is never used for check Messages.
@@ -119,8 +119,8 @@ type Handler struct {
 // all, and the result would be a clean report - cached as such. Construction
 // panics on a nil plan. The two [server] CIDR lists are NOT wired here: server.New
 // parses them and installs the trusted-proxy prefixes and the client allow-list
-// on the constructed handler.
-func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, plan *checks.Plan) *Handler {
+// on the constructed handler. ckan is the client for the configured CKAN.
+func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) *Handler {
 	if plan == nil {
 		panic("server: NewHandler requires a compiled *checks.Plan")
 	}
@@ -156,6 +156,7 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 	h := &Handler{
 		pcConfig:         pcConfig,
 		serverCfg:        serverCfg,
+		ckan:             ckan,
 		logger:           logger,
 		plan:             plan,
 		rules:            report.RulesFrom(plan.RuleMessages()),
@@ -166,9 +167,6 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 		analysisBusyWait: busyWait,
 		allowedOrigins:   allowedOrigins,
 		alerter:          alerter,
-	}
-	if pcConfig != nil && pcConfig.CKAN != nil && pcConfig.CKAN.URL != "" {
-		h.ckan = sources.New(pcConfig.CKAN.URL, pcConfig.CKAN.Verify)
 	}
 	h.readiness = newReadinessChecker(h)
 	return h
@@ -426,7 +424,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	scanLog := &model.Logger{}
 
 	// The package data comes from ONE call: package_show. Its outcome (a
-	// MalformedResourceError, a structured sources.Error, the
+	// MalformedResourceError, a structured sources.CKANError, the
 	// ErrResourceUnreadable sentinel, or a transport error) maps to the
 	// catalogue (spec §5) - the probe above maps nothing. A genuinely absent /
 	// private-unauthorized package is a CKAN 404 surfaced here as
@@ -710,7 +708,7 @@ func mapCKANError(err error) (code, msg string) {
 	if errors.Is(err, sources.ErrResourceUnreadable) {
 		return CodeResourceUnreadable, ""
 	}
-	var ckanErr *sources.Error
+	var ckanErr *sources.CKANError
 	if errors.As(err, &ckanErr) {
 		if ckanErr.Transport {
 			return CodeCKANUnavailable, ""
@@ -791,7 +789,7 @@ func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, 
 	case errors.Is(err, sources.ErrResourceUnreadable):
 		attrs = append(attrs, slog.String("transport_error_class", "resource_unreadable"))
 	default:
-		var ckanErr *sources.Error
+		var ckanErr *sources.CKANError
 		if errors.As(err, &ckanErr) {
 			switch {
 			case ckanErr.Transport:

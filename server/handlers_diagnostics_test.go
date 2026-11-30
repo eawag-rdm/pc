@@ -56,7 +56,7 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
-	handler := NewHandler(pcConfig, Config{}, logger, testPlan(pcConfig))
+	handler := testHandler(pcConfig, logger)
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
 	req = withRequestContext(req, "REQ-DIAG", DefaultContactMessage)
@@ -117,7 +117,7 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 		}
 	}
 
-	handler := NewHandler(pcConfig, Config{}, slog.New(slog.NewJSONHandler(io.Discard, nil)), testPlan(pcConfig))
+	handler := testHandler(pcConfig, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
 	req = withRequestContext(req, "REQ-RULES", DefaultContactMessage)

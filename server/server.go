@@ -11,6 +11,7 @@ import (
 
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/sources"
 )
 
 // writeTimeoutMargin is added to the configured request timeout to derive the
@@ -59,6 +60,10 @@ func New(cfg Config) (*Server, error) {
 	if err := validateCKANCollector(pcConfig); err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
+	ckan, err := sources.NewCKANClient(pcConfig.CKAN)
+	if err != nil {
+		return nil, fmt.Errorf("invalid PC config: %w", err)
+	}
 
 	// Compile the rules once, here: an include/exclude pattern that does not
 	// compile, an unknown section or a wrong-typed parameter is an operator
@@ -99,7 +104,7 @@ func New(cfg Config) (*Server, error) {
 	logger.Info("ignoring [collector.CkanCollector] token: the server authenticates CKAN calls with per-request Bearer tokens only")
 
 	// Create handler
-	handler := NewHandler(pcConfig, cfg, logger, plan)
+	handler := NewHandler(pcConfig, cfg, logger, plan, ckan)
 	handler.allowedClients = allowedClients
 	if len(allowedClients) > 0 {
 		logger.Info("client allow-list enabled", slog.Int("entries", len(allowedClients)))

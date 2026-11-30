@@ -294,7 +294,7 @@ func TestCKANCollectorMissingAttrsNoPanic(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewCkanClient(&config.CKANConfig{URL: "http://example.invalid", Missing: tt.missing})
+			_, err := NewCKANClient(&config.CKANConfig{URL: "http://example.invalid", Missing: tt.missing})
 			if err == nil {
 				t.Fatalf("expected an error, got nil")
 			}
@@ -311,7 +311,7 @@ func TestCKANCollectorMissingAttrsNoPanic(t *testing.T) {
 // containment check.
 func TestCKANCollectorEmptyAttrsRefused(t *testing.T) {
 	for _, url := range []string{"", "  "} {
-		_, err := NewCkanClient(&config.CKANConfig{URL: url, StoragePath: "/srv"})
+		_, err := NewCKANClient(&config.CKANConfig{URL: url, StoragePath: "/srv"})
 		if err == nil || err.Error() != "url attribute must be a non-empty string" {
 			t.Errorf("url %q: err = %v, want the empty url named", url, err)
 		}
@@ -328,7 +328,7 @@ func TestCKANCollectorEmptyAttrsRefused(t *testing.T) {
 // [collector.CkanCollector] section yields a clean error instead of a nil
 // dereference.
 func TestCKANCollectorMissingSectionNoPanic(t *testing.T) {
-	_, clientErr := NewCkanClient(nil)
+	_, clientErr := NewCKANClient(nil)
 	_, collectErr := CollectCKAN(&Package{}, nil)
 	for _, err := range []error{clientErr, collectErr} {
 		if err == nil || !strings.Contains(err.Error(), "CkanCollector configuration is missing") {

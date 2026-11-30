@@ -240,29 +240,6 @@ func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath
 
 var errCKANSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
 
-// NewCkanClient returns the CKAN client for the [collector.CkanCollector]
-// settings, refusing a section without url, token or verify, or with an empty
-// url. The server
-// refuses an incomplete section at boot (validateCKANCollector), but the CLI
-// path never runs boot validation, so the check has to live here too.
-func NewCkanClient(cc *config.CKANConfig) (*Client, error) {
-	if cc == nil {
-		return nil, errCKANSectionMissing
-	}
-	for _, k := range cc.Missing {
-		switch k {
-		case "url", "token":
-			return nil, fmt.Errorf("%s attribute not found or not a string", k)
-		case "verify":
-			return nil, fmt.Errorf("verify attribute not found or not a bool")
-		}
-	}
-	if strings.TrimSpace(cc.URL) == "" {
-		return nil, fmt.Errorf("url attribute must be a non-empty string")
-	}
-	return New(cc.URL, cc.Verify), nil
-}
-
 // CollectCKAN maps an already-fetched package to its upload files, resolved to
 // their local FileStore paths. It performs no network IO. The caller builds
 // the package's metadata checks itself (checks.NewCKANMetadata).

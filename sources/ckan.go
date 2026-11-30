@@ -15,6 +15,8 @@ import (
 	neturl "net/url"
 	"strings"
 	"time"
+
+	"github.com/eawag-rdm/pc/config"
 )
 
 // maxResponseBytes caps how much of a CKAN response is read. Package metadata
@@ -25,7 +27,7 @@ import (
 // so tests can lower it without allocating the full default.
 var maxResponseBytes int64 = 50 << 20 // 50 MiB
 
-// Error carries the outcome of a CKAN call so the caller (the server) can map
+// CKANError carries the outcome of a CKAN call so the caller (the server) can map
 // the package_show one to the fixed error catalogue (spec §3, §5) WITHOUT
 // re-fetching; a freshness-probe error is logged, never mapped. It
 // distinguishes:
@@ -45,9 +47,9 @@ var maxResponseBytes int64 = 50 << 20 // 50 MiB
 // Detail string chosen from the unusableDetail* constants below.
 //
 // The discriminators are checked in the fixed order Transport > Unusable >
-// StatusCode (here in Error() and in the server's mapping/logging switches);
+// StatusCode (here in CKANError() and in the server's mapping/logging switches);
 // no constructor sets more than one of them.
-type Error struct {
+type CKANError struct {
 	StatusCode     int  // HTTP status; for a success:false body this is the effective status (e.g. 404)
 	Transport      bool // true for a transport/connection error (no HTTP response)
 	StatusFromBody bool // true when StatusCode was derived from a success:false body, not the HTTP status
@@ -59,7 +61,7 @@ type Error struct {
 	Detail string
 }
 
-// unusableDetail* is the closed set of Error.Detail values. Keeping them as
+// unusableDetail* is the closed set of CKANError.Detail values. Keeping them as
 // named constants makes the "static, nothing interpolated" guarantee
 // enumerable: a new unusable case must add a constant here, not a format call.
 const (
@@ -70,7 +72,7 @@ const (
 	unusableDetailSearchNoResult      = "package_search response has no 'result' object"
 )
 
-func (e *Error) Error() string {
+func (e *CKANError) Error() string {
 	switch {
 	case e.Transport:
 		return "ckan request failed: transport error"
@@ -118,20 +120,38 @@ var (
 	httpNoVerify = &http.Client{Transport: newTransport(false)}
 )
 
-// Client talks to one CKAN instance.
-type Client struct {
+// CKANClient talks to one CKAN instance.
+type CKANClient struct {
 	baseURL string
 	http    *http.Client
 }
 
-// New returns a client for the CKAN at baseURL; verifyTLS selects whether its
-// certificate is verified.
-func New(baseURL string, verifyTLS bool) *Client {
-	c := &Client{baseURL: baseURL, http: httpNoVerify}
-	if verifyTLS {
+// NewCKANClient returns the client for the [collector.CkanCollector]
+// settings, refusing a section without url, token or verify, or with an empty
+// url. The server refuses an incomplete section at boot
+// (validateCKANCollector), but the CLI path never runs boot validation, so the
+// check has to live here too. verify selects whether the certificate is
+// verified.
+func NewCKANClient(cc *config.CKANConfig) (*CKANClient, error) {
+	if cc == nil {
+		return nil, errCKANSectionMissing
+	}
+	for _, k := range cc.Missing {
+		switch k {
+		case "url", "token":
+			return nil, fmt.Errorf("%s attribute not found or not a string", k)
+		case "verify":
+			return nil, fmt.Errorf("verify attribute not found or not a bool")
+		}
+	}
+	if strings.TrimSpace(cc.URL) == "" {
+		return nil, fmt.Errorf("url attribute must be a non-empty string")
+	}
+	c := &CKANClient{baseURL: cc.URL, http: httpNoVerify}
+	if cc.Verify {
 		c.http = httpVerify
 	}
-	return c
+	return c, nil
 }
 
 // action names one Action API call and the Detail values of its unusable
@@ -187,8 +207,8 @@ func (r *result) UnmarshalJSON(b []byte) error {
 // server's hard requestTimeout, spec §2) or it is cancelled (client
 // disconnect), client.Do and the subsequent body read are aborted instead of
 // blocking on a slow/hung CKAN socket. A cancelled/expired context surfaces as
-// a transport *Error (mapped to ckan_unavailable / 504 by the server).
-func (c *Client) call(ctx context.Context, a action, query, token string, dst json.Unmarshaler) error {
+// a transport *CKANError (mapped to ckan_unavailable / 504 by the server).
+func (c *CKANClient) call(ctx context.Context, a action, query, token string, dst json.Unmarshaler) error {
 	url := fmt.Sprintf("%s/api/3/action/%s?%s", c.baseURL, a.name, query)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -205,7 +225,7 @@ func (c *Client) call(ctx context.Context, a action, query, token string, dst js
 		// underlying error (it can carry the package-id-carrying URL) nor the
 		// token; the server maps this to ckan_unavailable (and distinguishes a
 		// deadline as 504 via the request context).
-		return &Error{Transport: true}
+		return &CKANError{Transport: true}
 	}
 	defer resp.Body.Close()
 
@@ -215,18 +235,18 @@ func (c *Client) call(ctx context.Context, a action, query, token string, dst js
 	if resp.StatusCode != http.StatusOK {
 		// The status code only: never the URL (it carries the package id query)
 		// or the token (exfiltration vector).
-		return &Error{StatusCode: resp.StatusCode}
+		return &CKANError{StatusCode: resp.StatusCode}
 	}
 	if readErr != nil {
 		// The connection died mid-body: same failure class as a failed dial - no
 		// usable response. Never embed the underlying error (URL/token hygiene,
 		// see above).
-		return &Error{Transport: true}
+		return &CKANError{Transport: true}
 	}
 	if int64(len(body)) > maxResponseBytes {
 		// A response DID arrive - it is simply too big to use. That is an unusable
 		// body, not a transport failure (nothing failed at the socket level).
-		return &Error{Unusable: true, Detail: unusableDetailOversized}
+		return &CKANError{Unusable: true, Detail: unusableDetailOversized}
 	}
 
 	// A 200 whose body is not the document we asked for is an UPSTREAM condition,
@@ -234,7 +254,7 @@ func (c *Client) call(ctx context.Context, a action, query, token string, dst js
 	// the parse error (it can quote the body) - the Detail is a fixed string.
 	env := envelope{Result: result{v: dst}}
 	if err := json.Unmarshal(body, &env); err != nil {
-		return &Error{Unusable: true, Detail: a.malformed}
+		return &CKANError{Unusable: true, Detail: a.malformed}
 	}
 	// HTTP 200 may still carry a CKAN Action API failure (success:false).
 	if bytes.Equal(env.Success, []byte("false")) {
@@ -245,10 +265,10 @@ func (c *Client) call(ctx context.Context, a action, query, token string, dst js
 		if json.Unmarshal(env.Error, &errObj) == nil {
 			_ = json.Unmarshal(errObj["__type"], &errType)
 		}
-		return &Error{StatusCode: actionErrorStatus(errType), StatusFromBody: true}
+		return &CKANError{StatusCode: actionErrorStatus(errType), StatusFromBody: true}
 	}
 	if !env.Result.found {
-		return &Error{Unusable: true, Detail: a.noResult}
+		return &CKANError{Unusable: true, Detail: a.noResult}
 	}
 	return nil
 }
@@ -260,7 +280,7 @@ func (c *Client) call(ctx context.Context, a action, query, token string, dst js
 // files and the metadata checks both work from the returned Package, so one
 // analysis fetches the package exactly once. token authenticates the call; an
 // empty one makes it anonymous.
-func (c *Client) PackageShow(ctx context.Context, packageID, token string) (*Package, error) {
+func (c *CKANClient) PackageShow(ctx context.Context, packageID, token string) (*Package, error) {
 	// Always escape the package id when building the CKAN URL (spec §2): the id
 	// is validated upstream, but escaping is a defence-in-depth invariant of URL
 	// construction here.
@@ -337,7 +357,7 @@ func (h *searchHit) UnmarshalJSON(b []byte) error {
 // packageID is expected to be a valid CKAN name or id; the Solr terms it goes
 // into are escaped so a stray quote or backslash cannot restructure the query,
 // not so that arbitrary text becomes a meaningful search.
-func (c *Client) ModifiedAt(ctx context.Context, packageID, token string) (string, bool, error) {
+func (c *CKANClient) ModifiedAt(ctx context.Context, packageID, token string) (string, bool, error) {
 	// Both spellings, quoted: package_show accepts an id or a name, so the probe
 	// must resolve whichever the caller passed. Quoting keeps a value with Solr
 	// syntax in it from becoming query structure, and the whole term is escaped
@@ -379,7 +399,7 @@ func (c *Client) ModifiedAt(ctx context.Context, packageID, token string) (strin
 // "reachable" - readiness only needs the repository to answer, not a specific
 // status. A transport error (DNS / connection refused / timeout) means not
 // reachable. It never logs the URL or any secret.
-func (c *Client) Ping(ctx context.Context) bool {
+func (c *CKANClient) Ping(ctx context.Context) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/3/action/status_show", nil)
 	if err != nil {
 		return false

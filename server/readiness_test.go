@@ -33,7 +33,7 @@ func TestReady_Healthy(t *testing.T) {
 	defer ckan.Close()
 
 	storage := t.TempDir()
-	handler := NewHandler(readyPCConfig(ckan.URL, storage), Config{}, discardLogger(), testPlan(readyPCConfig(ckan.URL, storage)))
+	handler := testHandler(readyPCConfig(ckan.URL, storage), discardLogger())
 
 	req := httptest.NewRequest("GET", "/ready", nil)
 	req = withRequestContext(req, "REQ-READY", DefaultContactMessage)
@@ -59,7 +59,7 @@ func TestReadyAndAnalyzeShareVerify(t *testing.T) {
 	for _, verify := range []bool{false, true} {
 		pc := readyPCConfig(ckan.URL, t.TempDir())
 		pc.CKAN.Verify = verify
-		h := NewHandler(pc, Config{}, discardLogger(), testPlan(pc))
+		h := testHandler(pc, discardLogger())
 
 		ready := probeCKAN(context.Background(), h.ckan)
 		_, err := h.ckan.PackageShow(context.Background(), "pkg", "")
@@ -80,7 +80,7 @@ func TestReady_CKANDown(t *testing.T) {
 	ckan.Close()
 
 	storage := t.TempDir()
-	handler := NewHandler(readyPCConfig(url, storage), Config{}, discardLogger(), testPlan(readyPCConfig(url, storage)))
+	handler := testHandler(readyPCConfig(url, storage), discardLogger())
 
 	req := httptest.NewRequest("GET", "/ready", nil)
 	req = withRequestContext(req, "REQ-NOTREADY", DefaultContactMessage)
@@ -105,7 +105,7 @@ func TestReady_MountMissing(t *testing.T) {
 	defer ckan.Close()
 
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
-	handler := NewHandler(readyPCConfig(ckan.URL, missing), Config{}, discardLogger(), testPlan(readyPCConfig(ckan.URL, missing)))
+	handler := testHandler(readyPCConfig(ckan.URL, missing), discardLogger())
 
 	req := httptest.NewRequest("GET", "/ready", nil)
 	req = withRequestContext(req, "REQ-NOMOUNT", DefaultContactMessage)
@@ -134,7 +134,7 @@ func TestReady_CancelledRequestContextDoesNotPoisonCache(t *testing.T) {
 	defer ckan.Close()
 
 	storage := t.TempDir()
-	handler := NewHandler(readyPCConfig(ckan.URL, storage), Config{}, discardLogger(), testPlan(readyPCConfig(ckan.URL, storage)))
+	handler := testHandler(readyPCConfig(ckan.URL, storage), discardLogger())
 
 	// A request whose context is already cancelled, mirroring an http.Server that
 	// cancelled r.Context() after the poller disconnected.
