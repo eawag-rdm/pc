@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -230,7 +229,7 @@ func TestRegistryDeclaredOrder(t *testing.T) {
 // for every rule that has no member selector: the gate is consulted once per
 // member and must admit each one, or an unfiltered rule would see nothing.
 func TestMatchMemberGateNilAdmitsEverything(t *testing.T) {
-	var pathScratch, nameScratch selector.Scratch
+	var pathScratch, nameScratch config.Scratch
 	pathScratch.Set("deep/run.LOG")
 	nameScratch.Set("run.LOG")
 	if !(&BoundRule{}).matchMember(&pathScratch, &nameScratch) {
@@ -276,7 +275,7 @@ func TestMatchMemberGate(t *testing.T) {
 	}
 	// Both scratches carry every member, as the archive loop sets them: the row
 	// decides which of the two its rule reads.
-	var pathScratch, nameScratch selector.Scratch
+	var pathScratch, nameScratch config.Scratch
 	for _, tc := range cases {
 		pathScratch.Set(tc.path)
 		nameScratch.Set(path.Base(tc.path))

@@ -10,10 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/eawag-rdm/pc/internal/cpucap"
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/server"
 )
 
@@ -54,7 +53,7 @@ func main() {
 		log.Fatalf("Failed to load config: %v", err)
 	}
 	maxCores := pcConfig.General.EffectiveMaxCores()
-	budget := cpucap.Apply(maxCores)
+	budget := config.Apply(maxCores)
 	noun := "cores"
 	if budget == 1 {
 		noun = "core"

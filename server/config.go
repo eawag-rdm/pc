@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 )
 
 // Config holds server configuration

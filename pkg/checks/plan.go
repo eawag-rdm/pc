@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 )
 
 // PlanEntry pairs one check with bound rules: in the Plan, every rule of that

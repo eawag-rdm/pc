@@ -8,10 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
 /*
@@ -66,7 +65,7 @@ func bindHasReadme(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 	return &BoundRule{
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
-		applyRepo: func(_ context.Context, repository model.Repository, _ *Batch, _ *selector.Selector) []model.Message {
+		applyRepo: func(_ context.Context, repository model.Repository, _ *Batch, _ *config.Selector) []model.Message {
 			return hasReadme(repository, names)
 		},
 	}, nil
@@ -80,7 +79,7 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 	return &BoundRule{
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
-		applyRepo: func(_ context.Context, repository model.Repository, batch *Batch, _ *selector.Selector) []model.Message {
+		applyRepo: func(_ context.Context, repository model.Repository, batch *Batch, _ *config.Selector) []model.Message {
 			return readMeContainsTOC(repository, names, batch.maxContentScan, batch.logger)
 		},
 	}, nil

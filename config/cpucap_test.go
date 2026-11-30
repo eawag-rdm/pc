@@ -1,4 +1,4 @@
-package cpucap
+package config
 
 import (
 	"runtime"

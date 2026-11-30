@@ -8,10 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
 // Defaults for the secrets check's parameter set. The scanner's default binary
@@ -105,7 +104,7 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 		Rule:    spec.Name,
 		Rules:   []string{spec.Name},
 		secrets: &bound,
-		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, sel *selector.Selector) []model.Message {
+		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message {
 			return isFreeOfSecrets(ctx, repository, scanner, bound, batch, sel)
 		},
 	}, nil
@@ -163,7 +162,7 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // removes it when the analysis ends; what the run staged already is reused.
 // The check runs only inside a Session: outside one it has nowhere to write,
 // and it panics - a wiring bug the engine's guard acknowledges.
-func isFreeOfSecrets(ctx context.Context, repo model.Repository, scanner secretScanner, attrs secretAttrs, batch *Batch, memberFilter *selector.Selector) []model.Message {
+func isFreeOfSecrets(ctx context.Context, repo model.Repository, scanner secretScanner, attrs secretAttrs, batch *Batch, memberFilter *config.Selector) []model.Message {
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
@@ -182,7 +181,7 @@ func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in.
-func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits parsers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []model.Message {
+func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits parsers.ArchiveLimits, maxContentScan int64, memberFilter *config.Selector) []model.Message {
 	var messages []model.Message
 
 	// The files the scan reads: oversized ones are acknowledged in one
@@ -363,7 +362,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits parsers.Archive
 // the walk. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
-func walkArchive(ctx context.Context, in *scanInput, i int, limits parsers.ArchiveLimits, memberFilter *selector.Selector) []model.Message {
+func walkArchive(ctx context.Context, in *scanInput, i int, limits parsers.ArchiveLimits, memberFilter *config.Selector) []model.Message {
 	archive := in.files[i]
 	var rec stagedFile
 	if in.run.spool.failed() {

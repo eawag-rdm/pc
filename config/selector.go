@@ -1,4 +1,4 @@
-// Package selector holds the one file-filter semantics shared by every filter
+// selector.go holds the one file-filter semantics shared by every filter
 // site (file checks, archive members, leak check). A Selector matches a subject
 // string against per-pattern compiled RE2 regexes, unanchored:
 //
@@ -17,8 +17,8 @@
 // Scratch. The folding is lazy, so a caller pays nothing until a fold pattern
 // actually needs the folded bytes.
 //
-// The package is a leaf: it imports nothing else in this repo, so config,
-// readers and checks may all import it.
+// The config package is a leaf: it imports nothing else in this repo, so
+// parsers and checks may both import it.
 //
 // # Union pre-filtering
 //
@@ -34,7 +34,8 @@
 // would silently drop subjects the selector admits. Selectors that opt out
 // contribute no skippable literals: a subject may be skipped only when every
 // selector in the pass opted in and none of their literals matched.
-package selector
+
+package config
 
 import (
 	"bytes"

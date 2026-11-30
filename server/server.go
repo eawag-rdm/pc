@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // writeTimeoutMargin is added to the configured request timeout to derive the

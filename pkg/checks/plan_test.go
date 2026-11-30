@@ -6,8 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/selector"
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -24,8 +23,8 @@ func anchoredConfig(rules []config.RuleSpec) config.Config {
 // compileAnchored compiles an anchoredConfig against the real registry, the way
 // both frontends do at startup.
 // admits runs sel over one subject through a Scratch, as the dispatch does.
-func admits(sel *selector.Selector, subject string) bool {
-	var sc selector.Scratch
+func admits(sel *config.Selector, subject string) bool {
+	var sc config.Scratch
 	sc.Set(subject)
 	return sel.MatchScratch(&sc)
 }
@@ -333,16 +332,16 @@ func TestCompileRejectsNilConfig(t *testing.T) {
 
 // TestCompileErrorExposesSelectorFault pins that a pattern fault stays
 // MATCHABLE through the aggregate: callers that want the faulty patterns rather
-// than the message text match *selector.CompileError with errors.As.
+// than the message text match *config.CompileError with errors.As.
 func TestCompileErrorExposesSelectorFault(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: []string{"("}}})
 	_, err := Compile(&cfg, NewRegistry())
 	if err == nil {
 		t.Fatal("an uncompilable pattern must fail the compile")
 	}
-	var compileErr *selector.CompileError
+	var compileErr *config.CompileError
 	if !errors.As(err, &compileErr) {
-		t.Fatalf("the aggregate must stay matchable as *selector.CompileError: %v", err)
+		t.Fatalf("the aggregate must stay matchable as *config.CompileError: %v", err)
 	}
 	if compileErr.Rule != "HasOnlyASCII" || len(compileErr.Faults) == 0 {
 		t.Errorf("the fault must name its rule and its patterns: %+v", compileErr)
@@ -363,7 +362,7 @@ func TestCompileErrorExposesSelectorFault(t *testing.T) {
 // the per-rule gates must still run, because the union is nobody's own filter.
 func TestBuildMemberAdmissionTwoRules(t *testing.T) {
 	// Case-SENSITIVE literals: a case-folding selector may never gate a union
-	// skip (selector.UnionLiterals), pinned by the ignoreCase case below. Two
+	// skip (config.UnionLiterals), pinned by the ignoreCase case below. Two
 	// case-sensitive rules of one check are only a config at all where they bind
 	// DIFFERENT parameters, so the second scans for another keyword.
 	raw := testkit.MemberRule("raw-members", []string{"raw/"}, false)
@@ -437,14 +436,14 @@ func TestRuleMemberScopeGatesMembers(t *testing.T) {
 	if !admits(rule.Member, "one.csv") || admits(rule.Member, "two.txt") {
 		t.Error("the member gate must match the pattern against members")
 	}
-	// One member rule: the iterator filters through that rule's own selector.
+	// One member rule: the iterator filters through that rule's own config.
 	if entry.Batch.admit != rule.Member || entry.Batch.perRule {
 		t.Error("with one member rule the iterator must use its selector directly")
 	}
 }
 
 // TestCompileShippedConfigs is R9's gate: every shipped config through
-// LoadConfig + Compile. It must live HERE, not in pkg/config -
+// LoadConfig + Compile. It must live HERE, not in config -
 // TestParseShippedConfigsLoad cannot reach Compile, and LoadConfig alone
 // rejects neither an unknown check name, nor a bad param type, nor an
 // unsupported scope.

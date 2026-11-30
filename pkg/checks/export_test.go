@@ -3,7 +3,7 @@ package checks
 import (
 	"context"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 )
 
 // The lifetime tests live in pkg/checks: only its test files reach the fake scanner.

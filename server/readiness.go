@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/sources"
 )
 

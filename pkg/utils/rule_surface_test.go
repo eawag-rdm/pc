@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -330,10 +329,10 @@ include = ["^data/"]
 		t.Fatalf("compile: %v", err)
 	}
 	rule := planRule(t, plan, "IsFreeOfKeywords", checks.ScopeArchiveMember)
-	if rule.Member == nil || rule.Member.Subject() != selector.SubjectPath {
+	if rule.Member == nil || rule.Member.Subject() != config.SubjectPath {
 		t.Fatal("an undeclared subject must default to \"path\" at archive-member scope")
 	}
-	var nested, other selector.Scratch
+	var nested, other config.Scratch
 	nested.Set("data/one.csv")
 	other.Set("docs/one.csv")
 	if !rule.Member.MatchScratch(&nested) || rule.Member.MatchScratch(&other) {
@@ -355,7 +354,7 @@ include = ["\\.csv$"]
 		t.Fatalf("compile: %v", err)
 	}
 	named := planRule(t, declared, "IsFreeOfKeywords", checks.ScopeArchiveMember)
-	if named.Member == nil || named.Member.Subject() != selector.SubjectName {
+	if named.Member == nil || named.Member.Subject() != config.SubjectName {
 		t.Fatal("a declared subject must stay respected at archive-member scope")
 	}
 }

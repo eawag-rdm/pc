@@ -23,7 +23,7 @@ func createTempConfigFile(t *testing.T, content string) string {
 
 func TestConfigFile(t *testing.T) {
 	// Read the config file in testdata
-	cfg, err := ParseConfig("../../testdata/test_config.toml")
+	cfg, err := ParseConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,9 +435,9 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 // is exercised against the configs it is meant to gate.
 func TestParseShippedConfigsLoad(t *testing.T) {
 	for _, path := range []string{
-		"../../pc.toml.example",
-		"../../testdata/test_config.toml",
-		"../../docs/demo/demo.toml",
+		"../pc.toml.example",
+		"../testdata/test_config.toml",
+		"../docs/demo/demo.toml",
 	} {
 		t.Run(path, func(t *testing.T) {
 			cfg, err := LoadConfig(path)

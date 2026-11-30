@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 )
 
 // fullCkan returns a complete, valid set of CkanCollector settings.

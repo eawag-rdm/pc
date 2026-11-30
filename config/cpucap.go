@@ -1,9 +1,10 @@
-// Package cpucap applies the operator's CPU ceiling to this process.
+// cpucap.go applies the operator's CPU ceiling to this process.
 //
 // It is a composition-root concern, not a library one: it mutates
 // process-global state, exactly once, at startup, before anything sizes itself
 // from the budget. The packages that CONSUME the budget only read it.
-package cpucap
+
+package config
 
 import "runtime"
 

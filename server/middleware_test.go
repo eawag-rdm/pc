@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 )
 
 func TestExtractToken_Valid(t *testing.T) {

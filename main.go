@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/internal/analysis"
-	"github.com/eawag-rdm/pc/internal/cpucap"
 	"github.com/eawag-rdm/pc/model"
 	htmlformatter "github.com/eawag-rdm/pc/output/html"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
@@ -24,7 +24,6 @@ import (
 	"github.com/eawag-rdm/pc/output/tui"
 	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/sources"
 )
@@ -120,7 +119,7 @@ func main() {
 	// envelopes too, whatever the output flags say) and the tests read the
 	// streams merged - so a startup notice here would break that contract. The
 	// server, which has a logging channel of its own, reports its budget at boot.
-	cpucap.Apply(generalConfig.General.EffectiveMaxCores())
+	config.Apply(generalConfig.General.EffectiveMaxCores())
 
 	// The one boot gate for the rules (like the server's at boot): bind every
 	// check's parameters and compile every include/exclude pattern once, here,

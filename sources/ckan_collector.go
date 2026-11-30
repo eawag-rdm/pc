@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // ErrResourceUnreadable is a sentinel carried (via errors.Is) when a

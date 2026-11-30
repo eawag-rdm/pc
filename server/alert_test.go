@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 )
 
 // newTestAlerter builds an alerter with the worker started but a caller-supplied

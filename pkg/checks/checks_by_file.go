@@ -15,11 +15,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
-	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
 var invalidFileNameChars [256]bool
@@ -511,7 +510,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	// One body per archive, not per member: a scan reads it and never retains it.
 	body, lowered := make([][]byte, 1), make([][]byte, 1)
 	var memberLower []byte
-	var pathScratch, nameScratch selector.Scratch // a Scratch belongs to one goroutine
+	var pathScratch, nameScratch config.Scratch // a Scratch belongs to one goroutine
 
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every

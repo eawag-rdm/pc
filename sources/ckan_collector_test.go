@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // buildPackage decodes a minimal package_show result from a package name and

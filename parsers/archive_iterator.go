@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
 // ArchiveLimits carries the effective per-archive unpacking limits (derive via
@@ -93,7 +93,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // ends the walk before the next PDF or OOXML member is extracted, while the
 // member walk at large is the caller's to stop. The walk's diagnostics go to
 // logger.
-func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *selector.Selector, names *model.ArchiveNameCollector, yield func(Member) bool) []Skip {
+func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *config.Selector, names *model.ArchiveNameCollector, yield func(Member) bool) []Skip {
 	w := newWalker(ctx, logger, archive, lim, admit)
 	w.walk(names, yield)
 	return w.skips
@@ -113,8 +113,8 @@ type walker struct {
 	// the base-name subject, read once instead of per member - forward support
 	// for rule-derived selectors, which no production caller builds yet:
 	// every filter reaching this walk today declares subject "path".
-	admit    *selector.Selector
-	scratch  selector.Scratch
+	admit    *config.Selector
+	scratch  config.Scratch
 	baseName bool
 
 	used       int64 // content charged against lim.MaxTotalMemory
@@ -143,12 +143,12 @@ type walker struct {
 	sniffLen int
 }
 
-func newWalker(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *selector.Selector) *walker {
+func newWalker(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *config.Selector) *walker {
 	if admit != nil && admit.Unfiltered() {
 		admit = nil
 	}
 	return &walker{ctx: ctx, logger: logger, archive: archive, lim: lim, admit: admit,
-		baseName: admit != nil && admit.Subject() == selector.SubjectName}
+		baseName: admit != nil && admit.Subject() == config.SubjectName}
 }
 
 func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool) {

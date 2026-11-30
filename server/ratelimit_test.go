@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/config"
 )
 
 // fixedClock returns a now() that the test can advance.

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // TestConvertScanDiagnostics asserts the server-mode split of raw scan

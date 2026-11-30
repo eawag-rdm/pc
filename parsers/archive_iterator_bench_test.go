@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
 var benchMemberSink int
@@ -86,9 +86,9 @@ func BenchmarkArchiveNameWalk1000(b *testing.B) {
 	}
 }
 
-func benchMemberFilter(b *testing.B, include, exclude []string) *selector.Selector {
+func benchMemberFilter(b *testing.B, include, exclude []string) *config.Selector {
 	b.Helper()
-	sel, err := selector.Compile(memberSpec(include, exclude))
+	sel, err := config.Compile(memberSpec(include, exclude))
 	if err != nil {
 		b.Fatalf("compile member filter: %v", err)
 	}
@@ -156,7 +156,7 @@ func BenchmarkArchiveIterationFiltered(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		filter, err := selector.Compile(memberSpec(benchMemberLists, nil))
+		filter, err := config.Compile(memberSpec(benchMemberLists, nil))
 		if err != nil {
 			b.Fatalf("compile member filter: %v", err)
 		}

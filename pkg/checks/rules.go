@@ -8,8 +8,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/selector"
+	"github.com/eawag-rdm/pc/config"
 )
 
 // This file owns the path from declared rules to bindable specs and compiled
@@ -160,7 +159,7 @@ func duplicateRuleErrors(rules []config.RuleSpec, def CheckDef) []error {
 // it. Name is not among them - a twin differs in its name, and leaving it out
 // is the whole statement of that. Nor is Message: it is shown with the
 // findings and changes nothing a rule scans. The key is EXPLICIT rather
-// than the whole config.RuleSpec so that a field added in pkg/config joins the
+// than the whole config.RuleSpec so that a field added in config joins the
 // identity relation only when someone decides it belongs here.
 type ruleIdentity struct {
 	Check      string
@@ -267,9 +266,9 @@ func resolvedSubject(spec config.RuleSpec, scopes []Scope) string {
 
 // declaredSubject is the reading every scope but the archive-member and
 // repository ones compiles from: the rule's own subject, defaulted through
-// selector.ParseSubject rather than restated here.
+// config.ParseSubject rather than restated here.
 func declaredSubject(spec config.RuleSpec) string {
-	subject, _ := selector.ParseSubject(spec.Subject)
+	subject, _ := config.ParseSubject(spec.Subject)
 	return subject.String()
 }
 
@@ -490,8 +489,8 @@ func defaultRuleSpec(name string) config.RuleSpec {
 // gate, the archive-member gate (nil admits every member), and whether the
 // gate's "name" subject means the BASE name of a member path.
 type ruleSelectors struct {
-	Gate      selector.Selector
-	Member    *selector.Selector
+	Gate      config.Selector
+	Member    *config.Selector
 	BaseNames bool
 }
 
@@ -511,7 +510,7 @@ type ruleSelectors struct {
 // make a member pattern like include = ["data/"] silently match nothing, and
 // would silently stop a repository exclude like ["^raw/"] from matching.
 func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors, error) {
-	sel, err := selector.Compile(ruleSelectorSpec(spec, spec.Subject))
+	sel, err := config.Compile(ruleSelectorSpec(spec, spec.Subject))
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +518,7 @@ func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors
 	if subject := resolvedSubject(spec, scopes); subject != sel.Subject().String() {
 		// The scope set resolves an undeclared subject to one sel was not
 		// compiled for, so the scopes that address the path get their own.
-		pathSel, err = selector.Compile(ruleSelectorSpec(spec, subject))
+		pathSel, err = config.Compile(ruleSelectorSpec(spec, subject))
 		if err != nil {
 			return nil, err // unreachable: same patterns as above, valid subject
 		}
@@ -536,15 +535,15 @@ func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors
 			compiled[i].Gate = pathSel
 		default:
 			compiled[i].Gate = sel
-			compiled[i].BaseNames = scope == ScopeArchiveFileList && sel.Subject() == selector.SubjectName
+			compiled[i].BaseNames = scope == ScopeArchiveFileList && sel.Subject() == config.SubjectName
 		}
 	}
 	return compiled, nil
 }
 
 // ruleSelectorSpec is a rule's selector Spec under the given subject.
-func ruleSelectorSpec(spec config.RuleSpec, subject string) selector.Spec {
-	return selector.Spec{
+func ruleSelectorSpec(spec config.RuleSpec, subject string) config.Spec {
+	return config.Spec{
 		Rule:       spec.Name,
 		Subject:    subject,
 		IgnoreCase: spec.IgnoreCase,
@@ -561,7 +560,7 @@ func ruleSelectorSpec(spec config.RuleSpec, subject string) selector.Spec {
 // rule's gate still decides. Compile is the only caller: it records the pair on
 // the batch over the WHOLE plan, which is what makes the decision independent
 // of the rules that happen to match one archive.
-func memberAdmission(rules []*BoundRule) (admit *selector.Selector, perRule bool) {
+func memberAdmission(rules []*BoundRule) (admit *config.Selector, perRule bool) {
 	if len(rules) == 0 {
 		return nil, false
 	}
@@ -576,9 +575,9 @@ func memberAdmission(rules []*BoundRule) (admit *selector.Selector, perRule bool
 // literals, matched over the member PATH. A name-subject rule's literal
 // appears in the path whenever it appears in the base name, so the union only
 // ever over-admits - and the per-rule gates still decide. nil when any rule
-// may not take part (see selector.UnionLiterals): then no member may be
+// may not take part (see config.UnionLiterals): then no member may be
 // skipped on the union's behalf.
-func unionMemberAdmission(rules []*BoundRule) *selector.Selector {
+func unionMemberAdmission(rules []*BoundRule) *config.Selector {
 	var include []string
 	for _, rule := range rules {
 		if rule.Member == nil {
@@ -592,7 +591,7 @@ func unionMemberAdmission(rules []*BoundRule) *selector.Selector {
 			include = append(include, regexp.QuoteMeta(literal))
 		}
 	}
-	union, err := selector.Compile(selector.Spec{Rule: "archive members", Subject: "path", Include: include})
+	union, err := config.Compile(config.Spec{Rule: "archive members", Subject: "path", Include: include})
 	if err != nil {
 		return nil
 	}

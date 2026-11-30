@@ -9,10 +9,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
 // Scope names one of the four dispatch phases. Three of them are not
@@ -116,7 +115,7 @@ type Batch struct {
 	// front of the per-rule gates: the single member rule's own member selector -
 	// every shipped config's case - and the union of their literals otherwise.
 	// Compile builds it; nil admits every member.
-	admit *selector.Selector
+	admit *config.Selector
 
 	// perRule says the per-rule member gates must still be consulted after
 	// admit, because admit is not one rule's own filter. Compile decides it
@@ -302,18 +301,18 @@ type BoundRule struct {
 	// bound outside a plan - keeps 0.
 	bit uint64
 
-	sel selector.Selector // the DISPATCH gate, compiled per scope by Compile
+	sel config.Selector // the DISPATCH gate, compiled per scope by Compile
 
 	// Member is the archive-member gate: the rule's own selector, matched
 	// against the member path, or against the base of that path where the
 	// selector's subject is the name - see matchMember. nil admits every
 	// member. Only an archive-member rule carries one.
-	Member *selector.Selector
+	Member *config.Selector
 
 	// unfiltered caches "the dispatch selector admits everything", the shipped
 	// configs' case: the selection pass tests one bool per (file, rule) instead
-	// of walking an empty selector. Kept true by setSelectors, the only writer
-	// of the dispatch selector.
+	// of walking an empty config. Kept true by setSelectors, the only writer
+	// of the dispatch config.
 	unfiltered bool
 
 	// baseNames says the dispatch gate's "name" subject means the BASE name of
@@ -326,7 +325,7 @@ type BoundRule struct {
 	// built at bind and IMMUTABLE afterwards - several workers scan the same
 	// rule at once, so whatever a scan mutates stays local to the call.
 	units     []unit
-	applyRepo func(ctx context.Context, repository model.Repository, batch *Batch, sel *selector.Selector) []model.Message
+	applyRepo func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message
 
 	// secrets is the secrets scan's knobs, nil for every other check. A rule
 	// that carries them writes temp copies: Plan.Begin then hands every
@@ -359,7 +358,7 @@ func (r *BoundRule) Unfiltered() bool { return r.unfiltered }
 // dispatch site holds one and re-Sets it per file - a Scratch belongs to one
 // goroutine, so no two passes may share a Subjects.
 type Subjects struct {
-	path, name, base selector.Scratch
+	path, name, base config.Scratch
 }
 
 // Set points the three scratches at the next file. Folding is the Scratch's own
@@ -390,7 +389,7 @@ func (r *BoundRule) Match(s *Subjects) bool {
 // ignoreCase LITERAL gate scans a subject folded once for the whole rule loop
 // instead of running the regex engine per rule.
 func (r *BoundRule) matchSubject(s *Subjects) bool {
-	if r.sel.Subject() == selector.SubjectPath {
+	if r.sel.Subject() == config.SubjectPath {
 		return r.sel.MatchScratch(&s.path)
 	}
 	if r.baseNames {
@@ -404,11 +403,11 @@ func (r *BoundRule) matchSubject(s *Subjects) bool {
 // member - so an ignoreCase LITERAL gate scans a subject folded once for the
 // whole rule loop instead of running the regex engine per rule - and no
 // model.File is built for the decision.
-func (r *BoundRule) matchMember(pathSc, nameSc *selector.Scratch) bool {
+func (r *BoundRule) matchMember(pathSc, nameSc *config.Scratch) bool {
 	if r.Member == nil {
 		return true
 	}
-	if r.Member.Subject() == selector.SubjectName {
+	if r.Member.Subject() == config.SubjectName {
 		return r.Member.MatchScratch(nameSc)
 	}
 	return r.Member.MatchScratch(pathSc)
