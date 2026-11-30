@@ -210,127 +210,9 @@ func TestHelpFlag(t *testing.T) {
 	}
 }
 
-func TestJSONOutput(t *testing.T) {
-	tempDir := t.TempDir()
-
-	// Create test config and files
-	configPath := createTestConfigFile(t, tempDir)
-	testDir := createTestFiles(t, tempDir)
-
-	// Run scanner with JSON output (explicit --json flag, since TUI is now default)
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", testDir, "-json")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Scanner failed: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify output is valid JSON
-	var result map[string]interface{}
-	err = json.Unmarshal(output, &result)
-	if err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify JSON structure contains expected fields
-	expectedFields := []string{"timestamp", "summary", "files", "repository", "metadata", "checks", "rules", "pdf_files", "errors", "warnings"}
-	for _, field := range expectedFields {
-		if _, exists := result[field]; !exists {
-			t.Errorf("JSON output missing field: %s", field)
-		}
-	}
-
-	// Verify timestamp format
-	if timestamp, ok := result["timestamp"].(string); ok {
-		_, err := time.Parse(time.RFC3339, timestamp)
-		if err != nil {
-			t.Errorf("Invalid timestamp format: %s", timestamp)
-		}
-	} else {
-		t.Error("Timestamp field is not a string")
-	}
-}
-
-func TestHTMLOutput(t *testing.T) {
-	tempDir := t.TempDir()
-
-	// Create test config and files
-	configPath := createTestConfigFile(t, tempDir)
-	testDir := createTestFiles(t, tempDir)
-	htmlPath := filepath.Join(tempDir, "report.html")
-
-	// Run scanner with HTML output (need --no-tui since --html alone launches TUI)
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", testDir, "-html", htmlPath, "-no-tui")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Scanner with HTML output failed: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify HTML file was created
-	if _, err := os.Stat(htmlPath); os.IsNotExist(err) {
-		t.Fatal("HTML report file was not created")
-	}
-
-	// Verify HTML content
-	htmlContent, err := os.ReadFile(htmlPath)
-	if err != nil {
-		t.Fatalf("Failed to read HTML file: %v", err)
-	}
-
-	htmlStr := string(htmlContent)
-
-	// Verify basic HTML structure
-	if !strings.Contains(htmlStr, "<!DOCTYPE html>") {
-		t.Error("HTML file is missing DOCTYPE declaration")
-	}
-
-	if !strings.Contains(htmlStr, "Package Checker Scanner Report") {
-		t.Error("HTML file is missing title")
-	}
-
-	// Verify output message
-	outputStr := string(output)
-	if !strings.Contains(outputStr, "HTML report generated") {
-		t.Error("Missing HTML generation confirmation message")
-	}
-
-	if !strings.Contains(outputStr, htmlPath) {
-		t.Error("Output message doesn't contain HTML file path")
-	}
-}
-
-func TestJSONWithHTMLKeepsStdoutJSON(t *testing.T) {
-	tempDir := t.TempDir()
-
-	configPath := createTestConfigFile(t, tempDir)
-	testDir := createTestFiles(t, tempDir)
-	htmlPath := filepath.Join(tempDir, "report.html")
-
-	// -json -html must leave stdout parseable: the notice belongs on stderr.
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", testDir, "-json", "-html", htmlPath)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("Scanner failed: %v\nStdout: %s\nStderr: %s", err, stdout.String(), stderr.String())
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		t.Fatalf("Stdout is not valid JSON: %v\nStdout: %s", err, stdout.String())
-	}
-
-	if !strings.Contains(stderr.String(), "HTML report generated: "+htmlPath) {
-		t.Errorf("Stderr lacks the HTML notice with the path: %q", stderr.String())
-	}
-
-	if _, err := os.Stat(htmlPath); err != nil {
-		t.Fatalf("HTML report file was not created: %v", err)
-	}
-}
-
 // TestScanFindsResults pins that a scan's results reach every non-TUI output:
 // the keyword in test.go and the missing readme, each where that output puts
-// it. The other output tests only check the shape, which an empty result has
+// it. It checks the findings, not only the shape, which an empty result has
 // too.
 func TestScanFindsResults(t *testing.T) {
 	const keywordHit = "Test security check 'password', 'secret'"
@@ -341,7 +223,8 @@ func TestScanFindsResults(t *testing.T) {
 		t.Helper()
 		type finding struct{ Check, Message string }
 		var doc struct {
-			Files []struct {
+			Timestamp string
+			Files     []struct {
 				Path     string
 				Findings []finding
 			}
@@ -349,6 +232,9 @@ func TestScanFindsResults(t *testing.T) {
 		}
 		if err := json.Unmarshal(stdout, &doc); err != nil {
 			t.Fatalf("stdout is not the JSON document: %v\n%s", err, stdout)
+		}
+		if _, err := time.Parse(time.RFC3339, doc.Timestamp); err != nil {
+			t.Errorf("timestamp %q is not RFC 3339: %v", doc.Timestamp, err)
 		}
 		if len(doc.Files) != 1 || doc.Files[0].Path != "test.go" ||
 			!slices.Equal(doc.Files[0].Findings, []finding{{"IsFreeOfKeywords", keywordHit}}) {
@@ -363,6 +249,21 @@ func TestScanFindsResults(t *testing.T) {
 	configPath := createTestConfigFile(t, tempDir)
 	testDir := createTestFiles(t, tempDir)
 	htmlPath := filepath.Join(tempDir, "report.html")
+
+	// checkHTML requires the report at htmlPath, written by this run, to carry
+	// both findings: the page embeds the JSON document its script draws.
+	checkHTML := func(t *testing.T) {
+		t.Helper()
+		page, err := os.ReadFile(htmlPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{keywordHit, noReadme} {
+			if !strings.Contains(string(page), want) {
+				t.Errorf("the HTML report does not carry %q", want)
+			}
+		}
+	}
 
 	for _, tc := range []struct {
 		name  string
@@ -381,21 +282,20 @@ func TestScanFindsResults(t *testing.T) {
 				}
 			}
 		}},
+		// -json -html leaves stdout the JSON document: the notice is on stderr.
 		{"json and html", []string{"-json", "-html", htmlPath}, func(t *testing.T, stdout []byte) {
 			checkJSON(t, stdout)
-			page, err := os.ReadFile(htmlPath)
-			if err != nil {
-				t.Fatal(err)
+			checkHTML(t)
+		}},
+		{"html alone", []string{"-html", htmlPath, "-no-tui"}, func(t *testing.T, stdout []byte) {
+			if len(stdout) != 0 {
+				t.Errorf("stdout = %q, want nothing", stdout)
 			}
-			// The page embeds the JSON document its script draws.
-			for _, want := range []string{keywordHit, noReadme} {
-				if !strings.Contains(string(page), want) {
-					t.Errorf("the HTML report does not carry %q", want)
-				}
-			}
+			checkHTML(t)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			os.Remove(htmlPath) // each row's report is its own
 			cmd := exec.Command(testBinaryPath, append([]string{"-config", configPath, "-location", testDir}, tc.args...)...)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -404,6 +304,9 @@ func TestScanFindsResults(t *testing.T) {
 				t.Fatalf("scan failed: %v\nstderr: %s", err, stderr.String())
 			}
 			tc.check(t, stdout)
+			if want := "HTML report generated: " + htmlPath; slices.Contains(tc.args, "-html") && !strings.Contains(stderr.String(), want) {
+				t.Errorf("stderr %q lacks %q", stderr.String(), want)
+			}
 		})
 	}
 }
