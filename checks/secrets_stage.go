@@ -312,7 +312,7 @@ func (st *secretStage) admits(f model.File) bool {
 	if f.IsDir || len(st.gates) == 0 {
 		return false
 	}
-	size := model.GetFileSize(f.Path)
+	size := model.FileSize(f.Path)
 	var subjects gateSubjects
 	subjects.set(f)
 	for i := range st.gates {

@@ -297,13 +297,13 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 	testkit.WriteFile(t, plain, []byte("token = abc\n"))
 
 	cfg := secretsTestConfig(nil)
-	zipSize := model.GetFileSize(zipPath)
+	zipSize := model.FileSize(zipPath)
 	// One byte under the container's size: the member would pass every member
 	// limit, so only a gate on the container itself can keep it out.
 	secretsRuleSpec(t, &cfg).Params[0]["maxFileSize"] = zipSize - 1
 
 	files := []model.File{
-		{Path: plain, Name: "notes.txt", Size: model.GetFileSize(plain)},
+		{Path: plain, Name: "notes.txt", Size: model.FileSize(plain)},
 		{Path: zipPath, Name: "data.zip", Size: zipSize, IsArchive: true},
 	}
 	fake := &goScanner{}
@@ -329,7 +329,7 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
 	}
-	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	fake := &goScanner{report: echoFinding}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(general), model.Repository{Files: []model.File{archive}}, fake)
 
@@ -386,7 +386,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
 	})
-	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 
 	// A temp dir that does not exist makes every write of a member fail.
 	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []model.File{archive}}
@@ -435,7 +435,7 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.file.Name, func(t *testing.T) {
-			tt.file.Size = model.GetFileSize(tt.file.Path)
+			tt.file.Size = model.FileSize(tt.file.Path)
 			fake := &goScanner{report: echoFinding}
 			msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{tt.file}}, fake)
 
@@ -562,7 +562,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 		{"c.txt", "token = abc\n"},
 	}...)
 
-	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	missing := model.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 5}
 	broken := filepath.Join(dir, "broken.zip")
 	testkit.WriteFile(t, broken, []byte("not a zip"))
@@ -600,7 +600,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	// Cancelled once the last copy is written: the scanner is not started.
 	t.Run("before the scanner", func(t *testing.T) {
 		docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token")}}...)
-		file := model.File{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)}
+		file := model.File{Path: docx, Name: "notes.docx", Size: model.FileSize(docx)}
 		copied := func() bool {
 			copies, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "pc-secrets-*", "*"))
 			return len(copies) > 0
@@ -627,7 +627,7 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	plain := filepath.Join(dir, "plain.txt")
 	testkit.WriteFile(t, plain, []byte("nothing\n"))
 	files := []model.File{
-		{Path: damaged, Name: "notes.docx", Size: model.GetFileSize(damaged)},
+		{Path: damaged, Name: "notes.docx", Size: model.FileSize(damaged)},
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
 	fake := &goScanner{}
@@ -659,8 +659,8 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
 
 	files := []model.File{
-		{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)},
-		{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true},
+		{Path: docx, Name: "notes.docx", Size: model.FileSize(docx)},
+		{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true},
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
 	fake := &goScanner{}
@@ -707,7 +707,7 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	// extraction notes a truncation.
 	text := docxXML(strings.Repeat("words ", 100))
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", text}, {"word/header1.xml", text}, {"word/footer1.xml", text}}...)
-	file := model.File{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)}
+	file := model.File{Path: docx, Name: "notes.docx", Size: model.FileSize(docx)}
 	limits := archiveLimits(secretsTestConfig(nil).General)
 	limits.MaxMemberSize = 1000
 
@@ -861,10 +861,10 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 	// RelPath is what the file gate matches; the collectors set it (here by
 	// hand, since the repository is built without one).
 	files := []model.File{
-		{Path: dropped, Name: "secret-notes.txt", RelPath: "secret-notes.txt", Size: model.GetFileSize(dropped)},
-		{Path: kept, Name: "public.txt", RelPath: "public.txt", Size: model.GetFileSize(kept)},
-		{Path: nested, Name: "creds.txt", RelPath: "sub/creds.txt", Size: model.GetFileSize(nested)},
-		{Path: zipPath, Name: "data.zip", RelPath: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true},
+		{Path: dropped, Name: "secret-notes.txt", RelPath: "secret-notes.txt", Size: model.FileSize(dropped)},
+		{Path: kept, Name: "public.txt", RelPath: "public.txt", Size: model.FileSize(kept)},
+		{Path: nested, Name: "creds.txt", RelPath: "sub/creds.txt", Size: model.FileSize(nested)},
+		{Path: zipPath, Name: "data.zip", RelPath: "data.zip", Size: model.FileSize(zipPath), IsArchive: true},
 	}
 	fake := &goScanner{}
 	runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
@@ -1248,7 +1248,7 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 		name := filepath.Base(path)
 		t.Run(name, func(t *testing.T) {
 			cfg := secretsTestConfig(nil)
-			file := model.File{Path: path, Name: name, Size: model.GetFileSize(path)}
+			file := model.File{Path: path, Name: name, Size: model.FileSize(path)}
 			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, model.Repository{Files: []model.File{file}})
 			found := false
 			for _, m := range msgs {
@@ -1283,7 +1283,7 @@ func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 	testkit.WriteZip(t, filepath.Join(".", "data.zip"), []testkit.Member{{"inner.txt", "token = abc\n"}}...)
 	files := []model.File{
 		{Path: "plain.txt", Name: "plain.txt", Size: 12},
-		{Path: filepath.Join(".", "data.zip"), Name: "data.zip", Size: model.GetFileSize("data.zip"), IsArchive: true},
+		{Path: filepath.Join(".", "data.zip"), Name: "data.zip", Size: model.FileSize("data.zip"), IsArchive: true},
 	}
 	fake := &goScanner{report: echoFinding}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
@@ -1319,7 +1319,7 @@ func TestIsFreeOfSecretsRealBinaryRelativePath(t *testing.T) {
 	token := "gh" + "p_" + tail
 	t.Chdir(t.TempDir())
 	testkit.WriteFile(t, "config.txt", []byte("github_token = \""+token+"\"\n"))
-	file := model.File{Path: "config.txt", Name: "config.txt", Size: model.GetFileSize("config.txt")}
+	file := model.File{Path: "config.txt", Name: "config.txt", Size: model.FileSize("config.txt")}
 	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}})
 	found := false
 	for _, m := range msgs {
@@ -1380,7 +1380,7 @@ func TestIsFreeOfSecretsRealBinarySymlink(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	file := model.File{Path: link, Name: "config.txt", Size: model.GetFileSize(link)}
+	file := model.File{Path: link, Name: "config.txt", Size: model.FileSize(link)}
 	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}})
 	found := false
 	for _, m := range msgs {
@@ -1578,7 +1578,7 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 		{"notes.pdf", "plain text misnamed pdf\n"},
 	}...)
 
-	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	fake := &goScanner{}
 	runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{archive}}, fake)
 
@@ -1626,9 +1626,9 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 		{"inner.txt", "token = abc\n"},
 	}...)
 
-	docxFile := model.File{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)}
-	oddFile := model.File{Path: odd, Name: "odd.xlsx", Size: model.GetFileSize(odd)}
-	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	docxFile := model.File{Path: docx, Name: "notes.docx", Size: model.FileSize(docx)}
+	oddFile := model.File{Path: odd, Name: "odd.xlsx", Size: model.FileSize(odd)}
+	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	plainFile := model.File{Path: plain, Name: "plain.txt", Size: 8}
 
 	var logger model.Logger
@@ -1830,7 +1830,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 		{"inner.txt", "token = abc\n"},
 	}...)
 
-	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	limits := ackLimits
 	limits.MaxTotalMemory = 1 << 20
 

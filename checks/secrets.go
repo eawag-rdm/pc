@@ -201,7 +201,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 			continue
 		}
 		// The size on disk: a CKAN File.Size is resource metadata.
-		if model.GetFileSize(f.Path) > sizeLimit {
+		if model.FileSize(f.Path) > sizeLimit {
 			oversized++
 			continue
 		}

@@ -33,7 +33,9 @@ type File struct {
 	MemberNames *ArchiveNameCollector
 }
 
-func GetFileSize(file string) int64 {
+// FileSize returns the size of the file at path file, or 0 when it cannot be
+// stat'ed.
+func FileSize(file string) int64 {
 	fi, err := os.Stat(file)
 	if err != nil {
 		return 0
@@ -57,7 +59,7 @@ func ToFileWithDisplay(fpath string, name string, displayName string, size int64
 		displayName = name
 	}
 	if size == -1 {
-		size = GetFileSize(fpath)
+		size = FileSize(fpath)
 	}
 	if suffix == "" {
 		suffix = filepath.Ext(name)
