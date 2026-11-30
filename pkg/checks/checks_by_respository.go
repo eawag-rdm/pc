@@ -82,7 +82,7 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		applyRepo: func(_ context.Context, repository structs.Repository, batch *Batch, _ *selector.Selector) []structs.Message {
-			return readMeContainsTOC(repository, names, batch.logger)
+			return readMeContainsTOC(repository, names, batch.maxContentScan, batch.logger)
 		},
 	}, nil
 }
@@ -123,12 +123,19 @@ func hasReadme(repository structs.Repository, names []string) []structs.Message 
 }
 
 // readMeContainsTOC reports the package files whose names the top-level readme
-// does not mention; a readme it cannot read is reported to logger.
-func readMeContainsTOC(repository structs.Repository, names []string, logger *output.Logger) []structs.Message {
+// does not mention; a readme it cannot read is reported to logger. A readme
+// over maxContentScan bytes is not read, like any other content.
+func readMeContainsTOC(repository structs.Repository, names []string, maxContentScan int64, logger *output.Logger) []structs.Message {
 	// if no readme, the check is not applicable
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {
 		return nil
+	}
+
+	// A stat error is left to the read below, which reports it.
+	if info, err := os.Stat(readmeFile.Path); err == nil && info.Size() > maxContentScan {
+		reason := fmt.Sprintf("Skipped table-of-contents check: ReadMe file size (%d bytes) exceeds maximum (%d bytes).", info.Size(), maxContentScan)
+		return []structs.Message{structs.Skip(readmeFile, reason)}
 	}
 
 	// read the content of the readme file

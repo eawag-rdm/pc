@@ -230,6 +230,30 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 	}
 }
 
+// TestReadMeContainsTOCOversizedReadme: a ReadMe over maxContentScanFileSize
+// is not read, as no other content is; the check says so instead.
+func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
+	readmePath := filepath.Join(t.TempDir(), "readme.md")
+	testkit.WriteFile(t, readmePath, []byte("file1.txt is described here"))
+	repository := structs.Repository{Files: []structs.File{
+		{Name: "readme.md", Path: readmePath},
+		{Name: "file1.txt"},
+		{Name: "file2.txt"},
+	}}
+	cfg := readmeTestConfig()
+	cfg.General = &config.GeneralConfig{MaxContentScanFileSize: 10}
+
+	result := runRepoRule(t, "ReadMeContainsTOC", cfg, repository)
+
+	want := "Skipped table-of-contents check: ReadMe file size (27 bytes) exceeds maximum (10 bytes)."
+	if len(result) != 1 || !result[0].Skipped || result[0].Transient || result[0].Content != want {
+		t.Fatalf("want one cached skip %q, got %+v", want, result)
+	}
+	if src, ok := result[0].Source.(structs.File); !ok || src.Path != readmePath {
+		t.Errorf("expected File source with path %q, got %+v", readmePath, result[0].Source)
+	}
+}
+
 // TestReadMeContainsTOCUnreadableReadme pins the unreadable-readme path: a
 // directory at the readme's path fails os.ReadFile for every user, root
 // included, where a mode-0 file would not.
