@@ -8,9 +8,9 @@ lede: "One scan gives one result. The CLI shows it as a terminal view, as plain 
 
 All four outputs show the same data:
 
-- **Findings.** What the checks report. A finding belongs to a file, to an archive member or to the package as a whole. It names its check and the rules that produced it.
+- **Findings.** What the checks report. A finding belongs to a file, to an archive member or to the package as a whole. It names its check, the rules that produced it and its priority.
 - **Skips.** What a check could not read, with the reason. A skipped file is not clean. It was not checked, or not completely.
-- **Counts.** Per check and per rule.
+- **Counts.** Per check, per rule and per priority.
 - **Rule messages.** The `message` texts from `pc.toml`.
 - **Metadata findings.** For CKAN packages only.
 - **Warnings and errors** of the scan itself, for example a file that could not be opened.
@@ -24,12 +24,12 @@ The examples on this page are the real output for the [demo package](../getting-
 | Key | Type | Content |
 |---|---|---|
 | `timestamp` | string | When the result was built. RFC 3339, UTC. |
-| `summary` | object | Six counts. See [summary](#summary). |
+| `summary` | object | Six counts and the findings per priority. See [summary](#summary). |
 | `files` | list | One entry for each file and archive member that has a finding or a skip. See [files](#files). |
 | `repository` | object | Findings and skips of the checks that look at the whole package. |
 | `metadata` | list | CKAN only: metadata findings per package and resource. |
 | `checks` | list | Number of findings per check. |
-| `rules` | list | Number of findings per rule, and the rule's message. |
+| `rules` | list | Number of findings per rule, and the rule's priority and message. |
 | `pdf_files` | list | The PDF files of the package. |
 | `errors` | list | Errors of the scan itself. |
 | `warnings` | list | Warnings of the scan itself, and [warnings about rules](../rules/#warnings-about-rules). |
@@ -48,6 +48,7 @@ Every list is written as `[]` when it is empty, never as `null`. Keys marked *op
 | `repository_findings` | Number of findings for the package as a whole. |
 | `metadata_findings` | Number of metadata findings. |
 | `files_skipped` | Number of top-level files with at least one skip. A skipped archive member counts for the archive. |
+| `by_priority` | Number of findings per priority: one entry `{"priority", "findings"}` for each level, most urgent first, also when it is 0. The numbers add up to all findings. |
 
 The package has problems when `file_findings`, `repository_findings` or `metadata_findings` is above 0.
 
@@ -73,6 +74,7 @@ A **finding** has these keys:
 |---|---|
 | `check` | The check, for example `HasOnlyASCII`. |
 | `rules` | *Optional.* The names of the rules that produced the finding. Left out when the finding comes from a built-in `default:` rule. Metadata findings have no `rules`. |
+| `priority` | How urgent the finding is: `must`, `should` or `recommended`. See [priority](#priority). |
 | `message` | The text of the finding, as the check wrote it. |
 
 A **skip** has these keys:
@@ -106,12 +108,30 @@ Only for CKAN packages. Each entry has `kind` (`"package"` or `"resource"`), `na
 |---|---|
 | `rule` | The rule's name from `pc.toml`. |
 | `check` | The check the rule runs. |
+| `priority` | The rule's `priority` from `pc.toml`; `should` when the rule sets none. |
 | `findings` | Number of findings that name this rule. |
 | `message` | *Optional.* The rule's `message` from `pc.toml`. |
 
 - Only checks and rules with at least one finding are listed.
 - The built-in `default:` rules are never listed.
 - A finding that names two rules counts for both. So the numbers in `rules` can add up to more than the total. The numbers in `checks` add up to `file_findings` plus `repository_findings`. For a CKAN package that is less than all findings, because `metadata_findings` comes on top.
+
+### priority
+
+Each finding has one of three priorities, most urgent first:
+
+| Value | Shown as |
+|---|---|
+| `must` | Must fix |
+| `should` | Should fix |
+| `recommended` | Recommended to fix |
+
+- A finding has the `priority` of its rule. A finding that names several rules has the most urgent of their priorities.
+- A finding of a built-in `default:` rule, and of a rule without `priority`, is `should`.
+- Metadata findings are always `must`.
+- Skips have no priority.
+
+The priority does not change the order of any list.
 
 ### pdf_files
 

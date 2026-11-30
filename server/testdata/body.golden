@@ -7,7 +7,21 @@
     "file_findings": 12,
     "repository_findings": 1,
     "metadata_findings": 8,
-    "files_skipped": 6
+    "files_skipped": 6,
+    "by_priority": [
+      {
+        "priority": "must",
+        "findings": 8
+      },
+      {
+        "priority": "should",
+        "findings": 13
+      },
+      {
+        "priority": "recommended",
+        "findings": 0
+      }
+    ]
   },
   "files": [
     {
@@ -19,6 +33,7 @@
           "rules": [
             "names"
           ],
+          "priority": "should",
           "message": "File name 'data.zip' is too generic"
         }
       ],
@@ -33,6 +48,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'password' in line 3"
         },
         {
@@ -40,6 +56,7 @@
           "rules": [
             "names"
           ],
+          "priority": "should",
           "message": "File name 'notes.txt' does not follow the naming convention"
         }
       ],
@@ -59,6 +76,7 @@
           "rules": [
             "names"
           ],
+          "priority": "should",
           "message": "File name 'data.zip' is too generic"
         }
       ],
@@ -73,6 +91,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'secret' in line 7"
         }
       ],
@@ -97,6 +116,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'password' in line 1"
         }
       ],
@@ -124,6 +144,7 @@
           "rules": [
             "secrets"
           ],
+          "priority": "should",
           "message": "Possible secret detected: generic-api-key (line 1)"
         }
       ],
@@ -140,6 +161,7 @@
             "keywords",
             "keywords-strict"
           ],
+          "priority": "should",
           "message": "Found keyword 'token' in line 2"
         }
       ],
@@ -154,6 +176,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'todo' in line 5"
         }
       ],
@@ -168,6 +191,7 @@
           "rules": [
             "names"
           ],
+          "priority": "should",
           "message": "File name 'repository' has no extension"
         }
       ],
@@ -188,6 +212,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'confidential' in line 4"
         }
       ],
@@ -207,6 +232,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'internal' in line 9"
         }
       ],
@@ -235,6 +261,7 @@
         "rules": [
           "readme"
         ],
+        "priority": "should",
         "message": "No ReadMe file found in the package."
       }
     ],
@@ -252,30 +279,37 @@
       "findings": [
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"golden-pkg\", field \"title\": required, but not set"
         },
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"golden-pkg\", field \"author\": required, but not set"
         },
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"golden-pkg\", field \"private\": required, but not set"
         },
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"golden-pkg\", field \"status\": required, but not set"
         },
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"golden-pkg\", field \"review_level\": required, but not set"
         },
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"golden-pkg\", field \"reviewed_by\": required, but not set"
         },
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"golden-pkg\", field \"usage_contact\": required, but not set"
         }
       ]
@@ -286,6 +320,7 @@
       "findings": [
         {
           "check": "Required",
+          "priority": "must",
           "message": "resource \"report.pdf\", field \"restricted_level\": required, but not set"
         }
       ]
@@ -313,26 +348,31 @@
     {
       "rule": "keywords",
       "check": "IsFreeOfKeywords",
+      "priority": "should",
       "findings": 7
     },
     {
       "rule": "keywords-strict",
       "check": "IsFreeOfKeywords",
+      "priority": "should",
       "findings": 1
     },
     {
       "rule": "names",
       "check": "IsValidName",
+      "priority": "should",
       "findings": 4
     },
     {
       "rule": "readme",
       "check": "HasReadme",
+      "priority": "should",
       "findings": 1
     },
     {
       "rule": "secrets",
       "check": "IsFreeOfSecrets",
+      "priority": "should",
       "findings": 1
     }
   ],

@@ -6,7 +6,21 @@
     "file_findings": 12,
     "repository_findings": 1,
     "metadata_findings": 2,
-    "files_skipped": 4
+    "files_skipped": 4,
+    "by_priority": [
+      {
+        "priority": "must",
+        "findings": 5
+      },
+      {
+        "priority": "should",
+        "findings": 6
+      },
+      {
+        "priority": "recommended",
+        "findings": 4
+      }
+    ]
   },
   "files": [
     {
@@ -18,6 +32,7 @@
           "rules": [
             "names"
           ],
+          "priority": "recommended",
           "message": "File name 'data.zip' is too generic"
         }
       ],
@@ -33,6 +48,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'password' in line 1"
         }
       ],
@@ -59,6 +75,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'password' in line 3"
         },
         {
@@ -66,6 +83,7 @@
           "rules": [
             "names"
           ],
+          "priority": "recommended",
           "message": "File name 'notes.txt' does not follow the naming convention"
         }
       ],
@@ -80,6 +98,7 @@
           "rules": [
             "names"
           ],
+          "priority": "recommended",
           "message": "File name 'data.zip' is too generic"
         }
       ],
@@ -95,6 +114,7 @@
           "rules": [
             "secrets"
           ],
+          "priority": "must",
           "message": "Possible secret detected: generic-api-key (line 1)"
         }
       ],
@@ -111,6 +131,7 @@
             "keywords",
             "keywords-strict"
           ],
+          "priority": "must",
           "message": "Found keyword 'token' in line 2"
         }
       ],
@@ -125,6 +146,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'secret' in line 7"
         }
       ],
@@ -144,6 +166,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'todo' in line 5"
         }
       ],
@@ -158,6 +181,7 @@
           "rules": [
             "names"
           ],
+          "priority": "recommended",
           "message": "File name 'repository' has no extension"
         }
       ],
@@ -178,6 +202,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'confidential' in line 4"
         }
       ],
@@ -192,6 +217,7 @@
           "rules": [
             "keywords"
           ],
+          "priority": "should",
           "message": "Found keyword 'internal' in line 9"
         }
       ],
@@ -220,6 +246,7 @@
         "rules": [
           "readme"
         ],
+        "priority": "must",
         "message": "No ReadMe file found in the package."
       }
     ],
@@ -237,6 +264,7 @@
       "findings": [
         {
           "check": "Required",
+          "priority": "must",
           "message": "package \"pkg-one\", field \"author\": required, but not set"
         }
       ]
@@ -247,6 +275,7 @@
       "findings": [
         {
           "check": "Equals",
+          "priority": "must",
           "message": "resource \"results.csv\", field \"restricted_level\": must be \"public\", got: private"
         }
       ]
@@ -274,30 +303,35 @@
     {
       "rule": "keywords",
       "check": "IsFreeOfKeywords",
+      "priority": "should",
       "findings": 7,
       "message": "Sensitive words were found. Remove or anonymise them before you publish."
     },
     {
       "rule": "keywords-strict",
       "check": "IsFreeOfKeywords",
+      "priority": "must",
       "findings": 1,
       "message": "These words must never appear in a published file."
     },
     {
       "rule": "names",
       "check": "IsValidName",
+      "priority": "recommended",
       "findings": 4,
       "message": "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv."
     },
     {
       "rule": "readme",
       "check": "HasReadme",
+      "priority": "must",
       "findings": 1,
       "message": "Every package needs a readme at the top level that explains its files."
     },
     {
       "rule": "secrets",
       "check": "IsFreeOfSecrets",
+      "priority": "must",
       "findings": 1
     }
   ],

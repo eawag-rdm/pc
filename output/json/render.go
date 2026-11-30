@@ -32,6 +32,13 @@ type summary struct {
 	RepositoryFindings int `json:"repository_findings"`
 	MetadataFindings   int `json:"metadata_findings"`
 	FilesSkipped       int `json:"files_skipped"`
+
+	ByPriority []priorityCount `json:"by_priority"`
+}
+
+type priorityCount struct {
+	Priority string `json:"priority"`
+	Findings int    `json:"findings"`
 }
 
 type file struct {
@@ -43,9 +50,10 @@ type file struct {
 }
 
 type finding struct {
-	Check   string   `json:"check"`
-	Rules   []string `json:"rules,omitempty"`
-	Message string   `json:"message"`
+	Check    string   `json:"check"`
+	Rules    []string `json:"rules,omitempty"`
+	Priority string   `json:"priority"`
+	Message  string   `json:"message"`
 }
 
 type skip struct {
@@ -72,6 +80,7 @@ type count struct {
 type rule struct {
 	Rule     string `json:"rule"`
 	Check    string `json:"check"`
+	Priority string `json:"priority"`
 	Findings int    `json:"findings"`
 	Message  string `json:"message,omitempty"`
 }
@@ -116,6 +125,7 @@ func newDocument(r *report.Report) document {
 		Summary: summary{
 			Files: s.Files, FilesWithFindings: s.FilesWithFindings, FileFindings: s.FileFindings,
 			RepositoryFindings: s.RepositoryFindings, MetadataFindings: s.MetadataFindings, FilesSkipped: s.FilesSkipped,
+			ByPriority: make([]priorityCount, len(s.ByPriority)),
 		},
 		Files:      make([]file, len(r.Files)),
 		Repository: block{Findings: findings(r.Repository.Findings), Skipped: skips(r.Repository.Skipped)},
@@ -125,6 +135,9 @@ func newDocument(r *report.Report) document {
 		PDFFiles:   make([]ref, len(r.PDFFiles)),
 		Errors:     notices(r.Errors),
 		Warnings:   notices(r.Warnings),
+	}
+	for i, pc := range s.ByPriority {
+		d.Summary.ByPriority[i] = priorityCount{Priority: pc.Priority.String(), Findings: pc.Findings}
 	}
 	for i, f := range r.Files {
 		d.Files[i] = file{Name: f.Name, Path: f.Path, Archive: f.Archive, Findings: findings(f.Findings), Skipped: skips(f.Skipped)}
@@ -136,7 +149,7 @@ func newDocument(r *report.Report) document {
 		d.Checks[i] = count{Check: c.Check, Findings: c.Findings}
 	}
 	for i, rc := range r.Rules {
-		d.Rules[i] = rule{Rule: rc.Rule, Check: rc.Check, Findings: rc.Findings, Message: rc.Message}
+		d.Rules[i] = rule{Rule: rc.Rule, Check: rc.Check, Priority: rc.Priority.String(), Findings: rc.Findings, Message: rc.Message}
 	}
 	for i, p := range r.PDFFiles {
 		d.PDFFiles[i] = ref{Name: p.Name, Path: p.Path, Archive: p.Archive}
@@ -147,7 +160,7 @@ func newDocument(r *report.Report) document {
 func findings(fs []report.Finding) []finding {
 	out := make([]finding, len(fs))
 	for i, f := range fs {
-		out[i] = finding{Check: f.Check, Rules: f.Rules, Message: f.Message}
+		out[i] = finding{Check: f.Check, Rules: f.Rules, Priority: f.Priority.String(), Message: f.Message}
 	}
 	return out
 }

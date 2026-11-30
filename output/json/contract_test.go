@@ -104,6 +104,7 @@ func TestJSONSchema(t *testing.T) {
 		".files[].findings: array",
 		".files[].findings[].check: string",
 		".files[].findings[].message: string",
+		".files[].findings[].priority: string",
 		".files[].findings[].rules: array",
 		".files[].findings[].rules[]: string",
 		".files[].findings[]: object",
@@ -118,6 +119,7 @@ func TestJSONSchema(t *testing.T) {
 		".metadata[].findings: array",
 		".metadata[].findings[].check: string",
 		".metadata[].findings[].message: string",
+		".metadata[].findings[].priority: string",
 		".metadata[].findings[]: object",
 		".metadata[].kind: string",
 		".metadata[].name: string",
@@ -130,6 +132,7 @@ func TestJSONSchema(t *testing.T) {
 		".repository.findings: array",
 		".repository.findings[].check: string",
 		".repository.findings[].message: string",
+		".repository.findings[].priority: string",
 		".repository.findings[].rules: array",
 		".repository.findings[].rules[]: string",
 		".repository.findings[]: object",
@@ -142,8 +145,13 @@ func TestJSONSchema(t *testing.T) {
 		".rules[].check: string",
 		".rules[].findings: number",
 		".rules[].message: string (omitempty)",
+		".rules[].priority: string",
 		".rules[].rule: string",
 		".rules[]: object",
+		".summary.by_priority: array",
+		".summary.by_priority[].findings: number",
+		".summary.by_priority[].priority: string",
+		".summary.by_priority[]: object",
 		".summary.file_findings: number",
 		".summary.files: number",
 		".summary.files_skipped: number",
@@ -194,10 +202,24 @@ func TestJSONEmptyArraysNotNull(t *testing.T) {
 	if len(doc) != 10 {
 		t.Errorf("empty document has %d keys, want 10", len(doc))
 	}
+	// The summary lists every level, most urgent first, even with nothing to
+	// count.
+	var summary map[string]json.RawMessage
+	if err := json.Unmarshal(doc["summary"], &summary); err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	if err := json.Compact(&got, summary["by_priority"]); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := got.String(), `[{"priority":"must","findings":0},{"priority":"should","findings":0},{"priority":"recommended","findings":0}]`; got != want {
+		t.Errorf("summary.by_priority = %s, want %s", got, want)
+	}
 }
 
 // TestJSONEmptyFileLists pins [] for a file's empty findings and skips, and
-// that a finding without rules leaves the key out.
+// that a finding without rules leaves the key out and has the default
+// priority.
 func TestJSONEmptyFileLists(t *testing.T) {
 	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
 	msgs := []model.Message{{Source: file, TestName: "IsValidName", Content: "bad"}}
@@ -205,7 +227,7 @@ func TestJSONEmptyFileLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `"files":[{"name":"a.txt","path":"a.txt","findings":[{"check":"IsValidName","message":"bad"}],"skipped":[]}]`; !bytes.Contains(out, []byte(want)) {
+	if want := `"files":[{"name":"a.txt","path":"a.txt","findings":[{"check":"IsValidName","priority":"should","message":"bad"}],"skipped":[]}]`; !bytes.Contains(out, []byte(want)) {
 		t.Errorf("got %s, want it to contain %s", out, want)
 	}
 }
