@@ -197,6 +197,21 @@ func WithAnchors(rules []config.RuleSpec, anchored []string) []config.RuleSpec {
 	return filled
 }
 
+// SilentSecretsRule is an enabled IsFreeOfSecrets rule whose scanner is a
+// stand-in script, written under the test's temporary directory, that reports
+// no finding.
+func SilentSecretsRule(t testing.TB) config.RuleSpec {
+	t.Helper()
+	scanner := filepath.Join(t.TempDir(), "fake-betterleaks")
+	if err := os.WriteFile(scanner, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return config.RuleSpec{
+		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
+		Params: []map[string]interface{}{{"binary": scanner}},
+	}
+}
+
 // MemberRule is one [[rule]] of the keyword check in the archive-member
 // scope, matched against the member path, as the config surface produces it.
 func MemberRule(name string, include []string, ignoreCase bool) config.RuleSpec {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -20,17 +19,7 @@ func TestForceExitRemovesScanTempDirs(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	scanner := filepath.Join(t.TempDir(), "fake-betterleaks")
-	if err := os.WriteFile(scanner, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	rules := []config.RuleSpec{{
-		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
-		Params: []map[string]interface{}{{"binary": scanner}},
-	}}
-	for _, name := range checks.AnchoredChecks() {
-		rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: true})
-	}
+	rules := testkit.WithAnchors([]config.RuleSpec{testkit.SilentSecretsRule(t)}, checks.AnchoredChecks())
 	cfg := config.Config{General: &config.GeneralConfig{MaxContentScanFileSize: 1 << 20}, Rules: rules}
 	plan, err := checks.Compile(&cfg, checks.NewRegistry())
 	if err != nil {

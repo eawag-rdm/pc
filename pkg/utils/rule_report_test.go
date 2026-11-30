@@ -3,7 +3,6 @@ package utils
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -983,14 +982,7 @@ func BenchmarkRuleCollisionAnalysis(b *testing.B) {
 // copies of the plan's entries, and the report must still recognise them.
 func withSecretsRule(t *testing.T, cfg config.Config) config.Config {
 	t.Helper()
-	scanner := filepath.Join(t.TempDir(), "fake-betterleaks")
-	if err := os.WriteFile(scanner, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
-		t.Fatalf("write fake scanner: %v", err)
-	}
-	cfg.Rules = append(slices.Clone(cfg.Rules), config.RuleSpec{
-		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
-		Params: []map[string]interface{}{{"binary": scanner}},
-	})
+	cfg.Rules = append(slices.Clone(cfg.Rules), testkit.SilentSecretsRule(t))
 	return cfg
 }
 

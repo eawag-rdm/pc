@@ -215,15 +215,8 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 // with the real scanner.
 func benchPipelineSecretsConfig(b *testing.B) config.Config {
 	b.Helper()
-	scanner := filepath.Join(b.TempDir(), "fake-betterleaks")
-	if err := os.WriteFile(scanner, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
-		b.Fatalf("write fake scanner: %v", err)
-	}
 	cfg := benchPipelineConfig()
-	cfg.Rules = append(append([]config.RuleSpec(nil), cfg.Rules...), config.RuleSpec{
-		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
-		Params: []map[string]interface{}{{"binary": scanner}},
-	})
+	cfg.Rules = append(append([]config.RuleSpec(nil), cfg.Rules...), testkit.SilentSecretsRule(b))
 	return cfg
 }
 
