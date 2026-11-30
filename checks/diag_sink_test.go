@@ -377,14 +377,14 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 	}
 }
 
-// TestNewWorkerPoolRejectsNilSink pins the constructor guard: without a sink the
+// TestRunItemsRejectsNilSink pins the runner's guard: without a sink the
 // first recovered panic would nil-dereference inside a deferred recover, which
 // no recover catches.
-func TestNewWorkerPoolRejectsNilSink(t *testing.T) {
+func TestRunItemsRejectsNilSink(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Error("newWorkerPool accepted a nil sink")
+			t.Error("runItems accepted a nil sink")
 		}
 	}()
-	newWorkerPool(context.Background(), nil, 1)
+	runItems(context.Background(), nil, nil, 1, nil)
 }

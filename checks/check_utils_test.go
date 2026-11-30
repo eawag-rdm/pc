@@ -426,7 +426,7 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 				Include: []string{"other.txt"},
 			}),
 			files:    []model.File{{Name: "naïve.txt"}},
-			expected: []model.Message{},
+			expected: nil, // no check ran: no messages
 		},
 		{
 			name: "Check skipped due to exclude",
@@ -435,7 +435,7 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 				Exclude: []string{"naïve.txt"},
 			}),
 			files:    []model.File{{Name: "naïve.txt"}},
-			expected: []model.Message{},
+			expected: nil,
 		},
 	}
 

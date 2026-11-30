@@ -53,12 +53,10 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 
 // TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly is the same
 // contract for a context cancelled while the pool is busy, not before it
-// starts. The pool's context derives from the caller's, so cancellation makes
-// the workers drop whatever is still queued; the collect loop must not go on
-// waiting for those results. Without the ctx case in that loop this hangs
-// forever - and on the server, which admits one analysis at a time, a hang here
-// is fatal. The 200-file set is far above the 2-file threshold, so the pass
-// takes the pool path, not the sequential walk.
+// starts: the workers stop taking items, and the collect loop must end once
+// they have exited. A hang here is fatal on the server, which admits one
+// analysis at a time. The 200-file set is far above the 2-item threshold, so
+// the pass takes the pool path, not the sequential walk.
 func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 	// No files are created on disk: the mock check below never opens them, and
 	// dispatch selects on the name alone.
@@ -91,7 +89,7 @@ func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T
 		t.Fatal("applyFileChecks did not return after mid-scan cancellation")
 	}
 	// Returning is not enough: it must have returned because the scan was cut
-	// short. Only the items already queued when the cancel landed can still run,
+	// short. Only the items already running when the cancel landed can finish,
 	// which is a small fraction of the file set.
 	if ran := run.Load(); ran >= int32(len(files)) {
 		t.Fatalf("cancellation did not cut the scan short: %d of %d files were checked", ran, len(files))

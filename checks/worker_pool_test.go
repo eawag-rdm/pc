@@ -3,34 +3,13 @@ package checks
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/eawag-rdm/pc/model"
 )
-
-// TestNewWorkerPool_RespectsCappedGOMAXPROCS pins the sizing SOURCE: GOMAXPROCS
-// equals NumCPU unless lowered, so only a lowered value tells the two apart.
-func TestNewWorkerPool_RespectsCappedGOMAXPROCS(t *testing.T) {
-	if runtime.GOMAXPROCS(0) < 2 {
-		t.Skip("needs a budget above 1: at GOMAXPROCS=1 the assertion is vacuous")
-	}
-	// Not parallel: GOMAXPROCS is process-wide. Setting it also pins the
-	// runtime's automatic (cgroup-aware) updating off for the rest of the test
-	// binary, which no test depends on.
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-
-	pool := newWorkerPool(context.Background(), &diagSink{}, 0)
-	defer pool.stop()
-
-	if pool.numWorkers != 1 {
-		t.Errorf("pool sized %d workers under GOMAXPROCS=1, want 1", pool.numWorkers)
-	}
-}
 
 // TestArchiveWorkers pins the sizing with real semantics behind it: half the
 // budget for memory reasons, but never below two extractions and never above
@@ -51,174 +30,122 @@ func TestArchiveWorkers(t *testing.T) {
 	}
 }
 
-func TestWorkerPool_ProcessWork(t *testing.T) {
-	pool := newWorkerPool(context.Background(), &diagSink{}, 2)
-	pool.start()
-	defer pool.stop()
-
-	// Mock check
-	testCheck := mockEntry("testCheck", func(file model.File) []model.Message {
-		return []model.Message{
-			{Content: "Test message", Source: file},
-		}
-	})
-
-	// Create test work item
-	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
-	workItem := workItem{File: testFile, Checks: []PlanEntry{testCheck}}
-
-	// Submit work
-	success := pool.submit(workItem)
-	if !success {
-		t.Fatal("Failed to submit work item")
-	}
-
-	// Get result
-	select {
-	case result := <-pool.results():
-		if len(result.Messages) != 1 {
-			t.Errorf("Expected 1 message, got %d", len(result.Messages))
-		}
-
-		if result.Messages[0].Content != "Test message" {
-			t.Errorf("Expected 'Test message', got '%s'", result.Messages[0].Content)
-		}
-
-	case <-time.After(5 * time.Second):
-		t.Fatal("Timeout waiting for result")
-	}
-}
-
-func TestWorkerPool_MultipleChecks(t *testing.T) {
-	pool := newWorkerPool(context.Background(), &diagSink{}, 1)
-	pool.start()
-	defer pool.stop()
-
-	// Multiple checks
+// TestRunItems_MultipleChecks pins that every check of an item runs, in order,
+// with its messages stamped - inline (one worker) and pooled alike.
+func TestRunItems_MultipleChecks(t *testing.T) {
 	check1 := mockEntry("check1", func(file model.File) []model.Message {
 		return []model.Message{{Content: "Check1 message", Source: file}}
 	})
-
 	check2 := mockEntry("check2", func(file model.File) []model.Message {
 		return []model.Message{{Content: "Check2 message", Source: file}}
 	})
-
 	check3 := mockEntry("check3", func(file model.File) []model.Message {
 		return []model.Message{} // No messages
 	})
+	items := []workItem{
+		{File: model.File{Name: "a.txt"}, Checks: []PlanEntry{check1, check2, check3}},
+		{File: model.File{Name: "b.txt"}, Checks: []PlanEntry{check1, check2, check3}},
+	}
 
-	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
-	workItem := workItem{File: testFile, Checks: []PlanEntry{check1, check2, check3}}
-
-	pool.submit(workItem)
-
-	result := <-pool.results()
-	if len(result.Messages) != 2 {
-		t.Errorf("Expected 2 messages, got %d", len(result.Messages))
+	for _, workers := range []int{1, 2} {
+		messages := runItems(context.Background(), &diagSink{}, items, workers, nil)
+		if len(messages) != 4 {
+			t.Fatalf("workers=%d: expected 4 messages, got %d: %v", workers, len(messages), messages)
+		}
+		if workers == 1 {
+			// Inline: input order, checks in their order within an item.
+			for i, want := range []string{"check1", "check2", "check1", "check2"} {
+				if messages[i].TestName != want {
+					t.Errorf("inline message %d is from %q, want %q", i, messages[i].TestName, want)
+				}
+			}
+		}
 	}
 }
 
-// TestWorkerPool_ConcurrentProcessing pins that the pool runs numWorkers
-// checks at once: each check waits until every worker holds one, so a pool
-// that runs fewer deadlocks the bubble instead of passing.
-func TestWorkerPool_ConcurrentProcessing(t *testing.T) {
+// TestRunItems_ConcurrentProcessing pins the worker limit from both sides: each
+// check waits until `workers` of them are inside, so a runner that runs fewer
+// at once deadlocks the bubble instead of passing, and the peak count must not
+// exceed it either - the limit is what maxCores sets.
+func TestRunItems_ConcurrentProcessing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const workers = 4
-		pool := newWorkerPool(context.Background(), &diagSink{}, workers)
-		pool.start()
-		defer pool.stop()
-
 		var mu sync.Mutex
-		inside := 0
+		inside, entered, peak := 0, 0, 0
 		allInside := make(chan struct{})
 		barrier := mockEntry("barrier", func(file model.File) []model.Message {
 			mu.Lock()
-			if inside++; inside == workers {
+			inside++
+			peak = max(peak, inside)
+			if entered++; entered == workers {
 				close(allInside)
 			}
 			mu.Unlock()
 			<-allInside
+			mu.Lock()
+			inside--
+			mu.Unlock()
 			return []model.Message{{Content: "Message for " + file.Name, Source: file}}
 		})
-		for i := range workers {
-			if !pool.submit(workItem{File: model.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []PlanEntry{barrier}}) {
-				t.Fatalf("submit %d refused", i)
-			}
+		var items []workItem
+		for i := range 2 * workers {
+			items = append(items, workItem{File: model.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []PlanEntry{barrier}})
 		}
-		for range workers {
-			if result := <-pool.results(); len(result.Messages) != 1 {
-				t.Errorf("Expected 1 message, got %d", len(result.Messages))
-			}
+		if messages := runItems(context.Background(), &diagSink{}, items, workers, nil); len(messages) != len(items) {
+			t.Errorf("expected %d messages, got %d", len(items), len(messages))
+		}
+		if peak != workers {
+			t.Errorf("peak concurrency %d, want exactly %d workers", peak, workers)
 		}
 	})
 }
 
-// TestWorkerPool_SubmitAfterStop pins that submit refuses work once stop has
-// run, instead of sending on the closed work channel.
-func TestWorkerPool_SubmitAfterStop(t *testing.T) {
-	pool := newWorkerPool(context.Background(), &diagSink{}, 1)
-
-	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
-	testCheck := mockEntry("testCheck", func(file model.File) []model.Message {
-		return []model.Message{}
-	})
-
-	workItem := workItem{File: testFile, Checks: []PlanEntry{testCheck}}
-
-	// Before stop, submit queues the item in the work channel's buffer.
-	if !pool.submit(workItem) {
-		t.Error("Expected Submit to return true before the pool is stopped")
-	}
-
-	pool.stop()
-
-	if pool.submit(workItem) {
-		t.Error("Expected Submit to return false after pool is stopped")
-	}
-}
-
-// TestWorkerPool_CancelReleasesBlockedSubmit pins the path stop's invariant
-// relies on: a submit parked on a full work channel, behind a worker stuck in
-// a check, returns false once the pool's context is cancelled. synctest.Wait
-// makes "parked" certain, so without the ctx.Done case in submit's blocking
-// select the bubble deadlocks instead of passing by luck.
-func TestWorkerPool_CancelReleasesBlockedSubmit(t *testing.T) {
+// TestRunItems_CancelStopsTakingItems pins the cancellation contract: once ctx
+// is done no item starts, the items already running finish and keep their
+// messages, and runItems returns only after its workers have exited -
+// synctest.Test fails on a goroutine left behind.
+func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		const workers = 2
 		ctx, cancel := context.WithCancel(context.Background())
-		pool := newWorkerPool(ctx, &diagSink{}, 1)
 		release := make(chan struct{})
-		stuck := mockEntry("stuck", func(model.File) []model.Message {
+		var mu sync.Mutex
+		ran := 0
+		stuck := mockEntry("stuck", func(file model.File) []model.Message {
+			mu.Lock()
+			ran++
+			mu.Unlock()
 			<-release
-			return nil
+			return []model.Message{{Content: "done", Source: file}}
 		})
-		pool.start()
-
-		accepted := make(chan int)
-		go func() {
-			n := 0
-			for i := 0; i < 10 && pool.submit(workItem{File: model.File{Name: "f"}, Checks: []PlanEntry{stuck}}); i++ {
-				n++
-			}
-			accepted <- n
-		}()
-		synctest.Wait() // the worker holds one item, the buffer is full, the next submit is parked
-		cancel()
-		if n := <-accepted; n >= 10 {
-			t.Errorf("submit accepted all %d items, want the parked one refused on cancel", n)
+		var items []workItem
+		for i := range 10 {
+			items = append(items, workItem{File: model.File{Name: fmt.Sprintf("f%d", i)}, Checks: []PlanEntry{stuck}})
 		}
+
+		done := make(chan []model.Message)
+		go func() { done <- runItems(ctx, &diagSink{}, items, workers, nil) }()
+		synctest.Wait() // both workers hold one item each
+		cancel()
 		close(release)
-		pool.stop()
+		messages := <-done
+		if ran != workers {
+			t.Errorf("%d items started, want only the %d running at the cancel", ran, workers)
+		}
+		if len(messages) != workers {
+			t.Errorf("got %d messages, want the %d of the items that finished", len(messages), workers)
+		}
 	})
 }
 
-// TestWorkerPool_PanickingCheck_DoesNotKillProcess asserts the defence-in-depth
+// TestRunItems_PanickingCheck_DoesNotKillProcess asserts the defence-in-depth
 // contract behind the boot-time checks-config validation: even if a check
-// panics inside a worker-pool goroutine (where no request-level recover can
-// reach), the panic is converted into a logged failure - the pool keeps
+// panics inside a worker goroutine (where no request-level recover can
+// reach), the panic is converted into a logged failure - the runner keeps
 // working, the other checks' messages survive, the panicking check is
 // acknowledged as skipped on that file, and the process stays alive.
 // Without safeRunCheck this test would crash the whole test binary.
-func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
+func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	panicking := mockEntry("panicking", func(model.File) []model.Message {
 		panic("boom: simulated check bug")
 	})
@@ -227,20 +154,22 @@ func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	})
 
 	sink := &diagSink{}
-	pool := newWorkerPool(context.Background(), sink, 2)
-	pool.start()
-	defer pool.stop()
-
 	file := model.File{Name: "a.txt", Path: "/tmp/a.txt"}
-	if !pool.submit(workItem{File: file, Checks: []PlanEntry{panicking, healthy}}) {
-		t.Fatal("submit failed")
+	// Two items, so the pooled path runs them on worker goroutines.
+	items := []workItem{
+		{File: file, Checks: []PlanEntry{panicking, healthy}},
+		{File: file, Checks: []PlanEntry{panicking, healthy}},
 	}
-
-	result := <-pool.results()
-	if len(result.Messages) != 2 || result.Messages[1].Content != "healthy ran" {
-		t.Fatalf("expected the panicking check's skip and the healthy check's message, got %v", result.Messages)
+	messages := runItems(context.Background(), sink, items, 2, nil)
+	if len(messages) != 4 {
+		t.Fatalf("expected each item's panic skip and healthy message, got %v", messages)
 	}
-	assertPanicSkip(t, result.Messages[0], "panicking", file, checkPanicReason)
+	for i := 0; i < len(messages); i += 2 {
+		assertPanicSkip(t, messages[i], "panicking", file, checkPanicReason)
+		if messages[i+1].Content != "healthy ran" {
+			t.Errorf("expected the healthy check's message after the skip, got %v", messages[i+1])
+		}
+	}
 
 	// The failure must be acknowledged as a short, path-free error diagnostic on
 	// the RUN's sink - not silently swallowed.

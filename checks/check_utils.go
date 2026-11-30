@@ -6,8 +6,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"sync"
-	"time"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
@@ -173,125 +171,17 @@ func filterChecksForFiles(entries []PlanEntry, scope Scope, files []model.File, 
 	return workItems
 }
 
-// runChecksPool fans workItems out over a worker pool and collects the results.
-// Submission runs in a goroutine because submit blocks when the pool's buffer
-// is full; it reports how many items were actually submitted so the collect
-// loop never waits for results that were never submitted (e.g. when the
-// analysis deadline fires mid-submission and the submit loop stops early).
-// Collecting exactly `submitted` results also guarantees every submit has
-// returned before the deferred stop runs (the pool's stop/submit invariant).
-// Cancellation is the loop's second exit: the results the workers abandoned
-// with the pool never arrive, so it returns what it has - a partial set by
-// design.
-// tick, when non-nil, reports how many items have completed. It runs on the
-// collect loop's goroutine - the caller's - so it needs no synchronisation.
-// Two gates keep it off the result path: a counter that admits every
-// len/100th item (the cheap pre-filter, under 200 admissions per pass however
-// large it is) and, behind it, a 50 ms wall clock - so it fires at most ~20
-// times a second however short the pass is. On a pass that runs to completion
-// the last item ticks with both gates bypassed, so the caller's final report is
-// exact; a cancelled pass submits fewer items, so that tick never fires and the
-// last report undercounts - partial by design, like the messages.
-// tick must not panic:
-// a panic here skips the submit/collect handshake and runs the deferred stop
-// while a submit may be parked (see workerPool.stop), so callers guard their
-// callback - ApplyAllChecks does.
-func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, numWorkers int, tick func(int)) []model.Message {
-	if len(workItems) == 0 {
-		return nil
-	}
-	if len(workItems) < numWorkers {
-		numWorkers = len(workItems)
-	}
-
-	pool := newWorkerPool(ctx, sink, numWorkers)
-	pool.start()
-	defer pool.stop()
-
-	submittedCh := make(chan int, 1)
-	go func() {
-		submitted := 0
-		for _, entry := range workItems {
-			// Stop submitting new files once the deadline fired / the caller
-			// cancelled; files already submitted still finish.
-			if ctx.Err() != nil {
-				break
-			}
-			if !pool.submit(entry) {
-				break
-			}
-			submitted++
-		}
-		submittedCh <- submitted
-	}()
-
-	var allMessages []model.Message
-	collected := 0
-	submitted := -1
-	stride := max(1, len(workItems)/100) // count gate: a running counter, no per-result divide
-	nextTick := stride
-	var lastTick time.Time
-	done := ctx.Done() // hoisted: one interface call, not one per result
-	for submitted < 0 || collected < submitted {
-		select {
-		case result := <-pool.results():
-			allMessages = append(allMessages, result.Messages...)
-			collected++
-			if tick != nil {
-				if collected == len(workItems) {
-					tick(collected) // the final report must be exact
-				} else if collected >= nextTick {
-					nextTick += stride
-					// Count alone fires 100-199 times regardless of duration,
-					// which on a millisecond pass is thousands of redraws a
-					// second, each stalling this loop and back-pressuring the
-					// workers. Rate-limit by wall clock.
-					if now := time.Now(); now.Sub(lastTick) > 50*time.Millisecond {
-						lastTick = now
-						tick(collected)
-					}
-				}
-			}
-		case n := <-submittedCh:
-			submitted = n
-		case <-done:
-			// The pool's context derives from this one, so the workers abandon
-			// whatever is still queued: those results never arrive and waiting
-			// for them would hang here. Read the submitter's count first - the
-			// same cancellation unblocks it - so the deferred stop still cannot
-			// race a blocked submit.
-			if submitted < 0 {
-				<-submittedCh
-			}
-			// Take what the workers DID deliver before returning: once ctx is
-			// done the select above picks this case against a non-empty result
-			// channel with even odds, so finished work would otherwise be
-			// dropped at random. Only the deferred stop closes the channel, so
-			// the drain cannot block.
-			for {
-				select {
-				case result := <-pool.results():
-					allMessages = append(allMessages, result.Messages...)
-				default:
-					return allMessages
-				}
-			}
-		}
-	}
-	return allMessages
-}
-
 // applyFileChecks is the whole file phase of ApplyAllChecks: the PDF pre-pass,
 // selection, then execution of the work list. begin, when non-nil, is handed
 // the work-item count once that list exists and before any check runs - the
 // progress path needs it for its total up front - and returns the tick (or nil,
 // for no progress).
 //
-// Two files are enough to be worth a pool. The pass is NOT gated on the CPU
-// budget: most of its time is spent blocked on reads (and on PDF extraction),
-// and a blocked goroutine releases its P - so even a one-CPU budget overlaps
-// that waiting, which a sequential walk turns into a sum. At least two workers
-// for the same reason.
+// Two work items are enough to be worth a pool. The pass is NOT gated on the
+// CPU budget: most of its time is spent blocked on reads (and on PDF
+// extraction), and a blocked goroutine releases its P - so even a one-CPU budget
+// overlaps that waiting, which a sequential walk turns into a sum. At least two
+// workers for the same reason.
 func applyFileChecks(ctx context.Context, sink *diagSink, entries []PlanEntry, files []model.File, begin func(int) func(int)) []model.Message {
 	for _, file := range files {
 		sink.pdfs.AddFileIfPDF(file)
@@ -306,33 +196,7 @@ func applyFileChecks(ctx context.Context, sink *diagSink, entries []PlanEntry, f
 	if begin != nil {
 		tick = begin(len(workItems))
 	}
-	if len(files) >= 2 {
-		return runChecksPool(ctx, sink, workItems, max(2, runtime.GOMAXPROCS(0)), tick)
-	}
-
-	// Sequential processing for small workloads: no pool, no channels.
-	var messages = []model.Message{}
-	for i, item := range workItems {
-		// Stop between files once the analysis deadline fired / the caller
-		// cancelled (coarse-grained: a file in progress finishes).
-		if ctx.Err() != nil {
-			return messages
-		}
-		for _, entry := range item.Checks {
-			ret, _ := safeRunCheck(ctx, sink, entry, item.File, item.Scope)
-			if ret != nil {
-				// Add test name to each message
-				for j := range ret {
-					ret[j].TestName = entry.Def.Name
-				}
-				messages = append(messages, ret...)
-			}
-		}
-		if tick != nil {
-			tick(i + 1)
-		}
-	}
-	return messages
+	return runItems(ctx, sink, workItems, max(2, runtime.GOMAXPROCS(0)), tick)
 }
 
 // refuseStreamListArchives takes the archives the two archive passes may not
@@ -416,35 +280,21 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 		return []model.Message{}
 	}
 
-	// Filter to only archive files the walk can open (a bare .gz is none),
-	// minus the stream-list ones: listing those costs a decompression, and the
-	// member phase owns their listing instead (streamListArchiveChecks).
-	var archiveFiles []model.File
+	// One work item per archive the walk can open (a bare .gz is none), minus
+	// the stream-list ones: listing those costs a decompression, and the member
+	// phase owns their listing instead (streamListArchiveChecks). Each archive is
+	// one item, so its members stay sequential while archives run in parallel,
+	// on up to the whole CPU budget.
+	var workItems []workItem
+	run := func(ctx context.Context, archiveFile model.File) []model.Message {
+		return processArchiveFileList(ctx, sink, config, entries, archiveFile)
+	}
 	for _, file := range files {
 		if file.IsArchive && parsers.IsSupportedArchive(file.Name) && !parsers.IsStreamListArchive(file.Name) {
-			archiveFiles = append(archiveFiles, file)
+			workItems = append(workItems, workItem{File: file, Scope: ScopeArchiveFileList, Run: run})
 		}
 	}
-
-	if len(archiveFiles) == 0 {
-		return []model.Message{}
-	}
-
-	// Use parallel processing for multiple archives
-	if len(archiveFiles) >= 2 && runtime.GOMAXPROCS(0) > 1 {
-		return applyArchiveFileListChecksParallel(ctx, sink, config, entries, archiveFiles)
-	}
-
-	// Sequential processing for single archive or single CPU
-	var messages = []model.Message{}
-	for _, file := range archiveFiles {
-		if ctx.Err() != nil {
-			return messages
-		}
-		msgs := processArchiveFileList(ctx, sink, config, entries, file)
-		messages = append(messages, msgs...)
-	}
-	return messages
+	return runItems(ctx, sink, workItems, runtime.GOMAXPROCS(0), nil)
 }
 
 // processArchiveFileList processes all file list checks for a single archive
@@ -607,58 +457,6 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 	return messages
 }
 
-// applyArchiveFileListChecksParallel processes archive file list checks in parallel across archives
-// Each archive is processed by a single worker, keeping files within each archive sequential
-func applyArchiveFileListChecksParallel(ctx context.Context, sink *diagSink, cfg config.Config, entries []PlanEntry, archiveFiles []model.File) []model.Message {
-	numWorkers := runtime.GOMAXPROCS(0)
-	if len(archiveFiles) < numWorkers {
-		numWorkers = len(archiveFiles)
-	}
-
-	// Channel for archive files to process
-	archiveChan := make(chan model.File, len(archiveFiles))
-	// Channel for results
-	resultChan := make(chan []model.Message, len(archiveFiles))
-
-	// Start workers
-	var wg sync.WaitGroup
-	for i := 0; i < numWorkers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for archiveFile := range archiveChan {
-				// After the deadline fires, drain the remaining archives without
-				// processing them so the result count stays consistent.
-				var messages []model.Message
-				if ctx.Err() == nil {
-					messages = processArchiveFileList(ctx, sink, cfg, entries, archiveFile)
-				}
-				resultChan <- messages
-			}
-		}()
-	}
-
-	// Send work
-	for _, file := range archiveFiles {
-		archiveChan <- file
-	}
-	close(archiveChan)
-
-	// Wait for workers to finish and close result channel
-	go func() {
-		wg.Wait()
-		close(resultChan)
-	}()
-
-	// Collect results
-	var allMessages []model.Message
-	for messages := range resultChan {
-		allMessages = append(allMessages, messages...)
-	}
-
-	return allMessages
-}
-
 // applyChecksFilteredByFileOnArchive is the archive-member phase. Its own
 // selection takes no rule marks: what it decides is the CONTAINER's gate, not
 // the member rule's own selector, so nothing observable here is reportable
@@ -685,63 +483,39 @@ func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, cfg
 	// One work list for the whole phase: a stream-list archive's item is the
 	// fused walk of both its archive scopes.
 	workItems := filterChecksForFiles(memberEntries, ScopeArchiveMember, archiveFiles, nil)
-	for _, file := range streamList {
-		workItems = append(workItems, streamListWorkItem(sink, cfg, listEntries, memberEntries, file))
+	if len(streamList) > 0 {
+		run := streamListRun(sink, cfg, listEntries, memberEntries)
+		for _, file := range streamList {
+			workItems = append(workItems, workItem{File: file, Scope: ScopeArchiveMember, Run: run})
+		}
 	}
 
-	// Use parallel processing for archives as they are CPU-intensive
-	if len(workItems) >= 2 && runtime.GOMAXPROCS(0) > 1 {
-		return applyArchiveChecksParallel(ctx, sink, workItems)
-	}
-
-	// Sequential processing for single archives
-	var messages = []model.Message{}
-	for _, item := range workItems {
-		if ctx.Err() != nil {
-			return messages
-		}
-		if item.Run != nil {
-			messages = append(messages, item.Run(ctx)...)
-			continue
-		}
-		for _, entry := range item.Checks {
-			ret, _ := safeRunCheck(ctx, sink, entry, item.File, item.Scope)
-			if ret != nil {
-				// Add test name to each message
-				for j := range ret {
-					ret[j].TestName = entry.Def.Name
-				}
-				messages = append(messages, ret...)
-			}
-		}
-	}
-	return messages
+	// Archive extraction is memory-intensive, so the phase uses a fraction of the
+	// CPU budget - and every archive of the phase rides this one runner, so that
+	// fraction is the whole phase's concurrent-extraction bound.
+	return runItems(ctx, sink, workItems, archiveWorkers(runtime.GOMAXPROCS(0)), nil)
 }
 
-// streamListWorkItem is one stream-list archive's place in the archive-member
-// pool: an item whose processing is the fused walk of both its archive scopes.
-// The member-name checks of these archives therefore run from the member phase
-// - a narrow exception to the phase split, because the walk that scans their
+// streamListRun is the processing of a stream-list archive's item in the
+// archive-member phase: the fused walk of both its archive scopes. The
+// member-name checks of these archives therefore run from the member phase - a
+// narrow exception to the phase split, because the walk that scans their
 // content is also the only affordable way to list them.
-func streamListWorkItem(sink *diagSink, cfg config.Config, listEntries, memberEntries []PlanEntry, archiveFile model.File) workItem {
-	return workItem{
-		File:  archiveFile,
-		Scope: ScopeArchiveMember,
-		Run: func(ctx context.Context) []model.Message {
-			// The whole body runs under ONE guard (not just the check
-			// invocations): it walks untrusted archive bytes on a bare worker
-			// goroutine, where an unrecovered panic would kill the process, and
-			// one guard for both scopes is the intent - a panic in either half
-			// discards this archive's findings as a unit rather than leaving
-			// half of them to stand for the archive.
-			messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []model.Message {
-				return streamListArchiveChecks(ctx, sink, cfg, listEntries, memberEntries, archiveFile)
-			})
-			if panicked {
-				return archivePanicSkips(archiveFile, listEntries, memberEntries)
-			}
-			return messages
-		},
+func streamListRun(sink *diagSink, cfg config.Config, listEntries, memberEntries []PlanEntry) func(context.Context, model.File) []model.Message {
+	return func(ctx context.Context, archiveFile model.File) []model.Message {
+		// The whole body runs under ONE guard (not just the check invocations):
+		// it walks untrusted archive bytes on a bare worker goroutine, where an
+		// unrecovered panic would kill the process, and one guard for both scopes
+		// is the intent - a panic in either half discards this archive's
+		// findings as a unit rather than leaving half of them to stand for the
+		// archive.
+		messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []model.Message {
+			return streamListArchiveChecks(ctx, sink, cfg, listEntries, memberEntries, archiveFile)
+		})
+		if panicked {
+			return archivePanicSkips(archiveFile, listEntries, memberEntries)
+		}
+		return messages
 	}
 }
 
@@ -837,15 +611,6 @@ func archiveWorkers(procs int) int {
 	return min(procs, max(2, procs/2))
 }
 
-// applyArchiveChecksParallel processes the archive-member phase's work list in
-// parallel. Archive extraction is memory-intensive, so it uses a fraction of the
-// CPU budget - and every archive of the phase rides this one pool, so that
-// fraction is the whole phase's concurrent-extraction bound.
-func applyArchiveChecksParallel(ctx context.Context, sink *diagSink, workItems []workItem) []model.Message {
-	numWorkers := archiveWorkers(runtime.GOMAXPROCS(0))
-	return runChecksPool(ctx, sink, workItems, numWorkers, nil)
-}
-
 func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entries []PlanEntry, files []model.File) []model.Message {
 	var messages = []model.Message{}
 	repo := model.Repository{Files: files}
@@ -877,7 +642,7 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 // invoked concurrently, and whatever it spends is spent on the scan.
 //
 // The panic guard is ASYMMETRIC: a panic in a tick is recovered and logged
-// (letting it escape the collect loop would break the pool's handshake), a
+// (letting it escape the collect loop would strand the pool's workers), a
 // panic in a phase's opening report is not and takes the process down.
 type ProgressCallback func(model.Progress)
 
@@ -972,11 +737,10 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *Plan, files
 			totalTests += items
 			progress(model.Progress{Phase: model.PhaseFileChecks, Current: testsRun, Total: totalTests, Start: true})
 			return func(current int) {
-				// The tick runs caller code inside the pool's collect loop: a
-				// panic there would skip the submit/collect handshake and run
-				// the deferred stop against a parked submit (workerPool.stop),
-				// in a goroutine no recover reaches. Progress is cosmetic -
-				// drop the tick and keep scanning.
+				// The tick runs caller code inside the runner's collect loop: a
+				// panic there would leave its workers blocked on the result
+				// channel. Progress is cosmetic - drop the tick and keep
+				// scanning.
 				defer func() {
 					if r := recover(); r != nil {
 						logPanic(sink, "Progress callback", nil, r)
@@ -1016,11 +780,9 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *Plan, files
 		messages = append(messages, noFilesNotice())
 	}
 
-	// Drained HERE, once, and never inside runChecksPool: that function's
-	// cancellation exit returns before its deferred stop() joins the workers, so
-	// a drain there would race goroutines still running checks. By the time each
-	// phase has returned, every worker it started is joined - which is also what
-	// makes the rule report's folded marks complete.
+	// Drained HERE, once, after every phase has returned: each phase's runner
+	// joins every worker it started before it returns - which is also what makes
+	// the rule report's folded marks complete.
 	diagnostics := append(sink.logger.Drain(), sink.drain()...)
 	// A cancelled run must not accuse the configuration: the scan stopped where
 	// the deadline caught it, so "this rule matched nothing" would be a statement

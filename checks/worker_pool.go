@@ -3,29 +3,13 @@ package checks
 import (
 	"context"
 	"log"
-	"runtime"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/eawag-rdm/pc/model"
 )
-
-// workerPool manages concurrent processing of files
-type workerPool struct {
-	numWorkers int
-	workChan   chan workItem
-	resultChan chan workResult
-	wg         sync.WaitGroup
-	ctx        context.Context
-	cancel     context.CancelFunc
-	// sink receives the run diagnostics a worker produces (a recovered check
-	// panic). It is a constructor argument rather than a field set afterwards
-	// so a caller cannot forget it, and newWorkerPool rejects nil outright: a
-	// nil sink surfaces as a nil dereference inside a deferred recover, which
-	// is a second panic while unwinding that no recover catches and the bare
-	// worker goroutine does not survive.
-	sink *diagSink
-}
 
 // workItem represents a unit of work to be processed: one file with the checks
 // that matched it, each carrying its own matched rules.
@@ -35,91 +19,120 @@ type workItem struct {
 	Checks []PlanEntry
 
 	// Run, when non-nil, is the item's whole processing and the fields above
-	// only name its subject: the pool calls it with its own context instead of
-	// running Checks over File. A stream-list archive enters the archive pool
-	// this way, one routine owning both of its scopes, so the pool's worker cap
-	// governs every extraction the phase runs. It carries its own panic guard,
-	// like every other body that runs on a worker goroutine.
-	Run func(context.Context) []model.Message
+	// only name its subject: the runner calls it with File instead of running
+	// Checks over File. An archive of the file-list phase, and a stream-list
+	// archive of the member phase (one routine owning both of its scopes), enter
+	// the runner this way, so its worker cap governs every extraction a phase
+	// runs. One Run serves every item of a phase, so an item costs no closure.
+	// It carries its own panic guard, like every other body that runs on a
+	// worker goroutine.
+	Run func(context.Context, model.File) []model.Message
 }
 
-// workResult represents the result of processing a work item
-type workResult struct {
-	Messages []model.Message
-}
-
-// newWorkerPool creates a new worker pool with the specified number of workers.
-// Cancelling ctx tears the pool down; ctx must not be nil. stop must still be
-// called either way - it is what releases the derived context. sink collects
-// the diagnostics the workers produce and must not be nil.
-func newWorkerPool(ctx context.Context, sink *diagSink, numWorkers int) *workerPool {
+// runItems is the one runner of every phase: it runs items and collects their
+// messages. With fewer than two workers (or items) it runs them in order on the
+// caller's goroutine; otherwise up to workers goroutines take the next item from
+// a shared counter and the caller collects their messages in completion order,
+// so the order varies between runs.
+//
+// Cancellation is checked before each item: once ctx is done no item starts,
+// the items already running finish, and their messages are kept - a partial set
+// by design. runItems returns only after every worker has exited, so nothing it
+// started outlives it.
+//
+// tick, when non-nil, reports how many items have completed. It runs on the
+// caller's goroutine, so it needs no synchronisation. Inline, it reports every
+// item. Pooled, two gates keep it off the result path: a counter that admits
+// every len/100th item (the cheap pre-filter, under 200 admissions per pass
+// however large it is) and, behind it, a 50 ms wall clock - so it fires at most
+// ~20 times a second however short the pass is. On a pass that runs to
+// completion the last item ticks with both gates bypassed, so the caller's final
+// report is exact; a cancelled pass completes fewer items, so that tick never
+// fires and the last report undercounts - partial by design, like the messages.
+// tick must not panic: a panic would leave the workers blocked on the result
+// channel, so callers guard their callback - ApplyAllChecks does.
+//
+// sink must not be nil: a recovered panic reports to it from a deferred
+// recover, where a nil dereference is a second panic that no recover catches.
+func runItems(ctx context.Context, sink *diagSink, items []workItem, workers int, tick func(int)) []model.Message {
 	if sink == nil {
-		panic("checks: newWorkerPool requires a diagnostics sink")
+		panic("checks: runItems requires a diagnostics sink")
 	}
-	if numWorkers <= 0 {
-		numWorkers = runtime.GOMAXPROCS(0)
+	if len(items) == 0 {
+		return nil
 	}
-
-	poolCtx, cancel := context.WithCancel(ctx)
-
-	return &workerPool{
-		numWorkers: numWorkers,
-		sink:       sink,
-		workChan:   make(chan workItem, numWorkers*2), // Buffer to prevent blocking
-		resultChan: make(chan workResult, numWorkers*2),
-		ctx:        poolCtx,
-		cancel:     cancel,
-	}
-}
-
-// start initializes and starts all workers
-func (wp *workerPool) start() {
-	for i := 0; i < wp.numWorkers; i++ {
-		wp.wg.Add(1)
-		go wp.worker(i)
-	}
-}
-
-// worker processes work items from the work channel
-func (wp *workerPool) worker(id int) {
-	defer wp.wg.Done()
-
-	for {
-		select {
-		case <-wp.ctx.Done():
-			return
-		case work, ok := <-wp.workChan:
-			if !ok {
-				return
+	var messages []model.Message
+	if workers = min(workers, len(items)); workers < 2 {
+		for i, item := range items {
+			// Stop between items once the deadline fired / the caller cancelled
+			// (coarse-grained: an item in progress finishes).
+			if ctx.Err() != nil {
+				break
 			}
+			messages = append(messages, runItem(ctx, sink, item)...)
+			if tick != nil {
+				tick(i + 1)
+			}
+		}
+		return messages
+	}
 
-			messages := wp.processWorkItem(work)
+	results := make(chan []model.Message, workers)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				i := next.Add(1) - 1
+				if i >= int64(len(items)) || ctx.Err() != nil {
+					return
+				}
+				results <- runItem(ctx, sink, items[i])
+			}
+		})
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
 
-			select {
-			case wp.resultChan <- workResult{
-				Messages: messages,
-			}:
-			case <-wp.ctx.Done():
-				return
+	collected := 0
+	stride := max(1, len(items)/100) // count gate: a running counter, no per-result divide
+	nextTick := stride
+	var lastTick time.Time
+	for result := range results {
+		messages = append(messages, result...)
+		collected++
+		if tick == nil {
+			continue
+		}
+		if collected == len(items) {
+			tick(collected) // the final report must be exact
+		} else if collected >= nextTick {
+			nextTick += stride
+			// Count alone fires 100-199 times regardless of duration, which on a
+			// millisecond pass is thousands of redraws a second, each stalling
+			// this loop and back-pressuring the workers. Rate-limit by wall clock.
+			if now := time.Now(); now.Sub(lastTick) > 50*time.Millisecond {
+				lastTick = now
+				tick(collected)
 			}
 		}
 	}
+	return messages
 }
 
-// processWorkItem applies all checks to a single file, or runs the item's own
-// routine where it brought one.
-// This ensures all checks for a single file run in the same worker to avoid IO conflicts
-func (wp *workerPool) processWorkItem(work workItem) []model.Message {
-	if work.Run != nil {
-		return work.Run(wp.ctx)
+// runItem applies all checks to a single file, or runs the item's own routine
+// where it brought one. All checks of one file run in the same goroutine, one
+// after the other, so they never read the same file at once.
+func runItem(ctx context.Context, sink *diagSink, item workItem) []model.Message {
+	if item.Run != nil {
+		return item.Run(ctx, item.File)
 	}
 
 	var allMessages []model.Message
-
-	// Run all checks for this file sequentially in the same worker
-	// This avoids IO conflicts from multiple goroutines reading the same file
-	for _, entry := range work.Checks {
-		messages, _ := safeRunCheck(wp.ctx, wp.sink, entry, work.File, work.Scope)
+	for _, entry := range item.Checks {
+		messages, _ := safeRunCheck(ctx, sink, entry, item.File, item.Scope)
 		if len(messages) > 0 {
 			// Add test name to each message
 			for i := range messages {
@@ -128,7 +141,6 @@ func (wp *workerPool) processWorkItem(work workItem) []model.Message {
 			allMessages = append(allMessages, messages...)
 		}
 	}
-
 	return allMessages
 }
 
@@ -194,47 +206,4 @@ func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file mod
 		panic("check " + entry.Def.Name + " does not serve scope " + scope.String())
 	}
 	return entry.Def.RunFile(ctx, file, scope, entry.Batch, entry.Rules), false
-}
-
-// submit adds a work item to the processing queue (blocks until space is available)
-func (wp *workerPool) submit(work workItem) bool {
-	// Check if context is cancelled first to avoid sending on closed channel
-	select {
-	case <-wp.ctx.Done():
-		return false
-	default:
-	}
-	// Now try to send
-	select {
-	case wp.workChan <- work:
-		return true
-	case <-wp.ctx.Done():
-		return false
-	}
-}
-
-// results returns the result channel for consuming processed results
-func (wp *workerPool) results() <-chan workResult {
-	return wp.resultChan
-}
-
-// stop gracefully shuts down the worker pool.
-//
-// INVARIANT: stop must not run concurrently with a blocked submit. submit's
-// select waits on both the work channel and the pool context; cancel()+close()
-// here can make BOTH cases ready, and if the runtime commits the send case the
-// process panics with "send on closed channel". Callers must ensure all submit
-// calls have returned before stop runs. runChecksPool provides this twice over:
-// on the normal path by the submit/collect handshake (collect exactly
-// `submitted` results, which happens-after the submitter goroutine's last
-// submit), and on the cancellation path by reading the submitter's count before
-// it returns. The second argument holds only because this pool's context is a
-// DESCENDANT of the one the collector watches - that is what unblocks a submit
-// parked on a full work channel. Giving the pool an independent context would
-// turn that read into a permanent block.
-func (wp *workerPool) stop() {
-	wp.cancel() // Cancel context first to stop accepting new work
-	close(wp.workChan)
-	wp.wg.Wait()
-	close(wp.resultChan)
 }

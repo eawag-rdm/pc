@@ -14,7 +14,7 @@ import (
 // whole point: what the engine reports about a run travels back to the caller
 // by value instead of through a process global that only one frontend drains.
 //
-// A sink is never nil, and newWorkerPool panics on one: a nil sink is a CRASH,
+// A sink is never nil, and runItems panics on one: a nil sink is a CRASH,
 // not a silent loss - logPanic runs inside a deferred recover, where a nil
 // dereference is a second panic while unwinding that no recover catches.
 //

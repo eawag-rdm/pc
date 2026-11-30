@@ -25,7 +25,7 @@ func progressFiles(n int) []model.File {
 	return files
 }
 
-// TestRunChecksPool_ProgressTickRegimes drives the collect loop's progress gates
+// TestRunItems_ProgressTickRegimes drives the collect loop's progress gates
 // across the regimes of stride = max(1, len/100): 0 (nothing to tick), 1 and 2
 // (below one window), 99/100/199 (the len/100 boundary, stride still 1), 200
 // (stride 2), 1000 (stride 10, final item ON a stride boundary) and 1005 (final
@@ -38,7 +38,7 @@ func progressFiles(n int) []model.File {
 // "current == total" rests on), and the tick count stays inside the count gate's
 // bound. An exact tick count or any timing would depend on how fast the machine
 // runs the pass, i.e. would flake.
-func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
+func TestRunItems_ProgressTickRegimes(t *testing.T) {
 	for _, items := range []int{0, 1, 2, 99, 100, 199, 200, 1000, 1005} {
 		t.Run(fmt.Sprintf("items=%d", items), func(t *testing.T) {
 			files := progressFiles(items)
@@ -55,7 +55,7 @@ func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
 
 			// The collect loop ticks on THIS goroutine, so a bare slice is safe.
 			var ticks []int
-			runChecksPool(context.Background(), &diagSink{}, workItems, workers, func(current int) {
+			runItems(context.Background(), &diagSink{}, workItems, workers, func(current int) {
 				ticks = append(ticks, current)
 			})
 
@@ -90,7 +90,7 @@ func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
 
 			// Same pass with a nil tick: the whole work list still runs.
 			ran.Store(0)
-			runChecksPool(context.Background(), &diagSink{}, workItems, workers, nil)
+			runItems(context.Background(), &diagSink{}, workItems, workers, nil)
 			if got := int(ran.Load()); got != items {
 				t.Fatalf("nil-tick pass ran the check %d times, want %d", got, items)
 			}
@@ -99,11 +99,10 @@ func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
 }
 
 // TestApplyAllChecks_PanickingTick_KeepsScanning pins the tick's
-// recover guard. The tick runs caller code inside the pool's collect loop, so an
-// escaping panic skips the submit/collect handshake and runs the deferred
-// pool.stop() while the submitter may still be parked on a full work channel -
-// a send on a closed channel, in a goroutine no recover reaches. With the guard
-// the call returns the same messages a well-behaved callback gets.
+// recover guard. The tick runs caller code inside the runner's collect loop, so
+// an escaping panic would end the scan and leave the workers blocked on the
+// result channel. With the guard the call returns the same messages a
+// well-behaved callback gets.
 func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
