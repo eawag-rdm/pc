@@ -33,7 +33,7 @@ func TestReadZipFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := readZipFileList(test.filepath, "", 1000)
+		actual, truncated, err := readZipFileList(test.filepath, filepath.Base(test.filepath), 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -61,7 +61,7 @@ func TestReadTarFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := readTarFileList(test.filepath, "", 1000)
+		actual, truncated, err := readTarFileList(test.filepath, filepath.Base(test.filepath), 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -89,7 +89,7 @@ func TestReadTarGzFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := readTarGzFileList(test.filepath, "", 1000, 100*1024*1024)
+		actual, truncated, err := readTarGzFileList(test.filepath, filepath.Base(test.filepath), 1000, 100*1024*1024)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -226,7 +226,7 @@ func TestRead7ZipFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := read7ZipFileList(test.filepath, "", 1000)
+		actual, truncated, err := read7ZipFileList(test.filepath, filepath.Base(test.filepath), 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}

@@ -68,11 +68,6 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int)
 		return nil, false, err
 	}
 
-	// Use archive filename if display name not provided
-	if archiveDisplayName == "" {
-		archiveDisplayName = path.Base(filePath)
-	}
-
 	// Still needed: the end record's count is only a lower bound (it may
 	// hold just the low 16 bits of the real count).
 	if len(reader.File) > maxMembers {
@@ -169,10 +164,6 @@ func readTarFileList(filePath string, archiveDisplayName string, maxMembers int)
 	}
 	defer file.Close()
 
-	if archiveDisplayName == "" {
-		archiveDisplayName = path.Base(filePath)
-	}
-
 	tarReader := tar.NewReader(file)
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	var fileList []model.File
@@ -201,10 +192,6 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 		return nil, false, err
 	}
 	defer file.Close()
-
-	if archiveDisplayName == "" {
-		archiveDisplayName = path.Base(filePath)
-	}
 
 	gzipReader, err := gzip.NewReader(file)
 	if err != nil {
@@ -245,10 +232,6 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 // read7ZipFileList reads the file list with archive display
 // name.
 func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
-	if archiveDisplayName == "" {
-		archiveDisplayName = path.Base(filePath)
-	}
-
 	r, err := open7z(filePath)
 	if err != nil {
 		return nil, false, err
@@ -347,6 +330,9 @@ func IsStreamListArchive(filePath string) bool {
 func ReadArchiveFileList(file model.File, maxMembers int, maxTotalMemory int64) ([]model.File, bool, error) {
 	// Use DisplayName for archive reference (CKAN resource name or filename)
 	archiveDisplayName := file.GetDisplayName()
+	if archiveDisplayName == "" {
+		archiveDisplayName = path.Base(file.Path)
+	}
 
 	switch archiveKindOf(file.Name) {
 	case archiveZip:
