@@ -174,17 +174,16 @@ logger.txt
   Administrative accounts detected 'admin', 'root'
 ```
 
-For documents pc adds where the keyword is. These are the three forms:
+For a PDF pc adds the page where the keyword is. These are the two forms:
 
 | File | Text of the finding |
 |---|---|
-| text file, archive member | `<info> '<keyword>', '<keyword>'` |
-| `.xlsx`, `.docx` | `<info> '<keyword>', '<keyword>' in sheet/paragraph/table <number>` |
+| text file, archive member, `.xlsx`, `.docx` | `<info> '<keyword>', '<keyword>'` |
 | `.pdf` | `<info> '<keyword>', '<keyword>' (page <number>)` |
 
 - A keyword is listed once, however often it occurs.
 - A text file larger than 1 MiB is read in pieces. It gets one finding per keyword instead of one per group.
-- In an `.xlsx` or `.docx` the number counts blocks of text from 0. In a `.docx` each paragraph with text is one block. It is not Word's own paragraph number.
+- An `.xlsx` or `.docx` gets one finding per group for the whole file, like a text file, however many sheets or paragraphs hold the keywords.
 - In a PDF the page is given. For a PDF inside an archive there is no page.
 
 When a file cannot be read, or only in part, the check reports a skip with the reason:

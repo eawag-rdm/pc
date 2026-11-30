@@ -3,6 +3,7 @@ package checks
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -148,5 +149,46 @@ func TestTopLevelXLSXRowErrorAck(t *testing.T) {
 	}
 	if acks != 1 || !found {
 		t.Errorf("want one incomplete ack and the keyword finding, got %+v", msgs)
+	}
+}
+
+// findingsOf runs IsFreeOfKeywords for password and root on one file written
+// under name, and returns the findings' texts.
+func findingsOf(t *testing.T, name string, data []byte) []string {
+	t.Helper()
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), name), data)
+	var out []string
+	for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password", "root"}), ScopeFile, structs.File{Path: path, Name: name}) {
+		if !m.Skipped {
+			out = append(out, m.Content)
+		}
+	}
+	return out
+}
+
+// TestTopLevelOOXMLReportsLikeTextFile: a top-level docx or xlsx is reported
+// like a text file with the same text - one finding per rule, each keyword
+// quoted once, no block cited - however many paragraphs or sheets the keywords
+// are spread over.
+func TestTopLevelOOXMLReportsLikeTextFile(t *testing.T) {
+	text := findingsOf(t, "notes.txt", []byte("a Password here\nnothing\nPASSWORD again\nroot and password\n"))
+	if len(text) != 1 {
+		t.Fatalf("the text file: want one finding, got %q", text)
+	}
+
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("a Password here", "nothing", "PASSWORD again", "root and password")})
+	xlsx := testkit.Zip(t,
+		testkit.Member{"xl/workbook.xml", `<workbook ` + ackXLSXNS + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="A" r:id="rId1"/><sheet name="B" r:id="rId2"/></sheets></workbook>`},
+		testkit.Member{"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>`},
+		testkit.Member{"xl/styles.xml", `<styleSheet ` + ackXLSXNS + `/>`},
+		testkit.Member{"xl/sharedStrings.xml", `<sst><si><t>a Password here</t></si><si><t>PASSWORD again</t></si><si><t>root and password</t></si></sst>`},
+		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + ackXLSXNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>`},
+		testkit.Member{"xl/worksheets/sheet2.xml", `<worksheet ` + ackXLSXNS + `><sheetData><row r="1"><c r="A1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c></row></sheetData></worksheet>`},
+	)
+	for name, data := range map[string][]byte{"notes.docx": docx, "notes.xlsx": xlsx} {
+		got := findingsOf(t, name, data)
+		if !slices.Equal(got, text) {
+			t.Errorf("%s: findings %q, want the text file's %q", name, got, text)
+		}
 	}
 }

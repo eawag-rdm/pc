@@ -155,14 +155,12 @@ func newBatch(general *config.GeneralConfig) *Batch {
 }
 
 // reporting says how a rule reports the findings of one body entry: joined into
-// one message, joined and cited by entry index (OOXML and other binary bodies)
-// or by page (PDF), or one message per keyword (a streamed file, whose chunks
-// the caller deduplicates).
+// one message, joined and cited by page (PDF), or one message per keyword (a
+// streamed file, whose chunks the caller deduplicates).
 type reporting uint8
 
 const (
 	reportJoined reporting = iota
-	reportIndexed
 	reportPaged
 	reportEach
 )

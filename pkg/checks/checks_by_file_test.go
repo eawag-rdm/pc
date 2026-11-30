@@ -31,14 +31,10 @@ func check(e error) {
 // keyword tests assert against - sourced at the file the way an acquisition
 // sources it, since the scan itself leaves Source unset. It lives here, not
 // beside the production code, because nothing but these tests calls it.
-func isFreeOfKeywordsCoreList(file structs.File, keywordList []string, info string, body [][]byte, isBinary bool) []structs.Message {
-	report := reportJoined
-	if isBinary {
-		report = reportIndexed
-	}
+func isFreeOfKeywordsCoreList(file structs.File, keywordList []string, info string, body [][]byte) []structs.Message {
 	set := keywordSet{matcher: optimization.NewMatcher(keywordList), info: info}
 	var src structs.Source
-	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body), report))
+	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body), reportJoined))
 }
 
 func tempFile(content []byte) string {
@@ -426,7 +422,7 @@ func TestIsFreeOfKeywords(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := isFreeOfKeywordsCoreList(tt.file, strings.Split(tt.keywords, "|"), tt.info, [][]byte{tt.content}, false)
+			result := isFreeOfKeywordsCoreList(tt.file, strings.Split(tt.keywords, "|"), tt.info, [][]byte{tt.content})
 			if len(result) != len(tt.expected) {
 				t.Errorf("expected %v, got %v", tt.expected, result)
 			}

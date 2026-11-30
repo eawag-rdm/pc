@@ -388,8 +388,6 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, r
 		}
 		found := joinMatches(matches)
 		switch report {
-		case reportIndexed:
-			messages = append(messages, structs.Message{Content: set.info + " '" + found + "' in sheet/paragraph/table " + fmt.Sprintf("%d", idx)})
 		case reportPaged:
 			messages = append(messages, structs.Message{Content: fmt.Sprintf("%s '%s' (page %d)", set.info, found, idx+1)})
 		default:
@@ -640,13 +638,16 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 		if len(text.units) == 0 {
 			return notes
 		}
-		report := reportIndexed
-		if text.paged {
-			report = reportPaged
+		body, report := text.units, reportPaged
+		if !text.paged {
+			// An xlsx or docx reports like a text file: its blocks are one
+			// body, joined as an archive member's are, so a rule reports once
+			// per file and not once per block.
+			body, report = [][]byte{bytes.Join(text.units, []byte("\n"))}, reportJoined
 		}
-		lowered := lowerAll(text.units)
+		lowered := lowerAll(body)
 		var src structs.Source // the file boxed once, shared by every finding
-		return scanUnits(ctx, notes, file, batch, rules, text.units, lowered, report, &src)
+		return scanUnits(ctx, notes, file, batch, rules, body, lowered, report, &src)
 	}
 
 	isText, err := isTextFile(file.Path, file.Name)
@@ -679,7 +680,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 		lowered := lowerAll(body)
 		// tryReadBinary hands over an empty body, so no unit can report here and
 		// there is nothing to stamp.
-		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, reportIndexed, nil)
+		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, reportJoined, nil)
 	}
 	return messages
 }
