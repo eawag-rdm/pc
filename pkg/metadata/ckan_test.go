@@ -6,17 +6,17 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/sources"
 )
 
-func loadResult(t *testing.T, file string) *ckan.Package {
+func loadResult(t *testing.T, file string) *sources.Package {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", file))
 	if err != nil {
 		t.Fatalf("read fixture %s: %v", file, err)
 	}
-	var doc struct{ Result *ckan.Package }
+	var doc struct{ Result *sources.Package }
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("parse fixture %s: %v", file, err)
 	}

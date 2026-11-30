@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/sources"
 )
 
 // readinessTTL is how long a /ready probe result is cached (§1). Load balancers
@@ -106,9 +106,9 @@ func (rc *readinessChecker) isReady() bool {
 	return verdict
 }
 
-// probeCKAN reports whether the CKAN Action API is reachable (ckan.Ping),
+// probeCKAN reports whether the CKAN Action API is reachable (sources.Ping),
 // bounded by readinessProbeTimeout. No client (no CKAN URL) is not reachable.
-func probeCKAN(ctx context.Context, c *ckan.Client) bool {
+func probeCKAN(ctx context.Context, c *sources.Client) bool {
 	if c == nil {
 		return false
 	}

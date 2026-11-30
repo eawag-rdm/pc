@@ -1,7 +1,8 @@
-// Package ckan is the client for the Eawag CKAN Action API: the package_show
-// fetch, the package_search freshness probe and the status_show readiness
-// ping. Each response is read once and decoded once into typed results.
-package ckan
+// The client for the Eawag CKAN Action API: the package_show fetch, the
+// package_search freshness probe and the status_show readiness ping. Each
+// response is read once and decoded once into typed results.
+
+package sources
 
 import (
 	"bytes"

@@ -1,6 +1,6 @@
 package metadata
 
-import "github.com/eawag-rdm/pc/internal/ckan"
+import "github.com/eawag-rdm/pc/sources"
 
 // CkanMetadata maps a CKAN package_show result into a Metadata: one "package"
 // entity plus one "resource" entity per resource, with the Eawag publication
@@ -9,7 +9,7 @@ import "github.com/eawag-rdm/pc/internal/ckan"
 // This is the pure mapping step - no IO - so it is fully unit-testable.
 // Booleans and numbers are read as their JSON spelling, so the model stays
 // uniformly string-typed; a missing or null field reads as "".
-func CkanMetadata(p *ckan.Package) *Metadata {
+func CkanMetadata(p *sources.Package) *Metadata {
 	m := &Metadata{}
 
 	pkg := m.Entity("package", p.Name.Text())

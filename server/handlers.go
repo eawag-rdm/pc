@@ -12,14 +12,13 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/analysis"
-	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/model"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
+	"github.com/eawag-rdm/pc/sources"
 )
 
 // maxAnalyzeBodyBytes caps the request body. The body is a tiny JSON object
@@ -47,7 +46,7 @@ type Handler struct {
 	pcConfig  *config.Config
 	serverCfg Config
 	// ckan is the client for the configured CKAN; nil without a CKAN URL.
-	ckan *ckan.Client
+	ckan *sources.Client
 
 	// logger is the slog JSON handler used for request/access and lifecycle
 	// logging. It is never used for check Messages.
@@ -171,7 +170,7 @@ func NewHandler(pcConfig *config.Config, serverCfg Config, logger *slog.Logger, 
 		alerter:          alerter,
 	}
 	if pcConfig != nil && pcConfig.CKAN != nil && pcConfig.CKAN.URL != "" {
-		h.ckan = ckan.New(pcConfig.CKAN.URL, pcConfig.CKAN.Verify)
+		h.ckan = sources.New(pcConfig.CKAN.URL, pcConfig.CKAN.Verify)
 	}
 	h.readiness = newReadinessChecker(h)
 	return h
@@ -429,7 +428,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	scanLog := &model.Logger{}
 
 	// The package data comes from ONE call: package_show. Its outcome (a
-	// MalformedResourceError, a structured ckan.Error, the
+	// MalformedResourceError, a structured sources.Error, the
 	// ErrResourceUnreadable sentinel, or a transport error) maps to the
 	// catalogue (spec §5) - the probe above maps nothing. A genuinely absent /
 	// private-unauthorized package is a CKAN 404 surfaced here as
@@ -465,7 +464,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		// (no further CKAN calls), as does the metadata mapping below; the
 		// Malformed/Unreadable failures share the same catalogue mapping as
 		// fetch failures.
-		files, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN)
+		files, err = sources.CollectCkan(pkg, h.pcConfig.CKAN)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
@@ -712,16 +711,16 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 //     __type never leaks into the client envelope;
 //   - anything else -> internal_error.
 func mapCKANError(err error) (code, msg string) {
-	var malformed *collectors.MalformedResourceError
+	var malformed *sources.MalformedResourceError
 	if errors.As(err, &malformed) {
 		// The collector authored this message for the end user (resource +
 		// package name, no secrets); surface it verbatim.
 		return CodeMalformedResource, malformed.Error()
 	}
-	if errors.Is(err, collectors.ErrResourceUnreadable) {
+	if errors.Is(err, sources.ErrResourceUnreadable) {
 		return CodeResourceUnreadable, ""
 	}
-	var ckanErr *ckan.Error
+	var ckanErr *sources.Error
 	if errors.As(err, &ckanErr) {
 		if ckanErr.Transport {
 			return CodeCKANUnavailable, ""
@@ -799,10 +798,10 @@ func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, 
 	switch {
 	case err == nil:
 		attrs = append(attrs, slog.Int("ckan_status", http.StatusOK))
-	case errors.Is(err, collectors.ErrResourceUnreadable):
+	case errors.Is(err, sources.ErrResourceUnreadable):
 		attrs = append(attrs, slog.String("transport_error_class", "resource_unreadable"))
 	default:
-		var ckanErr *ckan.Error
+		var ckanErr *sources.Error
 		if errors.As(err, &ckanErr) {
 			switch {
 			case ckanErr.Transport:

@@ -1,4 +1,4 @@
-package ckan
+package sources
 
 import (
 	"context"

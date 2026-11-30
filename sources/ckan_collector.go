@@ -1,4 +1,4 @@
-package collectors
+package sources
 
 import (
 	"errors"
@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 )
@@ -36,7 +35,7 @@ func (e *MalformedResourceError) Error() string { return e.Msg }
 
 // resourceDisplayLabel returns a human-readable identifier for a resource,
 // preferring its name, then its id, for use in error messages.
-func resourceDisplayLabel(res *ckan.Resource) string {
+func resourceDisplayLabel(res *Resource) string {
 	if name, ok := res.Name.Str(); ok && name != "" {
 		return name
 	}
@@ -48,7 +47,7 @@ func resourceDisplayLabel(res *ckan.Resource) string {
 
 // packageLabel returns a human-readable identifier for the package, preferring
 // its name (the slug the user requested), then its title.
-func packageLabel(pkg *ckan.Package) string {
+func packageLabel(pkg *Package) string {
 	if name, ok := pkg.Name.Str(); ok && name != "" {
 		return name
 	}
@@ -61,7 +60,7 @@ func packageLabel(pkg *ckan.Package) string {
 // ckanResources returns the package's upload resources as files, each still
 // carrying its CKAN download URL as Path, and the resource ids in the same
 // order.
-func ckanResources(pkg *ckan.Package) ([]model.File, []string, error) {
+func ckanResources(pkg *Package) ([]model.File, []string, error) {
 	files := []model.File{}
 	ids := []string{}
 	pkgName := packageLabel(pkg)
@@ -167,7 +166,6 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, e
 	// absolute injection must never let us read outside the mounted share.
 	clean, ok := containWithinRoot(root, resolved)
 	if !ok {
-		//lint:ignore ST1005 user-facing message shown verbatim to the end user
 		return "", fmt.Errorf(
 			"Resource path '%s' escapes the configured storage root '%s' and was rejected: %w",
 			clean, root, ErrResourceUnreadable,
@@ -247,7 +245,7 @@ var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: 
 // url. The server
 // refuses an incomplete section at boot (validateCkanCollector), but the CLI
 // path never runs boot validation, so the check has to live here too.
-func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
+func NewCkanClient(cc *config.CKANConfig) (*Client, error) {
 	if cc == nil {
 		return nil, errCkanSectionMissing
 	}
@@ -262,7 +260,7 @@ func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
 	if strings.TrimSpace(cc.URL) == "" {
 		return nil, fmt.Errorf("url attribute must be a non-empty string")
 	}
-	return ckan.New(cc.URL, cc.Verify), nil
+	return New(cc.URL, cc.Verify), nil
 }
 
 // CollectCkan maps an already-fetched package to its upload files, resolved to
@@ -271,7 +269,7 @@ func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
 // Path containment and the missing-on-disk check (spec §5) live in
 // resolveLocalResource; a failure there, a resource URL it cannot map
 // included, carries ErrResourceUnreadable.
-func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig) ([]model.File, error) {
+func CollectCkan(pkg *Package, cc *config.CKANConfig) ([]model.File, error) {
 	if cc == nil {
 		return nil, errCkanSectionMissing
 	}

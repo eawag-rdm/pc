@@ -24,9 +24,9 @@ import (
 	"github.com/eawag-rdm/pc/output/tui"
 	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
+	"github.com/eawag-rdm/pc/sources"
 )
 
 func main() {
@@ -152,7 +152,7 @@ func main() {
 
 	// Decide which collector to use
 	if op.Collector == "LocalCollector" {
-		files, filesErr = collectors.LocalCollector(*folder_or_url, generalConfig.Local, scanLog)
+		files, filesErr = sources.LocalCollector(*folder_or_url, generalConfig.Local, scanLog)
 		if filesErr != nil {
 			outputError("collector_error", filesErr.Error())
 			os.Exit(1)
@@ -163,7 +163,7 @@ func main() {
 			outputError("collector_error", "Please provide a CKAN package name (use the location flag '-location')")
 			os.Exit(1)
 		}
-		client, err := collectors.NewCkanClient(generalConfig.CKAN)
+		client, err := sources.NewCkanClient(generalConfig.CKAN)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
@@ -184,7 +184,7 @@ func main() {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		files, err = collectors.CollectCkan(pkg, generalConfig.CKAN)
+		files, err = sources.CollectCkan(pkg, generalConfig.CKAN)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
