@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/selector"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // anchoredConfig fills in what every config needs to compile - the [general]

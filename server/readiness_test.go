@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // readyPCConfig builds a PC config pointing the CkanCollector at ckanURL and the

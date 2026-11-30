@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed

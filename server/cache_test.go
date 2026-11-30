@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 func newTestCache(t *testing.T, maxEntries int, maxAge time.Duration) *resultCache {

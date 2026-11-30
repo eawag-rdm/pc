@@ -21,9 +21,9 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/selector"
+	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

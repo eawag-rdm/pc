@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // testChecksTOML is a small, well-typed check configuration on the [[rule]]

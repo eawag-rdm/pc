@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // testBinaryPath holds the path to the `pc` binary built once by TestMain and

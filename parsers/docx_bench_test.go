@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // BenchmarkReadDOCX parses a realistic document: 2,000 formatted paragraphs

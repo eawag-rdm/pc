@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // buildParityFixture writes a PDF-free file set covering the check groups the

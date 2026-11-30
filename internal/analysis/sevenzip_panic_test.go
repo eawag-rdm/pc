@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // write7z writes a 7z archive of body followed by the header next. The name

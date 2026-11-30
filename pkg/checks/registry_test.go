@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/selector"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // bindTestRule compiles cfg through the REAL boot gate - Compile, the one both

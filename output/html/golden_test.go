@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // The HTML report for the shared fixture: what the template is handed, that

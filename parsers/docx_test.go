@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 )
 

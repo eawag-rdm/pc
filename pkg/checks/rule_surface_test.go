@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // ruleAnchors declares a [[rule]] for every check ruleSpecs refuses to leave

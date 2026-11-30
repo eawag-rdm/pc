@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/metadata"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // The server's response body: the report document, compact. Rewrite the

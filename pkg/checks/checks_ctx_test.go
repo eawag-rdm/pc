@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // errAfter reports itself cancelled from the n-th Err() call on. A scan walks

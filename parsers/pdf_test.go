@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // TestMain asserts the lazy-init guarantee mechanically before ANY test in
