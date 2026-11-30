@@ -35,7 +35,7 @@ type Server struct {
 	httpServer *http.Server
 	pcConfig   *config.Config
 	configPath string // where pcConfig was loaded from, for the startup log
-	handler    *Handler
+	handler    *handler
 }
 
 // New creates a new server instance from the PC config loaded from
@@ -119,11 +119,11 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 
 	// Liveness: cheap static 200, no auth, exempt from rate limiting and the
 	// concurrency semaphore (§1/§4).
-	mux.HandleFunc("GET /health", handler.Health)
+	mux.HandleFunc("GET /health", handler.health)
 
 	// Readiness: CKAN reachable (cached ~5s) AND storage mount readable (§1).
 	// Also exempt from the limiter and semaphore so health-check polling is free.
-	mux.HandleFunc("GET /ready", handler.Ready)
+	mux.HandleFunc("GET /ready", handler.ready)
 
 	// Analyze endpoint. The allow-list, draining and rate-limit gates wrap
 	// THIS route only (§4/§9): outer -> inner the analyze chain is client
@@ -134,9 +134,9 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	// healthchecks). The two client-address gates
 	// resolve DIFFERENT addresses: the allow-list matches the connection peer,
 	// the limiter keys on its header-aware derived IP.
-	analyze := http.Handler(ExtractToken(handler.Analyze))
-	analyze = handler.RateLimit(analyze)
-	analyze = handler.Draining(analyze)
+	analyze := http.Handler(extractToken(handler.analyze))
+	analyze = handler.rateLimit(analyze)
+	analyze = handler.rejectWhileDraining(analyze)
 	if len(handler.allowedClients) > 0 {
 		analyze = handler.enforceClientAllowlist(analyze)
 	}
@@ -147,8 +147,8 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	// The route guard turns the mux's plain-text 404/405 defaults into
 	// catalogue envelopes (§3). The per-analyze gates (draining/limiters/
 	// semaphore) are applied to the analyze route above, inside the mux.
-	chain := handler.RequestContext(handler.AccessLog(handler.CORS(EnforceKnownRoutes(mux))))
-	chain = handler.Recover(chain)
+	chain := handler.requestContext(handler.accessLog(handler.cors(enforceKnownRoutes(mux))))
+	chain = handler.recoverPanics(chain)
 
 	// Derive the socket WriteTimeout from the SAME request-timeout source the
 	// handler uses for its analysis context deadline, plus a margin. The handler
@@ -199,7 +199,7 @@ func (s *Server) ListenAndServe() error {
 // and waits for in-flight requests to finish (bounded by the caller's ctx,
 // which should allow at least the analysis timeout to drain).
 func (s *Server) Shutdown(ctx context.Context) error {
-	s.handler.BeginDraining()
+	s.handler.beginDraining()
 	err := s.httpServer.Shutdown(ctx)
 	// Close the admin alerter only AFTER Shutdown returns, so in-flight requests
 	// that fault during the drain can still enqueue their alerts. Close is

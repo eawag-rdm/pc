@@ -64,7 +64,7 @@ type rateCharge struct {
 // rateChargeKey is the context key for the request's *rateCharge.
 const rateChargeKey contextKey = "rate_charge"
 
-// rateChargeFrom returns the charge RateLimit stored on r, or nil.
+// rateChargeFrom returns the charge rateLimit stored on r, or nil.
 func rateChargeFrom(r *http.Request) *rateCharge {
 	c, _ := r.Context().Value(rateChargeKey).(*rateCharge)
 	return c

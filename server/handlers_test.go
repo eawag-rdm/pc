@@ -72,7 +72,7 @@ func testPlan(pcConfig *config.Config) *checks.Plan {
 }
 
 // testHandler builds the handler for pcConfig with testPlan(pcConfig).
-func testHandler(pcConfig *config.Config, logger *slog.Logger) *Handler {
+func testHandler(pcConfig *config.Config, logger *slog.Logger) *handler {
 	return testHandlerWithPlan(pcConfig, logger, testPlan(pcConfig))
 }
 
@@ -81,7 +81,7 @@ func testHandler(pcConfig *config.Config, logger *slog.Logger) *Handler {
 // out the [server] settings it does not care about: a missing section gets
 // unlimited rate budgets and client IP logging, and zero timeouts and busy
 // wait get the parser's defaults, in pcConfig itself.
-func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan) *Handler {
+func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan) *handler {
 	if pcConfig.Server == nil {
 		pcConfig.Server = &config.ServerConfig{LogClientIP: true, MaxTrackedRateKeys: config.DefaultServerMaxTrackedRateKeys}
 	}
@@ -116,7 +116,7 @@ func discardLogger() *slog.Logger {
 }
 
 // withRequestContext wires the request_id and contact suffix into the request
-// context the way RequestContext middleware does, so handler-level tests see a
+// context the way requestContext middleware does, so handler-level tests see a
 // populated request_id and contact.
 func withRequestContext(req *http.Request, requestID, contact string) *http.Request {
 	ctx := context.WithValue(req.Context(), requestIDKey, requestID)
@@ -141,13 +141,13 @@ func TestHandler_Health(t *testing.T) {
 	req := httptest.NewRequest("GET", "/health", nil)
 	rr := httptest.NewRecorder()
 
-	handler.Health(rr, req)
+	handler.health(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Errorf("Expected status 200, got %d", rr.Code)
 	}
 
-	var response HealthResponse
+	var response healthResponse
 	if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
 		t.Fatalf("Failed to decode response: %v", err)
 	}
@@ -164,9 +164,9 @@ func TestHandler_Health(t *testing.T) {
 }
 
 // decodeEnvelope decodes the standard error envelope.
-func decodeEnvelope(t *testing.T, rr *httptest.ResponseRecorder) ErrorResponse {
+func decodeEnvelope(t *testing.T, rr *httptest.ResponseRecorder) errorResponse {
 	t.Helper()
-	var resp ErrorResponse
+	var resp errorResponse
 	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
 		t.Fatalf("Failed to decode envelope: %v", err)
 	}
@@ -181,14 +181,14 @@ func TestHandler_Analyze_MissingPackageID(t *testing.T) {
 	req = withRequestContext(req, "REQ-MISSING", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code != http.StatusBadRequest {
 		t.Errorf("Expected status 400, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeMissingPackage {
-		t.Errorf("Expected code %q, got %q", CodeMissingPackage, resp.Error.Code)
+	if resp.Error.Code != codeMissingPackage {
+		t.Errorf("Expected code %q, got %q", codeMissingPackage, resp.Error.Code)
 	}
 }
 
@@ -200,14 +200,14 @@ func TestHandler_Analyze_InvalidJSON(t *testing.T) {
 	req = withRequestContext(req, "REQ-BADJSON", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code != http.StatusBadRequest {
 		t.Errorf("Expected status 400, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeInvalidRequest {
-		t.Errorf("Expected code %q, got %q", CodeInvalidRequest, resp.Error.Code)
+	if resp.Error.Code != codeInvalidRequest {
+		t.Errorf("Expected code %q, got %q", codeInvalidRequest, resp.Error.Code)
 	}
 }
 
@@ -221,14 +221,14 @@ func TestHandler_Analyze_NoCKANURL(t *testing.T) {
 	req = withRequestContext(req, "REQ-NOURL", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code != http.StatusInternalServerError {
 		t.Errorf("Expected status 500, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeInternalError {
-		t.Errorf("Expected code %q, got %q", CodeInternalError, resp.Error.Code)
+	if resp.Error.Code != codeInternalError {
+		t.Errorf("Expected code %q, got %q", codeInternalError, resp.Error.Code)
 	}
 }
 
@@ -284,7 +284,7 @@ func TestErrorCatalogue_StatusAndMessage(t *testing.T) {
 				t.Errorf("expected code %q, got %q", code, resp.Error.Code)
 			}
 
-			if code == CodeInternalError {
+			if code == codeInternalError {
 				if resp.Error.Contact != "" {
 					t.Errorf("internal_error must omit contact, got %q", resp.Error.Contact)
 				}
@@ -397,11 +397,11 @@ func TestHandler_Analyze_NoUploadResources_OK(t *testing.T) {
 	body := bytes.NewBufferString(`{"package_id": "empty-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 	req = withRequestContext(req, "REQ-NOFILES", config.DefaultServerContactMessage)
-	ctx := context.WithValue(req.Context(), CKANTokenKey, "tok-abc")
+	ctx := context.WithValue(req.Context(), ckanTokenKey, "tok-abc")
 	req = req.WithContext(ctx)
 
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200 for a package with no upload resources, got %d (body: %s)", rr.Code, rr.Body.String())
@@ -503,9 +503,9 @@ func TestHandler_Analyze_NoTokenBleed(t *testing.T) {
 			body := bytes.NewBufferString(`{"package_id":"` + pkgs[i] + `"}`)
 			req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 			req = withRequestContext(req, "REQ-"+pkgs[i], config.DefaultServerContactMessage)
-			req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, tokens[i]))
+			req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, tokens[i]))
 			rr := httptest.NewRecorder()
-			handler.Analyze(rr, req)
+			handler.analyze(rr, req)
 		}(i)
 	}
 	wg.Wait()
@@ -560,12 +560,12 @@ func TestRespondJSON(t *testing.T) {
 // IGNORED so a request can never redirect the server's CKAN base (the removed
 // SSRF + token-exfiltration vector). We decode a body that smuggles those
 // fields and assert (a) package_id is still parsed, and (b) the decoded struct
-// exposes no field that captured the attacker URL - proving AnalyzeRequest has
+// exposes no field that captured the attacker URL - proving analyzeRequest has
 // no CkanURL/BaseURL field for the server to honor.
 func TestAnalyzeRequest_JSONParsing(t *testing.T) {
 	const malicious = `{"package_id":"my-package","ckan_url":"https://evil.example.com","base_url":"https://evil.example.com"}`
 
-	var req AnalyzeRequest
+	var req analyzeRequest
 	if err := json.Unmarshal([]byte(malicious), &req); err != nil {
 		t.Fatalf("Failed to parse JSON: %v", err)
 	}
@@ -574,7 +574,7 @@ func TestAnalyzeRequest_JSONParsing(t *testing.T) {
 	}
 
 	// Re-marshal the decoded struct: the smuggled ckan_url/base_url must not
-	// survive the round-trip. If AnalyzeRequest ever regains a CkanURL/BaseURL
+	// survive the round-trip. If analyzeRequest ever regains a CkanURL/BaseURL
 	// field, the evil host reappears here and this test fails.
 	out, err := json.Marshal(req)
 	if err != nil {
@@ -591,7 +591,7 @@ func TestAnalyzeRequest_JSONParsing(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_NoToken_PublicPath drives Analyze end-to-end with NO
+// TestHandler_Analyze_NoToken_PublicPath drives analyze end-to-end with NO
 // token (no Authorization header / empty token in context). The public path
 // must reach the collector and NOT 401: the single package_show drives the
 // outcome and an empty token is forwarded as an empty Authorization header
@@ -608,11 +608,11 @@ func TestHandler_Analyze_NoToken_PublicPath(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"package_id": "public-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	// No CKANTokenKey in the context: this is the anonymous / public path.
+	// No ckanTokenKey in the context: this is the anonymous / public path.
 	req = withRequestContext(req, "REQ-PUBLIC", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code == http.StatusUnauthorized {
 		t.Fatalf("public path must not 401; got 401 (body: %s)", rr.Body.String())
@@ -629,7 +629,7 @@ func TestHandler_Analyze_NoToken_PublicPath(t *testing.T) {
 	}
 }
 
-// TestAccessLog_RecordsPackageID wraps the REAL Analyze handler with AccessLog
+// TestAccessLog_RecordsPackageID wraps the REAL analyze handler with accessLog
 // (as the server does) and asserts the emitted access record carries a non-empty
 // package_id. This is the production chain that the previous context-value
 // approach broke: the handler's package_id write must be visible to the access
@@ -646,11 +646,11 @@ func TestAccessLog_RecordsPackageID(t *testing.T) {
 	body := bytes.NewBufferString(`{"package_id": "log-me-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 	req = withRequestContext(req, "REQ-ACCESSLOG", config.DefaultServerContactMessage)
-	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 
 	rr := httptest.NewRecorder()
-	// AccessLog wraps the real handler - exactly the production layering.
-	handler.AccessLog(http.HandlerFunc(handler.Analyze)).ServeHTTP(rr, req)
+	// accessLog wraps the real handler - exactly the production layering.
+	handler.accessLog(http.HandlerFunc(handler.analyze)).ServeHTTP(rr, req)
 
 	mu.Lock()
 	out := buf.String()
@@ -711,9 +711,9 @@ func TestHandler_Analyze_ConcurrentPDF_RaceClean(t *testing.T) {
 			body := bytes.NewBufferString(`{"package_id":"pdf-pkg"}`)
 			req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 			req = withRequestContext(req, fmt.Sprintf("REQ-PDF-%d", i), config.DefaultServerContactMessage)
-			req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+			req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 			rr := httptest.NewRecorder()
-			handler.Analyze(rr, req)
+			handler.analyze(rr, req)
 
 			if rr.Code != http.StatusOK {
 				t.Errorf("expected 200 for PDF-bearing package, got %d (body: %s)", rr.Code, rr.Body.String())
@@ -823,9 +823,9 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 	body2 := bytes.NewBufferString(`{"package_id":"cache-pkg"}`)
 	req2 := httptest.NewRequest("POST", "/api/v1/analyze", body2)
 	req2 = withRequestContext(req2, "REQ-SECOND", config.DefaultServerContactMessage)
-	req2 = req2.WithContext(context.WithValue(req2.Context(), CKANTokenKey, token))
+	req2 = req2.WithContext(context.WithValue(req2.Context(), ckanTokenKey, token))
 	rr2 := httptest.NewRecorder()
-	handler.Analyze(rr2, req2)
+	handler.analyze(rr2, req2)
 	if rr2.Code != http.StatusOK {
 		t.Fatalf("second: expected 200, got %d (body: %s)", rr2.Code, rr2.Body.String())
 	}
@@ -903,8 +903,8 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 	if rr4.Code != http.StatusNotFound {
 		t.Fatalf("foreign token: expected 404, got %d (body: %s)", rr4.Code, rr4.Body.String())
 	}
-	if resp := decodeEnvelope(t, rr4); resp.Error.Code != CodePackageNotFound {
-		t.Errorf("foreign token: error code = %q, want %q", resp.Error.Code, CodePackageNotFound)
+	if resp := decodeEnvelope(t, rr4); resp.Error.Code != codePackageNotFound {
+		t.Errorf("foreign token: error code = %q, want %q", resp.Error.Code, codePackageNotFound)
 	}
 	if got := calls.count("package_show"); got != showsBefore+1 {
 		t.Errorf("foreign token: package_show called %d times in total, want %d - the probe must not answer for a caller it found nothing for", got, showsBefore+1)
@@ -1330,7 +1330,7 @@ func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
 	body := bytes.NewBufferString(`{"package_id":"cancel-cache-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 	req = withRequestContext(req, "REQ-CANCEL-CACHE", config.DefaultServerContactMessage)
-	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
 	req = req.WithContext(ctx)
@@ -1339,13 +1339,13 @@ func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
 	handler.afterChecks = cancel
 
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 on cancellation during checks, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
-	if resp := decodeEnvelope(t, rr); resp.Error.Code != CodeServiceBusy {
-		t.Errorf("expected %q, got %q", CodeServiceBusy, resp.Error.Code)
+	if resp := decodeEnvelope(t, rr); resp.Error.Code != codeServiceBusy {
+		t.Errorf("expected %q, got %q", codeServiceBusy, resp.Error.Code)
 	}
 
 	if _, ok := cache.get("cancel-cache-pkg", "2026-07-28T10:00:00.000000"); ok {
@@ -1479,17 +1479,17 @@ func TestHandler_Analyze_MetadataInResponse(t *testing.T) {
 	}
 }
 
-// analyzeWithToken drives the real Analyze handler with the given package id and
+// analyzeWithToken drives the real analyze handler with the given package id and
 // token through a request that carries a populated request context.
-func analyzeWithToken(handler *Handler, packageID, token string) *httptest.ResponseRecorder {
+func analyzeWithToken(handler *handler, packageID, token string) *httptest.ResponseRecorder {
 	body := bytes.NewBufferString(`{"package_id":` + mustJSON(packageID) + `}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 	req = withRequestContext(req, "REQ-"+packageID, config.DefaultServerContactMessage)
 	if token != "" {
-		req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, token))
+		req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, token))
 	}
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 	return rr
 }
 
@@ -1561,8 +1561,8 @@ func TestHandler_Analyze_InvalidPackageNames(t *testing.T) {
 				t.Errorf("name %q: expected 400, got %d", name, rr.Code)
 			}
 			resp := decodeEnvelope(t, rr)
-			if resp.Error.Code != CodeInvalidPackageName {
-				t.Errorf("name %q: expected %q, got %q", name, CodeInvalidPackageName, resp.Error.Code)
+			if resp.Error.Code != codeInvalidPackageName {
+				t.Errorf("name %q: expected %q, got %q", name, codeInvalidPackageName, resp.Error.Code)
 			}
 		})
 	}
@@ -1600,17 +1600,17 @@ func TestHandler_Analyze_CKANOutcomeMapping(t *testing.T) {
 		wantHTTP int
 		wantCode string
 	}{
-		{"404 -> package_not_found", http.StatusNotFound, ``, http.StatusNotFound, CodePackageNotFound},
-		{"401 -> invalid_token", http.StatusUnauthorized, ``, http.StatusUnauthorized, CodeInvalidToken},
-		{"403 -> access_denied", http.StatusForbidden, ``, http.StatusForbidden, CodeAccessDenied},
-		{"500 -> ckan_unavailable", http.StatusInternalServerError, ``, http.StatusBadGateway, CodeCKANUnavailable},
-		{"429 -> ckan_unavailable", http.StatusTooManyRequests, ``, http.StatusBadGateway, CodeCKANUnavailable},
+		{"404 -> package_not_found", http.StatusNotFound, ``, http.StatusNotFound, codePackageNotFound},
+		{"401 -> invalid_token", http.StatusUnauthorized, ``, http.StatusUnauthorized, codeInvalidToken},
+		{"403 -> access_denied", http.StatusForbidden, ``, http.StatusForbidden, codeAccessDenied},
+		{"500 -> ckan_unavailable", http.StatusInternalServerError, ``, http.StatusBadGateway, codeCKANUnavailable},
+		{"429 -> ckan_unavailable", http.StatusTooManyRequests, ``, http.StatusBadGateway, codeCKANUnavailable},
 		{
 			name:     "200+success:false -> package_not_found",
 			status:   http.StatusOK,
 			body:     `{"success":false,"error":{"__type":"Authorization Error"}}`,
 			wantHTTP: http.StatusNotFound,
-			wantCode: CodePackageNotFound,
+			wantCode: codePackageNotFound,
 		},
 	}
 	for _, tt := range tests {
@@ -1651,8 +1651,8 @@ func TestHandler_Analyze_AnonymousForbidden(t *testing.T) {
 		wantHTTP int
 		wantCode string
 	}{
-		{"no token -> token_required", "", http.StatusUnauthorized, CodeTokenRequired},
-		{"with token -> access_denied", "tok", http.StatusForbidden, CodeAccessDenied},
+		{"no token -> token_required", "", http.StatusUnauthorized, codeTokenRequired},
+		{"with token -> access_denied", "tok", http.StatusForbidden, codeAccessDenied},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1687,8 +1687,8 @@ func TestHandler_Analyze_TransportError(t *testing.T) {
 		t.Errorf("expected 502, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeCKANUnavailable {
-		t.Errorf("expected %q, got %q", CodeCKANUnavailable, resp.Error.Code)
+	if resp.Error.Code != codeCKANUnavailable {
+		t.Errorf("expected %q, got %q", codeCKANUnavailable, resp.Error.Code)
 	}
 }
 
@@ -1730,17 +1730,17 @@ func TestHandler_Analyze_UnusableCKANBody(t *testing.T) {
 			req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 			req = withRequestContext(req, "REQ-UNUSABLE", config.DefaultServerContactMessage)
 			req = req.WithContext(withAlerter(req.Context(), a))
-			req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+			req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 			rr := httptest.NewRecorder()
-			handler.Analyze(rr, req)
+			handler.analyze(rr, req)
 
 			if rr.Code != http.StatusBadGateway {
 				t.Errorf("expected 502, got %d (body: %s)", rr.Code, rr.Body.String())
 			}
 			envelope := rr.Body.String() // captured before decodeEnvelope consumes it
 			resp := decodeEnvelope(t, rr)
-			if resp.Error.Code != CodeCKANUnavailable {
-				t.Errorf("expected code %q, got %q", CodeCKANUnavailable, resp.Error.Code)
+			if resp.Error.Code != codeCKANUnavailable {
+				t.Errorf("expected code %q, got %q", codeCKANUnavailable, resp.Error.Code)
 			}
 			// The diagnostic is for ops, not for the client: it must stay out of
 			// the envelope, which carries the fixed catalogue message.
@@ -1790,8 +1790,8 @@ func TestHandler_Analyze_MissingUpload_ResourceUnreadable(t *testing.T) {
 		t.Errorf("expected 500, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeResourceUnreadable {
-		t.Errorf("expected %q, got %q", CodeResourceUnreadable, resp.Error.Code)
+	if resp.Error.Code != codeResourceUnreadable {
+		t.Errorf("expected %q, got %q", codeResourceUnreadable, resp.Error.Code)
 	}
 }
 
@@ -1837,14 +1837,14 @@ func TestHandler_Analyze_BodyTooLarge(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(huge))
 	req = withRequestContext(req, "REQ-HUGE", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for oversized body, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeInvalidRequest {
-		t.Errorf("expected %q, got %q", CodeInvalidRequest, resp.Error.Code)
+	if resp.Error.Code != codeInvalidRequest {
+		t.Errorf("expected %q, got %q", codeInvalidRequest, resp.Error.Code)
 	}
 }
 
@@ -1878,8 +1878,8 @@ func TestHandler_Analyze_Timeout_HungUpstream(t *testing.T) {
 			t.Errorf("expected 504 on hung upstream, got %d (body: %s)", rr.Code, rr.Body.String())
 		}
 		resp := decodeEnvelope(t, rr)
-		if resp.Error.Code != CodeAnalysisTimeout {
-			t.Errorf("expected %q, got %q", CodeAnalysisTimeout, resp.Error.Code)
+		if resp.Error.Code != codeAnalysisTimeout {
+			t.Errorf("expected %q, got %q", codeAnalysisTimeout, resp.Error.Code)
 		}
 		// Must finish near the 1s budget. A 5s ceiling is generous for CI
 		// scheduling jitter yet tight enough to catch a regression that waited on
@@ -1892,7 +1892,7 @@ func TestHandler_Analyze_Timeout_HungUpstream(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_ClientCancelled_ServiceBusy drives Analyze with a request
+// TestHandler_Analyze_ClientCancelled_ServiceBusy drives analyze with a request
 // context that is ALREADY cancelled (the client went away). This exercises the
 // ctx.Err()==context.Canceled branch - distinct from the DeadlineExceeded (504)
 // branch - which must render service_busy (503), not gateway_timeout. The
@@ -1907,7 +1907,7 @@ func TestHandler_Analyze_ClientCancelled_ServiceBusy(t *testing.T) {
 	body := bytes.NewBufferString(`{"package_id":"cancel-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 	req = withRequestContext(req, "REQ-CANCEL", config.DefaultServerContactMessage)
-	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 
 	// Pre-cancel the request context: simulate the client disconnecting before /
 	// while the analysis runs. The handler's own WithTimeout wraps this cancelled
@@ -1917,14 +1917,14 @@ func TestHandler_Analyze_ClientCancelled_ServiceBusy(t *testing.T) {
 	req = req.WithContext(ctx)
 
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 on client cancellation, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeServiceBusy {
-		t.Errorf("expected %q on client cancellation (not the 504 deadline branch), got %q", CodeServiceBusy, resp.Error.Code)
+	if resp.Error.Code != codeServiceBusy {
+		t.Errorf("expected %q on client cancellation (not the 504 deadline branch), got %q", codeServiceBusy, resp.Error.Code)
 	}
 }
 
@@ -1948,8 +1948,8 @@ func TestHandler_Analyze_UnknownCKANType_InternalNoLeak(t *testing.T) {
 		t.Fatalf("expected 500 internal_error for an unknown __type, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeInternalError {
-		t.Errorf("expected %q for an unknown CKAN __type, got %q", CodeInternalError, resp.Error.Code)
+	if resp.Error.Code != codeInternalError {
+		t.Errorf("expected %q for an unknown CKAN __type, got %q", codeInternalError, resp.Error.Code)
 	}
 	// The verbose CKAN body must not surface to the client.
 	raw := rr.Body.String()
@@ -2007,8 +2007,8 @@ func TestHandler_Analyze_MalformedResource_Surfaced(t *testing.T) {
 				t.Fatalf("expected 422 malformed_resource, got %d (body: %s)", rr.Code, rr.Body.String())
 			}
 			resp := decodeEnvelope(t, rr)
-			if resp.Error.Code != CodeMalformedResource {
-				t.Errorf("expected %q, got %q", CodeMalformedResource, resp.Error.Code)
+			if resp.Error.Code != codeMalformedResource {
+				t.Errorf("expected %q, got %q", codeMalformedResource, resp.Error.Code)
 			}
 			// The authored message MUST be surfaced: it names the resource and
 			// package and tells the user what to do.
@@ -2144,15 +2144,15 @@ func TestHandler_Analyze_SlowCKAN_TimesOutAsUnavailable(t *testing.T) {
 
 	start := time.Now()
 	rr := httptest.NewRecorder()
-	handler.Analyze(rr, req)
+	handler.analyze(rr, req)
 	elapsed := time.Since(start)
 
 	if rr.Code != http.StatusBadGateway {
 		t.Fatalf("expected 502 ckan_unavailable, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeCKANUnavailable {
-		t.Errorf("expected code %q, got %q", CodeCKANUnavailable, resp.Error.Code)
+	if resp.Error.Code != codeCKANUnavailable {
+		t.Errorf("expected code %q, got %q", codeCKANUnavailable, resp.Error.Code)
 	}
 	if elapsed > 5*time.Second {
 		t.Errorf("handler took %s; the 1s CKAN deadline was not enforced", elapsed)

@@ -15,8 +15,8 @@ import (
 )
 
 func TestExtractToken_Valid(t *testing.T) {
-	handler := ExtractToken(func(w http.ResponseWriter, r *http.Request) {
-		token := GetTokenFromContext(r)
+	handler := extractToken(func(w http.ResponseWriter, r *http.Request) {
+		token := tokenFromContext(r)
 		if token != "test-token-123" {
 			t.Errorf("Expected token 'test-token-123', got '%s'", token)
 		}
@@ -38,9 +38,9 @@ func TestExtractToken_Valid(t *testing.T) {
 // an empty token (public-package path).
 func TestExtractToken_MissingHeader_PublicPath(t *testing.T) {
 	called := false
-	handler := ExtractToken(func(w http.ResponseWriter, r *http.Request) {
+	handler := extractToken(func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		if GetTokenFromContext(r) != "" {
+		if tokenFromContext(r) != "" {
 			t.Error("Expected empty token on public path")
 		}
 		w.WriteHeader(http.StatusOK)
@@ -64,7 +64,7 @@ func TestExtractToken_MalformedHeader_InvalidRequest(t *testing.T) {
 	cases := []string{"Basic test-token", "BearerNoSpace", "Bearer "}
 	for _, h := range cases {
 		t.Run(h, func(t *testing.T) {
-			handler := ExtractToken(func(w http.ResponseWriter, r *http.Request) {
+			handler := extractToken(func(w http.ResponseWriter, r *http.Request) {
 				t.Error("Handler should not be called for malformed auth")
 			})
 
@@ -78,12 +78,12 @@ func TestExtractToken_MalformedHeader_InvalidRequest(t *testing.T) {
 			if rr.Code != http.StatusBadRequest {
 				t.Errorf("Expected status 400, got %d", rr.Code)
 			}
-			var resp ErrorResponse
+			var resp errorResponse
 			if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
 				t.Fatalf("decode: %v", err)
 			}
-			if resp.Error.Code != CodeInvalidRequest {
-				t.Errorf("Expected code %q, got %q", CodeInvalidRequest, resp.Error.Code)
+			if resp.Error.Code != codeInvalidRequest {
+				t.Errorf("Expected code %q, got %q", codeInvalidRequest, resp.Error.Code)
 			}
 		})
 	}
@@ -96,10 +96,10 @@ func TestExtractToken_CaseInsensitiveBearer(t *testing.T) {
 		rr := httptest.NewRecorder()
 
 		called := false
-		ExtractToken(func(w http.ResponseWriter, r *http.Request) {
+		extractToken(func(w http.ResponseWriter, r *http.Request) {
 			called = true
-			if GetTokenFromContext(r) != "my-token" {
-				t.Errorf("Expected token 'my-token', got '%s'", GetTokenFromContext(r))
+			if tokenFromContext(r) != "my-token" {
+				t.Errorf("Expected token 'my-token', got '%s'", tokenFromContext(r))
 			}
 			w.WriteHeader(http.StatusOK)
 		}).ServeHTTP(rr, req)
@@ -120,7 +120,7 @@ func TestRequestContext_GeneratesIDAndHeader(t *testing.T) {
 
 	var ctxID string
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctxID = GetRequestID(r)
+		ctxID = requestIDOf(r)
 		if contactMessage(r) != "C" {
 			t.Errorf("contact not propagated, got %q", contactMessage(r))
 		}
@@ -129,7 +129,7 @@ func TestRequestContext_GeneratesIDAndHeader(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/health", nil)
 	rr := httptest.NewRecorder()
-	handler.RequestContext(inner).ServeHTTP(rr, req)
+	handler.requestContext(inner).ServeHTTP(rr, req)
 
 	header := rr.Header().Get("X-Request-Id")
 	if header == "" {
@@ -155,10 +155,10 @@ func TestAccessLog_NeverLogsToken(t *testing.T) {
 	handler := testHandler(&config.Config{Server: &config.ServerConfig{LogClientIP: true}}, logger)
 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Token is in the context, as it would be after ExtractToken.
-		_ = GetTokenFromContext(r)
-		// The handler writes the package_id through the holder AccessLog
-		// installed, exactly as Analyze does.
+		// Token is in the context, as it would be after extractToken.
+		_ = tokenFromContext(r)
+		// The handler writes the package_id through the holder accessLog
+		// installed, exactly as analyze does.
 		setPackageID(r, "some-package")
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("ok"))
@@ -166,11 +166,11 @@ func TestAccessLog_NeverLogsToken(t *testing.T) {
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
 	req.Header.Set("Authorization", "Bearer "+secret)
-	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, secret))
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, secret))
 	req = withRequestContext(req, "REQ-LOG", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
-	handler.AccessLog(inner).ServeHTTP(rr, req)
+	handler.accessLog(inner).ServeHTTP(rr, req)
 
 	mu.Lock()
 	out := buf.String()
@@ -203,7 +203,7 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 }
 
 // corsHandler builds a handler whose CORS allow-list contains origin.
-func corsHandler(origin string) *Handler {
+func corsHandler(origin string) *handler {
 	cfg := &config.Config{
 		Server: &config.ServerConfig{AllowedOrigins: []string{origin}},
 	}
@@ -229,7 +229,7 @@ func TestCORS_PreflightAllowedOrigin(t *testing.T) {
 	req.Header.Set("Access-Control-Request-Headers", "Authorization")
 	rr := httptest.NewRecorder()
 
-	h.CORS(inner).ServeHTTP(rr, req)
+	h.cors(inner).ServeHTTP(rr, req)
 
 	if called {
 		t.Error("preflight must short-circuit; inner handler should not run")
@@ -263,7 +263,7 @@ func TestCORS_DisallowedOrigin(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.example.com")
 	rr := httptest.NewRecorder()
 
-	h.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h.cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(rr, req)
 
@@ -298,7 +298,7 @@ func TestCORS_ActualRequestAllowedOrigin(t *testing.T) {
 			req.Header.Set("Origin", origin)
 			rr := httptest.NewRecorder()
 
-			h.CORS(inner).ServeHTTP(rr, req)
+			h.cors(inner).ServeHTTP(rr, req)
 
 			if !called {
 				t.Errorf("%s: non-preflight request must reach the inner handler", method)
@@ -328,13 +328,13 @@ func containsString(vs []string, s string) bool {
 }
 
 // TestRecover_PanicBecomesInternalError asserts a panic in a downstream handler
-// is turned into a clean internal_error envelope (500) by the Recover
+// is turned into a clean internal_error envelope (500) by the recoverPanics
 // middleware, and the process does not crash. It exercises the REAL production
-// chain order Recover(RequestContext(panicHandler)) (spec §9) rather than
-// injecting a request_id by hand: Recover is the outermost middleware, so its
+// chain order recoverPanics(requestContext(panicHandler)) (spec §9) rather than
+// injecting a request_id by hand: recoverPanics is the outermost middleware, so its
 // deferred handler holds the original request whose context predates
-// RequestContext. The envelope must still cite the request_id (taken from the
-// X-Request-Id header RequestContext sets) and it must equal the header value
+// requestContext. The envelope must still cite the request_id (taken from the
+// X-Request-Id header requestContext sets) and it must equal the header value
 // (spec §3).
 func TestRecover_PanicBecomesInternalError(t *testing.T) {
 	h := testHandler(&config.Config{Server: &config.ServerConfig{}}, discardLogger())
@@ -343,9 +343,9 @@ func TestRecover_PanicBecomesInternalError(t *testing.T) {
 		panic("kaboom")
 	})
 
-	// Real chain order: Recover wraps RequestContext (which generates the id),
+	// Real chain order: recoverPanics wraps requestContext (which generates the id),
 	// matching production wiring in server.New.
-	chain := h.Recover(h.RequestContext(boom))
+	chain := h.recoverPanics(h.requestContext(boom))
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
 	rr := httptest.NewRecorder()
@@ -356,8 +356,8 @@ func TestRecover_PanicBecomesInternalError(t *testing.T) {
 		t.Fatalf("expected 500 after recovered panic, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeInternalError {
-		t.Errorf("expected %q, got %q", CodeInternalError, resp.Error.Code)
+	if resp.Error.Code != codeInternalError {
+		t.Errorf("expected %q, got %q", codeInternalError, resp.Error.Code)
 	}
 
 	headerID := rr.Header().Get("X-Request-Id")
@@ -379,7 +379,7 @@ func TestRecover_PanicBecomesInternalError(t *testing.T) {
 
 // TestRecover_PanicLogCarriesRequestID locks in D1: the panic_recovered slog
 // event must be keyed by the SAME request_id the envelope and admin alert cite,
-// not an empty string. Recover is outermost (its r predates RequestContext), so
+// not an empty string. recoverPanics is outermost (its r predates requestContext), so
 // the id is only available via the X-Request-Id header fallback.
 func TestRecover_PanicLogCarriesRequestID(t *testing.T) {
 	var buf bytes.Buffer
@@ -389,7 +389,7 @@ func TestRecover_PanicLogCarriesRequestID(t *testing.T) {
 	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("kaboom")
 	})
-	chain := h.Recover(h.RequestContext(boom))
+	chain := h.recoverPanics(h.requestContext(boom))
 
 	rr := httptest.NewRecorder()
 	chain.ServeHTTP(rr, httptest.NewRequest("POST", "/api/v1/analyze", nil))
@@ -436,14 +436,14 @@ func TestEnforceKnownRoutes_UnknownPath(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/nope", nil)
 	req = withRequestContext(req, "REQ-404", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
-	EnforceKnownRoutes(inner).ServeHTTP(rr, req)
+	enforceKnownRoutes(inner).ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeNotFound {
-		t.Errorf("expected code %q, got %q", CodeNotFound, resp.Error.Code)
+	if resp.Error.Code != codeNotFound {
+		t.Errorf("expected code %q, got %q", codeNotFound, resp.Error.Code)
 	}
 	if resp.Error.RequestID != "REQ-404" {
 		t.Errorf("expected request_id in envelope, got %q", resp.Error.RequestID)
@@ -460,7 +460,7 @@ func TestEnforceKnownRoutes_WrongMethod(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/analyze", nil)
 	req = withRequestContext(req, "REQ-405", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
-	EnforceKnownRoutes(inner).ServeHTTP(rr, req)
+	enforceKnownRoutes(inner).ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405, got %d", rr.Code)
@@ -469,8 +469,8 @@ func TestEnforceKnownRoutes_WrongMethod(t *testing.T) {
 		t.Errorf("expected Allow: POST, got %q", allow)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeMethodNotAllowed {
-		t.Errorf("expected code %q, got %q", CodeMethodNotAllowed, resp.Error.Code)
+	if resp.Error.Code != codeMethodNotAllowed {
+		t.Errorf("expected code %q, got %q", codeMethodNotAllowed, resp.Error.Code)
 	}
 }
 
@@ -487,7 +487,7 @@ func TestEnforceKnownRoutes_KnownRoutePassesThrough(t *testing.T) {
 
 			req := httptest.NewRequest(method, path, nil)
 			rr := httptest.NewRecorder()
-			EnforceKnownRoutes(inner).ServeHTTP(rr, req)
+			enforceKnownRoutes(inner).ServeHTTP(rr, req)
 
 			if !called {
 				t.Errorf("%s %s: inner handler not called", method, path)
@@ -504,7 +504,7 @@ func TestDraining_RejectsNewRequests(t *testing.T) {
 		called = true
 		w.WriteHeader(http.StatusOK)
 	})
-	guarded := h.Draining(inner)
+	guarded := h.rejectWhileDraining(inner)
 
 	// Before draining: request passes through.
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
@@ -516,7 +516,7 @@ func TestDraining_RejectsNewRequests(t *testing.T) {
 	}
 
 	// After BeginDraining: rejected with server_restarting.
-	h.BeginDraining()
+	h.beginDraining()
 	called = false
 	req = httptest.NewRequest("POST", "/api/v1/analyze", nil)
 	req = withRequestContext(req, "REQ-DRAIN", config.DefaultServerContactMessage)
@@ -530,8 +530,8 @@ func TestDraining_RejectsNewRequests(t *testing.T) {
 		t.Fatalf("expected 503 while draining, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeServerRestarting {
-		t.Errorf("expected %q, got %q", CodeServerRestarting, resp.Error.Code)
+	if resp.Error.Code != codeServerRestarting {
+		t.Errorf("expected %q, got %q", codeServerRestarting, resp.Error.Code)
 	}
 }
 
@@ -565,7 +565,7 @@ func TestAccessLog_SkipsSuccessfulProbes(t *testing.T) {
 			req := httptest.NewRequest("GET", tt.path, nil)
 			req = withRequestContext(req, "REQ-PROBE", config.DefaultServerContactMessage)
 			rr := httptest.NewRecorder()
-			handler.AccessLog(inner).ServeHTTP(rr, req)
+			handler.accessLog(inner).ServeHTTP(rr, req)
 
 			mu.Lock()
 			out := buf.String()
@@ -619,7 +619,7 @@ func TestAccessLog_RealIP(t *testing.T) {
 				req.Header.Set("X-Real-IP", tt.header)
 			}
 			req = withRequestContext(req, "REQ-REALIP", config.DefaultServerContactMessage)
-			handler.AccessLog(inner).ServeHTTP(httptest.NewRecorder(), req)
+			handler.accessLog(inner).ServeHTTP(httptest.NewRecorder(), req)
 
 			mu.Lock()
 			out := buf.Bytes()
@@ -649,7 +649,7 @@ func TestAccessLog_RealIP(t *testing.T) {
 // limiter as in production, so the rows that send a header run against LIVE
 // header trust: a gate that consulted the limiter's derivation would admit the
 // header address there.
-func allowlistHandler(t *testing.T, srv *config.ServerConfig, cidrs ...string) *Handler {
+func allowlistHandler(t *testing.T, srv *config.ServerConfig, cidrs ...string) *handler {
 	t.Helper()
 	srv.AllowedClients = cidrs
 	return testHandler(&config.Config{Server: srv}, discardLogger())

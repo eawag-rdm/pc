@@ -96,7 +96,7 @@ func TestNewAlerter_EnabledStartsWorker(t *testing.T) {
 		return nil
 	}
 
-	want := alertPayload{RequestID: "REQ-1", Method: "POST", Path: "/api/v1/analyze", PackageID: "pkg-1", Code: CodeInternalError, Time: time.Now()}
+	want := alertPayload{RequestID: "REQ-1", Method: "POST", Path: "/api/v1/analyze", PackageID: "pkg-1", Code: codeInternalError, Time: time.Now()}
 	a.Notify(want)
 
 	select {
@@ -124,12 +124,12 @@ func TestAlerter_NotifyDeliversPayload(t *testing.T) {
 		return nil
 	}, nil)
 
-	want := alertPayload{RequestID: "REQ-42", Method: "GET", Path: "/x", PackageID: "the-pkg", Code: CodeResourceUnreadable, Time: time.Now()}
+	want := alertPayload{RequestID: "REQ-42", Method: "GET", Path: "/x", PackageID: "the-pkg", Code: codeResourceUnreadable, Time: time.Now()}
 	a.Notify(want)
 
 	select {
 	case p := <-got:
-		if p.RequestID != "REQ-42" || p.Code != CodeResourceUnreadable || p.PackageID != "the-pkg" {
+		if p.RequestID != "REQ-42" || p.Code != codeResourceUnreadable || p.PackageID != "the-pkg" {
 			t.Errorf("delivered payload mismatch: got %+v", p)
 		}
 	case <-time.After(2 * time.Second):
@@ -150,8 +150,8 @@ func TestAlerter_CloseDrainsAndIsIdempotent(t *testing.T) {
 		return nil
 	}, nil)
 
-	a.Notify(alertPayload{RequestID: "REQ-A", Code: CodeInternalError})
-	a.Notify(alertPayload{RequestID: "REQ-B", Code: CodeInternalError})
+	a.Notify(alertPayload{RequestID: "REQ-A", Code: codeInternalError})
+	a.Notify(alertPayload{RequestID: "REQ-B", Code: codeInternalError})
 
 	// Wait for both deliveries so the count is deterministic before Close.
 	for i := 0; i < 2; i++ {
@@ -175,7 +175,7 @@ func TestAlerter_CloseDrainsAndIsIdempotent(t *testing.T) {
 func TestAlerter_NilSafe(t *testing.T) {
 	var a *alerter // nil
 	// Must not panic.
-	a.Notify(alertPayload{RequestID: "REQ-NIL", Code: CodeInternalError})
+	a.Notify(alertPayload{RequestID: "REQ-NIL", Code: codeInternalError})
 	a.Close()
 }
 
@@ -202,7 +202,7 @@ func TestAlerter_NotifyAfterCloseNoPanic(t *testing.T) {
 	// Close first; then Notify must not panic on the (now-stopped) worker.
 	a.Close()
 
-	want := alertPayload{RequestID: "REQ-AFTER-CLOSE", Code: CodeInternalError, Time: time.Now()}
+	want := alertPayload{RequestID: "REQ-AFTER-CLOSE", Code: codeInternalError, Time: time.Now()}
 	a.Notify(want) // must not panic
 
 	// The fault must still be reported via the out-of-band (detached) path.
@@ -229,7 +229,7 @@ func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 
 	unreadable := func(reqID string) alertPayload {
 		return alertPayload{RequestID: reqID, Method: "POST", Path: "/api/v1/analyze",
-			PackageID: "broken-pkg", Code: CodeResourceUnreadable, Time: now}
+			PackageID: "broken-pkg", Code: codeResourceUnreadable, Time: now}
 	}
 
 	// First fault delivers immediately, with nothing suppressed yet.
@@ -280,7 +280,7 @@ func TestAlerter_CooldownIsPerPackage(t *testing.T) {
 
 	for _, pkg := range []string{"pkg-a", "pkg-b", "", ""} {
 		a.Notify(alertPayload{RequestID: "REQ-" + pkg, PackageID: pkg,
-			Code: CodeResourceUnreadable, Time: now})
+			Code: codeResourceUnreadable, Time: now})
 	}
 
 	seen := map[string]int{}
@@ -375,7 +375,7 @@ func TestAlerter_SuppressedNotifyLogsLine(t *testing.T) {
 
 	unreadable := func(reqID string) alertPayload {
 		return alertPayload{RequestID: reqID, Method: "POST", Path: "/api/v1/analyze",
-			PackageID: "broken-pkg", Code: CodeResourceUnreadable, Time: now}
+			PackageID: "broken-pkg", Code: codeResourceUnreadable, Time: now}
 	}
 	a.Notify(unreadable("REQ-FIRST"))
 	receiveAlert(t, got)
@@ -389,7 +389,7 @@ func TestAlerter_SuppressedNotifyLogsLine(t *testing.T) {
 	for _, want := range []string{
 		`"msg":"admin_alert_suppressed"`,
 		`"request_id":"REQ-SWALLOWED"`,
-		`"code":"` + CodeResourceUnreadable + `"`,
+		`"code":"` + codeResourceUnreadable + `"`,
 		`"package_id":"broken-pkg"`,
 	} {
 		if !strings.Contains(out, want) {
@@ -409,7 +409,7 @@ func TestAlerter_InternalErrorNeverSuppressed(t *testing.T) {
 	const n = 3
 	for i := 0; i < n; i++ {
 		a.Notify(alertPayload{RequestID: fmt.Sprintf("REQ-%d", i), PackageID: "same-pkg",
-			Code: CodeInternalError, Time: now})
+			Code: codeInternalError, Time: now})
 	}
 	for i := 0; i < n; i++ {
 		p := receiveAlert(t, got)
@@ -444,7 +444,7 @@ func TestAlerter_BuildMessage_SuppressedLine(t *testing.T) {
 	}
 	base := alertPayload{
 		RequestID: "REQ-SUP", Method: "POST", Path: "/api/v1/analyze",
-		PackageID: "broken-pkg", Code: CodeResourceUnreadable,
+		PackageID: "broken-pkg", Code: codeResourceUnreadable,
 		Time: time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC),
 	}
 
@@ -479,7 +479,7 @@ func TestAlerter_BuildMessage(t *testing.T) {
 		Method:    "POST",
 		Path:      "/api/v1/analyze",
 		PackageID: "msg-pkg",
-		Code:      CodeInternalError,
+		Code:      codeInternalError,
 		Time:      time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC),
 	}
 	msg := a.buildMessage(p)
@@ -529,14 +529,14 @@ func TestAlerter_BuildMessage_SanitizesCRLF(t *testing.T) {
 	}
 	clean := a.buildMessage(alertPayload{
 		RequestID: "REQ-CLEAN", Method: "POST", Path: "/api/v1/analyze",
-		PackageID: "pkg", Code: CodeInternalError, Time: time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC),
+		PackageID: "pkg", Code: codeInternalError, Time: time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC),
 	})
 	dirty := a.buildMessage(alertPayload{
 		RequestID: "REQ\r\nBcc: evil@x.com",
 		Method:    "POST\r\nX-Injected: 1",
 		Path:      "/api/v1/analyze\r\nBcc: evil2@x.com",
 		PackageID: "pkg\r\nSubject: hijacked",
-		Code:      CodeInternalError,
+		Code:      codeInternalError,
 		Time:      time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC),
 	})
 

@@ -280,8 +280,8 @@ func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("unlisted client: status %d, want 403", rr.Code)
 	}
-	if code := decodeEnvelope(t, rr).Error.Code; code != CodeClientNotAllowed {
-		t.Errorf("unlisted client: code %q, want %q", code, CodeClientNotAllowed)
+	if code := decodeEnvelope(t, rr).Error.Code; code != codeClientNotAllowed {
+		t.Errorf("unlisted client: code %q, want %q", code, codeClientNotAllowed)
 	}
 	if got := srv.handler.limiter.trackedKeys(); got != 0 {
 		t.Errorf("denied request created %d limiter entries; the gate must run before RateLimit", got)
@@ -314,7 +314,7 @@ func TestNew_NoAllowedClients_GateNotInstalled(t *testing.T) {
 	if rr.Code == http.StatusForbidden {
 		t.Fatalf("an arbitrary client was refused with %d; without allowedClients no gate may be installed", rr.Code)
 	}
-	if code := decodeEnvelope(t, rr).Error.Code; code == CodeClientNotAllowed {
+	if code := decodeEnvelope(t, rr).Error.Code; code == codeClientNotAllowed {
 		t.Fatalf("response carries %q; without allowedClients no gate may be installed", code)
 	}
 	if rr.Code == http.StatusNotFound {

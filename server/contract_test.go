@@ -90,7 +90,7 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 // contractHandler serves the fixture from the CKAN FileStore at storage.
 // cacheable clears its one Transient skip, which would otherwise keep the
 // result out of the cache.
-func contractHandler(t *testing.T, cacheable bool) (h *Handler, storage string) {
+func contractHandler(t *testing.T, cacheable bool) (h *handler, storage string) {
 	t.Helper()
 	f := outputtest.Build()
 	if cacheable {

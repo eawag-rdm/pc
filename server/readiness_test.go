@@ -38,7 +38,7 @@ func TestReady_Healthy(t *testing.T) {
 	req := httptest.NewRequest("GET", "/ready", nil)
 	req = withRequestContext(req, "REQ-READY", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
-	handler.Ready(rr, req)
+	handler.ready(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200 ready, got %d (body: %s)", rr.Code, rr.Body.String())
@@ -85,14 +85,14 @@ func TestReady_CKANDown(t *testing.T) {
 	req := httptest.NewRequest("GET", "/ready", nil)
 	req = withRequestContext(req, "REQ-NOTREADY", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
-	handler.Ready(rr, req)
+	handler.ready(rr, req)
 
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeServiceNotReady {
-		t.Errorf("expected %q, got %q", CodeServiceNotReady, resp.Error.Code)
+	if resp.Error.Code != codeServiceNotReady {
+		t.Errorf("expected %q, got %q", codeServiceNotReady, resp.Error.Code)
 	}
 }
 
@@ -110,14 +110,14 @@ func TestReady_MountMissing(t *testing.T) {
 	req := httptest.NewRequest("GET", "/ready", nil)
 	req = withRequestContext(req, "REQ-NOMOUNT", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
-	handler.Ready(rr, req)
+	handler.ready(rr, req)
 
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503, got %d", rr.Code)
 	}
 	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != CodeServiceNotReady {
-		t.Errorf("expected %q, got %q", CodeServiceNotReady, resp.Error.Code)
+	if resp.Error.Code != codeServiceNotReady {
+		t.Errorf("expected %q, got %q", codeServiceNotReady, resp.Error.Code)
 	}
 }
 
@@ -143,7 +143,7 @@ func TestReady_CancelledRequestContextDoesNotPoisonCache(t *testing.T) {
 	req := httptest.NewRequest("GET", "/ready", nil).WithContext(ctx)
 	req = withRequestContext(req, "REQ-CANCELLED", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
-	handler.Ready(rr, req)
+	handler.ready(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("cancelled request context must not affect the readiness verdict: expected 200, got %d (body: %s)", rr.Code, rr.Body.String())
@@ -154,7 +154,7 @@ func TestReady_CancelledRequestContextDoesNotPoisonCache(t *testing.T) {
 	req2 := httptest.NewRequest("GET", "/ready", nil)
 	req2 = withRequestContext(req2, "REQ-NEXT", config.DefaultServerContactMessage)
 	rr2 := httptest.NewRecorder()
-	handler.Ready(rr2, req2)
+	handler.ready(rr2, req2)
 
 	if rr2.Code != http.StatusOK {
 		t.Fatalf("cache poisoned by cancelled caller: next poll expected 200, got %d (body: %s)", rr2.Code, rr2.Body.String())

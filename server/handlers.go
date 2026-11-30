@@ -32,8 +32,8 @@ const serverVersion = "1.0.0"
 // invalid_package_name BEFORE any CKAN call.
 var packageIDPattern = regexp.MustCompile(`^[a-z0-9_-]{2,100}$`)
 
-// Handler processes HTTP requests for the PC server
-type Handler struct {
+// handler processes HTTP requests for the PC server
+type handler struct {
 	pcConfig *config.Config
 	// ckan is the client for the configured CKAN; nil in handler tests without one.
 	ckan *sources.CKANClient
@@ -111,7 +111,7 @@ type Handler struct {
 // cached as such, so a nil plan panics. ckan is the client for the configured
 // CKAN. It parses the two [server] CIDR lists; a bad entry refuses the boot.
 // The optional result cache is New's to install, after its startup logs.
-func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) (*Handler, error) {
+func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) (*handler, error) {
 	if plan == nil {
 		panic("server: newHandler requires a compiled *checks.Plan")
 	}
@@ -133,7 +133,7 @@ func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan,
 	// merely records it); the [server] strings are parsed exactly once, above.
 	limiter := newRateLimiter(s.PerIPRequestsPerHour, s.GlobalRequestsPerHour, s.MaxTrackedRateKeys)
 	limiter.trustedProxies = trustedProxies
-	h := &Handler{
+	h := &handler{
 		pcConfig:    pcConfig,
 		ckan:        ckan,
 		logger:      logger,
@@ -155,56 +155,56 @@ func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan,
 	return h, nil
 }
 
-// AnalyzeRequest represents the request body for the analyze endpoint. The CKAN
+// analyzeRequest represents the request body for the analyze endpoint. The CKAN
 // base URL is intentionally server-side only and is not accepted from the client
 // (it was an SSRF + token-exfiltration vector; see §2).
-type AnalyzeRequest struct {
+type analyzeRequest struct {
 	PackageID string `json:"package_id"`
 }
 
-// HealthResponse represents the health check response
-type HealthResponse struct {
+// healthResponse represents the health check response
+type healthResponse struct {
 	Status    string `json:"status"`
 	Version   string `json:"version"`
 	Timestamp string `json:"timestamp"`
 }
 
-// Health handles GET /health. It is a liveness probe: a cheap, static 200 with
+// health handles GET /health. It is a liveness probe: a cheap, static 200 with
 // no upstream I/O (§1). It is exempt from the rate limiter and concurrency
 // semaphore so load balancers / Docker healthchecks can poll it freely.
-func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
-	respondJSON(w, http.StatusOK, HealthResponse{
+func (h *handler) health(w http.ResponseWriter, r *http.Request) {
+	respondJSON(w, http.StatusOK, healthResponse{
 		Status:    "ok",
 		Version:   serverVersion,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
-// Ready handles GET /ready. It is a readiness probe: it verifies the CKAN API
+// ready handles GET /ready. It is a readiness probe: it verifies the CKAN API
 // is reachable (cached ~5s) AND the storage mount is readable (§1). Healthy ->
 // 200; not ready -> 503 with the service_not_ready envelope. Like /health it is
 // exempt from the rate limiter and concurrency semaphore.
-func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
+func (h *handler) ready(w http.ResponseWriter, r *http.Request) {
 	if h.readiness == nil || !h.readiness.isReady() {
-		writeError(w, r, CodeServiceNotReady)
+		writeError(w, r, codeServiceNotReady)
 		return
 	}
-	respondJSON(w, http.StatusOK, HealthResponse{
+	respondJSON(w, http.StatusOK, healthResponse{
 		Status:    "ready",
 		Version:   serverVersion,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
-// Analyze handles POST /api/v1/analyze
-func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
+// analyze handles POST /api/v1/analyze
+func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	// 1. Cap the request body (spec §2): the body is a tiny JSON object, so an
 	// oversized body is rejected as invalid_request rather than read into memory.
 	r.Body = http.MaxBytesReader(w, r.Body, maxAnalyzeBodyBytes)
 
-	var req AnalyzeRequest
+	var req analyzeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, r, CodeInvalidRequest)
+		writeError(w, r, codeInvalidRequest)
 		return
 	}
 
@@ -216,22 +216,22 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	// it must match CKAN's name grammar (which also matches lowercase UUIDs) or
 	// it is rejected as invalid_package_name BEFORE any CKAN call.
 	if req.PackageID == "" {
-		writeError(w, r, CodeMissingPackage)
+		writeError(w, r, codeMissingPackage)
 		return
 	}
 	if !packageIDPattern.MatchString(req.PackageID) {
-		writeError(w, r, CodeInvalidPackageName)
+		writeError(w, r, codeInvalidPackageName)
 		return
 	}
 
 	// 3. Get CKAN token from context (set by middleware). The token is OPTIONAL:
 	// an empty token follows the public-package path.
-	token := GetTokenFromContext(r)
+	token := tokenFromContext(r)
 
 	// 4. Determine CKAN URL (server-side only, single source = collector config).
 	ckanURL := h.ckanSettings().URL
 	if ckanURL == "" {
-		writeError(w, r, CodeInternalError)
+		writeError(w, r, codeInternalError)
 		return
 	}
 
@@ -244,7 +244,7 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 	// 6-9. Answer from the cache, or run the CKAN package_show + analysis in
 	// the single analysis slot (§9). The double fetch is collapsed (spec §5):
 	// package_show is the only call that yields package data.
-	requestID := GetRequestID(r)
+	requestID := requestIDOf(r)
 	start := time.Now()
 	// analysis_start is logged once the request is served, by the cache or in
 	// the analysis slot: a request the slot turns away ran nothing.
@@ -288,18 +288,18 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 			// (CKAN call + local file reads + checks), so this is an
 			// analysis_timeout (504) - NOT ckan_unavailable, which is reserved
 			// for CKAN genuinely being unreachable.
-			writeError(w, r, CodeAnalysisTimeout)
+			writeError(w, r, codeAnalysisTimeout)
 		} else {
 			// Client cancelled / server draining: busy.
-			writeError(w, r, CodeServiceBusy)
+			writeError(w, r, codeServiceBusy)
 		}
 		return
 	}
 
 	// A 403 on an anonymous request means the dataset needs a token, not that
 	// the token lacks rights: steer the user to provide one (401 token_required).
-	if errCode == CodeAccessDenied && token == "" {
-		errCode = CodeTokenRequired
+	if errCode == codeAccessDenied && token == "" {
+		errCode = codeTokenRequired
 	}
 
 	if errCode != "" {
@@ -342,7 +342,7 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 			slog.String("package_id", req.PackageID),
 			slog.String("error", err.Error()),
 		)
-		writeError(w, r, CodeInternalError)
+		writeError(w, r, codeInternalError)
 		return
 	}
 
@@ -390,7 +390,7 @@ const ckanProbeTimeoutCap = 5 * time.Second
 // call that yields package data (spec §5) and the only one whose outcome drives
 // the error mapping here; the caller has run the freshness probe
 // (cachedIfFresh) first.
-func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount int, cached bool, errCode, errMsg string) {
+func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount int, cached bool, errCode, errMsg string) {
 	// The run's diagnostics. The CKAN calls report to none: logCKANOutcome
 	// logs package_show's outcome, and the freshness probe logs its own
 	// probe_result.
@@ -482,7 +482,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	rep := report.Build(messages, nil, files, res.PDFFiles, h.rules, time.Now())
 	jsonResult, err := jsonformatter.RenderCompact(rep)
 	if err != nil {
-		return nil, 0, 0, false, CodeInternalError, ""
+		return nil, 0, 0, false, codeInternalError, ""
 	}
 
 	// Store the successful result for future identical-freshness requests.
@@ -496,13 +496,13 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 			if errors.Is(cacheErr, errUncacheableTimestamp) {
 				// Nothing else reports it: this package stays uncacheable for good.
 				h.logger.LogAttrs(ctx, slog.LevelInfo, "result_cache_uncacheable",
-					slog.String("request_id", GetRequestIDFromContext(ctx)),
+					slog.String("request_id", requestIDFromContext(ctx)),
 					slog.String("package_id", packageID),
 					slog.String("metadata_modified", metadataModified),
 				)
 			} else {
 				h.logger.LogAttrs(ctx, slog.LevelWarn, "result_cache_write_failed",
-					slog.String("request_id", GetRequestIDFromContext(ctx)),
+					slog.String("request_id", requestIDFromContext(ctx)),
 					slog.String("package_id", packageID),
 					slog.String("error", cacheErr.Error()),
 				)
@@ -535,7 +535,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 //
 // Every probe is logged with the probe_result it ended in, because the outcome
 // that costs the most is the one that looks healthiest (probeResultStale).
-func (h *Handler) cachedIfFresh(ctx context.Context, packageID, token string) ([]byte, bool) {
+func (h *handler) cachedIfFresh(ctx context.Context, packageID, token string) ([]byte, bool) {
 	if h.cache == nil {
 		return nil, false
 	}
@@ -598,7 +598,7 @@ const (
 // protocol.
 //
 // diags comes from checks.Run: the run's whole diagnostic set.
-func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, diags []model.Diagnostic) []model.Message {
+func (h *handler) convertScanDiagnostics(ctx context.Context, packageID string, diags []model.Diagnostic) []model.Message {
 	if len(diags) == 0 {
 		return nil
 	}
@@ -614,7 +614,7 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 			level = slog.LevelInfo
 		}
 		h.logger.LogAttrs(ctx, level, "scan_diagnostic",
-			slog.String("request_id", GetRequestIDFromContext(ctx)),
+			slog.String("request_id", requestIDFromContext(ctx)),
 			slog.String("package_id", packageID),
 			slog.String("subject", d.Subject),
 			slog.String("message", d.Message),
@@ -676,31 +676,31 @@ func mapCKANError(err error) (code, msg string) {
 	if errors.As(err, &malformed) {
 		// The collector authored this message for the end user (resource +
 		// package name, no secrets); surface it verbatim.
-		return CodeMalformedResource, malformed.Error()
+		return codeMalformedResource, malformed.Error()
 	}
 	if errors.Is(err, sources.ErrResourceUnreadable) {
-		return CodeResourceUnreadable, ""
+		return codeResourceUnreadable, ""
 	}
 	var ckanErr *sources.CKANError
 	if errors.As(err, &ckanErr) {
 		if ckanErr.Transport {
-			return CodeCKANUnavailable, ""
+			return codeCKANUnavailable, ""
 		}
 		if ckanErr.Unusable {
 			// The Detail stays out of the envelope; it goes to the outcome log.
-			return CodeCKANUnavailable, ""
+			return codeCKANUnavailable, ""
 		}
 		switch ckanErr.StatusCode {
 		case http.StatusUnauthorized:
-			return CodeInvalidToken, ""
+			return codeInvalidToken, ""
 		case http.StatusForbidden:
-			return CodeAccessDenied, ""
+			return codeAccessDenied, ""
 		case http.StatusNotFound:
-			return CodePackageNotFound, ""
+			return codePackageNotFound, ""
 		case http.StatusTooManyRequests:
 			// CKAN throttling us is an upstream availability condition: the
 			// client should retry later, and no admin alert is warranted.
-			return CodeCKANUnavailable, ""
+			return codeCKANUnavailable, ""
 		}
 		if ckanErr.StatusCode >= 500 {
 			// A status derived from a 200+success:false body (unrecognised
@@ -708,14 +708,14 @@ func mapCKANError(err error) (code, msg string) {
 			// CKAN was reachable. Only a genuine transport-level HTTP 5xx is
 			// ckan_unavailable.
 			if ckanErr.StatusFromBody {
-				return CodeInternalError, ""
+				return codeInternalError, ""
 			}
-			return CodeCKANUnavailable, ""
+			return codeCKANUnavailable, ""
 		}
-		return CodeInternalError, ""
+		return codeInternalError, ""
 	}
 	// An unrecognised non-CKAN collector error: treat as internal.
-	return CodeInternalError, ""
+	return codeInternalError, ""
 }
 
 // logCKANOutcome emits the CKAN-upstream-outcome slog event (spec §8): the
@@ -723,7 +723,7 @@ func mapCKANError(err error) (code, msg string) {
 // response, "unusable_body" for a response that arrived but cannot be used,
 // "resource_unreadable", "collector") and the call latency, keyed by
 // request_id. It never logs the token or the package-id-carrying URL.
-func (h *Handler) logCKANOutcome(ctx context.Context, packageID, action string, err error, latency time.Duration) {
+func (h *handler) logCKANOutcome(ctx context.Context, packageID, action string, err error, latency time.Duration) {
 	h.logger.LogAttrs(ctx, slog.LevelInfo, "ckan_upstream_outcome", ckanOutcomeAttrs(ctx, packageID, action, err, latency)...)
 }
 
@@ -731,7 +731,7 @@ func (h *Handler) logCKANOutcome(ctx context.Context, packageID, action string, 
 // request itself continues with package_show, so this is not a failure event -
 // it is the dedicated event for a broken package_search, whose cost is paid as
 // slower requests rather than as errors.
-func (h *Handler) logCKANProbeFailure(ctx context.Context, packageID string, err error, latency time.Duration) {
+func (h *handler) logCKANProbeFailure(ctx context.Context, packageID string, err error, latency time.Duration) {
 	attrs := append(ckanOutcomeAttrs(ctx, packageID, "package_search", err, latency), slog.String("probe_result", probeResultFailed))
 	h.logger.LogAttrs(ctx, slog.LevelInfo, "ckan_probe_failed", attrs...)
 }
@@ -740,7 +740,7 @@ func (h *Handler) logCKANProbeFailure(ctx context.Context, packageID string, err
 // reached CKAN, classified by probe_result. All three classes are logged, not
 // just the served one: a probe that answers cleanly and still never matches the
 // cache costs an extra round-trip on every request and surfaces nowhere else.
-func (h *Handler) logCKANProbeOutcome(ctx context.Context, packageID, result string, latency time.Duration) {
+func (h *handler) logCKANProbeOutcome(ctx context.Context, packageID, result string, latency time.Duration) {
 	attrs := append(ckanOutcomeAttrs(ctx, packageID, "package_search", nil, latency), slog.String("probe_result", result))
 	h.logger.LogAttrs(ctx, slog.LevelInfo, "ckan_upstream_outcome", attrs...)
 }
@@ -751,7 +751,7 @@ func (h *Handler) logCKANProbeOutcome(ctx context.Context, packageID, result str
 // package_show outcome are indistinguishable in the log.
 func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, latency time.Duration) []slog.Attr {
 	attrs := []slog.Attr{
-		slog.String("request_id", GetRequestIDFromContext(ctx)),
+		slog.String("request_id", requestIDFromContext(ctx)),
 		slog.String("package_id", packageID),
 		slog.String("ckan_action", action),
 		slog.Int64("latency_ms", latency.Milliseconds()),

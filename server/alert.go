@@ -262,7 +262,7 @@ func (a *alerter) Notify(p alertPayload) {
 	if a == nil {
 		return
 	}
-	if p.Code == CodeResourceUnreadable && p.PackageID != "" {
+	if p.Code == codeResourceUnreadable && p.PackageID != "" {
 		pass, suppressed := a.dedup.allow(p.PackageID)
 		if !pass {
 			a.logger.LogAttrs(context.Background(), slog.LevelInfo, "admin_alert_suppressed",

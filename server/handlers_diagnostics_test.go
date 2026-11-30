@@ -60,9 +60,9 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
 	req = withRequestContext(req, "REQ-DIAG", config.DefaultServerContactMessage)
-	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 	rec := httptest.NewRecorder()
-	handler.Analyze(rec, req)
+	handler.analyze(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
@@ -121,9 +121,9 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
 	req = withRequestContext(req, "REQ-RULES", config.DefaultServerContactMessage)
-	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 	rec := httptest.NewRecorder()
-	handler.Analyze(rec, req)
+	handler.analyze(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())

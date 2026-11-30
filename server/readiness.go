@@ -49,7 +49,7 @@ type readinessChecker struct {
 
 // newReadinessChecker builds the production readiness checker for the given
 // handler: it probes the configured CKAN URL and storage mount.
-func newReadinessChecker(h *Handler) *readinessChecker {
+func newReadinessChecker(h *handler) *readinessChecker {
 	rc := &readinessChecker{
 		ttl: readinessTTL,
 		now: time.Now,
@@ -144,7 +144,7 @@ func probeStorage(storagePath string) bool {
 
 // ckanSettings returns the [collector.CkanCollector] settings, or the zero
 // value (no URL, no storage path: not ready) when there are none.
-func (h *Handler) ckanSettings() config.CKANConfig {
+func (h *handler) ckanSettings() config.CKANConfig {
 	if h.pcConfig == nil || h.pcConfig.CKAN == nil {
 		return config.CKANConfig{}
 	}

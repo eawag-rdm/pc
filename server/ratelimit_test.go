@@ -395,7 +395,7 @@ func TestHashIPKey(t *testing.T) {
 
 // rateTestHandler builds a handler whose limiter/semaphore come from the given
 // [server] config, with a capturing JSON logger.
-func rateTestHandler(t *testing.T, srv *config.ServerConfig) (*Handler, *bytes.Buffer, *sync.Mutex) {
+func rateTestHandler(t *testing.T, srv *config.ServerConfig) (*handler, *bytes.Buffer, *sync.Mutex) {
 	t.Helper()
 	var buf bytes.Buffer
 	var mu sync.Mutex
@@ -427,7 +427,7 @@ func TestRateLimit_PerIP429(t *testing.T) {
 	h, buf, mu := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 2, MaxTrackedRateKeys: 100})
 	clk := &fixedClock{t: testWindowStart}
 	h.limiter.now = clk.now
-	mw := h.RateLimit(okHandler)
+	mw := h.rateLimit(okHandler)
 	auth := http.Header{"Authorization": {"Bearer " + token}}
 
 	for i := 1; i <= 2; i++ {
@@ -442,12 +442,12 @@ func TestRateLimit_PerIP429(t *testing.T) {
 	if ra := rr.Header().Get("Retry-After"); ra != "1800" {
 		t.Errorf("Retry-After at 10:30 = %q, want 1800", ra)
 	}
-	var resp ErrorResponse
+	var resp errorResponse
 	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
 		t.Fatalf("decode envelope: %v", err)
 	}
-	if resp.Error.Code != CodeRateLimited {
-		t.Errorf("code = %q, want %q", resp.Error.Code, CodeRateLimited)
+	if resp.Error.Code != codeRateLimited {
+		t.Errorf("code = %q, want %q", resp.Error.Code, codeRateLimited)
 	}
 
 	mu.Lock()
@@ -474,7 +474,7 @@ func TestRateLimit_PerIP429(t *testing.T) {
 // scope global with the global counter's hashed key.
 func TestRateLimit_Global429(t *testing.T) {
 	h, buf, mu := rateTestHandler(t, &config.ServerConfig{GlobalRequestsPerHour: 2, MaxTrackedRateKeys: 100})
-	mw := h.RateLimit(okHandler)
+	mw := h.rateLimit(okHandler)
 
 	for i, addr := range []string{"192.0.2.1:2222", "192.0.2.2:2222"} {
 		if rr := rateRequest(mw, addr, nil); rr.Code != http.StatusOK {
@@ -500,7 +500,7 @@ func TestRateLimit_Global429(t *testing.T) {
 // through the middleware.
 func TestRateLimit_IPv6SharesOne64(t *testing.T) {
 	h, _, _ := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 2, MaxTrackedRateKeys: 100})
-	mw := h.RateLimit(okHandler)
+	mw := h.rateLimit(okHandler)
 	rateRequest(mw, "[2001:db8::1]:1111", nil)
 	rateRequest(mw, "[2001:db8::2]:1111", nil)
 	if rr := rateRequest(mw, "[2001:db8::3]:1111", nil); rr.Code != http.StatusTooManyRequests {
@@ -517,7 +517,7 @@ func TestRateLimit_IPv6SharesOne64(t *testing.T) {
 func TestRateLimit_TrustedProxyKeysOnRealIP(t *testing.T) {
 	h, _, _ := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 1, MaxTrackedRateKeys: 100})
 	h.limiter.trustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
-	mw := h.RateLimit(okHandler)
+	mw := h.rateLimit(okHandler)
 
 	for _, client := range []string{"203.0.113.1", "203.0.113.2"} {
 		if rr := rateRequest(mw, "127.0.0.1:1111", http.Header{"X-Real-Ip": {client}}); rr.Code != http.StatusOK {
@@ -540,7 +540,7 @@ func TestRateLimit_RetryAfterRoundsUp(t *testing.T) {
 		h, _, _ := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 1, MaxTrackedRateKeys: 100})
 		clk := &fixedClock{t: testWindowStart.Add(30*time.Minute - tc.left)}
 		h.limiter.now = clk.now
-		mw := h.RateLimit(okHandler)
+		mw := h.rateLimit(okHandler)
 		rateRequest(mw, "192.0.2.1:1111", nil)
 		if got := rateRequest(mw, "192.0.2.1:1111", nil).Header().Get("Retry-After"); got != tc.want {
 			t.Errorf("%v before the hour: Retry-After = %q, want %q", tc.left, got, tc.want)
@@ -561,9 +561,9 @@ func TestClientIPKey_MappedIPv4RealIP(t *testing.T) {
 	}
 }
 
-// inAnalysisSlot runs inner in the analysis slot, the way Analyze runs an
+// inAnalysisSlot runs inner in the analysis slot, the way analyze runs an
 // analysis.
-func inAnalysisSlot(h *Handler, inner http.Handler) http.Handler {
+func inAnalysisSlot(h *handler, inner http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		release, ok := h.enterAnalysisSlot(r.Context(), w, r)
 		if !ok {
@@ -587,7 +587,7 @@ func TestRateLimit_BusyAndAbandonedCostNothing(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mw := h.RateLimit(inAnalysisSlot(h, inner))
+	mw := h.rateLimit(inAnalysisSlot(h, inner))
 
 	done := make(chan struct{})
 	go func() {
@@ -635,12 +635,12 @@ func TestRateLimit_CacheHitIsFree(t *testing.T) {
 	}
 	h.cache = cache
 	h.limiter = newRateLimiter(2, 2, 100)
-	mw := h.RateLimit(http.HandlerFunc(h.Analyze))
+	mw := h.rateLimit(http.HandlerFunc(h.analyze))
 
 	do := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{"package_id":"golden-pkg"}`))
 		req = withRequestContext(req, "REQ-CACHE", config.DefaultServerContactMessage)
-		req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+		req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 		rr := httptest.NewRecorder()
 		mw.ServeHTTP(rr, req)
 		return rr
@@ -675,9 +675,9 @@ func TestHandler_Analyze_CacheHitSkipsTheSlot(t *testing.T) {
 	do := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{"package_id":"golden-pkg"}`))
 		req = withRequestContext(req, "REQ-SLOT", config.DefaultServerContactMessage)
-		req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
+		req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 		rr := httptest.NewRecorder()
-		h.Analyze(rr, req)
+		h.analyze(rr, req)
 		return rr
 	}
 	if rr := do(); rr.Code != http.StatusOK || rr.Header().Get("X-PC-Cache") != "miss" {
@@ -697,7 +697,7 @@ func TestHandler_Analyze_CacheHitSkipsTheSlot(t *testing.T) {
 
 // slotTestHandler is the contract handler with its single analysis slot and
 // its lifecycle log captured.
-func slotTestHandler(t *testing.T) (h *Handler, logged func() string) {
+func slotTestHandler(t *testing.T) (h *handler, logged func() string) {
 	t.Helper()
 	h, _ = contractHandler(t, false)
 	var buf bytes.Buffer
@@ -726,7 +726,7 @@ func analyzeVia(mw http.Handler, body string) *httptest.ResponseRecorder {
 func TestHandler_Analyze_BusyLogsNoStart(t *testing.T) {
 	h, logged := slotTestHandler(t)
 	h.analysisBusyWait = 20 * time.Millisecond
-	mw := http.HandlerFunc(h.Analyze)
+	mw := http.HandlerFunc(h.analyze)
 
 	h.sem <- struct{}{} // an analysis holds the slot
 	if rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`); rr.Code != http.StatusServiceUnavailable {
@@ -754,7 +754,7 @@ func TestHandler_Analyze_DeadlineDuringSlotWait(t *testing.T) {
 	h.pcConfig.Server.RequestTimeoutSeconds = 1
 	h.analysisBusyWait = time.Minute
 	h.limiter = newRateLimiter(1, 1, 100)
-	mw := h.RateLimit(http.HandlerFunc(h.Analyze))
+	mw := h.rateLimit(http.HandlerFunc(h.analyze))
 
 	h.sem <- struct{}{} // an analysis holds the slot past the deadline
 	freed := make(chan struct{})
@@ -764,8 +764,8 @@ func TestHandler_Analyze_DeadlineDuringSlotWait(t *testing.T) {
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("deadline during the wait: status %d, want 503", rr.Code)
 	}
-	if got := decodeEnvelope(t, rr).Error.Code; got != CodeServiceBusy {
-		t.Errorf("code %q, want %q", got, CodeServiceBusy)
+	if got := decodeEnvelope(t, rr).Error.Code; got != codeServiceBusy {
+		t.Errorf("code %q, want %q", got, codeServiceBusy)
 	}
 	if rr.Header().Get("Retry-After") == "" {
 		t.Error("no Retry-After on the busy answer")
@@ -790,7 +790,7 @@ func TestHandler_Analyze_MalformedWhenBusy(t *testing.T) {
 	h.sem <- struct{}{} // an analysis holds the slot
 	defer func() { <-h.sem }()
 	for _, body := range []string{`not json`, `{"package_id":"Not A Name!"}`} {
-		if rr := analyzeVia(http.HandlerFunc(h.Analyze), body); rr.Code != http.StatusBadRequest {
+		if rr := analyzeVia(http.HandlerFunc(h.analyze), body); rr.Code != http.StatusBadRequest {
 			t.Errorf("malformed request %s on a busy server: status %d, want 400", body, rr.Code)
 		}
 	}
@@ -915,12 +915,12 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 		if ra := rr.Header().Get("Retry-After"); ra == "" {
 			t.Error("busy request: missing Retry-After header on 503")
 		}
-		var resp ErrorResponse
+		var resp errorResponse
 		if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
 			t.Fatalf("decode busy envelope: %v", err)
 		}
-		if resp.Error.Code != CodeServiceBusy {
-			t.Errorf("code = %q, want %q", resp.Error.Code, CodeServiceBusy)
+		if resp.Error.Code != codeServiceBusy {
+			t.Errorf("code = %q, want %q", resp.Error.Code, codeServiceBusy)
 		}
 
 		// Release the holder.

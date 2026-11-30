@@ -25,7 +25,7 @@ func expectOneAlert(t *testing.T, a *alerter, got <-chan alertPayload, wantCode 
 // it has arrived first.
 func expectNoAlert(t *testing.T, a *alerter, got <-chan alertPayload) {
 	t.Helper()
-	a.Notify(alertPayload{RequestID: "REQ-FLUSH", Code: CodeInternalError})
+	a.Notify(alertPayload{RequestID: "REQ-FLUSH", Code: codeInternalError})
 	if p := receiveAlert(t, got); p.RequestID != "REQ-FLUSH" {
 		t.Errorf("expected no alert, got %+v", p)
 	}
@@ -34,7 +34,7 @@ func expectNoAlert(t *testing.T, a *alerter, got <-chan alertPayload) {
 // TestRenderError_AlertsOnlyOnServerFaults asserts writeError fires exactly one
 // admin alert for the server-fault codes (internal_error, resource_unreadable)
 // and NONE for non-faults (a 4xx and analysis_timeout). The alert is driven via
-// a request whose context carries the alerter, exactly as RequestContext stashes
+// a request whose context carries the alerter, exactly as requestContext stashes
 // it in production.
 func TestRenderError_AlertsOnlyOnServerFaults(t *testing.T) {
 	alerts := []struct {
@@ -42,10 +42,10 @@ func TestRenderError_AlertsOnlyOnServerFaults(t *testing.T) {
 		code      string
 		wantAlert bool
 	}{
-		{"internal_error fires", CodeInternalError, true},
-		{"resource_unreadable fires", CodeResourceUnreadable, true},
-		{"missing_package (4xx) does not fire", CodeMissingPackage, false},
-		{"analysis_timeout does not fire", CodeAnalysisTimeout, false},
+		{"internal_error fires", codeInternalError, true},
+		{"resource_unreadable fires", codeResourceUnreadable, true},
+		{"missing_package (4xx) does not fire", codeMissingPackage, false},
+		{"analysis_timeout does not fire", codeAnalysisTimeout, false},
 	}
 	for _, tc := range alerts {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,10 +82,10 @@ func TestRenderError_CooldownGateSeesPackageID(t *testing.T) {
 		req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
 		req = withRequestContext(req, "REQ-COOLDOWN", config.DefaultServerContactMessage)
 		req = req.WithContext(withAlerter(req.Context(), a))
-		// Exactly what AccessLog installs and Analyze writes in production.
+		// Exactly what accessLog installs and analyze writes in production.
 		req = withPackageIDHolder(req)
 		setPackageID(req, "broken-pkg")
-		writeError(httptest.NewRecorder(), req, CodeResourceUnreadable)
+		writeError(httptest.NewRecorder(), req, codeResourceUnreadable)
 	}
 
 	fault()
@@ -113,7 +113,7 @@ func TestRenderError_NoAlerterIsNoOp(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Must not panic even though no alerter is in the context.
-	writeError(rr, req, CodeInternalError)
+	writeError(rr, req, codeInternalError)
 
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", rr.Code)
@@ -121,21 +121,21 @@ func TestRenderError_NoAlerterIsNoOp(t *testing.T) {
 }
 
 // TestRecover_PanicFiresExactlyOneAlert asserts a panicking downstream handler
-// recovered by h.Recover fires exactly one internal_error alert. Recover is the
-// outermost middleware, so the alert path depends on Recover stashing h.alerter
+// recovered by h.recoverPanics fires exactly one internal_error alert. recoverPanics is the
+// outermost middleware, so the alert path depends on recoverPanics stashing h.alerter
 // onto the original request before writeError runs. Exactly-once matters: a
 // second direct Notify would double-send.
 func TestRecover_PanicFiresExactlyOneAlert(t *testing.T) {
 	a, got := newRecordingAlerter(t, nil)
 
-	h := &Handler{logger: discardLogger(), contactMsg: config.DefaultServerContactMessage, alerter: a}
+	h := &handler{logger: discardLogger(), contactMsg: config.DefaultServerContactMessage, alerter: a}
 
 	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("kaboom")
 	})
-	// Production chain order: Recover wraps RequestContext (which generates the id
+	// Production chain order: recoverPanics wraps requestContext (which generates the id
 	// and also stashes the alerter for the non-panic path).
-	chain := h.Recover(h.RequestContext(boom))
+	chain := h.recoverPanics(h.requestContext(boom))
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
 	rr := httptest.NewRecorder()
@@ -144,5 +144,5 @@ func TestRecover_PanicFiresExactlyOneAlert(t *testing.T) {
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 after recovered panic, got %d", rr.Code)
 	}
-	expectOneAlert(t, a, got, CodeInternalError)
+	expectOneAlert(t, a, got, codeInternalError)
 }

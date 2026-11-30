@@ -62,7 +62,7 @@ func send(t *testing.T, method, url string, header http.Header, body string) (in
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var env ErrorResponse
+	var env errorResponse
 	raw, _ := io.ReadAll(resp.Body)
 	_ = json.Unmarshal(raw, &env)
 	return resp.StatusCode, env.Error.Code, resp.Header
@@ -73,7 +73,7 @@ func send(t *testing.T, method, url string, header http.Header, body string) (in
 // request ids and CORS on every response, the access log, catalogue envelopes
 // for unknown routes, the token parser, the single analysis slot, draining,
 // and the rate limiter (per client, global, proxy-aware) on the analyze route
-// only. Recover is the one link not pinned here: no handler behind it can
+// only. recoverPanics is the one link not pinned here: no handler behind it can
 // panic, so removing it from New passes this test.
 func TestNewWiresTheMiddlewareChain(t *testing.T) {
 	const analyze = "/api/v1/analyze"
@@ -100,8 +100,8 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 			t.Errorf("preflight: status %d, want 204", status)
 		}
 		status, code, h := send(t, "GET", ts.URL+"/nope", nil, "")
-		if status != http.StatusNotFound || code != CodeNotFound {
-			t.Errorf("unknown route: %d %q, want 404 %q", status, code, CodeNotFound)
+		if status != http.StatusNotFound || code != codeNotFound {
+			t.Errorf("unknown route: %d %q, want 404 %q", status, code, codeNotFound)
 		}
 		logMu.Lock()
 		logged := logBuf.String()
@@ -109,8 +109,8 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		if want := `"msg":"access","request_id":"` + h.Get("X-Request-Id") + `","method":"GET","path":"/nope"`; !strings.Contains(logged, want) {
 			t.Errorf("access log %q lacks %q", logged, want)
 		}
-		if status, code, _ := send(t, "POST", ts.URL+analyze, http.Header{"Authorization": {"Basic abc"}}, `{"package_id":"fast"}`); status != http.StatusBadRequest || code != CodeInvalidRequest {
-			t.Errorf("malformed Authorization: %d %q, want 400 %q", status, code, CodeInvalidRequest)
+		if status, code, _ := send(t, "POST", ts.URL+analyze, http.Header{"Authorization": {"Basic abc"}}, `{"package_id":"fast"}`); status != http.StatusBadRequest || code != codeInvalidRequest {
+			t.Errorf("malformed Authorization: %d %q, want 400 %q", status, code, codeInvalidRequest)
 		}
 
 		// One analysis holds the slot; a second is turned away busy.
@@ -131,15 +131,15 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the first analysis never reached CKAN")
 		}
-		if status, code, _ := send(t, "POST", ts.URL+analyze, nil, `{"package_id":"fast"}`); status != http.StatusServiceUnavailable || code != CodeServiceBusy {
-			t.Errorf("second analysis: %d %q, want 503 %q", status, code, CodeServiceBusy)
+		if status, code, _ := send(t, "POST", ts.URL+analyze, nil, `{"package_id":"fast"}`); status != http.StatusServiceUnavailable || code != codeServiceBusy {
+			t.Errorf("second analysis: %d %q, want 503 %q", status, code, codeServiceBusy)
 		}
 
-		// Draining refuses new analyses, keeps answering health checks and
+		// rejectWhileDraining refuses new analyses, keeps answering health checks and
 		// lets the one in flight finish.
-		srv.handler.BeginDraining()
-		if status, code, _ := send(t, "POST", ts.URL+analyze, nil, `{"package_id":"fast"}`); status != http.StatusServiceUnavailable || code != CodeServerRestarting {
-			t.Errorf("analysis while draining: %d %q, want 503 %q", status, code, CodeServerRestarting)
+		srv.handler.beginDraining()
+		if status, code, _ := send(t, "POST", ts.URL+analyze, nil, `{"package_id":"fast"}`); status != http.StatusServiceUnavailable || code != codeServerRestarting {
+			t.Errorf("analysis while draining: %d %q, want 503 %q", status, code, codeServerRestarting)
 		}
 		if status, _, _ := send(t, "GET", ts.URL+"/health", nil, ""); status != http.StatusOK {
 			t.Errorf("/health while draining: status %d, want 200", status)
@@ -162,9 +162,9 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 			wantCode string
 		}{
 			{"192.0.2.1", "first client", http.StatusOK, ""},
-			{"192.0.2.1", "first client again: its own budget is spent", http.StatusTooManyRequests, CodeRateLimited},
+			{"192.0.2.1", "first client again: its own budget is spent", http.StatusTooManyRequests, codeRateLimited},
 			{"192.0.2.2", "second client: the refusal above took nothing from the global budget", http.StatusOK, ""},
-			{"192.0.2.3", "third client: the global budget is spent", http.StatusTooManyRequests, CodeRateLimited},
+			{"192.0.2.3", "third client: the global budget is spent", http.StatusTooManyRequests, codeRateLimited},
 		} {
 			if status, code := from(step.ip); status != step.status || code != step.wantCode {
 				t.Errorf("%s: %d %q, want %d %q", step.why, status, code, step.status, step.wantCode)
