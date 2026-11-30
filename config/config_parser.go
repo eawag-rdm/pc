@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -43,10 +44,42 @@ type CKANConfig struct {
 	Token       string // CKAN API token
 	Verify      bool   // verify CKAN's TLS certificate
 	StoragePath string // mounted FileStore root (ckan_storage_path)
-	// Missing names the attrs the file left out (url, token, verify,
-	// ckan_storage_path, in that order). Each front end refuses the ones it
-	// needs, in its own words.
-	Missing []string
+	// missing names the attrs the file left out (url, token, verify,
+	// ckan_storage_path, in that order), for Validate.
+	missing []string
+}
+
+// Validate refuses a [collector.CkanCollector] section the CKAN calls cannot
+// run on; a nil section is a missing one. The server calls it at boot, the CLI
+// before its CKAN call, and CollectCKAN before it resolves a path under the
+// storage root. The attr types are checked by the parser.
+func (cc *CKANConfig) Validate() error {
+	if cc == nil {
+		return fmt.Errorf("CkanCollector configuration is missing: add a [collector.CkanCollector] section with url, token, verify and ckan_storage_path attrs")
+	}
+	// url: required, non-empty string. Single source of the CKAN base URL.
+	if strings.TrimSpace(cc.URL) == "" {
+		return fmt.Errorf("CkanCollector.attrs.url is required and must be a non-empty string (the CKAN base URL)")
+	}
+	// token: required to be present. An empty value is allowed (it means "no
+	// server-side token / public-package access").
+	if slices.Contains(cc.missing, "token") {
+		return fmt.Errorf("CkanCollector.attrs.token is required and must be a string (use \"\" for no server-side token)")
+	}
+	// verify: required (TLS-verification policy for CKAN calls).
+	if slices.Contains(cc.missing, "verify") {
+		return fmt.Errorf("CkanCollector.attrs.verify is required and must be a bool")
+	}
+	// ckan_storage_path: required, non-empty string (the mounted FileStore root).
+	if strings.TrimSpace(cc.StoragePath) == "" {
+		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path is required and must be a non-empty string (the mounted CKAN storage root)")
+	}
+	// A relative root resolves against the working directory, and the
+	// filesystem root contains every path: neither confines resource paths.
+	if root := filepath.Clean(cc.StoragePath); !filepath.IsAbs(root) || filepath.Dir(root) == root {
+		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path must be an absolute path below the filesystem root, got %q", cc.StoragePath)
+	}
+	return nil
 }
 
 // LocalConfig is [collector.LocalCollector] attrs, resolved.
@@ -386,7 +419,7 @@ func ParseConfig(filename string) (*Config, error) {
 				add(tomlBool(label, attrs, "verify", &cc.Verify))
 				for _, k := range collectorAttrs[name] {
 					if _, ok := attrs[k]; !ok {
-						cc.Missing = append(cc.Missing, k)
+						cc.missing = append(cc.missing, k)
 					}
 				}
 				c.CKAN = cc

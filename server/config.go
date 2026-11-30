@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/eawag-rdm/pc/config"
@@ -203,49 +202,6 @@ func (c Config) LoadPCConfig() (*config.Config, error) {
 	return config.LoadConfig(c.ConfigPath)
 }
 
-// validateCKANCollector fails fast at boot if the [collector.CkanCollector]
-// section is missing any attr the analyze path requires (spec §5). Without this,
-// a missing TOML key only surfaces per request as an opaque internal_error 500
-// from the collector. Validating here turns those latent 500s into a clear,
-// actionable startup error. The attr types are checked by the config parser.
-func validateCKANCollector(pcConfig *config.Config) error {
-	if pcConfig == nil {
-		return fmt.Errorf("CkanCollector configuration is missing: PC config is nil")
-	}
-	cc := pcConfig.CKAN
-	if cc == nil {
-		return fmt.Errorf("CkanCollector configuration is missing: add a [collector.CkanCollector] section with url, token, verify and ckan_storage_path attrs")
-	}
-
-	// url: required, non-empty string. Single source of the CKAN base URL.
-	if strings.TrimSpace(cc.URL) == "" {
-		return fmt.Errorf("CkanCollector.attrs.url is required and must be a non-empty string (the CKAN base URL)")
-	}
-
-	// token: required to be present. An empty value is allowed (it means "no
-	// server-side token / public-package access").
-	if slices.Contains(cc.Missing, "token") {
-		return fmt.Errorf("CkanCollector.attrs.token is required and must be a string (use \"\" for no server-side token)")
-	}
-
-	// verify: required (TLS-verification policy for CKAN calls).
-	if slices.Contains(cc.Missing, "verify") {
-		return fmt.Errorf("CkanCollector.attrs.verify is required and must be a bool")
-	}
-
-	// ckan_storage_path: required, non-empty string (the mounted FileStore root).
-	if strings.TrimSpace(cc.StoragePath) == "" {
-		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path is required and must be a non-empty string (the mounted CKAN storage root)")
-	}
-	// A relative root resolves against the working directory, and the
-	// filesystem root contains every path: neither confines resource paths.
-	if root := filepath.Clean(cc.StoragePath); !filepath.IsAbs(root) || filepath.Dir(root) == root {
-		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path must be an absolute path below the filesystem root, got %q", cc.StoragePath)
-	}
-
-	return nil
-}
-
 // scrubConfigToken blanks the CkanCollector token in the server's loaded PC
 // config. The TOML token exists for the CLI only: the server authenticates
 // every upstream CKAN call with the request's Bearer token (or anonymously
@@ -254,7 +210,7 @@ func validateCKANCollector(pcConfig *config.Config) error {
 // readiness probe is deliberately tokenless; blanking the value at boot makes
 // the guarantee structural - no present or future server code path can send
 // a token that is no longer in memory. Called by New after
-// validateCKANCollector (which only requires the key to be present; "" stays
+// the boot's CKANConfig.Validate (which only requires the key to be present; "" stays
 // valid).
 func scrubConfigToken(pcConfig *config.Config) {
 	if pcConfig.CKAN != nil {

@@ -7,66 +7,6 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// fullCKAN returns a complete, valid set of CkanCollector settings.
-func fullCKAN() config.CKANConfig {
-	return config.CKANConfig{URL: "https://ckan.example.org", StoragePath: "/srv/ckan/storage"}
-}
-
-// TestValidateCKANCollector_FailFast asserts that a missing required
-// CkanCollector attr is caught at validation time with a clear error naming the
-// offending attr (so it fails at BOOT instead of as a per-request 500). Wrong
-// types are refused earlier, by the config parser.
-func TestValidateCKANCollector_FailFast(t *testing.T) {
-	t.Run("complete config is valid", func(t *testing.T) {
-		cc := fullCKAN()
-		if err := validateCKANCollector(&config.Config{CKAN: &cc}); err != nil {
-			t.Fatalf("expected valid config, got error: %v", err)
-		}
-	})
-
-	t.Run("nil config", func(t *testing.T) {
-		if err := validateCKANCollector(nil); err == nil {
-			t.Fatal("expected error for nil config")
-		}
-	})
-
-	t.Run("missing CkanCollector section", func(t *testing.T) {
-		if err := validateCKANCollector(&config.Config{}); err == nil {
-			t.Fatal("expected error for missing CkanCollector")
-		}
-	})
-
-	cases := []struct {
-		name    string
-		mutate  func(c *config.CKANConfig)
-		wantSub string
-	}{
-		{"missing url", func(c *config.CKANConfig) { c.URL = ""; c.Missing = []string{"url"} }, "url"},
-		{"empty url", func(c *config.CKANConfig) { c.URL = " " }, "url"},
-		{"missing token", func(c *config.CKANConfig) { c.Missing = []string{"token"} }, "token"},
-		{"missing verify", func(c *config.CKANConfig) { c.Missing = []string{"verify"} }, "verify"},
-		{"missing storage path", func(c *config.CKANConfig) { c.StoragePath = ""; c.Missing = []string{"ckan_storage_path"} }, "ckan_storage_path"},
-		{"empty storage path", func(c *config.CKANConfig) { c.StoragePath = "  " }, "ckan_storage_path"},
-		// The root below cannot confine resource paths.
-		{"filesystem root", func(c *config.CKANConfig) { c.StoragePath = "/" }, "absolute path below the filesystem root"},
-		{"filesystem root, doubled", func(c *config.CKANConfig) { c.StoragePath = "//" }, "absolute path below the filesystem root"},
-		{"relative storage path", func(c *config.CKANConfig) { c.StoragePath = "srv/ckan" }, "absolute path below the filesystem root"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cc := fullCKAN()
-			tc.mutate(&cc)
-			err := validateCKANCollector(&config.Config{CKAN: &cc})
-			if err == nil {
-				t.Fatalf("expected a startup error for %q", tc.name)
-			}
-			if !strings.Contains(err.Error(), tc.wantSub) {
-				t.Errorf("error %q does not name the offending attr %q", err.Error(), tc.wantSub)
-			}
-		})
-	}
-}
-
 func TestConfig_Validate(t *testing.T) {
 	tests := []struct {
 		name    string

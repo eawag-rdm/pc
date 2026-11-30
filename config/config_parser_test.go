@@ -78,8 +78,8 @@ func TestParseConfig(t *testing.T) {
 	}
 
 	// Validate the parsed data
-	// The attrs the file left out are named, for the front ends to refuse.
-	assert.Equal(t, &CKANConfig{URL: "https://ckan.example.org", Missing: []string{"verify", "ckan_storage_path"}}, config.CKAN)
+	// The attrs the file left out are named, for Validate to refuse.
+	assert.Equal(t, &CKANConfig{URL: "https://ckan.example.org", missing: []string{"verify", "ckan_storage_path"}}, config.CKAN)
 
 	operationConfig, ok := config.Operation["main"]
 	assert.True(t, ok)
@@ -766,5 +766,58 @@ params = [{keywords = ["password"], info = "credentials"}, {keywords = ["Q:"], i
 	_, err = loadTOML(t, "[[rule]]\nname = \"x\"\ncheck = \"C\"\nparams = [1]\n")
 	if err == nil || !strings.Contains(err.Error(), "array of tables") {
 		t.Fatalf("a non-table params element must fail the load clearly: %v", err)
+	}
+}
+
+// TestCKANConfigValidate asserts that a missing required CkanCollector attr is
+// refused with a clear error naming the offending attr (so the server fails at
+// BOOT instead of as a per-request 500). Wrong types are refused earlier, by
+// the parser.
+func TestCKANConfigValidate(t *testing.T) {
+	full := func() CKANConfig {
+		return CKANConfig{URL: "https://ckan.example.org", StoragePath: "/srv/ckan/storage"}
+	}
+	t.Run("complete config is valid", func(t *testing.T) {
+		cc := full()
+		if err := cc.Validate(); err != nil {
+			t.Fatalf("expected valid config, got error: %v", err)
+		}
+	})
+
+	t.Run("missing CkanCollector section", func(t *testing.T) {
+		var cc *CKANConfig
+		if err := cc.Validate(); err == nil || !strings.Contains(err.Error(), "CkanCollector configuration is missing") {
+			t.Fatalf("err = %v, want the missing section named", err)
+		}
+	})
+
+	cases := []struct {
+		name    string
+		mutate  func(c *CKANConfig)
+		wantSub string
+	}{
+		{"missing url", func(c *CKANConfig) { c.URL = ""; c.missing = []string{"url"} }, "url"},
+		{"empty url", func(c *CKANConfig) { c.URL = " " }, "url"},
+		{"missing token", func(c *CKANConfig) { c.missing = []string{"token"} }, "token"},
+		{"missing verify", func(c *CKANConfig) { c.missing = []string{"verify"} }, "verify"},
+		{"missing storage path", func(c *CKANConfig) { c.StoragePath = ""; c.missing = []string{"ckan_storage_path"} }, "ckan_storage_path"},
+		{"empty storage path", func(c *CKANConfig) { c.StoragePath = "  " }, "ckan_storage_path"},
+		// The root below cannot confine resource paths.
+		{"filesystem root", func(c *CKANConfig) { c.StoragePath = "/" }, "absolute path below the filesystem root"},
+		{"filesystem root, doubled", func(c *CKANConfig) { c.StoragePath = "//" }, "absolute path below the filesystem root"},
+		{"relative storage path", func(c *CKANConfig) { c.StoragePath = "srv/ckan" }, "absolute path below the filesystem root"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := full()
+			tc.mutate(&cc)
+			err := cc.Validate()
+			if err == nil {
+				t.Fatalf("expected an error for %q", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Errorf("error %q does not name the offending attr %q", err.Error(), tc.wantSub)
+			}
+		})
 	}
 }

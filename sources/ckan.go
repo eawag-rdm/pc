@@ -127,25 +127,11 @@ type CKANClient struct {
 }
 
 // NewCKANClient returns the client for the [collector.CkanCollector]
-// settings, refusing a section without url, token or verify, or with an empty
-// url. The server refuses an incomplete section at boot
-// (validateCKANCollector), but the CLI path never runs boot validation, so the
-// check has to live here too. verify selects whether the certificate is
-// verified.
+// settings, refusing a section that fails cc.Validate. verify selects whether
+// the certificate is verified.
 func NewCKANClient(cc *config.CKANConfig) (*CKANClient, error) {
-	if cc == nil {
-		return nil, errCKANSectionMissing
-	}
-	for _, k := range cc.Missing {
-		switch k {
-		case "url", "token":
-			return nil, fmt.Errorf("%s attribute not found or not a string", k)
-		case "verify":
-			return nil, fmt.Errorf("verify attribute not found or not a bool")
-		}
-	}
-	if strings.TrimSpace(cc.URL) == "" {
-		return nil, fmt.Errorf("url attribute must be a non-empty string")
+	if err := cc.Validate(); err != nil {
+		return nil, err
 	}
 	c := &CKANClient{baseURL: cc.URL, http: httpNoVerify}
 	if cc.Verify {
