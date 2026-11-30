@@ -43,6 +43,9 @@ func TestMain(m *testing.M) {
 // does not run deferred functions, so the temp dir holding the compiled test
 // binary must be removed here, where no os.Exit is called.
 func runTests(m *testing.M) int {
+	if os.Getenv(testkit.ChildEnv) != "" {
+		return m.Run() // a child of testkit.RunInChild needs no binary
+	}
 	tmpDir, err := os.MkdirTemp("", "pc-test-binary-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "TestMain: failed to create temp dir for test binary: %v\n", err)
@@ -489,8 +492,12 @@ func TestScanCKANPackageRefusesZeroTimeout(t *testing.T) {
 
 // TestScanContextSignals pins the CLI's signal handling: the first SIGINT
 // cancels the scan's context and leaves the run's temp directory to the run;
-// the second removes it and calls exit with 1.
+// the second removes it and calls exit with 1. It runs in a child process,
+// because the second signal latches checks.RemoveScanTempDirs process-wide.
 func TestScanContextSignals(t *testing.T) {
+	if !testkit.RunInChild(t) {
+		return
+	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	scanner := filepath.Join(t.TempDir(), "fake-betterleaks")

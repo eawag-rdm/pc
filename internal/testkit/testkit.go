@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -208,6 +210,41 @@ func MemberRule(name string, include []string, ignoreCase bool) config.RuleSpec 
 		Subject:    "path",
 		Params:     []map[string]interface{}{{"keywords": []string{"password"}, "info": "found"}},
 	}
+}
+
+// ChildEnv names, in a child process RunInChild started, the test it runs.
+// A TestMain whose setup the child does not need skips it when ChildEnv is
+// set.
+const ChildEnv = "PC_TEST_CHILD"
+
+// RunInChild reports whether this process is the child that runs the calling
+// test. In the parent it runs the test alone in a fresh copy of the test
+// binary, fails when the child fails or does not run it, and returns false.
+// A test whose body leaves process-wide state behind (a signal handler, a
+// latch) starts with `if !testkit.RunInChild(t) { return }`, so the state
+// dies with the child and -count or -cpu repeats start clean. The child
+// writes its coverage into the parent's coverage directory.
+func RunInChild(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(ChildEnv) == t.Name() {
+		return true
+	}
+	args := []string{"-test.run=^" + regexp.QuoteMeta(t.Name()) + "$", "-test.count=1", "-test.cpu=1", "-test.v"}
+	for _, a := range os.Args[1:] {
+		if strings.HasPrefix(a, "-test.gocoverdir=") {
+			args = append(args, a)
+		}
+	}
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), ChildEnv+"="+t.Name())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child run of %s failed: %v\n%s", t.Name(), err, out)
+	}
+	if !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" ")) {
+		t.Fatalf("child did not run %s:\n%s", t.Name(), out)
+	}
+	return false
 }
 
 // Upload is one uploaded resource of a fake CKAN package.

@@ -5,13 +5,19 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 )
 
 // TestForceExitRemovesScanTempDirs pins the second-signal path: the temp
 // directory of a run still in flight is removed before exit is called, with 1.
+// It runs in a child process, because forceExit latches
+// checks.RemoveScanTempDirs process-wide.
 func TestForceExitRemovesScanTempDirs(t *testing.T) {
+	if !testkit.RunInChild(t) {
+		return
+	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	scanner := filepath.Join(t.TempDir(), "fake-betterleaks")
