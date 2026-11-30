@@ -254,7 +254,7 @@ func main() {
 				}
 
 				// The TUI and the HTML report read the report model.
-				rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, analysis.RuleInfo(plan), time.Now())
+				rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, report.RulesFrom(plan.RuleMessages()), time.Now())
 
 				// Generate HTML if requested (during TUI scan).
 				if generateHtml {
@@ -312,7 +312,7 @@ func main() {
 		}
 
 		// Every output reads the report model.
-		rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, analysis.RuleInfo(plan), time.Now())
+		rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, report.RulesFrom(plan.RuleMessages()), time.Now())
 
 		// Generate HTML if requested.
 		if generateHtml {

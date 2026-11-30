@@ -91,6 +91,19 @@ type RuleInfo struct {
 	Message string
 }
 
+// RulesFrom is the rules argument of Build from each rule's message by rule
+// name (checks.Plan.RuleMessages); nil when no rule has any.
+func RulesFrom(messages map[string]string) map[string]RuleInfo {
+	if len(messages) == 0 {
+		return nil
+	}
+	rules := make(map[string]RuleInfo, len(messages))
+	for name, msg := range messages {
+		rules[name] = RuleInfo{Message: msg}
+	}
+	return rules
+}
+
 // Ref names a file the way Subject does, without findings.
 type Ref struct {
 	Name, Path, Archive string

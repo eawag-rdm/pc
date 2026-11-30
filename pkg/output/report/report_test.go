@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -16,6 +17,18 @@ import (
 
 // ruleInfo is a fixture rule's data from its message.
 func ruleInfo(message string) RuleInfo { return RuleInfo{Message: message} }
+
+// TestRulesFrom: each rule's message reaches Build's rules argument by rule
+// name, and no messages give nil.
+func TestRulesFrom(t *testing.T) {
+	if got := RulesFrom(nil); got != nil {
+		t.Fatalf("no messages: got %+v, want nil", got)
+	}
+	got := RulesFrom(map[string]string{"ascii-names": "Use ASCII names."})
+	if want := map[string]RuleInfo{"ascii-names": {Message: "Use ASCII names."}}; !maps.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
 
 var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 

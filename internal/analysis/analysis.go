@@ -13,7 +13,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
-	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/eawag-rdm/pc/pkg/utils"
 )
@@ -71,18 +70,4 @@ func Run(ctx context.Context, logger *output.Logger, cfg config.Config, plan *ch
 		PDFFiles:    pdfs,
 		Transient:   structs.AnyTransient(messages),
 	}
-}
-
-// RuleInfo is the rules argument of report.Build: each rule's own data from
-// the compiled plan, by rule name; nil when no rule has any.
-func RuleInfo(plan *checks.Plan) map[string]report.RuleInfo {
-	messages := plan.RuleMessages()
-	if len(messages) == 0 {
-		return nil
-	}
-	rules := make(map[string]report.RuleInfo, len(messages))
-	for name, msg := range messages {
-		rules[name] = report.RuleInfo{Message: msg}
-	}
-	return rules
 }
