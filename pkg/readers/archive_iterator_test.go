@@ -217,55 +217,12 @@ func mustMemberFilter(t *testing.T, spec selector.Spec) *selector.Selector {
 }
 
 func TestFiltersDuringArchiveIteration(t *testing.T) {
-	// FROZEN TABLE - scope: the ARCHIVE MEMBER FILTER only, i.e. the
-	// selector.Spec each row carries, compiled by selector.Compile and read by
-	// admitMember -> Selector.MatchScratch, exactly as the two production
-	// callers do it. The file-check filter site is a different mechanism,
-	// already migrated at HEAD; nothing here asserts anything about it.
-	//
-	// The rows carried [test.X] whitelist/blacklist lists until the legacy
-	// translation was deleted - the row names still say so, because names are
-	// frozen - and every pattern below is that translation's output, quoted by
-	// hand (`.log` -> `\.log`) under the frame it forced: ignoreCase, subject
-	// "path". Each row therefore still asserts the member-filter semantics the
-	// Selector migration declared:
-	// - a quoted entry still matches as a literal substring, never as a regex,
-	//   and still case-insensitively;
-	// - still matched over the FULL member path, not the basename;
-	// - CHANGED (the one user-visible move of this migration): both lists now
-	//   apply together - a member must match the whitelist AND avoid the
-	//   blacklist, where a non-empty blacklist used to disable the whitelist
-	//   entirely.
-	//
-	// An empty list entry was inert while the translation dropped it before
-	// compiling. The rows carrying one went with the translation, because
-	// selector.Compile refuses an empty pattern outright - a refusal
-	// TestArchiveFilterRejectsInvalidPatterns pins in their place.
-	//
-	// Two further declared changes have no row here because no fixture can hold
-	// their input:
-	// - an EMPTY member name inverts both verdicts. The old matcher treated an
-	//   empty subject as "matches", so a blacklist rejected it and a whitelist
-	//   admitted it; the selector matches patterns against it like any other
-	//   subject, so a blacklist now admits it and a whitelist rejects it. Pinned
-	//   by TestAdmitMemberEmptyName.
-	// - an entry holding a NON-ASCII byte keeps RE2 simple folding instead of
-	//   Unicode ToLower (pinned by selector.TestSelectorLiteralFastPathEquivalence,
-	//   whose "test" x "teſt.csv" pair the two schemes disagree on).
-	//
-	// Legal moves for the Selector migration commit:
-	// - the EXPECTATIONS of existing rows MAY change - that diff IS the
-	//   user-visible release note for the semantics change;
-	// - new rows MAY be appended at the end;
-	// - a row MAY be deleted ONLY when its input becomes unconstructible at
-	//   this layer (rejected at selector compile time), and the deleting
-	//   commit MUST re-assert that input's rejection in
-	//   TestArchiveFilterRejectsInvalidPatterns in this package;
-	// - row names and row order are otherwise stable. A name describes its
-	//   row's INPUT, never the outcome, in the whitelist/blacklist spelling the
-	//   inputs had when the table was frozen; the spelling is kept deliberately
-	//   so a semantics change still reads as an expectation diff and not as a
-	//   rename.
+	// The archive member filter: each row's selector.Spec, compiled by
+	// selector.Compile and read by admitMember as production does, over every
+	// archive format. The rows pin that a member is admitted when it fits the
+	// size limit and matches an include pattern AND no exclude pattern; that a
+	// quoted pattern matches as a literal substring, case-insensitively; and
+	// that patterns see the full member path, not the basename.
 	//
 	// The one_of_each archives contain:
 	// - an empty file
@@ -273,8 +230,8 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 	// - a valid file with a size of 1.2 MB
 	// - a valid file with a size of 2.3 MB
 	// - a binary file with a size of 1 MB
-	// - a valid file to whitelist
-	// - a valid file to blacklist
+	// - a valid file to include (white/to_be_whitelisted.wlst)
+	// - a valid file to exclude (black/to_be_blacklisted.blst)
 	//
 	// The filter_semantics archives (built by
 	// testdata/archives/gen_filter_semantics.go) contain four small text
@@ -294,35 +251,31 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 	}{
 		{"Archive with maxSize filter", "one_of_each", 2 * 1024 * 1024, memberSpec(nil, nil), []string{"large_valid.txt", "very_large_but_valid.txt", "black/to_be_blacklisted.blst", "white/to_be_whitelisted.wlst"}},
 		{"Archive with smaller maxSize filter", "one_of_each", 0.5 * 1024 * 1024, memberSpec(nil, nil), []string{"large_valid.txt", "black/to_be_blacklisted.blst", "white/to_be_whitelisted.wlst"}},
-		{"Archive with whitelist filter", "one_of_each", 2 * 1024 * 1024, memberSpec([]string{`\.wlst`}, nil), []string{"white/to_be_whitelisted.wlst"}},
-		{"Archive with whitelist filter 2", "one_of_each", 2 * 1024 * 1024, memberSpec([]string{"to_be_whitelisted"}, nil), []string{"white/to_be_whitelisted.wlst"}},
-		{"Archive with blacklist filter", "one_of_each", 2 * 1024 * 1024, memberSpec(nil, []string{`\.blst`}), []string{"large_valid.txt", "very_large_but_valid.txt", "white/to_be_whitelisted.wlst"}},
+		{"Archive with include filter", "one_of_each", 2 * 1024 * 1024, memberSpec([]string{`\.wlst`}, nil), []string{"white/to_be_whitelisted.wlst"}},
+		{"Archive with include filter 2", "one_of_each", 2 * 1024 * 1024, memberSpec([]string{"to_be_whitelisted"}, nil), []string{"white/to_be_whitelisted.wlst"}},
+		{"Archive with exclude filter", "one_of_each", 2 * 1024 * 1024, memberSpec(nil, []string{`\.blst`}), []string{"large_valid.txt", "very_large_but_valid.txt", "white/to_be_whitelisted.wlst"}},
 		{"Archive with overlapping filters", "one_of_each", 0.5 * 1024 * 1024, memberSpec(nil, []string{`\.blst`}), []string{"large_valid.txt", "white/to_be_whitelisted.wlst"}},
 		{"Archive with overlapping filters 2", "one_of_each", 10, memberSpec([]string{"wlst"}, nil), []string{}},
-		// The quoted metacharacters still match themselves: no member path holds
-		// the text `.*\.log$`, so the whitelist admits nothing and the blacklist
-		// excludes nothing - app.log survives both. A raw (unquoted) `.*\.log$`
-		// is a regex that would select app.log - the expressiveness the legacy
-		// translation withheld.
-		{"Archive with whitelist `.*\\.log$`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{`\.\*\\\.log\$`}, nil), []string{}},
-		{"Archive with blacklist `.*\\.log$`", "filter_semantics", 2 * 1024 * 1024, memberSpec(nil, []string{`\.\*\\\.log\$`}), []string{"app.log", "temp.*.txt", "temporary_notes.txt", "UPPER_CASE.TXT"}},
+		// The quoted metacharacters match themselves: no member path holds the
+		// text `.*\.log$`, so the include admits nothing and the exclude excludes
+		// nothing - app.log survives both.
+		{"Archive with include `.*\\.log$`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{`\.\*\\\.log\$`}, nil), []string{}},
+		{"Archive with exclude `.*\\.log$`", "filter_semantics", 2 * 1024 * 1024, memberSpec(nil, []string{`\.\*\\\.log\$`}), []string{"app.log", "temp.*.txt", "temporary_notes.txt", "UPPER_CASE.TXT"}},
 		// `temp.*` reaches only the member that spells it out, never the one a
 		// regex would reach through `.*`.
-		{"Archive with whitelist `temp.*`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{`temp\.\*`}, nil), []string{"temp.*.txt"}},
+		{"Archive with include `temp.*`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{`temp\.\*`}, nil), []string{"temp.*.txt"}},
 		// A glob-shaped entry survives as a literal: quoting turns what RE2 would
 		// reject as a regex into a pattern matching the text `*.txt`.
-		{"Archive with whitelist `*.txt`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{`\*\.txt`}, nil), []string{"temp.*.txt"}},
+		{"Archive with include `*.txt`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{`\*\.txt`}, nil), []string{"temp.*.txt"}},
 		// Matching is case-insensitive in both directions.
-		{"Archive with lowercase whitelist `upper_case`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{"upper_case"}, nil), []string{"UPPER_CASE.TXT"}},
-		{"Archive with uppercase blacklist `TEMPORARY`", "filter_semantics", 2 * 1024 * 1024, memberSpec(nil, []string{"TEMPORARY"}), []string{"app.log", "temp.*.txt", "UPPER_CASE.TXT"}},
+		{"Archive with lowercase include `upper_case`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{"upper_case"}, nil), []string{"UPPER_CASE.TXT"}},
+		{"Archive with uppercase exclude `TEMPORARY`", "filter_semantics", 2 * 1024 * 1024, memberSpec(nil, []string{"TEMPORARY"}), []string{"app.log", "temp.*.txt", "UPPER_CASE.TXT"}},
 		// Matching runs over the full member path, so a directory component is
 		// a usable pattern - a basename-only subject would admit nothing here.
-		{"Archive with whitelist on a directory component", "one_of_each", 2 * 1024 * 1024, memberSpec([]string{"white/"}, nil), []string{"white/to_be_whitelisted.wlst"}},
+		{"Archive with include on a directory component", "one_of_each", 2 * 1024 * 1024, memberSpec([]string{"white/"}, nil), []string{"white/to_be_whitelisted.wlst"}},
 		// Both lists set: include AND NOT exclude, so `temp` restricts what the
-		// blacklist leaves - UPPER_CASE.TXT is no longer admitted, the one
-		// verdict the whitelist-suppression rule used to produce. Include and
-		// exclude are legal together on the [[rule]] surface.
-		{"Archive with whitelist `temp` and blacklist `.log`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{"temp"}, []string{`\.log`}), []string{"temp.*.txt", "temporary_notes.txt"}},
+		// exclude leaves - UPPER_CASE.TXT is not admitted.
+		{"Archive with include `temp` and exclude `.log`", "filter_semantics", 2 * 1024 * 1024, memberSpec([]string{"temp"}, []string{`\.log`}), []string{"temp.*.txt", "temporary_notes.txt"}},
 	}
 
 	var tests []struct {
