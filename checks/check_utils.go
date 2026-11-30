@@ -2,7 +2,6 @@ package checks
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"runtime"
 	"slices"
@@ -256,22 +255,6 @@ func refuseStreamListArchives(ctx context.Context, general *config.GeneralConfig
 	return refusals, remaining
 }
 
-// skippedArchiveWork names the work a refused archive loses: the member-name
-// checks when the plan schedules any, the content scan when a member-scope entry
-// admits the container. Neither means nothing was scheduled for this archive, so
-// nothing is owed an acknowledgement.
-func skippedArchiveWork(names, content bool) string {
-	switch {
-	case names && content:
-		return "member-name checks and content scan"
-	case names:
-		return "member-name checks"
-	case content:
-		return "content scan"
-	}
-	return ""
-}
-
 func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagSink, config config.Config, entries []PlanEntry, files []model.File) []model.Message {
 	// No file-list entries: nothing consumes a listing, so skip it. This drops the
 	// pass's side effects for these archives - pdf_files member rows, the walk-cap
@@ -342,52 +325,6 @@ func archiveWalkLimits(cfg config.Config) (maxMembers int, maxTotalMemory int64)
 	}
 	_, totalMemory, memberCount := general.ArchiveLimits()
 	return memberCount, totalMemory
-}
-
-// archiveWalkSkipMessage acknowledges an archive whose member list busts the
-// walk bounds, mirroring the content path's member-count skip. It must be a
-// Message, not a logger warning: warnings collapse into the generic unscanned
-// acknowledgement in server responses, hiding the reason.
-func archiveWalkSkipMessage(archiveFile model.File, maxMembers int, maxTotalMemory int64) model.Message {
-	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", maxMembers)
-	// A stream-list walk stops on the member cap OR on its decompressed-byte
-	// budget and reports both as one truncation flag, so both are named.
-	if parsers.IsStreamListArchive(archiveFile.Name) {
-		reason = fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", maxMembers, maxTotalMemory)
-	}
-	skip := model.Skip(archiveFile, reason)
-	skip.TestName = "ArchiveFileList"
-	return skip
-}
-
-// archiveReadSkipMessage acknowledges an archive whose member list could not be
-// read, whether opening it or listing it part-way failed, so its member names
-// never read as checked and clean. A read error a retry may clear is marked
-// Transient (uncached); any other error a retry cannot clear is acknowledged as
-// a corrupt archive.
-func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
-	transient := parsers.IsTransientReadError(err)
-	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
-	if transient {
-		reason = "Skipped name checks of archive members: archive could not be read."
-	}
-	skip := model.Skip(archiveFile, reason)
-	skip.TestName = "ArchiveFileList"
-	skip.Transient = transient
-	return skip
-}
-
-// archiveSizeSkipMessage acknowledges a stream-list archive the file-list and
-// member passes never see. It carries both of them: skipped names the work each
-// loses, and the content half is worded by the caller exactly when a member-scope
-// entry had admitted the container - the check that would otherwise acknowledge
-// that half is never invoked. It shares archiveWalkSkipMessage's TestName: both
-// are dispatch's word about one archive's member list, and renderers group by it.
-func archiveSizeSkipMessage(archiveFile model.File, size, limit int64, skipped string) model.Message {
-	reason := fmt.Sprintf("Skipped archive checks (%s): file size (%d bytes) exceeds maximum (%d bytes).", skipped, size, limit)
-	skip := model.Skip(archiveFile, reason)
-	skip.TestName = "ArchiveFileList"
-	return skip
 }
 
 func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Config, entries []PlanEntry, archiveFile model.File) []model.Message {
@@ -629,18 +566,6 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 // (letting it escape the collect loop would strand the pool's workers), a
 // panic in a phase's opening report is not and takes the process down.
 type ProgressCallback func(model.Progress)
-
-// noFilesNotice returns a skip-style acknowledgement that no files were found to
-// analyse. ApplyAllChecks appends it whenever the collected file set is empty,
-// so every output (CLI plain/TUI/JSON and the server) surfaces the same clear,
-// non-issue message - rather than the CLI erroring or the server returning a
-// silent empty result. It is modelled on a per-file skip but is
-// repository-scoped.
-func noFilesNotice() model.Message {
-	skip := model.Skip(model.Repository{}, "No files were found to analyse.")
-	skip.TestName = "FilesPresent"
-	return skip
-}
 
 // ApplyAllChecks runs every scope of the plan over the collected files. ctx
 // bounds the work coarsely: once its deadline fires (the server's whole-analysis

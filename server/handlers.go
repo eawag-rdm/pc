@@ -616,12 +616,6 @@ const (
 	probeResultFailed   = "failed"
 )
 
-// unscannedReason is the soft, user-facing acknowledgement shown (as a skipped[]
-// entry) for a file whose content could not be fully scanned - read error,
-// unreadable archive, or an internal check failure. The technical cause stays in
-// the server log, keyed by request_id.
-const unscannedReason = "The file could not be fully scanned."
-
 // convertScanDiagnostics splits this analysis's diagnostics by audience: every
 // raw message (which may carry absolute paths and OS error text) is logged via
 // slog keyed by request_id, and each distinct affected file yields ONE soft
@@ -670,9 +664,7 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 			continue
 		}
 		seen[id] = struct{}{}
-		skip := model.Skip(source, unscannedReason)
-		skip.TestName = "Readability"
-		soft = append(soft, skip)
+		soft = append(soft, checks.UnscannedSkip(source))
 	}
 	return soft
 }

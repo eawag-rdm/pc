@@ -433,27 +433,6 @@ func runKeywords(ctx context.Context, file model.File, scope Scope, batch *Batch
 	return keywordsInFile(ctx, file, batch, rules)
 }
 
-// oversizeSkip acknowledges content the whole-file gate refuses, so every
-// output surfaces that it was not scanned.
-func oversizeSkip(file model.File, subject string, size, limit int64) model.Message {
-	reason := fmt.Sprintf("Skipped content scan of %s: file size (%d bytes) exceeds maximum (%d bytes).", subject, size, limit)
-	return model.Skip(file, reason)
-}
-
-// fileUnreadableReason acknowledges a file whose content could not be read.
-const fileUnreadableReason = "Skipped content scan of file: file could not be read."
-
-// archiveUnreadableReason acknowledges an archive whose file could not be read.
-const archiveUnreadableReason = "Skipped content scan of archive: archive could not be read."
-
-// unreadableSkip acknowledges content that could not be read, so it never reads
-// as scanned and clean; transient keeps it uncached.
-func unreadableSkip(file model.File, reason string, transient bool) model.Message {
-	skip := model.Skip(file, reason)
-	skip.Transient = transient
-	return skip
-}
-
 // fileReadSkip is unreadableSkip at file scope. An archive of a format the
 // archive pass handles is silent, as at the oversize gate: that pass reads the
 // same file and owns the acknowledgement. A keyword rule scoped to file only
@@ -784,7 +763,7 @@ func lowerAll(body [][]byte) [][]byte {
 // sniff and never reach this point.
 func tryReadBinary(file model.File) ([][]byte, *model.Message) {
 	if !parsers.IsSupportedArchive(file.Name) {
-		skip := model.Skip(file, "Binary file detected")
+		skip := model.Skip(file, binaryFileReason)
 		return [][]byte{}, &skip
 	}
 	return [][]byte{}, nil

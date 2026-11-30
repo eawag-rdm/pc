@@ -208,8 +208,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 		read = append(read, i)
 	}
 	if oversized > 0 {
-		reason := fmt.Sprintf("Skipped secrets scan of %s: file size exceeds %s (%d bytes).", fileCount(oversized), limitName, sizeLimit)
-		messages = append(messages, model.Skip(model.Repository{}, reason))
+		messages = append(messages, secretsOversizeSkip(oversized, limitName, sizeLimit))
 	}
 
 	// Each file in repository order: what the run's other checks staged of it
@@ -281,24 +280,12 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 		}
 		// Transient for every failure - a timeout, a crash, a bad exit: a run
 		// that scanned nothing must not be cached as clean.
-		skip := model.Skip(model.Repository{}, reason)
-		skip.Transient = true
-		return append(messages, skip)
+		return append(messages, unreadableSkip(model.Repository{}, reason, true))
 	}
 
 	messages = append(messages, condenseSecretFindings(findings, in)...)
 	return messages
 }
-
-// scannerTimedOutReason acknowledges a scan stopped by its own timeoutSeconds.
-const scannerTimedOutReason = "Secrets scan did not finish: the scanner exceeded its time limit."
-
-// scannerFailedReason acknowledges any other scanner failure (crash, bad exit, bad report).
-const scannerFailedReason = "Secrets scan did not run: the scanner failed."
-
-// fileStatFailedReason acknowledges a file the secrets scan could not stat.
-// The scanner is not handed it: betterleaks reports a missing path as clean.
-const fileStatFailedReason = "Skipped secrets scan of file: file could not be read."
 
 // stageFile hands the top-level file in.files[i] to the scanner and returns
 // the acknowledgements staging it produced. A pdf/xlsx/docx goes as the text

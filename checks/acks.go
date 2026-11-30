@@ -8,6 +8,10 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 )
 
+// This file words every skip pc reports: what the parsers could not read
+// (acks), what the checks and the engine skip themselves, and the server's
+// acknowledgement of a file a diagnostic names (UnscannedSkip).
+
 // The scans an acknowledgement names: what was skipped, stopped or
 // incomplete. Each content check words its own coverage: the keyword check
 // the content scan, the secrets check the secrets scan.
@@ -113,4 +117,183 @@ func ackText(noun string, s parsers.Skip) string {
 		return stopped(fmt.Sprintf("PDF exceeds %d pages or %d extracted bytes; scanned the first part only.", s.Limit, s.Limit2))
 	}
 	return skipped("not read.")
+}
+
+// The check names of the skips no check reports: the engine's, about an
+// archive's member list or an empty file set, and the server's.
+const (
+	archiveFileListCheck = "ArchiveFileList"
+	filesPresentCheck    = "FilesPresent"
+	readabilityCheck     = "Readability"
+)
+
+const (
+	// checkPanicReason acknowledges a check that panicked on its subject.
+	checkPanicReason = "Skipped: the check failed with an internal error."
+	// archivePanicReason acknowledges a check that panicked on an archive's
+	// members, telling it apart from a panic on the archive itself.
+	archivePanicReason = "Skipped: the check failed with an internal error on the archive members."
+)
+
+// panicSkip acknowledges check name as skipped on source after a panic. A panic
+// is treated as a verdict, not a read failure, so the skip is not Transient and
+// is cached. Call it only from a panic branch.
+func panicSkip(source model.Source, name, reason string) model.Message {
+	skip := model.Skip(source, reason)
+	skip.TestName = name
+	return skip
+}
+
+// skippedArchiveWork names the work a refused archive loses: the member-name
+// checks when the plan schedules any, the content scan when a member-scope entry
+// admits the container. Neither means nothing was scheduled for this archive, so
+// nothing is owed an acknowledgement.
+func skippedArchiveWork(names, content bool) string {
+	switch {
+	case names && content:
+		return "member-name checks and content scan"
+	case names:
+		return "member-name checks"
+	case content:
+		return "content scan"
+	}
+	return ""
+}
+
+// archiveWalkSkipMessage acknowledges an archive whose member list busts the
+// walk bounds, mirroring the content path's member-count skip. It must be a
+// Message, not a logger warning: warnings collapse into the generic unscanned
+// acknowledgement in server responses, hiding the reason.
+func archiveWalkSkipMessage(archiveFile model.File, maxMembers int, maxTotalMemory int64) model.Message {
+	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", maxMembers)
+	// A stream-list walk stops on the member cap OR on its decompressed-byte
+	// budget and reports both as one truncation flag, so both are named.
+	if parsers.IsStreamListArchive(archiveFile.Name) {
+		reason = fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", maxMembers, maxTotalMemory)
+	}
+	skip := model.Skip(archiveFile, reason)
+	skip.TestName = archiveFileListCheck
+	return skip
+}
+
+// archiveReadSkipMessage acknowledges an archive whose member list could not be
+// read, whether opening it or listing it part-way failed, so its member names
+// never read as checked and clean. A read error a retry may clear is marked
+// Transient (uncached); any other error a retry cannot clear is acknowledged as
+// a corrupt archive.
+func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
+	transient := parsers.IsTransientReadError(err)
+	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
+	if transient {
+		reason = "Skipped name checks of archive members: archive could not be read."
+	}
+	skip := model.Skip(archiveFile, reason)
+	skip.TestName = archiveFileListCheck
+	skip.Transient = transient
+	return skip
+}
+
+// archiveSizeSkipMessage acknowledges a stream-list archive the file-list and
+// member passes never see. It carries both of them: skipped names the work each
+// loses, and the content half is worded by the caller exactly when a member-scope
+// entry had admitted the container - the check that would otherwise acknowledge
+// that half is never invoked. It shares archiveWalkSkipMessage's TestName: both
+// are dispatch's word about one archive's member list, and renderers group by it.
+func archiveSizeSkipMessage(archiveFile model.File, size, limit int64, skipped string) model.Message {
+	reason := fmt.Sprintf("Skipped archive checks (%s): file size (%d bytes) exceeds maximum (%d bytes).", skipped, size, limit)
+	skip := model.Skip(archiveFile, reason)
+	skip.TestName = archiveFileListCheck
+	return skip
+}
+
+// noFilesNotice returns a skip-style acknowledgement that no files were found to
+// analyse. ApplyAllChecks appends it whenever the collected file set is empty,
+// so every output (CLI plain/TUI/JSON and the server) surfaces the same clear,
+// non-issue message - rather than the CLI erroring or the server returning a
+// silent empty result. It is modelled on a per-file skip but is
+// repository-scoped.
+func noFilesNotice() model.Message {
+	skip := model.Skip(model.Repository{}, "No files were found to analyse.")
+	skip.TestName = filesPresentCheck
+	return skip
+}
+
+// oversizeSkip acknowledges content the whole-file gate refuses, so every
+// output surfaces that it was not scanned.
+func oversizeSkip(file model.File, subject string, size, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped content scan of %s: file size (%d bytes) exceeds maximum (%d bytes).", subject, size, limit)
+	return model.Skip(file, reason)
+}
+
+// fileUnreadableReason acknowledges a file whose content could not be read.
+const fileUnreadableReason = "Skipped content scan of file: file could not be read."
+
+// archiveUnreadableReason acknowledges an archive whose file could not be read.
+const archiveUnreadableReason = "Skipped content scan of archive: archive could not be read."
+
+// unreadableSkip acknowledges content that could not be read, so it never reads
+// as scanned and clean; transient keeps it uncached.
+func unreadableSkip(src model.Source, reason string, transient bool) model.Message {
+	skip := model.Skip(src, reason)
+	skip.Transient = transient
+	return skip
+}
+
+// binaryFileReason acknowledges a top-level file the keyword check takes for
+// binary and does not scan.
+const binaryFileReason = "Binary file detected"
+
+// scannerTimedOutReason acknowledges a scan stopped by its own timeoutSeconds.
+const scannerTimedOutReason = "Secrets scan did not finish: the scanner exceeded its time limit."
+
+// scannerFailedReason acknowledges any other scanner failure (crash, bad exit, bad report).
+const scannerFailedReason = "Secrets scan did not run: the scanner failed."
+
+// fileStatFailedReason acknowledges a file the secrets scan could not stat.
+// The scanner is not handed it: betterleaks reports a missing path as clean.
+const fileStatFailedReason = "Skipped secrets scan of file: file could not be read."
+
+// secretsOversizeSkip acknowledges the n files the secrets scan leaves out for
+// their size, over limit, the limit named limitName.
+func secretsOversizeSkip(n int, limitName string, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped secrets scan of %s: file size exceeds %s (%d bytes).", fileCount(n), limitName, limit)
+	return model.Skip(model.Repository{}, reason)
+}
+
+// secretsLostSkip acknowledges the lost files whose copy for the secrets scan
+// could not be written, for cause. Transient: a retry may find the disk
+// writable again.
+func secretsLostSkip(cause string, lost int) model.Message {
+	verb := "were"
+	if lost == 1 {
+		verb = "was"
+	}
+	m := model.Skip(model.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %s %s not scanned.", cause, fileCount(lost), verb))
+	m.Transient = true
+	return m
+}
+
+// tocOversizeSkip acknowledges a readme the table-of-contents check does not
+// read for its size, over limit.
+func tocOversizeSkip(readme model.File, size, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped table-of-contents check: ReadMe file size (%d bytes) exceeds maximum (%d bytes).", size, limit)
+	return model.Skip(readme, reason)
+}
+
+// tocUnreadableReason acknowledges a readme the table-of-contents check could
+// not read.
+const tocUnreadableReason = "Skipped table-of-contents check: the ReadMe could not be read."
+
+// unscannedReason is the soft, user-facing acknowledgement the server shows
+// for a file whose content could not be fully scanned - read error, unreadable
+// archive, or an internal check failure. The technical cause stays in the
+// server log, keyed by request_id.
+const unscannedReason = "The file could not be fully scanned."
+
+// UnscannedSkip is the server's one acknowledgement of a file a diagnostic
+// names, in place of the diagnostic itself.
+func UnscannedSkip(file model.File) model.Message {
+	skip := model.Skip(file, unscannedReason)
+	skip.TestName = readabilityCheck
+	return skip
 }

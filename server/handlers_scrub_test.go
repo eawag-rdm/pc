@@ -9,6 +9,10 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
+// unscannedReason is the response's acknowledgement of a file a diagnostic
+// names (checks.UnscannedSkip), as docs/content/docs/server.md promises it.
+const unscannedReason = "The file could not be fully scanned."
+
 // TestConvertScanDiagnostics asserts the server-mode split of raw scan
 // diagnostics: one soft skip acknowledgement per distinct affected file
 // (Subject, for diagnostics that carry no File), and subject-less diagnostics log-only. It covers both

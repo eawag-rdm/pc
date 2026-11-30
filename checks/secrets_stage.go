@@ -499,13 +499,7 @@ func (in *scanInput) lostMessage() (model.Message, bool) {
 		cause, err = "no temporary directory could be created", sp.err
 	}
 	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(in.lost), err)
-	verb := "were"
-	if in.lost == 1 {
-		verb = "was"
-	}
-	m := model.Skip(model.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %s %s not scanned.", cause, fileCount(in.lost), verb))
-	m.Transient = true
-	return m, true
+	return secretsLostSkip(cause, in.lost), true
 }
 
 // addStaged hands the scanner what the stage holds of in.files[i], a

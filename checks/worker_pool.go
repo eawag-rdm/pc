@@ -163,23 +163,6 @@ func safeRun(sink *diagSink, what string, file *model.File, fn func() []model.Me
 	return fn(), false
 }
 
-const (
-	// checkPanicReason acknowledges a check that panicked on its subject.
-	checkPanicReason = "Skipped: the check failed with an internal error."
-	// archivePanicReason acknowledges a check that panicked on an archive's
-	// members, telling it apart from a panic on the archive itself.
-	archivePanicReason = "Skipped: the check failed with an internal error on the archive members."
-)
-
-// panicSkip acknowledges check name as skipped on source after a panic. A panic
-// is treated as a verdict, not a read failure, so the skip is not Transient and
-// is cached. Call it only from a panic branch.
-func panicSkip(source model.Source, name, reason string) model.Message {
-	skip := model.Skip(source, reason)
-	skip.TestName = name
-	return skip
-}
-
 // stampTestName names the check that produced messages on each of them. It is
 // the one place a check's returned messages get their TestName: safeRunCheck
 // and the repository phase call it on what a check returns.

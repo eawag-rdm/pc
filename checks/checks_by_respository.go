@@ -132,8 +132,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxContentSc
 
 	// A stat error is left to the read below, which reports it.
 	if info, err := os.Stat(readmeFile.Path); err == nil && info.Size() > maxContentScan {
-		reason := fmt.Sprintf("Skipped table-of-contents check: ReadMe file size (%d bytes) exceeds maximum (%d bytes).", info.Size(), maxContentScan)
-		return []model.Message{model.Skip(readmeFile, reason)}
+		return []model.Message{tocOversizeSkip(readmeFile, info.Size(), maxContentScan)}
 	}
 
 	// read the content of the readme file
@@ -141,10 +140,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxContentSc
 
 	if err != nil {
 		logger.FileWarningOf(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
-		reason := "Skipped table-of-contents check: the ReadMe could not be read."
-		skip := model.Skip(readmeFile, reason)
-		skip.Transient = parsers.IsTransientReadError(err)
-		return []model.Message{skip}
+		return []model.Message{unreadableSkip(readmeFile, tocUnreadableReason, parsers.IsTransientReadError(err))}
 	}
 
 	missing_files := []string{}
