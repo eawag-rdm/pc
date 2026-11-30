@@ -184,13 +184,13 @@ func TestParseServerConfig(t *testing.T) {
 		assert.Nil(t, config.Server.TrustedProxies)
 		assert.Nil(t, config.Server.AllowedClients)
 		assert.Nil(t, config.Server.AllowedOrigins)
-		assert.Equal(t, DefaultServerPerIPRequestsPerHour, config.Server.PerIPRequestsPerHour)
-		assert.Equal(t, DefaultServerGlobalRequestsPerHour, config.Server.GlobalRequestsPerHour)
-		assert.Equal(t, DefaultServerAnalysisBusyWaitSeconds, config.Server.AnalysisBusyWaitSeconds)
-		assert.Equal(t, DefaultServerMaxTrackedRateKeys, config.Server.MaxTrackedRateKeys)
+		assert.Equal(t, defaultServerPerIPRequestsPerHour, config.Server.PerIPRequestsPerHour)
+		assert.Equal(t, defaultServerGlobalRequestsPerHour, config.Server.GlobalRequestsPerHour)
+		assert.Equal(t, defaultServerAnalysisBusyWaitSeconds, config.Server.AnalysisBusyWaitSeconds)
+		assert.Equal(t, defaultServerMaxTrackedRateKeys, config.Server.MaxTrackedRateKeys)
 		assert.Equal(t, DefaultServerContactMessage, config.Server.ContactMessage)
 		assert.Equal(t, defaultServerLogClientIP, config.Server.LogClientIP)
-		assert.Equal(t, DefaultServerRequestTimeoutSeconds, config.Server.RequestTimeoutSeconds)
+		assert.Equal(t, defaultServerRequestTimeoutSeconds, config.Server.RequestTimeoutSeconds)
 	})
 
 	t.Run("OverriddenWhenPresent", func(t *testing.T) {
@@ -352,7 +352,7 @@ func TestMaxContentScanFileSizeZeroIsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.Equal(t, int64(DefaultMaxContentScanFileSize), cfg.General.EffectiveMaxContentScanFileSize())
+	assert.Equal(t, int64(defaultMaxContentScanFileSize), cfg.General.EffectiveMaxContentScanFileSize())
 	cfg.General.MaxContentScanFileSize = 99
 	assert.Equal(t, int64(99), cfg.General.EffectiveMaxContentScanFileSize())
 }
@@ -421,8 +421,8 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 	// Overridden key took effect.
 	assert.Equal(t, "0.0.0.0:9090", config.Server.ListenAddress)
 	// Missing keys keep their defaults.
-	assert.Equal(t, DefaultServerPerIPRequestsPerHour, config.Server.PerIPRequestsPerHour)
-	assert.Equal(t, DefaultServerRequestTimeoutSeconds, config.Server.RequestTimeoutSeconds)
+	assert.Equal(t, defaultServerPerIPRequestsPerHour, config.Server.PerIPRequestsPerHour)
+	assert.Equal(t, defaultServerRequestTimeoutSeconds, config.Server.RequestTimeoutSeconds)
 	assert.Equal(t, DefaultServerSMTPPort, config.Server.SMTP.Port)
 	assert.Nil(t, config.Server.TrustedProxies)
 	assert.Nil(t, config.Server.AllowedOrigins)

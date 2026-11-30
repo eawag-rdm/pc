@@ -11,17 +11,17 @@ import (
 // validateServerSettings must accept; tests mutate one field to assert rejection.
 func validServerConfig() *config.ServerConfig {
 	return &config.ServerConfig{
-		ListenAddress:             config.DefaultServerListenAddress,
+		ListenAddress:             "127.0.0.1:8080",
 		TrustedProxies:            []string{"127.0.0.1/32"},
 		AllowedOrigins:            []string{"https://app.example.org"},
-		PerIPRequestsPerHour:      config.DefaultServerPerIPRequestsPerHour,
-		GlobalRequestsPerHour:     config.DefaultServerGlobalRequestsPerHour,
-		AnalysisBusyWaitSeconds:   config.DefaultServerAnalysisBusyWaitSeconds,
-		MaxTrackedRateKeys:        config.DefaultServerMaxTrackedRateKeys,
+		PerIPRequestsPerHour:      6,
+		GlobalRequestsPerHour:     30,
+		AnalysisBusyWaitSeconds:   2,
+		MaxTrackedRateKeys:        10000,
 		ContactMessage:            config.DefaultServerContactMessage,
 		LogClientIP:               true,
-		RequestTimeoutSeconds:     config.DefaultServerRequestTimeoutSeconds,
-		CKANRequestTimeoutSeconds: config.DefaultServerCKANRequestTimeoutSeconds,
+		RequestTimeoutSeconds:     300,
+		CKANRequestTimeoutSeconds: 10,
 	}
 }
 

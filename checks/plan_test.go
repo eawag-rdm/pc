@@ -15,7 +15,7 @@ import (
 // about its own rules can leave both out.
 func anchoredConfig(rules []config.RuleSpec) config.Config {
 	return config.Config{
-		General: &config.GeneralConfig{MaxContentScanFileSize: config.DefaultMaxContentScanFileSize},
+		General: &config.GeneralConfig{},
 		Rules:   testkit.WithAnchors(rules, AnchoredChecks()),
 	}
 }

@@ -25,7 +25,7 @@ import (
 // test that only cares about its rules can leave it out.
 func planConfig(rules []config.RuleSpec) config.Config {
 	return config.Config{
-		General: &config.GeneralConfig{MaxContentScanFileSize: config.DefaultMaxContentScanFileSize},
+		General: &config.GeneralConfig{},
 		Rules:   rules,
 	}
 }
@@ -57,7 +57,7 @@ func withRequiredAnchors(cfg config.Config) config.Config {
 func compilePlan(t *testing.T, cfg config.Config) *Plan {
 	t.Helper()
 	if cfg.General == nil {
-		cfg.General = &config.GeneralConfig{MaxContentScanFileSize: config.DefaultMaxContentScanFileSize}
+		cfg.General = &config.GeneralConfig{}
 	}
 	cfg = withRequiredAnchors(cfg)
 	plan, err := Compile(&cfg, NewRegistry())

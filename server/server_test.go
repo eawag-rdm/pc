@@ -354,7 +354,7 @@ func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if want := time.Duration(config.DefaultServerRequestTimeoutSeconds)*time.Second + writeTimeoutMargin; srv.httpServer.WriteTimeout != want {
+	if want := 300*time.Second + writeTimeoutMargin; srv.httpServer.WriteTimeout != want {
 		t.Errorf("WriteTimeout = %s, want default+margin = %s", srv.httpServer.WriteTimeout, want)
 	}
 }

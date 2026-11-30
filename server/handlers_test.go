@@ -45,7 +45,7 @@ func testPlan(pcConfig *config.Config) *checks.Plan {
 		cfg = *pcConfig
 	}
 	if cfg.General == nil {
-		cfg.General = &config.GeneralConfig{MaxContentScanFileSize: config.DefaultMaxContentScanFileSize}
+		cfg.General = &config.GeneralConfig{}
 	}
 	// Compile refuses a config silent about the anchored checks; declare a rule
 	// for the missing ones, without touching a caller's own rules.
@@ -83,17 +83,17 @@ func testHandler(pcConfig *config.Config, logger *slog.Logger) *handler {
 // wait get the parser's defaults, in pcConfig itself.
 func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan) *handler {
 	if pcConfig.Server == nil {
-		pcConfig.Server = &config.ServerConfig{LogClientIP: true, MaxTrackedRateKeys: config.DefaultServerMaxTrackedRateKeys}
+		pcConfig.Server = &config.ServerConfig{LogClientIP: true, MaxTrackedRateKeys: 10000}
 	}
 	s := pcConfig.Server
 	if s.AnalysisBusyWaitSeconds == 0 {
-		s.AnalysisBusyWaitSeconds = config.DefaultServerAnalysisBusyWaitSeconds
+		s.AnalysisBusyWaitSeconds = 2
 	}
 	if s.RequestTimeoutSeconds == 0 {
-		s.RequestTimeoutSeconds = config.DefaultServerRequestTimeoutSeconds
+		s.RequestTimeoutSeconds = 300
 	}
 	if s.CKANRequestTimeoutSeconds == 0 {
-		s.CKANRequestTimeoutSeconds = config.DefaultServerCKANRequestTimeoutSeconds
+		s.CKANRequestTimeoutSeconds = 10
 	}
 	var ckan *sources.CKANClient
 	if pcConfig.CKAN != nil && pcConfig.CKAN.URL != "" {

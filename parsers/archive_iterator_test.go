@@ -359,7 +359,7 @@ func TestArchiveFilterRejectsInvalidPatterns(t *testing.T) {
 		{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"", `temp\.\*`}},
 	} {
 		_, err := config.CompileSelector(spec)
-		assert.ErrorIs(t, err, config.ErrEmptyPattern, "%+v must not compile into a member filter", spec)
+		assert.ErrorContains(t, err, "empty pattern", "%+v must not compile into a member filter", spec)
 	}
 
 	// The uncompilable regex is refused by a different error.

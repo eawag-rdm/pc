@@ -47,11 +47,11 @@ import (
 	"unicode/utf8"
 )
 
-// ErrEmptyPattern rejects the one pattern form the old filter sites disagreed
+// errEmptyPattern rejects the one pattern form the old filter sites disagreed
 // about: an empty string matched everything as a regex and nothing as a
 // literal. Patterns that only spell the empty string differently ("(?:)", "()",
 // "x{0}") are the same error.
-var ErrEmptyPattern = errors.New("empty pattern")
+var errEmptyPattern = errors.New("empty pattern")
 
 // errUnknownSubject rejects a subject other than "name" or "path".
 var errUnknownSubject = errors.New(`unknown subject (want "name" or "path")`)
@@ -248,14 +248,14 @@ func compileList(field string, patterns []string, ignoreCase bool, faults []Sele
 
 func compilePattern(src string, ignoreCase bool) (pattern, error) {
 	if src == "" {
-		return pattern{}, ErrEmptyPattern
+		return pattern{}, errEmptyPattern
 	}
 	tree, err := syntax.Parse(src, syntax.Perl)
 	if err != nil {
 		return pattern{}, err
 	}
 	if isEmptyMatch(tree.Simplify()) {
-		return pattern{}, ErrEmptyPattern
+		return pattern{}, errEmptyPattern
 	}
 	probe, err := regexp.Compile(src)
 	if err != nil {

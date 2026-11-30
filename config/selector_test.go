@@ -104,8 +104,8 @@ func TestSelectorEmptyPatternRejected(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Compile(%+v) succeeded, want an error", spec)
 		}
-		if !errors.Is(err, ErrEmptyPattern) {
-			t.Errorf("Compile(%+v) = %v, want ErrEmptyPattern", spec, err)
+		if !errors.Is(err, errEmptyPattern) {
+			t.Errorf("Compile(%+v) = %v, want errEmptyPattern", spec, err)
 		}
 	}
 

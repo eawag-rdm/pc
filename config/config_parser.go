@@ -106,7 +106,7 @@ const (
 	defaultMaxArchiveFileSize     = 10 * 1024 * 1024  // per archive member (bytes)
 	defaultMaxTotalArchiveMemory  = 100 * 1024 * 1024 // per archive (bytes)
 	defaultMaxArchiveMemberCount  = 1000              // unpack candidates per archive
-	DefaultMaxContentScanFileSize = 20 * 1024 * 1024  // whole-file content scan gate (bytes)
+	defaultMaxContentScanFileSize = 20 * 1024 * 1024  // whole-file content scan gate (bytes)
 	defaultMaxPDFPages            = 10                // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
 	defaultMaxPDFFileSize         = 1024 * 1024       // PDF admission gate (bytes); larger PDFs are not read at all
 	defaultMaxCores               = 4                 // CPU cores pc may use; every pool and the leak scanner size from it
@@ -160,7 +160,7 @@ func (g *GeneralConfig) EffectiveMaxPDFFileSize() int64 {
 // "skip every file").
 func (g *GeneralConfig) EffectiveMaxContentScanFileSize() int64 {
 	if g.MaxContentScanFileSize <= 0 {
-		return DefaultMaxContentScanFileSize
+		return defaultMaxContentScanFileSize
 	}
 	return g.MaxContentScanFileSize
 }
@@ -188,15 +188,15 @@ func (g *GeneralConfig) ArchiveLimits() (memberSize int64, totalMemory int64, me
 
 // Default values for the [server] section.
 const (
-	DefaultServerListenAddress             = "127.0.0.1:8080"
-	DefaultServerPerIPRequestsPerHour      = 6
-	DefaultServerGlobalRequestsPerHour     = 30
-	DefaultServerAnalysisBusyWaitSeconds   = 2
-	DefaultServerMaxTrackedRateKeys        = 10000
+	defaultServerListenAddress             = "127.0.0.1:8080"
+	defaultServerPerIPRequestsPerHour      = 6
+	defaultServerGlobalRequestsPerHour     = 30
+	defaultServerAnalysisBusyWaitSeconds   = 2
+	defaultServerMaxTrackedRateKeys        = 10000
 	DefaultServerContactMessage            = "If you can't resolve this yourself, please contact rdm@eawag.ch."
 	defaultServerLogClientIP               = true
-	DefaultServerRequestTimeoutSeconds     = 300
-	DefaultServerCKANRequestTimeoutSeconds = 10
+	defaultServerRequestTimeoutSeconds     = 300
+	defaultServerCKANRequestTimeoutSeconds = 10
 	defaultServerResultCacheMaxEntries     = 500
 	defaultServerResultCacheMaxAgeHours    = 0 // no age limit: metadata_modified alone keys freshness
 )
@@ -284,25 +284,25 @@ func parseConfig(filename string) (*Config, error) {
 			MaxArchiveMemberCount:            defaultMaxArchiveMemberCount,
 			MaxPDFPages:                      defaultMaxPDFPages,
 			MaxPDFFileSize:                   defaultMaxPDFFileSize,
-			MaxContentScanFileSize:           DefaultMaxContentScanFileSize,
+			MaxContentScanFileSize:           defaultMaxContentScanFileSize,
 			MaxCores:                         defaultMaxCores,
 			SummaryIntroText:                 defaultSummaryIntroText,
 			SummaryMaxIssuesBeforeTruncation: defaultSummaryMaxIssuesBeforeTruncation,
 			SummaryMinGroupSizeForTruncation: defaultSummaryMinGroupSizeForTruncation,
 		},
 		Server: &ServerConfig{
-			ListenAddress:             DefaultServerListenAddress,
+			ListenAddress:             defaultServerListenAddress,
 			TrustedProxies:            nil,
 			AllowedClients:            nil,
 			AllowedOrigins:            nil,
-			PerIPRequestsPerHour:      DefaultServerPerIPRequestsPerHour,
-			GlobalRequestsPerHour:     DefaultServerGlobalRequestsPerHour,
-			AnalysisBusyWaitSeconds:   DefaultServerAnalysisBusyWaitSeconds,
-			MaxTrackedRateKeys:        DefaultServerMaxTrackedRateKeys,
+			PerIPRequestsPerHour:      defaultServerPerIPRequestsPerHour,
+			GlobalRequestsPerHour:     defaultServerGlobalRequestsPerHour,
+			AnalysisBusyWaitSeconds:   defaultServerAnalysisBusyWaitSeconds,
+			MaxTrackedRateKeys:        defaultServerMaxTrackedRateKeys,
 			ContactMessage:            DefaultServerContactMessage,
 			LogClientIP:               defaultServerLogClientIP,
-			RequestTimeoutSeconds:     DefaultServerRequestTimeoutSeconds,
-			CKANRequestTimeoutSeconds: DefaultServerCKANRequestTimeoutSeconds,
+			RequestTimeoutSeconds:     defaultServerRequestTimeoutSeconds,
+			CKANRequestTimeoutSeconds: defaultServerCKANRequestTimeoutSeconds,
 			ResultCacheDir:            "",
 			ResultCacheMaxEntries:     defaultServerResultCacheMaxEntries,
 			ResultCacheMaxAgeHours:    defaultServerResultCacheMaxAgeHours,
