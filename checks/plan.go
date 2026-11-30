@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/parsers"
 )
 
 // PlanEntry pairs one check with bound rules: in the Plan, every rule of that
@@ -62,6 +63,11 @@ func (e PlanEntry) pairScansDiffer(a, b int) bool {
 type Plan struct {
 	scopes [numScopes][]PlanEntry
 
+	// limits and maxContentScan are the effective scan bounds, resolved once
+	// from [general] by Compile; every batch of the plan carries the same.
+	limits         parsers.ArchiveLimits
+	maxContentScan int64
+
 	// messages is each enabled declared rule's message, by rule name; rules
 	// without one are absent.
 	messages map[string]string
@@ -76,17 +82,22 @@ type Plan struct {
 // plan without a config. Nothing may call it on a plan Compile has returned -
 // the workers read one locklessly, so a plan is immutable once it is out.
 func NewPlan(entries map[Scope][]PlanEntry) *Plan {
-	plan := &Plan{}
+	plan := newPlan(&config.GeneralConfig{})
 	for scope, scoped := range entries {
 		plan.scopes[scope] = scoped
 	}
 	return plan
 }
 
+// newPlan returns an empty plan with the scan bounds of general resolved.
+func newPlan(general *config.GeneralConfig) *Plan {
+	return &Plan{limits: archiveLimits(general), maxContentScan: general.EffectiveMaxContentScanFileSize()}
+}
+
 // add files one bound rule under its check, keeping one entry per check so the
 // invocation unit stays (file, check) with that check's rules batched. The
 // entry owns the check definition and the batch its rules share.
-func (p *Plan) add(scope Scope, def CheckDef, general *config.GeneralConfig, rule *BoundRule) {
+func (p *Plan) add(scope Scope, def CheckDef, rule *BoundRule) {
 	entries := p.scopes[scope]
 	for i := range entries {
 		if entries[i].Def.Name == def.Name {
@@ -97,7 +108,7 @@ func (p *Plan) add(scope Scope, def CheckDef, general *config.GeneralConfig, rul
 	owned := def
 	p.scopes[scope] = append(entries, PlanEntry{
 		Def:   &owned,
-		Batch: newBatch(general),
+		Batch: &Batch{limits: p.limits, maxContentScan: p.maxContentScan},
 		Rules: []*BoundRule{rule},
 	})
 }
@@ -159,7 +170,7 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 		errs = append(errs, err)
 	}
 
-	plan := &Plan{}
+	plan := newPlan(general)
 	named := make(map[string]struct{}, len(specs))
 	for _, spec := range specs {
 		if _, duplicate := named[spec.Name]; duplicate {
@@ -219,7 +230,7 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 			// its own selectors, and nothing in a bound rule reads itself.
 			scoped := *bound
 			scoped.setSelectors(selectors[i])
-			plan.add(scope, def, general, &scoped)
+			plan.add(scope, def, &scoped)
 		}
 	}
 	// Merging is a post-pass over the finished plan, so its faults join the

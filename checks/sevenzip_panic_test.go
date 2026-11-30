@@ -31,7 +31,7 @@ func write7z(t *testing.T, body, next []byte) model.File {
 func runOne(t *testing.T, f model.File) map[string]bool {
 	t.Helper()
 	cfg := testConfig(t)
-	res := Run(context.Background(), &model.Logger{}, cfg, planFor(t, cfg), []model.File{f}, nil, nil)
+	res := Run(context.Background(), &model.Logger{}, planFor(t, cfg), []model.File{f}, nil, nil)
 	reasons := map[string]bool{}
 	for _, m := range res.Messages {
 		if m.TestName == "HasReadme" { // the package has no readme

@@ -93,7 +93,7 @@ type GeneralConfig struct {
 }
 
 // EffectiveMaxCores applies the documented default to non-positive values (same
-// single-defaulting-site convention; 0 never means "every core"). It is a
+// convention as ArchiveLimits; 0 never means "every core"). It is a
 // CEILING, not a request: the caller clamps it to what the process may actually
 // run, so a config shared across machines never oversubscribes the small ones.
 func (g *GeneralConfig) EffectiveMaxCores() int {
@@ -104,7 +104,7 @@ func (g *GeneralConfig) EffectiveMaxCores() int {
 }
 
 // EffectiveMaxPDFPages applies the documented default to non-positive values
-// (same single-defaulting-site convention as ArchiveLimits; 0 never means
+// (same convention as ArchiveLimits; 0 never means
 // unlimited).
 func (g *GeneralConfig) EffectiveMaxPDFPages() int {
 	if g.MaxPDFPages <= 0 {
@@ -114,7 +114,7 @@ func (g *GeneralConfig) EffectiveMaxPDFPages() int {
 }
 
 // EffectiveMaxPDFFileSize applies the documented default to non-positive
-// values (same single-defaulting-site convention; 0 never means unlimited).
+// values (same convention as ArchiveLimits; 0 never means unlimited).
 func (g *GeneralConfig) EffectiveMaxPDFFileSize() int64 {
 	if g.MaxPDFFileSize <= 0 {
 		return DefaultMaxPDFFileSize
@@ -123,7 +123,7 @@ func (g *GeneralConfig) EffectiveMaxPDFFileSize() int64 {
 }
 
 // EffectiveMaxContentScanFileSize applies the documented default to
-// non-positive values (same single-defaulting-site convention; 0 never means
+// non-positive values (same convention as ArchiveLimits; 0 never means
 // "skip every file").
 func (g *GeneralConfig) EffectiveMaxContentScanFileSize() int64 {
 	if g.MaxContentScanFileSize <= 0 {
@@ -133,9 +133,9 @@ func (g *GeneralConfig) EffectiveMaxContentScanFileSize() int64 {
 }
 
 // ArchiveLimits returns the effective per-archive unpacking limits, applying
-// the documented defaults to non-positive values. This is the ONLY defaulting
-// site: it also covers GeneralConfig values hand-built in code that never pass
-// ParseConfig, so 0 never means "unlimited". The MaxContentScanFileSize
+// the documented defaults to non-positive values. ParseConfig sets the same
+// defaults first; this covers GeneralConfig values built in code that never
+// pass ParseConfig, so 0 never means "unlimited". The MaxContentScanFileSize
 // whole-file gates are deliberately not part of these limits.
 func (g *GeneralConfig) ArchiveLimits() (memberSize int64, totalMemory int64, memberCount int) {
 	memberSize = g.MaxArchiveFileSize

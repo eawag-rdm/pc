@@ -32,7 +32,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	}
 	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
-			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, nil, progress)
+			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, nil, progress)
 			var notices []model.Message
 			for _, m := range messages {
 				if m.TestName == "FilesPresent" {
@@ -75,7 +75,7 @@ func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
 					t.Fatal("must panic on a nil plan")
 				}
 			}()
-			applyAllChecks(context.Background(), &model.Logger{}, config.Config{}, nil, nil, progress)
+			applyAllChecks(context.Background(), &model.Logger{}, nil, nil, progress)
 		})
 	}
 }
@@ -475,7 +475,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 
 	const memberLimit = 2
 	capped := config.Config{General: &config.GeneralConfig{MaxArchiveMemberCount: memberLimit}}
-	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, capped, nameChecks, []model.File{archive})
+	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(capped), nameChecks, []model.File{archive})
 	if len(msgs) != 1 {
 		t.Fatalf("expected exactly the archive skip acknowledgement, got %d: %v", len(msgs), msgs)
 	}
@@ -494,7 +494,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 
 	// Same archive, limit above the member count: the member names are checked.
 	uncapped := config.Config{General: &config.GeneralConfig{MaxArchiveMemberCount: 10}}
-	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, uncapped, nameChecks, []model.File{archive})
+	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(uncapped), nameChecks, []model.File{archive})
 	if len(msgs) != 3 {
 		t.Fatalf("expected one whitespace issue per member, got %d: %v", len(msgs), msgs)
 	}
@@ -534,7 +534,7 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 				}
 			}
 
-			msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, cfg, nameChecks, []model.File{archive})
+			msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(cfg), nameChecks, []model.File{archive})
 			if len(msgs) != 1 {
 				t.Fatalf("expected the one member the gate admits to be checked, got %d: %v", len(msgs), msgs)
 			}
@@ -564,7 +564,7 @@ func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 	if len(nameChecks) == 0 {
 		t.Fatal("no HasNoWhiteSpace entry at archive-file-list scope - the test checks nothing")
 	}
-	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, config.Config{}, nameChecks, []model.File{archive})
+	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(config.Config{}), nameChecks, []model.File{archive})
 	if len(msgs) != 0 {
 		t.Errorf("the nameless member must not be checked as %q, got %v", archive.Name, msgs)
 	}

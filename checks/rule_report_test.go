@@ -137,7 +137,8 @@ func ruleReportArchives(t *testing.T) []model.File {
 // than assumed.
 func ruleReportMembers(t *testing.T, archive model.File) []string {
 	t.Helper()
-	maxMembers, maxMemory := archiveWalkLimits(planConfig(nil))
+	limits := limitsOf(planConfig(nil))
+	maxMembers, maxMemory := limits.MaxMemberCount, limits.MaxTotalMemory
 	list, truncated, err := parsers.ReadArchiveFileList(archive, maxMembers, maxMemory)
 	if err != nil || truncated {
 		t.Fatalf("archive %q must be readable and untruncated: truncated %v, err %v", archive.Name, truncated, err)
@@ -222,7 +223,7 @@ func TestRuleReportDeadRuleWarnsOnce(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "tar-only")
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-only")
@@ -258,7 +259,7 @@ func TestRuleReportOverlapOnFilteredPath(t *testing.T) {
 		t.Fatal("the filtered pass must record two rules that admitted the same file")
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-rule", "alpha-rule")
 	assertNoDeadRule(t, diags, "csv-rule")
@@ -302,7 +303,7 @@ func TestRuleReportOverlapFollowsTheUnits(t *testing.T) {
 		t.Fatal("the fixture must make the two rules of one keyword list meet on a file")
 	}
 
-	msgs, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	msgs, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-secrets", "alpha-secrets")
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "csv-secrets", "alpha-tokens")
@@ -341,7 +342,7 @@ func TestRuleReportOverlapNeedsASharedFile(t *testing.T) {
 		t.Fatal("the fixture must make the two rules scan for different things")
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-secrets", "txt-tokens")
 	// Each rule did admit a file of its own, so neither is silent for being dead.
@@ -395,7 +396,7 @@ func TestRuleReportUnfilteredFastPathMarksEveryRule(t *testing.T) {
 		t.Error("the fast path must record the pair for the pass it skipped matching")
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 	assertNoDeadRule(t, diags, "wide-one")
 	assertNoDeadRule(t, diags, "wide-two")
 	// One scan, so nothing to warn about: the two rules bind the same (empty)
@@ -435,7 +436,7 @@ func TestRuleReportEmptyPackageStaysSilent(t *testing.T) {
 		t.Error("a pass over no file must not record a pair: the two rules met on nothing")
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, nil, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, nil, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-one", "wide-two")
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-one")
@@ -454,7 +455,7 @@ func TestRuleReportProgressEntryPointEmits(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(model.Progress) {})
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, func(model.Progress) {})
 
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "tar-only")
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-only")
@@ -475,16 +476,16 @@ func TestRuleReportCancelledRunEmitsNothing(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, complete, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	_, complete, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 	assertRuleDiags(t, complete, model.DiagWarning, 1, "tar-only")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, plain, _ := applyAllChecks(ctx, &model.Logger{}, cfg, plan, files, nil)
+	_, plain, _ := applyAllChecks(ctx, &model.Logger{}, plan, files, nil)
 	assertRuleDiags(t, plain, model.DiagWarning, 0, "tar-only")
 
-	_, progress, _ := applyAllChecks(ctx, &model.Logger{}, cfg, plan, files, func(model.Progress) {})
+	_, progress, _ := applyAllChecks(ctx, &model.Logger{}, plan, files, func(model.Progress) {})
 	assertRuleDiags(t, progress, model.DiagWarning, 0, "tar-only")
 }
 
@@ -503,12 +504,12 @@ func TestRuleReportUnexercisedScopeStaysSilent(t *testing.T) {
 	// No archive file: the phase returns before it reaches a member list, so its
 	// rules may not be called dead.
 	plainFiles := ruleReportFiles(t, "alpha.csv", "beta.csv")
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, plainFiles, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, plainFiles, nil)
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-dead")
 
 	// Same rule, same plan, a package whose member lists are walked: now the
 	// silence above is the scope's, not a report that never fires.
-	_, diags, _ = applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, ruleReportArchives(t), nil)
+	_, diags, _ = applyAllChecks(context.Background(), &model.Logger{}, plan, ruleReportArchives(t), nil)
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "list-dead")
 }
 
@@ -542,7 +543,7 @@ func TestRuleReportEmptyArchiveIsNotEvidence(t *testing.T) {
 		t.Fatalf("the fixture must hold no member at all, got %v", members)
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-rule")
 }
 
@@ -581,7 +582,7 @@ func TestRuleReportArchiveMemberScopeStaysSilent(t *testing.T) {
 
 	// The contract: no member of either archive matches either rule, and the two
 	// never meet - so neither a dead-rule warning nor an overlap notice may appear.
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, ruleReportArchives(t), nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, ruleReportArchives(t), nil)
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "member-nowhere")
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "member-elsewhere")
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "member-nowhere", "member-elsewhere")
@@ -686,7 +687,7 @@ func TestRuleReportArchiveFileListFold(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, archives, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, archives, nil)
 
 	// Each rule was marked in one worker's buffer only; both must survive the join.
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-alpha")
@@ -726,8 +727,8 @@ func TestRuleReportFoldAccumulatesAcrossArchives(t *testing.T) {
 
 	sink := &diagSink{logger: &model.Logger{}, rules: newRuleReport(plan)}
 	// The order is the test: the archive that proves nothing folds LAST.
-	archiveFileListChecks(context.Background(), sink, cfg, entries, populated)
-	archiveFileListChecks(context.Background(), sink, cfg, entries, empty)
+	archiveFileListChecks(context.Background(), sink, limitsOf(cfg), entries, populated)
+	archiveFileListChecks(context.Background(), sink, limitsOf(cfg), entries, empty)
 	diags := append(sink.logger.Drain(), sink.rules.diagnostics()...)
 
 	// The exercised flag: the first walk reached its members, so the scope stays
@@ -997,7 +998,7 @@ func TestRuleReportDeadRuleWithSecretsScan(t *testing.T) {
 	cfg = withSecretsRule(t, cfg)
 	plan := compilePlan(t, cfg)
 
-	msgs, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	msgs, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 
 	// Anti-vacuity: the secrets scan ran, so the run took the copied entries.
 	for _, m := range msgs {
@@ -1021,7 +1022,7 @@ func TestRuleReportOverlapWithSecretsScan(t *testing.T) {
 	cfg = withSecretsRule(t, cfg)
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "csv-secrets", "alpha-tokens")
 }

@@ -242,7 +242,7 @@ func main() {
 				app.UpdateProgress(0, 1, "Starting scan...")
 
 				// Run scanning with progress updates
-				res := checks.Run(ctx, scanLog, *generalConfig, plan, files, metadataResult, app.UpdateScanProgress)
+				res := checks.Run(ctx, scanLog, plan, files, metadataResult, app.UpdateScanProgress)
 				if ctx.Err() != nil {
 					// Partial: never shown or written as a result.
 					scanErrors <- errScanInterrupted
@@ -296,7 +296,7 @@ func main() {
 		}
 	} else {
 		// Non-TUI mode: run regular scan
-		res := checks.Run(ctx, scanLog, *generalConfig, plan, files, metadataResult, nil)
+		res := checks.Run(ctx, scanLog, plan, files, metadataResult, nil)
 		interrupted := ctx.Err() != nil
 		// The scan is over: a signal from here on gets the default handling
 		// instead of cancelling a context nothing reads.

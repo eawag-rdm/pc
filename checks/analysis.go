@@ -3,7 +3,6 @@ package checks
 import (
 	"context"
 
-	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -42,9 +41,9 @@ type Result struct {
 // progress may be nil (server, non-TUI CLI); it is handed to
 // applyAllChecks, which reports progress only when it is non-nil.
 //
-// plan carries the bound rules of every check, compiled once at startup by each
-// frontend (Compile) so a bad pattern or parameter fails the boot rather
-// than a run.
+// plan carries the bound rules of every check and the scan limits, compiled once
+// at startup by each frontend (Compile) so a bad pattern or parameter fails the
+// boot rather than a run.
 //
 // logger is the run's one diagnostics buffer: the collectors have written to
 // it by the time Run is called, and the scan writes to it after them, so
@@ -52,9 +51,9 @@ type Result struct {
 // nothing. Runs with loggers of their own share no diagnostics and may run
 // concurrently; the PDF worker pool, and its once-per-process startup note,
 // stay process-wide.
-func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *Plan, files []model.File, md *CKANMetadata, progress ProgressCallback) Result {
+func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *CKANMetadata, progress ProgressCallback) Result {
 	messages := RunMetadataChecks(md)
-	fileMessages, diagnostics, pdfs := applyAllChecks(ctx, logger, cfg, plan, files, progress)
+	fileMessages, diagnostics, pdfs := applyAllChecks(ctx, logger, plan, files, progress)
 	messages = append(messages, fileMessages...)
 	return Result{
 		Messages:    messages,

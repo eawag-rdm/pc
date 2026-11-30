@@ -147,11 +147,6 @@ type Batch struct {
 // server's contract test, which reports the fixture's diagnostics.
 func (b *Batch) Logger() *model.Logger { return b.logger }
 
-// newBatch resolves the scan bounds every rule of one plan entry shares.
-func newBatch(general *config.GeneralConfig) *Batch {
-	return &Batch{limits: archiveLimits(general), maxContentScan: general.EffectiveMaxContentScanFileSize()}
-}
-
 // reporting says how a rule reports the findings of one body entry: joined into
 // one message, or one message per keyword (a streamed file, whose chunks the
 // caller deduplicates).

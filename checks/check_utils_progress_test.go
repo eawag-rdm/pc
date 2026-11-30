@@ -111,14 +111,14 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	files := buildParityFixture(t) // >= 2 files: the file phase takes the pool
 	plan := compilePlan(t, *cfg)
 
-	want, _, _ := applyAllChecks(context.Background(), &model.Logger{}, *cfg, plan, files, func(model.Progress) {})
+	want, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, func(model.Progress) {})
 
 	// Only the tick is guarded - the phase announcements run unguarded on this
 	// goroutine - so panic on the tick alone: the file phase's reports with work
 	// behind them, not the one that opens it. It ticks on this goroutine too, so
 	// the counter needs no synchronisation.
 	panics := 0
-	got, _, _ := applyAllChecks(context.Background(), &model.Logger{}, *cfg, plan, files, func(p model.Progress) {
+	got, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
 		if p.Phase == model.PhaseFileChecks && !p.Start {
 			panics++
 			panic("boom: simulated progress callback bug")
@@ -149,7 +149,7 @@ func TestApplyAllChecks_ReportsPhasesAndFileCounts(t *testing.T) {
 	// Reports arrive on the collect loop's goroutine, which is this one, so an
 	// unguarded slice is safe here.
 	var reports []model.Progress
-	applyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, files, func(p model.Progress) {
+	applyAllChecks(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
 		reports = append(reports, p)
 	})
 

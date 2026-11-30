@@ -38,7 +38,7 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 
 	done := make(chan []model.Message, 1)
 	go func() {
-		messages, _, _ := applyAllChecks(ctx, &model.Logger{}, config.Config{}, compilePlan(t, config.Config{}), files, nil)
+		messages, _, _ := applyAllChecks(ctx, &model.Logger{}, compilePlan(t, config.Config{}), files, nil)
 		done <- messages
 	}()
 

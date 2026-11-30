@@ -478,7 +478,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// whole-analysis deadline: the checks loop stops between files once it
 	// fires, so the spec's hard upper bound holds over the checks phase too -
 	// the handler then maps the expired context to analysis_timeout (504).
-	res := checks.Run(ctx, scanLog, *h.pcConfig, h.plan, files, checks.NewCKANMetadata(pkg), nil)
+	res := checks.Run(ctx, scanLog, h.plan, files, checks.NewCKANMetadata(pkg), nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {

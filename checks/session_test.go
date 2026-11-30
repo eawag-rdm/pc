@@ -71,7 +71,7 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 }
 
 func (r lifetimeRun) run(ctx context.Context, progress checks.ProgressCallback) []model.Message {
-	return checks.Run(ctx, &model.Logger{}, r.cfg, r.plan, r.files, nil, progress).Messages
+	return checks.Run(ctx, &model.Logger{}, r.plan, r.files, nil, progress).Messages
 }
 
 // spoolDirs returns the pc-secrets-* directories under tmp.
@@ -209,7 +209,7 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 		checks.RemoveScanTempDirs()
 		assertNoSpool(t, r.tmp)
 	})
-	res := checks.Run(context.Background(), &model.Logger{}, r.cfg, r.plan, r.files, nil, nil)
+	res := checks.Run(context.Background(), &model.Logger{}, r.plan, r.files, nil, nil)
 	messages, diagnostics := res.Messages, res.Diagnostics
 	if runs != 1 {
 		t.Errorf("no scanner may run after the removal, got %d runs", runs)

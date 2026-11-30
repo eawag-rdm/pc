@@ -82,7 +82,7 @@ func TestRun_NilMetadata(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
 
-	messages := Run(context.Background(), &model.Logger{}, cfg, planFor(t, cfg), files, nil, nil).Messages
+	messages := Run(context.Background(), &model.Logger{}, planFor(t, cfg), files, nil, nil).Messages
 
 	if countFileMessages(messages) == 0 {
 		t.Fatal("no File-sourced messages - the file pipeline did not run")
@@ -106,7 +106,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}
 
-	messages := Run(context.Background(), &model.Logger{}, cfg, planFor(t, cfg), files, md, nil).Messages
+	messages := Run(context.Background(), &model.Logger{}, planFor(t, cfg), files, md, nil).Messages
 
 	if len(messages) <= len(want) {
 		t.Fatalf("got %d messages, want more than the %d metadata ones", len(messages), len(want))
@@ -139,7 +139,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	// safe here.
 	var calls []model.Progress
 
-	messages := Run(context.Background(), &model.Logger{}, cfg, planFor(t, cfg), files, nil, func(p model.Progress) {
+	messages := Run(context.Background(), &model.Logger{}, planFor(t, cfg), files, nil, func(p model.Progress) {
 		calls = append(calls, p)
 	}).Messages
 
@@ -172,7 +172,7 @@ func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name stri
 	testkit.WriteFile(t, broken, []byte("not a zip at all"))
 	files = append(files, model.ToFile(broken, "", -1, ""))
 
-	res = Run(context.Background(), logger, cfg, planFor(t, cfg), files, nil, nil)
+	res = Run(context.Background(), logger, planFor(t, cfg), files, nil, nil)
 
 	fromCollector, fromWalk, fromEngine = -1, -1, -1
 	for i, d := range res.Diagnostics {
@@ -250,7 +250,7 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 			{Name: name, Path: "/nowhere/" + name, Suffix: ".pdf"},
 			{Name: "notes.txt", Path: "/nowhere/notes.txt", Suffix: ".txt"},
 		}
-		res := Run(context.Background(), &model.Logger{}, config.Config{}, plan, files, nil, nil)
+		res := Run(context.Background(), &model.Logger{}, plan, files, nil, nil)
 		if len(res.PDFFiles) != 1 || res.PDFFiles[0].Name != name {
 			t.Errorf("run over %s: PDFFiles = %+v, want [%q]", name, res.PDFFiles, name)
 		}
@@ -274,7 +274,7 @@ func TestRun_Transient(t *testing.T) {
 			Rules: []*BoundRule{{Rule: "skipRepo"}},
 		}}})
 		files := []model.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
-		res := Run(context.Background(), &model.Logger{}, config.Config{}, plan, files, buildMetadata(), nil)
+		res := Run(context.Background(), &model.Logger{}, plan, files, buildMetadata(), nil)
 		if res.Transient != transient {
 			t.Errorf("a run whose skip has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}

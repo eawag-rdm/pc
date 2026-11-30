@@ -26,7 +26,7 @@ func TestResultValueEquivalence(t *testing.T) {
 
 	entry := mockEntry("listCheck", func(model.File) []model.Message { return nil })
 	sink := &diagSink{logger: &model.Logger{}}
-	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{}, []PlanEntry{entry}, files)
+	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, limitsOf(config.Config{}), []PlanEntry{entry}, files)
 
 	diags := sink.logger.Drain()
 	found := false
@@ -65,7 +65,7 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	})
 
 	plan := NewPlan(map[Scope][]PlanEntry{ScopeFile: {panicking}})
-	_, diags, _ := applyAllChecks(ctx, &model.Logger{}, config.Config{}, plan, files, nil)
+	_, diags, _ := applyAllChecks(ctx, &model.Logger{}, plan, files, nil)
 
 	if len(diags) == 0 {
 		t.Fatal("a cancelled run dropped the diagnostics its workers had already produced")
@@ -99,7 +99,7 @@ func TestDiagnosticsFromParallelArchives(t *testing.T) {
 
 	entry := mockEntry("listCheck", func(model.File) []model.Message { return nil })
 	sink := &diagSink{logger: &model.Logger{}}
-	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{}, []PlanEntry{entry}, files)
+	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, limitsOf(config.Config{}), []PlanEntry{entry}, files)
 
 	subjects := map[string]bool{}
 	for _, d := range sink.logger.Drain() {
@@ -159,7 +159,7 @@ func panickingPlan(scope Scope) *Plan {
 // on the nil-progress path pinned above.
 func TestProgressReturnsDiagnostics(t *testing.T) {
 	files := writeTempFiles(t, 3)
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{},
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{},
 		panickingPlan(ScopeFile), files, func(model.Progress) {})
 
 	assertPanicDiagnostic(t, diags)
@@ -183,7 +183,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	}}})
 
 	files := writeTempFiles(t, 1)
-	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, files, nil)
+	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 	assertPanicDiagnostic(t, diags)
 	skips := panicSkips(messages)
 	if len(skips) != 1 {
@@ -201,7 +201,7 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	testkit.WriteFile(t, path, []byte("not a zip"))
 	files := []model.File{{Path: path, Name: "member.zip", IsArchive: true}}
 
-	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{},
+	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{},
 		panickingPlan(ScopeArchiveMember), files, nil)
 	assertPanicDiagnostic(t, diags)
 	var skips []model.Message
@@ -229,7 +229,7 @@ func TestArchiveFileListPanicSkipsOncePerCheck(t *testing.T) {
 	archive := model.File{Path: "../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
 
 	sink := &diagSink{logger: &model.Logger{}}
-	messages := applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{},
+	messages := applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, limitsOf(config.Config{}),
 		[]PlanEntry{panicking, healthy}, []model.File{archive})
 	assertPanicDiagnostic(t, sink.logger.Drain())
 
@@ -261,7 +261,7 @@ func TestArchiveFileListPanicSkipSurvivesCancel(t *testing.T) {
 	})
 	archive := model.File{Path: "../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
 
-	messages := applyChecksFilteredByFileOnArchiveFileList(ctx, &diagSink{}, config.Config{},
+	messages := applyChecksFilteredByFileOnArchiveFileList(ctx, &diagSink{}, limitsOf(config.Config{}),
 		[]PlanEntry{panicking}, []model.File{archive})
 	if skips := panicSkips(messages); len(skips) != 1 {
 		t.Fatalf("expected the panicking check's skip despite the cancel, got %v", messages)
@@ -292,7 +292,7 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 			name:    "file-list pass",
 			archive: model.File{Path: "../testdata/archives/test.zip", Name: "test.zip", IsArchive: true},
 			run: func(sink *diagSink, archive model.File) []model.Message {
-				return applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{},
+				return applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, limitsOf(config.Config{}),
 					[]PlanEntry{broken, healthy}, []model.File{archive})
 			},
 			want: []string{"broken", "healthy"},
@@ -301,7 +301,7 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 			name:    "stream-list pass",
 			archive: model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", IsArchive: true},
 			run: func(sink *diagSink, archive model.File) []model.Message {
-				return applyChecksFilteredByFileOnArchive(context.Background(), sink, config.Config{},
+				return applyChecksFilteredByFileOnArchive(context.Background(), sink, limitsOf(config.Config{}),
 					[]PlanEntry{broken, healthy}, []PlanEntry{healthy, memberOnly}, []model.File{archive})
 			},
 			want: []string{"broken", "healthy", "memberOnly"},
