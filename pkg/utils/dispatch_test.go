@@ -456,8 +456,9 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		// the archive outright: the one message it emits covers the member-name
 		// checks as well, and the content gate is never reached.
 		"data.tar.gz": {"Skipped archive checks (member-name checks and content scan):"},
-		"data.gz":     {"Skipped content scan of archive:"},
-		"data.txt":    {"Skipped content scan of file:"},
+		// A bare .gz is no format the archive passes take: file scope owns it.
+		"data.gz":  {"Skipped content scan of file:"},
+		"data.txt": {"Skipped content scan of file:"},
 	}
 	for name, prefixes := range want {
 		got := acknowledged[name]
@@ -1063,6 +1064,38 @@ func TestMissingBareGzipAcknowledgedOnce(t *testing.T) {
 	}
 	if len(acks) != 1 || !acks[0].Transient || acks[0].Content != "Skipped content scan of file: file could not be read." {
 		t.Errorf("want one transient file read skip ack, got %+v", acks)
+	}
+}
+
+// TestBareGzipIsNoArchiveForTheArchivePasses: a readable .gz that is not a
+// tar.gz is no format the archive walk opens, so neither archive pass nor the
+// secrets scan walks it and no "Unsupported archive type" warning is raised.
+func TestBareGzipIsNoArchiveForTheArchivePasses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.csv.gz")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := gzip.NewWriter(f)
+	if _, err := zw.Write([]byte("a,b\n1,2\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := withSecretsRule(t, keywordConfig())
+	cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "member-names", Check: "HasOnlyASCII", Scope: []string{"archive-file-list"}, Enabled: true})
+	plan := compilePlan(t, cfg)
+
+	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{structs.ToFile(path, "data.csv.gz", -1, "")}, nil)
+
+	for _, d := range diags {
+		if strings.Contains(d.Message, "archive") {
+			t.Errorf("unexpected archive diagnostic for a bare .gz: %+v", d)
+		}
 	}
 }
 

@@ -1444,8 +1444,22 @@ func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
 		t.Errorf("failed read: want one transient read skip ack, got %+v", msgs)
 	}
 
-	// Sparse: the gate refuses on the stat, so no byte of it is ever read.
-	path := filepath.Join(t.TempDir(), "huge.txt")
+	path := overStreamGateFile(t, "huge.txt")
+	msgs = streamKeywords(context.Background(), structs.File{Path: path, Name: "huge.txt"}, maxStreamFileSize+1, batch, rules)
+	if len(msgs) != 1 || msgs[0].Transient || msgs[0].Content != overStreamGateReason {
+		t.Errorf("over the stream gate: want %q, got %+v", overStreamGateReason, msgs)
+	}
+}
+
+// overStreamGateReason is the oversize acknowledgement of a file one byte past
+// maxStreamFileSize.
+const overStreamGateReason = "Skipped content scan of file: file size (2147483649 bytes) exceeds maximum (2147483648 bytes)."
+
+// overStreamGateFile creates a file one byte past maxStreamFileSize. It is
+// sparse: the gate refuses on the stat, so no byte of it is ever read or stored.
+func overStreamGateFile(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -1462,10 +1476,24 @@ func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
 	if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Blocks != 0 {
 		t.Skip("file system does not keep the file sparse")
 	}
-	const want = "Skipped content scan of file: file size (2147483649 bytes) exceeds maximum (2147483648 bytes)."
-	msgs = streamKeywords(context.Background(), structs.File{Path: path, Name: "huge.txt"}, maxStreamFileSize+1, batch, rules)
-	if len(msgs) != 1 || msgs[0].Transient || msgs[0].Content != want {
-		t.Errorf("over the stream gate: want %q, got %+v", want, msgs)
+	return path
+}
+
+// TestStreamGateAcknowledgesBareGzip: over the stream gate, an archive the walk
+// opens is left to the archive pass, but a bare .gz - which no archive pass
+// takes - is acknowledged here as an oversize file.
+func TestStreamGateAcknowledgesBareGzip(t *testing.T) {
+	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
+
+	gz := structs.File{Path: overStreamGateFile(t, "huge.gz"), Name: "huge.gz", IsArchive: true}
+	msgs := streamKeywords(context.Background(), gz, maxStreamFileSize+1, batch, rules)
+	if len(msgs) != 1 || msgs[0].Content != overStreamGateReason {
+		t.Errorf("bare .gz over the stream gate: want %q, got %+v", overStreamGateReason, msgs)
+	}
+
+	zip := structs.File{Path: overStreamGateFile(t, "huge.zip"), Name: "huge.zip", IsArchive: true}
+	if msgs := streamKeywords(context.Background(), zip, maxStreamFileSize+1, batch, rules); len(msgs) != 0 {
+		t.Errorf("zip over the stream gate: want it left to the archive pass, got %+v", msgs)
 	}
 }
 

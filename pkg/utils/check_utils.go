@@ -417,12 +417,12 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 		return []structs.Message{}
 	}
 
-	// Filter to only archive files, minus the stream-list ones: listing those
-	// costs a decompression, and the member phase owns their listing instead
-	// (streamListArchiveChecks).
+	// Filter to only archive files the walk can open (a bare .gz is none),
+	// minus the stream-list ones: listing those costs a decompression, and the
+	// member phase owns their listing instead (streamListArchiveChecks).
 	var archiveFiles []structs.File
 	for _, file := range files {
-		if file.IsArchive && !readers.IsStreamListArchive(file.Name) {
+		if file.IsArchive && readers.IsSupportedArchive(file.Name) && !readers.IsStreamListArchive(file.Name) {
 			archiveFiles = append(archiveFiles, file)
 		}
 	}
@@ -669,13 +669,14 @@ func applyArchiveFileListChecksParallel(ctx context.Context, sink *diagSink, cfg
 // (newRuleReport). The stream-list archives it hands over to the fused walk DO
 // fold marks - of the file-list scope, whose checks that walk runs too.
 func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, cfg config.Config, listEntries, memberEntries []checks.PlanEntry, files []structs.File) []structs.Message {
-	// Filter to only archive files. The stream-list ones skip this phase's
+	// Filter to only archive files the walk can open (a bare .gz is none). The
+	// stream-list ones skip this phase's
 	// selection - one routine owns both halves of them and matches the container
 	// itself - but they ride the same pool: what they do is extraction like any
 	// other archive's, and the pool's worker count is what bounds it.
 	var archiveFiles, streamList []structs.File
 	for _, file := range files {
-		if !file.IsArchive {
+		if !file.IsArchive || !readers.IsSupportedArchive(file.Name) {
 			continue
 		}
 		if readers.IsStreamListArchive(file.Name) {
@@ -966,7 +967,7 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 	var begin func(int) func(int)
 	if progress != nil {
 		for _, file := range files {
-			if file.IsArchive {
+			if file.IsArchive && readers.IsSupportedArchive(file.Name) {
 				archives++
 			}
 		}

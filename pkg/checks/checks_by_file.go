@@ -620,9 +620,10 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 	// acknowledgement. A keyword rule scoped to file only therefore leaves an
 	// over-cap archive unacknowledged - accepted; under the cap, file scope
 	// still content-sniffs it (mislabelled text is scanned, a bare .gz acks as
-	// binary).
+	// binary). A bare .gz is no format the archive pass takes, so it is
+	// acknowledged here.
 	if fileInfo.Size() > batch.maxContentScan {
-		if file.IsArchive {
+		if file.IsArchive && readers.IsSupportedArchive(file.Name) {
 			return messages
 		}
 		return append(messages, oversizeSkip(file, "file", fileInfo.Size(), batch.maxContentScan))
@@ -755,7 +756,7 @@ func streamKeywords(ctx context.Context, file structs.File, size int64, batch *B
 		batch.logger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
 		if errors.Is(err, errStreamTooLarge) {
 			// As at the content-scan gate: an archive is left to the archive pass.
-			if file.IsArchive {
+			if file.IsArchive && readers.IsSupportedArchive(file.Name) {
 				return messages
 			}
 			return append(messages, oversizeSkip(file, "file", size, maxStreamFileSize))

@@ -230,8 +230,10 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 			return messages
 		}
 		f := repo.Files[i]
+		// Only a format the walk opens is walked; a bare .gz is a plain file.
+		walk := f.IsArchive && readers.IsSupportedArchive(f.Name)
 		index := stage.files
-		if f.IsArchive {
+		if walk {
 			index = stage.archives
 		}
 		if rec := stage.staged(index, f.Path); rec != nil {
@@ -240,7 +242,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 				continue
 			}
 		}
-		if f.IsArchive {
+		if walk {
 			messages = append(messages, walkArchive(ctx, in, i, limits, memberFilter)...)
 		} else {
 			messages = append(messages, stageFile(ctx, in, i, limits)...)
