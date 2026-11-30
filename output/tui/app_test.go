@@ -97,7 +97,7 @@ func TestRulesTabShowsRuleAttribution(t *testing.T) {
 func TestEmptyViews(t *testing.T) {
 	app := newTestApp(buildReport(nil))
 	for name, want := range map[string]string{
-		"Files":    "No findings in files.",
+		"Files":    "No file has a finding or a skip.",
 		"Checks":   "No check reported a finding.",
 		"Rules":    "No rule findings.",
 		"Metadata": "No metadata findings.",
@@ -351,6 +351,30 @@ func TestFileDetailsRuleMessage(t *testing.T) {
 	}
 }
 
+// TestSkipsInTheFilesTab pins that a file with skips alone is listed, and
+// that a file's details show its skips after its findings.
+func TestSkipsInTheFilesTab(t *testing.T) {
+	app := newTestApp(buildReport([]model.Message{
+		found(localFile("a.pdf"), "IsValidName", "bad name"),
+		skipped(localFile("a.pdf"), "IsFreeOfKeywords", "too big"),
+		skipped(localFile("b.pdf"), "IsFreeOfSecrets", "no text"),
+		skipped(model.Repository{}, "IsFreeOfSecrets", "unnamed"),
+	}))
+	if got, want := strings.Join(listRows(app), "\n"), "1 a.pdf\nskip b.pdf\nskip Repository"; got != want {
+		t.Fatalf("list:\n%s\nwant:\n%s", got, want)
+	}
+	for row, want := range []string{
+		"Findings (1)\n\n1.  Should fix  IsValidName\n   bad name\n\nSkipped (1)\n\n1. IsFreeOfKeywords\n   too big\n",
+		"Findings (0)\n\nSkipped (1)\n\n1. IsFreeOfSecrets\n   no text\n",
+		"Repository\n\nFindings (0)\n\nSkipped (1)\n\n1. IsFreeOfSecrets\n   unnamed\n",
+	} {
+		app.list.Select(row, 0)
+		if got := app.details.GetText(true); !strings.HasSuffix(got, want) {
+			t.Errorf("row %d details:\n%s\nwant the end:\n%s", row, got, want)
+		}
+	}
+}
+
 func TestSkippedTabNamesCheck(t *testing.T) {
 	app := newTestApp(buildReport([]model.Message{
 		skipped(localFile("data.pdf"), "IsFreeOfKeywords", "too big"),
@@ -395,7 +419,7 @@ func TestCounts(t *testing.T) {
 	if info := app.info.GetText(true); info != want {
 		t.Errorf("counts:\n%s\nwant:\n%s", info, want)
 	}
-	if bar, want := app.tabBar.GetText(true), "Files 3  Checks 3  Rules 0  Metadata 0  Skipped 2  PDFs 0  Warnings 1  Errors 2"; bar != want {
+	if bar, want := app.tabBar.GetText(true), "Files 5  Checks 3  Rules 0  Metadata 0  Skipped 2  PDFs 0  Warnings 1  Errors 2"; bar != want {
 		t.Errorf("tab bar %q, want %q", bar, want)
 	}
 }
@@ -497,7 +521,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	app := newTestApp(report.Build(msgs, diags, []model.File{archive}, []model.File{member}, nil, testTime))
 
 	for name, want := range map[string]int{ // occurrences of taggedName on screen
-		"Files":    5, // label, path, archive, message
+		"Files":    6, // label, path, archive, message, skip reason
 		"Checks":   3, // label, message
 		"Rules":    3, // rule, label
 		"Metadata": 3, // kind, name, message

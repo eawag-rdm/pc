@@ -71,7 +71,7 @@ func (r rows) GetRowCount() int {
 func (r rows) GetColumnCount() int { return 2 }
 
 // GetCell is a row's number of findings, then its label: a long label is cut
-// off, the number never.
+// off, the number never. A file with skips alone says so.
 func (r rows) GetCell(row, column int) *tview.TableCell {
 	var (
 		label    string
@@ -82,23 +82,26 @@ func (r rows) GetCell(row, column int) *tview.TableCell {
 		check := r.a.data.Checks[row]
 		label, findings = check.Check, check.Findings
 	} else {
-		f, fs := r.a.file(row)
+		f, fs, _ := r.a.file(row)
 		label, findings, priority = subjectLabel(f), len(fs), mostUrgent(fs)
 	}
 	if column == 0 {
+		if findings == 0 && r.a.tab == tabFiles {
+			return tview.NewTableCell(none("skip")).SetAlign(tview.AlignRight)
+		}
 		return tview.NewTableCell(priorityText(priority, strconv.Itoa(findings))).SetAlign(tview.AlignRight)
 	}
 	return tview.NewTableCell(safeText(label)).SetExpansion(1)
 }
 
-// file is a row of the Files list: the file and its findings; a nil file
-// with the repository's findings for the repository.
-func (a *App) file(row int) (*report.Subject, []report.Finding) {
+// file is a row of the Files list: the file, its findings and its skips;
+// a nil file with the repository's for the repository.
+func (a *App) file(row int) (*report.Subject, []report.Finding, []report.Skip) {
 	if e := a.files[row]; e != repoEntry {
 		f := &a.data.Files[e]
-		return f, f.Findings
+		return f, f.Findings, f.Skipped
 	}
-	return nil, a.data.Repository.Findings
+	return nil, a.data.Repository.Findings, a.data.Repository.Skipped
 }
 
 // repositoryLabel names the repository wherever a subject's label stands.
@@ -169,18 +172,19 @@ func writeFinding(sb *strings.Builder, n int, head string, f report.Finding) {
 	fmt.Fprintf(sb, "\n[aqua]%d.[-] %s %s\n   %s\n", n, badge(f.Priority, f.Priority.Label()), head, safeText(f.Message))
 }
 
-// writeFile writes what pc found in the selected file.
+// writeFile writes what pc found in the selected file: its findings, then
+// the checks that skipped it.
 func (a *App) writeFile(sb *strings.Builder) {
 	row := a.row()
 	if row < 0 {
 		if a.data.Timestamp.IsZero() {
 			sb.WriteString(none("No results yet."))
 		} else {
-			sb.WriteString(none("No findings in files."))
+			sb.WriteString(none("No file has a finding or a skip."))
 		}
 		return
 	}
-	f, findings := a.file(row)
+	f, findings, skips := a.file(row)
 	writeHeading(sb, safeText(subjectLabel(f)))
 	if f != nil {
 		sb.WriteString("Name: " + safeText(f.Name) + "\n")
@@ -206,6 +210,13 @@ func (a *App) writeFile(sb *strings.Builder) {
 			shown[rule] = true
 			sb.WriteString("   [::d]" + safeText(rule+": "+msg) + "[::-]\n")
 		}
+	}
+
+	if len(skips) > 0 {
+		fmt.Fprintf(sb, "\n[green]Skipped (%d)[-]\n", len(skips))
+	}
+	for i, skip := range skips {
+		fmt.Fprintf(sb, "\n[aqua]%d. %s[-]\n   %s\n", i+1, safeText(skip.Check), safeText(skip.Reason))
 	}
 }
 

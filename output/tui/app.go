@@ -410,12 +410,13 @@ func (a *App) showReport(r *report.Report) {
 	a.progressBar.SetText("[green]Scan complete:[-] " + plural(r.Summary.Files, "file"))
 
 	a.files = a.files[:0]
+	// As in the HTML report: what has a finding or a skip.
 	for i := range r.Files {
-		if len(r.Files[i].Findings) > 0 {
+		if f := &r.Files[i]; len(f.Findings)+len(f.Skipped) > 0 {
 			a.files = append(a.files, i)
 		}
 	}
-	if len(r.Repository.Findings) > 0 {
+	if len(r.Repository.Findings)+len(r.Repository.Skipped) > 0 {
 		a.files = append(a.files, repoEntry)
 	}
 	a.sel = [2]int{}
