@@ -174,22 +174,65 @@ The blocks, from top to bottom:
 
 ## Terminal view
 
-`pc` without `-plain`, `-json` or `-no-tui` opens an interactive view. It shows the progress while the scan runs and the result when it is done.
+`pc` without `-plain`, `-json` or `-no-tui` opens an interactive view. While the scan runs, the line under the panes shows a spinner, a progress bar, the tests done of the total, the step and the time so far. The result appears when the scan is done.
 
-![Recording of the pc terminal view: a scan runs, then the findings are browsed by file and by check.](../../img/tui.gif)
+```text
+┌ pc: demo-package ────────────────────────────────────────────────────────────┐
+│ Must fix 2    Should fix 5    Recommended to fix 1   2026-11-30T22:17:35Z    │
+│Files 9  Files with findings 5  File findings 7  Repository findings 1        │
+│Metadata findings 0  Skipped files 1  Warnings 0  Errors 0                    │
+└──────────────────────────────────────────────────────────────────────────────┘
+Files 7  Checks 7  Rules 7  Metadata 0  Skipped 1  PDFs 1  Warnings 0  Errors 0
+╔ Files ═══════════════════════╗┌ Details ─────────────────────────────────────┐
+║1 docs/report final (2).pdf   ║│docs/report final (2).pdf                     │
+║1 Messdaten_Zürichsee.csv     ║│Name: report final (2).pdf                    │
+║1 raw.zip > ctd/cast 02 copy.…║│Path: docs/report final (2).pdf               │
+║2 raw.zip > ctd/export_log.txt║│                                              │
+║1 scripts/.Rhistory           ║│Findings (1)                                  │
+║1 scripts/upload.py           ║│                                              │
+║1 Repository                  ║│1.  Should fix  HasFileNameSpecialChars       │
+║                              ║│   File name contains invalid character: '('  │
+║                              ║│                                              │
+║                              ║│Skipped (2)                                   │
+║                              ║│                                              │
+║                              ║│1. IsFreeOfKeywords                           │
+║                              ║│   Skipped content scan of file: PDF contains │
+║                              ║│no extractable text.                          │
+╚══════════════════════════════╝└──────────────────────────────────────────────┘
+Scan complete: 9 files
+Tab pane  Enter details  ←→ view  ↑↓ move  F files  C checks  X summary  Q quit
+```
 
-The left side lists what you can look at: files with findings ("Subjects"), checks, skipped files, warnings and errors. The right side shows the details of the selected entry. Each finding there shows its priority, and the box at the top counts the findings per priority.
+The view is laid out like the [HTML report](#html-report):
+
+- **The box at the top** counts the findings per priority and shows the same counts as the report's tiles.
+- **The tab bar** names the views, each with its number of entries: Files, Checks, Rules, Metadata, Skipped, PDFs, Warnings and Errors.
+- **Files** lists every file, archive member and the repository with a finding or a skip. The number in front is its number of findings, in the colour of the most urgent one; `skip` marks a file that was only skipped. The details show the file's findings with their priority, then the checks that skipped it.
+- **Checks** lists the checks; the details show a check's findings over all files.
+- **The other views** have no list. Their text takes the full width.
+
+The details list the first 200 entries of a long view and say how many are left out. `A` shows all of them.
 
 | Key | Action |
 |---|---|
-| `←` `→` | Change the category on the left side. |
+| `←` `→` | Change the view. |
 | `↑` `↓` | Move in the list, or scroll the details. |
 | `Tab` | Switch between the list and the details. |
-| `S` | Go to the list of files. |
+| `Enter`, `D` | Go to the details of the selected entry. |
+| `F`, `S` | Go to the list of files. |
 | `C` | Go to the list of checks. |
-| `D` | Go to the details. |
+| `A` | Show all entries of a long view. |
 | `X` | Open the summary and copy it to the clipboard. `Esc`, `X` or `Q` closes it. |
 | `Q`, `Esc`, `Ctrl-C` | Quit. |
+
+The view fits itself to the terminal:
+
+| Terminal | What changes |
+|---|---|
+| Any width | The counts, the tab bar and the key hints wrap to the width. |
+| Under 60 columns | One pane at a time: the list, or after `Tab` or `Enter` the details. |
+| Under 20 rows | The counts lose their border and show two lines; the key hints are hidden. |
+| Under 12 rows | Only the tab bar (its line with the open tab), the panes and the progress line stay. |
 
 The summary that `X` opens is a text for the depositor. It has one section per priority, most urgent first, and in each the findings by check. Three keys in `[general]` shape it: `summaryIntroText`, `summaryMaxIssuesBeforeTruncation` and `summaryMinGroupSizeForTruncation`. See [Configuration](../configuration/#general).
 
