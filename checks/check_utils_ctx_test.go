@@ -51,13 +51,13 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 	}
 }
 
-// TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly is the same
+// TestApplyFileChecks_CancelledMidScan_ReturnsPromptly is the same
 // contract for a context cancelled while the pool is busy, not before it
 // starts: the workers stop taking items, and the collect loop must end once
 // they have exited. A hang here is fatal on the server, which admits one
 // analysis at a time. The 200-file set is far above the 2-item threshold, so
 // the pass takes the pool path, not the sequential walk.
-func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T) {
+func TestApplyFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 	// No files are created on disk: the mock check below never opens them, and
 	// dispatch selects on the name alone.
 	files := make([]model.File, 0, 200)
@@ -96,12 +96,12 @@ func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T
 	}
 }
 
-// TestApplyChecksFilteredByFile_PanickingCheck_Parallel asserts a panicking
+// TestApplyFileChecks_PanickingCheck_Parallel asserts a panicking
 // check on the parallel (worker-pool) path is converted into a logged failure:
 // the call returns normally with the healthy check's messages and the process
 // survives. Before the safeRunCheck guard this panicked in a pool goroutine and
 // killed the whole process.
-func TestApplyChecksFilteredByFile_PanickingCheck_Parallel(t *testing.T) {
+func TestApplyFileChecks_PanickingCheck_Parallel(t *testing.T) {
 	files := writeTempFiles(t, 3) // >= 2 files selects the parallel path
 
 	panicking := mockEntry("panicking", func(model.File) []model.Message {

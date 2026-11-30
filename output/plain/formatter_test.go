@@ -34,7 +34,7 @@ func render(location string, msgs []model.Message, diags []model.Diagnostic, fil
 	return New().FormatResults(location, report.Build(msgs, diags, files, nil, nil, time.Time{}))
 }
 
-func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {
+func TestFormatter_FormatResults_NoIssues(t *testing.T) {
 	result := render("test/path", nil, nil, others(5))
 
 	if !strings.Contains(result, "✅ No issues found!") {
@@ -49,7 +49,7 @@ func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {
 	}
 }
 
-func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
+func TestFormatter_FormatResults_WithIssues(t *testing.T) {
 	file1 := local("test1.txt")
 	file2 := local("sub/test2.txt")
 
@@ -82,11 +82,11 @@ func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_SameNameFilesStaySeparate verifies that two
+// TestFormatter_FormatResults_SameNameFilesStaySeparate verifies that two
 // files of one base name, and two members of one name in two archives of one
 // name, are separate blocks labelled by their paths, each archive's members
 // right after it.
-func TestPlainFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
+func TestFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
 	zipA, zipB := local("a/data.zip"), local("b/data.zip")
 	notesA, notesB := local("a/notes.txt"), local("b/notes.txt")
 	readmeA, readmeB := model.NewMember(zipA, "readme.txt", 1), model.NewMember(zipB, "readme.txt", 1)
@@ -125,10 +125,10 @@ func TestPlainFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_RuleBreakdown verifies the "Rules:" section:
+// TestFormatter_FormatResults_RuleBreakdown verifies the "Rules:" section:
 // findings are counted per configured rule rather than per check, findings
 // without a rule are not counted at all, and the lines are sorted.
-func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
+func TestFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 	file1 := local("test1.txt")
 	file2 := local("test2.txt")
 	files := []model.File{file1, file2}
@@ -181,10 +181,10 @@ func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_RepositoryAndMetadata verifies that the
+// TestFormatter_FormatResults_RepositoryAndMetadata verifies that the
 // repository and metadata findings get their own sections and their own count
 // lines, and are not counted as files.
-func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
+func TestFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 	repoFile := local("repository")
 	messages := []model.Message{
 		{Content: "Repository issue", Source: model.Repository{}, TestName: "RepoCheck"},
@@ -212,11 +212,11 @@ func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_SkippedOnly verifies that skip-flagged
+// TestFormatter_FormatResults_SkippedOnly verifies that skip-flagged
 // Messages are never counted as issues (spec §6): a clean-but-oversized file
 // must render "No issues found!" plus a separate "Skipped files" section, not an
 // inflated issue count.
-func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
+func TestFormatter_FormatResults_SkippedOnly(t *testing.T) {
 	huge := local("huge.bin")
 	reason := "Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes)."
 	messages := []model.Message{
@@ -252,9 +252,9 @@ func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues verifies that skip
+// TestFormatter_FormatResults_SkipDoesNotInflateIssues verifies that skip
 // Messages mixed with real issues do not inflate the issue count.
-func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
+func TestFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
 	huge := local("huge.bin")
 	ok := local("ok.txt")
 	messages := []model.Message{
@@ -278,11 +278,11 @@ func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_SkippedNamesItsCheck verifies that each skip
+// TestFormatter_FormatResults_SkippedNamesItsCheck verifies that each skip
 // line names the check that skipped, so two checks skipping one file stay
 // distinguishable, that a member is labelled with its archive's path, and
 // that a repository skip is labelled apart from a file named "repository".
-func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
+func TestFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 	file := local("docs/data.pdf")
 	zip := local("a.zip")
 	repoFile := local("repository")
@@ -309,10 +309,10 @@ func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_RepositorySkipsOnly: an empty folder skips
+// TestFormatter_FormatResults_RepositorySkipsOnly: an empty folder skips
 // only at the repository level; the list shows the skip, and no file counts
 // as skipped.
-func TestPlainFormatter_FormatResults_RepositorySkipsOnly(t *testing.T) {
+func TestFormatter_FormatResults_RepositorySkipsOnly(t *testing.T) {
 	messages := []model.Message{
 		{Content: "No ReadMe file found in the package.", Source: model.Repository{}, TestName: "HasReadme"},
 		{Content: "no files", Source: model.Repository{}, TestName: "IsFreeOfSecrets", Skipped: true},
@@ -328,11 +328,11 @@ func TestPlainFormatter_FormatResults_RepositorySkipsOnly(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_Diagnostics verifies the trailing
+// TestFormatter_FormatResults_Diagnostics verifies the trailing
 // diagnostics section: errors and warnings are rendered with their level and
 // their file when they have one, info is not, and no diagnostics means no
 // section.
-func TestPlainFormatter_FormatResults_Diagnostics(t *testing.T) {
+func TestFormatter_FormatResults_Diagnostics(t *testing.T) {
 	file := local("ok.txt")
 	broken := local("sub/broken.zip")
 	member := model.NewMember(broken, "inner.txt", 1)
@@ -375,10 +375,10 @@ func TestPlainFormatter_FormatResults_Diagnostics(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun verifies that a run
+// TestFormatter_FormatResults_DiagnosticsOnCleanRun verifies that a run
 // without any issue Messages still reports its diagnostics: "No issues found"
 // must not be the whole story when a diagnostic says otherwise.
-func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
+func TestFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
 	diagnostics := []model.Diagnostic{
 		{Level: model.DiagWarning, Message: "rule matched no file", Subject: "IsFreeOfKeywords"},
 	}
@@ -396,10 +396,10 @@ func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
 	}
 }
 
-// TestPlainFormatter_FormatResults_LongMessagesInFull: a long message is
+// TestFormatter_FormatResults_LongMessagesInFull: a long message is
 // printed whole, in a check with several findings on one subject as in a
 // single one.
-func TestPlainFormatter_FormatResults_LongMessagesInFull(t *testing.T) {
+func TestFormatter_FormatResults_LongMessagesInFull(t *testing.T) {
 	file := local("long.txt")
 	long := strings.Repeat("a", 76) + "é" + strings.Repeat("b", 100)
 	messages := []model.Message{
@@ -420,7 +420,7 @@ func TestPlainFormatter_FormatResults_LongMessagesInFull(t *testing.T) {
 	}
 }
 
-func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T) {
+func TestFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T) {
 	run := func(name, location string) string {
 		file := model.File{Name: name, Path: "/p/" + name, RelPath: name, DisplayName: name}
 		zip := local("a.zip")

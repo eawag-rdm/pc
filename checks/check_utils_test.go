@@ -371,7 +371,7 @@ func mockCheckFail(file model.File) []model.Message {
 	return []model.Message{{Content: "Check failed"}}
 }
 
-func TestApplyChecksFilteredByFile(t *testing.T) {
+func TestApplyFileChecks(t *testing.T) {
 	// A real file-scope check, on a name it would otherwise flag: an empty
 	// result proves the filter, not a silent check.
 	asciiEntries := func(t *testing.T, rule config.RuleSpec) []PlanEntry {

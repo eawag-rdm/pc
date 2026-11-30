@@ -170,7 +170,7 @@ func TestApplyAllChecks_ProgressParity(t *testing.T) {
 	}
 	files := buildParityFixture(t)
 
-	// Multi-file: ApplyChecksFilteredByFile takes its parallel branch.
+	// Multi-file: applyFileChecks takes its parallel branch.
 	assertEngineParity(t, *cfg, files)
 
 	// Single file: the same branch goes sequential (threshold is 2 files), which
