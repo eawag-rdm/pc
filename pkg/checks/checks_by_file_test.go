@@ -109,6 +109,13 @@ func TestHasNoWhiteSpace(t *testing.T) {
 			},
 		},
 		{
+			name: "Trailing space",
+			file: structs.File{Name: "testfile.txt "},
+			expected: []structs.Message{
+				{Content: "File name contains spaces.", Source: structs.File{Name: "testfile.txt "}},
+			},
+		},
+		{
 			name:     "Empty file name",
 			file:     structs.File{Name: ""},
 			expected: nil,
@@ -312,6 +319,17 @@ func TestHasFileNameSpecialChars(t *testing.T) {
 				{
 					Content: "File name contains invalid character: '}'",
 					Source:  structs.File{Name: "report}.pdf"},
+				},
+			},
+		},
+		// The last byte of the name is checked too.
+		{
+			name: "Last character",
+			file: structs.File{Name: "report.pdf#"},
+			expected: []structs.Message{
+				{
+					Content: "File name contains invalid character: '#'",
+					Source:  structs.File{Name: "report.pdf#"},
 				},
 			},
 		},

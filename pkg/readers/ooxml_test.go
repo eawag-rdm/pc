@@ -72,6 +72,15 @@ func TestOOXMLGateSumLimit(t *testing.T) {
 
 	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 4096})
 	assert.NoError(t, err)
+
+	// Both limits are inclusive: entries of exactly the member limit that sum
+	// to exactly the total pass; one byte less of either refuses.
+	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 600, MaxTotalMemory: 1800})
+	assert.NoError(t, err, "at both limits")
+	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 599, MaxTotalMemory: 1800})
+	assert.ErrorIs(t, err, ErrOOXMLDeclaredSize, "one byte under the entries")
+	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 600, MaxTotalMemory: 1799})
+	assert.ErrorIs(t, err, ErrOOXMLDeclaredSize, "one byte under the sum")
 }
 
 func TestOOXMLNotZipSentinel(t *testing.T) {

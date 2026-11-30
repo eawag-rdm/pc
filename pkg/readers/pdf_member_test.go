@@ -115,6 +115,32 @@ func TestPDFMemberExtractedInZip(t *testing.T) {
 	assert.Equal(t, expected, u.used)
 }
 
+// TestPDFMemberSizeLimitIsInclusive pins MaxPDFFileSize as the largest PDF
+// member read: one exactly at it is extracted, one byte over it is skipped.
+func TestPDFMemberSizeLimitIsInclusive(t *testing.T) {
+	pdf := testkit.PDF("archived secret token here")
+	path := writeZipFixture(t, []zipMember{{"doc.pdf", pdf}})
+	for _, tc := range []struct {
+		name  string
+		limit int64
+		want  []Skip
+	}{
+		{"at the limit", int64(len(pdf)), nil},
+		{"one byte over", int64(len(pdf)) - 1, []Skip{{Kind: SkipPDFTooLarge, Level: SkipMember, Member: "doc.pdf", Size: int64(len(pdf)), Limit: int64(len(pdf)) - 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := testMemberLimits
+			limits.MaxPDFFileSize = tc.limit
+			u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), limits, nil)
+			_, read := drainMembers(u)["doc.pdf"]
+			if read != (tc.want == nil) {
+				t.Errorf("doc.pdf read = %v at a limit of %d for %d bytes", read, tc.limit, len(pdf))
+			}
+			assert.Equal(t, tc.want, u.skips)
+		})
+	}
+}
+
 func TestPDFMemberZeroPageLimitFailsClosed(t *testing.T) {
 	limits := testMemberLimits
 	limits.MaxPDFPages = 0

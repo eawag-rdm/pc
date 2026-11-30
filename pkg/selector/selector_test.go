@@ -219,6 +219,7 @@ var equivalenceSpecs = []Spec{
 	{Include: []string{"Ä"}, IgnoreCase: true},
 	{Include: []string{"test"}, IgnoreCase: true},
 	{Include: []string{"k"}, IgnoreCase: true},
+	{Include: []string{"AZ"}, IgnoreCase: true}, // both ends of the ASCII fold
 	{Include: []string{"(?-i:foo)"}, IgnoreCase: true},
 	{Include: []string{"(?i)foo"}},
 	{Include: []string{`data/raw\.txt`}, Subject: "path"},
@@ -234,6 +235,7 @@ var equivalenceSubjects = []string{
 	"日本語.txt", "にほん.txt", "MÜLLER.TXT", "müller.txt", "Ärger.csv", "ärger.csv",
 	"café_temp.log", "CAFÉ_TEMP.LOG",
 	"teſt.csv", "teſt.txt", "K.txt", "k.txt", "\u212A.txt", "\u212A_TEMP.log",
+	"az.txt", "AZ.TXT",
 }
 
 // refSelector is the pure regex-engine reading of a Spec: no literal fast path,
