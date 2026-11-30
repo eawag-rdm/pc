@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"encoding/binary"
 	"errors"
 	"io"
 	"math"
@@ -48,21 +49,32 @@ func TarGzStreamOpens() int64 {
 
 // ReadZipFileListWithDisplayName reads the file list with archive display name
 func ReadZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]structs.File, bool, error) {
-	// Check if the file exists
-	// Open the zip file for reading
-	reader, err := zip.OpenReader(filePath)
+	f, err := os.Open(filePath)
 	if err != nil {
-
 		return nil, false, err
 	}
-	defer reader.Close()
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	// The end record's count first: archive/zip reads the whole central
+	// directory, O(entries) in memory, before len(reader.File) is known.
+	if n, ok := zipDeclaredEntries(f, info.Size()); ok && (maxMembers < 0 || n > uint64(maxMembers)) {
+		return nil, true, nil
+	}
+	reader, err := zip.NewReader(f, info.Size())
+	if err != nil {
+		return nil, false, err
+	}
 
 	// Use archive filename if display name not provided
 	if archiveDisplayName == "" {
 		archiveDisplayName = path.Base(filePath)
 	}
 
-	// Central directory is already parsed: the count is one field read.
+	// Still needed: the end record's count is only a lower bound (it may
+	// hold just the low 16 bits of the real count).
 	if len(reader.File) > maxMembers {
 		return nil, true, nil
 	}
@@ -75,6 +87,73 @@ func ReadZipFileListWithDisplayName(filePath string, archiveDisplayName string, 
 	}
 	return fileList, false, nil
 
+}
+
+// zipDeclaredEntries reads a zip's total entry count from its end of central
+// directory record, or from the zip64 one it points to, without reading the
+// central directory. It locates the records as archive/zip does. ok is false
+// when no record is found or the count does not fit the directory size (a
+// record is at least 46 bytes): archive/zip then gives its own verdict.
+func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, ok bool) {
+	const (
+		endLen   = 22 // end of central directory record, without comment
+		locLen   = 20 // zip64 end of central directory locator
+		end64Len = 56 // zip64 end of central directory record
+		minEntry = 46 // central directory record, without name
+	)
+	le := binary.LittleEndian
+	var buf []byte
+	var end int64 // offset of the end record
+	for i, bLen := range []int64{1024, 65 * 1024} {
+		bLen = min(bLen, size)
+		if bLen < endLen {
+			return 0, false
+		}
+		buf = make([]byte, bLen)
+		if _, err := r.ReadAt(buf, size-bLen); err != nil && err != io.EOF {
+			return 0, false
+		}
+		p := -1
+		for j := len(buf) - endLen; j >= 0; j-- {
+			if le.Uint32(buf[j:]) == 0x06054b50 {
+				if j+endLen+int(le.Uint16(buf[j+20:])) <= len(buf) {
+					p = j
+				}
+				break // a truncated comment ends the search, as in archive/zip
+			}
+		}
+		if p >= 0 {
+			buf, end = buf[p:], size-bLen+int64(p)
+			break
+		}
+		if i == 1 || bLen == size {
+			return 0, false
+		}
+	}
+	n, dirSize := uint64(le.Uint16(buf[10:])), uint64(le.Uint32(buf[12:]))
+	if n == 0xffff || dirSize == 0xffff || le.Uint32(buf[16:]) == 0xffffffff {
+		var loc [locLen]byte
+		if end >= locLen {
+			if _, err := r.ReadAt(loc[:], end-locLen); err != nil {
+				return 0, false
+			}
+		}
+		if end >= locLen && le.Uint32(loc[:]) == 0x07064b50 && le.Uint32(loc[4:]) == 0 && le.Uint32(loc[16:]) == 1 {
+			var rec [end64Len]byte
+			off := int64(le.Uint64(loc[8:]))
+			if off < 0 || off > size-end64Len {
+				return 0, false
+			}
+			if _, err := r.ReadAt(rec[:], off); err != nil || le.Uint32(rec[:]) != 0x06064b50 {
+				return 0, false
+			}
+			n, dirSize = le.Uint64(rec[32:]), le.Uint64(rec[40:])
+		}
+	}
+	if dirSize > uint64(size) || n > dirSize/minEntry {
+		return 0, false
+	}
+	return n, true
 }
 
 // ReadTarFileListWithDisplayName reads the file list with archive display name.

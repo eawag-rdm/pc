@@ -2,6 +2,7 @@ package readers
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"fmt"
@@ -336,6 +337,77 @@ func TestReadArchiveFileListStopsAtMemberCap(t *testing.T) {
 			assert.ErrorIs(t, err, tar.ErrHeader)
 		})
 	}
+}
+
+// poisonedZip returns a zip of memberCount empty stored members whose central
+// directory is overwritten with 0xff after its first record. archive/zip reads
+// the whole directory before any count is known, so a read of it fails; the
+// end-of-central-directory record (zip64 from 65535 members on) stays intact.
+func poisonedZip(t *testing.T, memberCount int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	cdSize := 0
+	for i := 0; i < memberCount; i++ {
+		name := fmt.Sprintf("m%d", i)
+		_, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		assert.NoError(t, err)
+		cdSize += 46 + len(name)
+	}
+	assert.NoError(t, zw.Flush())
+	cdStart := buf.Len()
+	assert.NoError(t, zw.Close())
+	raw := buf.Bytes()
+	for i := cdStart + 46 + len("m0"); i < cdStart+cdSize; i++ {
+		raw[i] = 0xff
+	}
+	return raw
+}
+
+// TestReadZipFileListChecksTheCountFirst: the zip member cap is checked against
+// the entry count of the end-of-central-directory record, before the central
+// directory is read. The fixtures' directories are garbage past the first
+// record, so a list that reads them first fails instead of reporting the cap.
+func TestReadZipFileListChecksTheCountFirst(t *testing.T) {
+	// 70000 members take a zip64 end record; its 16-bit count reads 0xffff,
+	// under the cap of 66000, so only the zip64 count trips the cap.
+	for _, tt := range []struct{ n, cap int }{{100, 10}, {70000, 66000}} {
+		n := tt.n
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "capped.zip")
+			assert.NoError(t, os.WriteFile(path, poisonedZip(t, n), 0o600))
+			f := structs.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip", Suffix: ".zip"}
+
+			list, truncated, err := ReadArchiveFileList(f, tt.cap, 100*1024*1024)
+			assert.NoError(t, err, "the count must be checked before the directory is read")
+			assert.True(t, truncated)
+			assert.Nil(t, list)
+
+			// Under the cap, the same list reads the directory and fails: that
+			// is what makes the NoError above meaningful.
+			_, _, err = ReadArchiveFileList(f, n, 100*1024*1024)
+			assert.Error(t, err)
+		})
+	}
+}
+
+// TestReadZipFileListLyingCountIsCorrupt: an end record whose entry count
+// cannot fit its directory is no evidence of size: the zip stays corrupt, as
+// archive/zip finds it, and is not reported as over the cap.
+func TestReadZipFileListLyingCountIsCorrupt(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/archives/test.zip")
+	assert.NoError(t, err)
+	end := bytes.LastIndex(raw, []byte("PK\x05\x06"))
+	assert.Greater(t, end, 0)
+	raw[end+8], raw[end+9] = 0x60, 0xea   // entries on this disk: 60000
+	raw[end+10], raw[end+11] = 0x60, 0xea // total entries: 60000
+	path := filepath.Join(t.TempDir(), "lying.zip")
+	assert.NoError(t, os.WriteFile(path, raw, 0o600))
+
+	f := structs.File{Path: path, Name: "lying.zip", DisplayName: "lying.zip", Suffix: ".zip"}
+	_, truncated, err := ReadArchiveFileList(f, 10, 100*1024*1024)
+	assert.Error(t, err)
+	assert.False(t, truncated)
 }
 
 // TestReadArchiveFileListFailsClosed: a non-positive limit means "nothing
