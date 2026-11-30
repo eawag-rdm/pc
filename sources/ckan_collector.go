@@ -72,7 +72,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 
 		// A resource missing BOTH url_type and url is malformed: stop collection
 		// and tell the user exactly which resource so they can fix it.
-		if res.URLType.Empty() && res.URL.Empty() {
+		if res.URLType.empty() && res.URL.empty() {
 			return nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
 				"The resource '%s' in package '%s' is malformed and can not be processed. "+
 					"The url_type is missing. Files should have a URL type 'upload', "+
@@ -86,7 +86,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 			// An "upload" resource must carry name, url and size.
 			name, okName := res.Name.Str()
 			resURL, okURL := res.URL.Str()
-			size, okSize := res.Size.Num()
+			size, okSize := res.Size.number()
 			if !okName || !okURL || !okSize {
 				return nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
 					"The resource '%s' in package '%s' is an upload but is missing required "+

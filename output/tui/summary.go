@@ -8,8 +8,8 @@ import (
 	"github.com/eawag-rdm/pc/output/report"
 )
 
-// SummaryGenerator creates plain-text summaries grouped by check type
-type SummaryGenerator struct {
+// summaryGenerator creates plain-text summaries grouped by check type
+type summaryGenerator struct {
 	data                      *report.Report
 	location                  string
 	introText                 string
@@ -17,15 +17,15 @@ type SummaryGenerator struct {
 	minGroupSizeForTruncation int
 }
 
-// IssueItem represents a single issue for the summary
-type IssueItem struct {
+// issueItem represents a single issue for the summary
+type issueItem struct {
 	Subject string // the file's label (report.Label) or "Repository"
 	Message string // the issue content
 }
 
 // groupedIssue wraps an issue with computed grouping keys for pattern detection
 type groupedIssue struct {
-	issue      IssueItem
+	issue      issueItem
 	parentPath string // parent directory for path-based grouping
 	messageKey string // normalized message for message-based grouping
 	index      int    // original index for stable ordering
@@ -40,9 +40,9 @@ type issueGroup struct {
 	displayName string         // human-readable description for truncation message
 }
 
-// NewSummaryGenerator creates a generator from scan results
-func NewSummaryGenerator(data *report.Report, location, introText string, maxIssues, minGroupSize int) *SummaryGenerator {
-	return &SummaryGenerator{
+// newSummaryGenerator creates a generator from scan results
+func newSummaryGenerator(data *report.Report, location, introText string, maxIssues, minGroupSize int) *summaryGenerator {
+	return &summaryGenerator{
 		data:                      data,
 		location:                  location,
 		introText:                 introText,
@@ -51,8 +51,8 @@ func NewSummaryGenerator(data *report.Report, location, introText string, maxIss
 	}
 }
 
-// Generate creates the plain-text summary grouped by check type
-func (sg *SummaryGenerator) Generate() string {
+// generate creates the plain-text summary grouped by check type
+func (sg *summaryGenerator) generate() string {
 	if sg.data == nil {
 		return "No scan data available."
 	}
@@ -134,16 +134,16 @@ func (sg *SummaryGenerator) Generate() string {
 
 // issuesByCheck lists each check's findings over the files, the members and
 // the repository, in the report's order.
-func (sg *SummaryGenerator) issuesByCheck() map[string][]IssueItem {
-	byCheck := make(map[string][]IssueItem, len(sg.data.Checks))
+func (sg *summaryGenerator) issuesByCheck() map[string][]issueItem {
+	byCheck := make(map[string][]issueItem, len(sg.data.Checks))
 	for i := range sg.data.Files {
 		f := &sg.data.Files[i]
 		for _, finding := range f.Findings {
-			byCheck[finding.Check] = append(byCheck[finding.Check], IssueItem{Subject: report.Label(f.Archive, f.Path), Message: finding.Message})
+			byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: report.Label(f.Archive, f.Path), Message: finding.Message})
 		}
 	}
 	for _, finding := range sg.data.Repository.Findings {
-		byCheck[finding.Check] = append(byCheck[finding.Check], IssueItem{Subject: repositoryLabel, Message: finding.Message})
+		byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: repositoryLabel, Message: finding.Message})
 	}
 	return byCheck
 }
@@ -161,7 +161,7 @@ func pluralS(n int) string {
 }
 
 // formatIssuesWithTruncation formats issues with automatic pattern-based truncation
-func formatIssuesWithTruncation(issues []IssueItem, maxIssues, minGroupSize int) string {
+func formatIssuesWithTruncation(issues []issueItem, maxIssues, minGroupSize int) string {
 	if len(issues) <= maxIssues {
 		// No truncation needed, output all
 		var sb strings.Builder
@@ -185,7 +185,7 @@ func formatIssuesWithTruncation(issues []IssueItem, maxIssues, minGroupSize int)
 }
 
 // computeGroupingKeys extracts grouping keys from an issue
-func computeGroupingKeys(issue IssueItem, index int) groupedIssue {
+func computeGroupingKeys(issue issueItem, index int) groupedIssue {
 	gi := groupedIssue{
 		issue: issue,
 		index: index,
@@ -307,7 +307,7 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 }
 
 // formatIssueItem formats a single issue for display
-func formatIssueItem(item IssueItem) string {
+func formatIssueItem(item issueItem) string {
 	var sb strings.Builder
 	sb.WriteString("  - ")
 	sb.WriteString(output.TermSafe(item.Subject))

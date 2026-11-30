@@ -10,8 +10,8 @@ import (
 )
 
 func TestSummaryGenerator_Generate_EmptyData(t *testing.T) {
-	sg := NewSummaryGenerator(nil, "test-location", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(nil, "test-location", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	if result != "No scan data available." {
 		t.Errorf("Expected 'No scan data available.', got '%s'", result)
@@ -21,8 +21,8 @@ func TestSummaryGenerator_Generate_EmptyData(t *testing.T) {
 func TestSummaryGenerator_Generate_NoIssues(t *testing.T) {
 	data := buildReport(nil)
 
-	sg := NewSummaryGenerator(data, "test-package", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test-package", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	if !strings.Contains(result, "No issues found.") {
 		t.Errorf("Expected 'No issues found.' in output, got '%s'", result)
@@ -35,7 +35,7 @@ func TestSummaryGenerator_Generate_NoIssues(t *testing.T) {
 // TestSummaryGenerator_Generate_Scanning: a summary copied mid-scan (the empty
 // report of NewScanningApp, no timestamp yet) says the scan is still running.
 func TestSummaryGenerator_Generate_Scanning(t *testing.T) {
-	result := NewSummaryGenerator(NewScanningApp().data, "test-package", "", 5, 3).Generate()
+	result := newSummaryGenerator(NewScanningApp().data, "test-package", "", 5, 3).generate()
 	if !strings.Contains(result, "Timestamp: Scanning...\n") {
 		t.Errorf("Expected the scanning marker in output, got '%s'", result)
 	}
@@ -46,8 +46,8 @@ func TestSummaryGenerator_Generate_SingleCheck(t *testing.T) {
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
 	})
 
-	sg := NewSummaryGenerator(data, "my-package", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "my-package", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Check header
 	if !strings.Contains(result, "=== Package Checker Scan Summary ===") {
@@ -84,8 +84,8 @@ func TestSummaryGenerator_Generate_MultipleChecks(t *testing.T) {
 		found(localFile("my file.txt"), "IsValidName", "File name contains spaces"),
 	})
 
-	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Check both check types are present
 	if !strings.Contains(result, "### IsFreeOfKeywords (2 issues)") {
@@ -108,8 +108,8 @@ func TestSummaryGenerator_Generate_ArchiveNesting(t *testing.T) {
 		found(memberOf(tgz, "backup/settings.ini"), "IsFreeOfKeywords", "Possible credentials in file 'API_KEY'"),
 	}, zip, tgz)
 
-	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Check archive nesting format
 	if !strings.Contains(result, "archive.zip > secrets/config.txt") {
@@ -130,8 +130,8 @@ func TestSummaryGenerator_Generate_RepositoryIssues(t *testing.T) {
 		found(model.Repository{}, "HasReadme", "No README file found"),
 	})
 
-	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Check repository issue is formatted correctly
 	if !strings.Contains(result, "HasReadme") {
@@ -150,8 +150,8 @@ func TestSummaryGenerator_Generate_MixedIssues(t *testing.T) {
 		found(model.Repository{}, "HasReadMe", "No README file found"),
 	}, zip)
 
-	sg := NewSummaryGenerator(data, "mixed-test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "mixed-test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Regular file issue
 	if !strings.Contains(result, "config.yaml: Found 'PASSWORD'") {
@@ -176,7 +176,7 @@ func TestSummaryGenerator_Generate_MixedIssues(t *testing.T) {
 }
 
 func TestFormatIssueItem_Regular(t *testing.T) {
-	item := IssueItem{
+	item := issueItem{
 		Subject: "test.txt",
 		Message: "Some issue",
 	}
@@ -190,7 +190,7 @@ func TestFormatIssueItem_Regular(t *testing.T) {
 }
 
 func TestFormatIssueItem_Archive(t *testing.T) {
-	item := IssueItem{
+	item := issueItem{
 		Subject: "archive.zip > inner/file.txt",
 		Message: "Found issue",
 	}
@@ -204,7 +204,7 @@ func TestFormatIssueItem_Archive(t *testing.T) {
 }
 
 func TestFormatIssueItem_Repository(t *testing.T) {
-	item := IssueItem{
+	item := issueItem{
 		Subject: "Repository",
 		Message: "No README found",
 	}
@@ -265,8 +265,8 @@ func TestTruncation_SameParentPath(t *testing.T) {
 	}
 	data := buildReport(msgs, zip)
 
-	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Should show 5 issues and truncation message
 	if !strings.Contains(result, "... and 5 more in") {
@@ -295,8 +295,8 @@ func TestTruncation_DifferentMessageTypes(t *testing.T) {
 	}
 	data := buildReport(msgs, zip)
 
-	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Should have two separate truncation messages (one per message type)
 	count := strings.Count(result, "... and")
@@ -327,8 +327,8 @@ func TestTruncation_SameMessageNormalized(t *testing.T) {
 	}
 	data := buildReport(msgs, zip)
 
-	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Should have ONE truncation message (normalized message groups them together)
 	count := strings.Count(result, "... and")
@@ -350,8 +350,8 @@ func TestTruncation_NoTruncationForSmallGroups(t *testing.T) {
 	}
 	data := buildReport(msgs)
 
-	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "Test intro text.", 5, 3)
+	result := sg.generate()
 
 	// Should NOT have truncation message
 	if strings.Contains(result, "... and") {
@@ -371,8 +371,8 @@ func TestSummaryGenerator_CustomIntroText(t *testing.T) {
 	data := buildReport(nil)
 
 	customIntro := "This is a custom intro message for the summary."
-	sg := NewSummaryGenerator(data, "test", customIntro, 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", customIntro, 5, 3)
+	result := sg.generate()
 
 	if !strings.Contains(result, customIntro) {
 		t.Errorf("Expected custom intro text in output, got:\n%s", result)
@@ -382,8 +382,8 @@ func TestSummaryGenerator_CustomIntroText(t *testing.T) {
 func TestSummaryGenerator_EmptyIntroText(t *testing.T) {
 	data := buildReport(nil)
 
-	sg := NewSummaryGenerator(data, "test", "", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "test", "", 5, 3)
+	result := sg.generate()
 
 	// Should start directly with the header when intro is empty
 	if !strings.HasPrefix(result, "=== Package Checker Scan Summary ===") {
@@ -402,8 +402,8 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 
 	t.Run("DefaultTruncation", func(t *testing.T) {
 		// With default settings (5, 3), should truncate to 5 + "... and 3 more"
-		sg := NewSummaryGenerator(data, "test", "", 5, 3)
-		result := sg.Generate()
+		sg := newSummaryGenerator(data, "test", "", 5, 3)
+		result := sg.generate()
 
 		if !strings.Contains(result, "... and 3 more in") {
 			t.Errorf("Expected truncation with default settings, got:\n%s", result)
@@ -412,8 +412,8 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 
 	t.Run("HigherMaxIssues", func(t *testing.T) {
 		// With maxIssues=10, should NOT truncate (only 8 issues)
-		sg := NewSummaryGenerator(data, "test", "", 10, 3)
-		result := sg.Generate()
+		sg := newSummaryGenerator(data, "test", "", 10, 3)
+		result := sg.generate()
 
 		if strings.Contains(result, "... and") {
 			t.Errorf("Should not truncate with maxIssues=10, got:\n%s", result)
@@ -422,8 +422,8 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 
 	t.Run("HigherMinGroupSize", func(t *testing.T) {
 		// With minGroupSize=10, should NOT truncate (group size 8 < 10)
-		sg := NewSummaryGenerator(data, "test", "", 5, 10)
-		result := sg.Generate()
+		sg := newSummaryGenerator(data, "test", "", 5, 10)
+		result := sg.generate()
 
 		if strings.Contains(result, "... and") {
 			t.Errorf("Should not truncate with minGroupSize=10, got:\n%s", result)
@@ -432,8 +432,8 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 
 	t.Run("LowerMaxIssues", func(t *testing.T) {
 		// With maxIssues=3, should truncate to 3 + "... and 5 more"
-		sg := NewSummaryGenerator(data, "test", "", 3, 3)
-		result := sg.Generate()
+		sg := newSummaryGenerator(data, "test", "", 3, 3)
+		result := sg.generate()
 
 		if !strings.Contains(result, "... and 5 more in") {
 			t.Errorf("Expected '... and 5 more' with maxIssues=3, got:\n%s", result)
@@ -452,7 +452,7 @@ func summaryFixture(s string) string {
 		found(localFile("dir"+s+"/b.txt"), "Check"+s, "msg"+s),
 		found(memberOf(arch, "inner"+s+".txt"), "Other", "found"+s),
 	}, arch)
-	return NewSummaryGenerator(data, "loc"+s, "Intro.", 1, 2).Generate()
+	return newSummaryGenerator(data, "loc"+s, "Intro.", 1, 2).generate()
 }
 
 // TestSummaryNeutralisesControls pins that untrusted values cannot put

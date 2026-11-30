@@ -372,7 +372,7 @@ func (c *CKANClient) ModifiedAt(ctx context.Context, packageID, token string) (s
 	}
 
 	// Exactly one match, or the probe cannot say which package it is looking at.
-	if n, ok := res.Count.Num(); !ok || n != 1 {
+	if n, ok := res.Count.number(); !ok || n != 1 {
 		return "", false, nil
 	}
 	if len(res.Results) != 1 || res.Results[0] == nil {

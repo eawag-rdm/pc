@@ -1155,8 +1155,8 @@ func (a *App) showSummaryModal() {
 	}
 
 	// Generate the summary
-	generator := NewSummaryGenerator(a.data, a.location, a.summaryIntroText, a.summaryMaxIssuesBeforeTruncation, a.summaryMinGroupSizeForTruncation)
-	summary := generator.Generate()
+	generator := newSummaryGenerator(a.data, a.location, a.summaryIntroText, a.summaryMaxIssuesBeforeTruncation, a.summaryMinGroupSizeForTruncation)
+	summary := generator.generate()
 
 	// Try to copy to clipboard
 	clipboardStatus := ""

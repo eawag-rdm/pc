@@ -123,8 +123,8 @@ func TestSummaryOmitsRuleNames(t *testing.T) {
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", ruleName),
 	})
 
-	sg := NewSummaryGenerator(data, "my-package", "We have analyzed your data package.", 5, 3)
-	result := sg.Generate()
+	sg := newSummaryGenerator(data, "my-package", "We have analyzed your data package.", 5, 3)
+	result := sg.generate()
 
 	if strings.Contains(result, ruleName) {
 		t.Errorf("Depositor summary leaked rule name %q, got:\n%s", ruleName, result)

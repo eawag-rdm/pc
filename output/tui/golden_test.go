@@ -76,9 +76,9 @@ func TestTUIGolden(t *testing.T) {
 	outputtest.Golden(t, "testdata/screen.golden", sb.String(), tuiNotes)
 }
 
-// TestSummaryGolden pins SummaryGenerator.Generate for the fixture, with the
+// TestSummaryGolden pins summaryGenerator.generate for the fixture, with the
 // default truncation settings.
 func TestSummaryGolden(t *testing.T) {
-	sg := NewSummaryGenerator(fixtureReport(), "/scan", "Intro.", 5, 3)
-	outputtest.Golden(t, "testdata/summary.golden", sg.Generate(), nil)
+	sg := newSummaryGenerator(fixtureReport(), "/scan", "Intro.", 5, 3)
+	outputtest.Golden(t, "testdata/summary.golden", sg.generate(), nil)
 }

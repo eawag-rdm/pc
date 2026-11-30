@@ -598,7 +598,7 @@ func TestPackageShowDecodesLeniently(t *testing.T) {
 			t.Errorf("%s = %q, want %q", field, tc.got, tc.want)
 		}
 	}
-	if !pkg.Status.Empty() || !pkg.Name.Empty() || pkg.Embargo.Empty() {
+	if !pkg.Status.empty() || !pkg.Name.empty() || pkg.Embargo.empty() {
 		t.Errorf("Empty: null and absent are empty, an object is not")
 	}
 	if len(pkg.Author) != 2 || pkg.Author[0] != "a" || pkg.Author[1] != "b" {
@@ -611,7 +611,7 @@ func TestPackageShowDecodesLeniently(t *testing.T) {
 	if _, ok := res.Name.Str(); ok || res.Name.Text() != "7" {
 		t.Errorf("name 7 must read as text %q but not as a string", res.Name.Text())
 	}
-	if _, ok := res.Size.Num(); ok {
+	if _, ok := res.Size.number(); ok {
 		t.Error("size \"12\" is not a number")
 	}
 }
@@ -647,7 +647,7 @@ func TestPackageShowExactKeys(t *testing.T) {
 	if got := res.URL.Text(); got != "u" {
 		t.Errorf("url = %q, want %q", got, "u")
 	}
-	if n, ok := res.Size.Num(); !ok || n != 1 {
+	if n, ok := res.Size.number(); !ok || n != 1 {
 		t.Errorf("size = %v, %v, want 1", n, ok)
 	}
 	if got := res.Name.Text(); got != "m" {

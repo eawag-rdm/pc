@@ -145,8 +145,8 @@ func (v Value) Str() (string, bool) {
 	return v.str, v.kind == kindString
 }
 
-// Num returns the value and true when CKAN sent a number.
-func (v Value) Num() (float64, bool) {
+// number returns the value and true when CKAN sent a number.
+func (v Value) number() (float64, bool) {
 	return v.num, v.kind == kindNumber
 }
 
@@ -159,8 +159,8 @@ func (v Value) Text() string {
 	return v.str
 }
 
-// Empty reports whether the field is absent, null or the empty string.
-func (v Value) Empty() bool {
+// empty reports whether the field is absent, null or the empty string.
+func (v Value) empty() bool {
 	return v.kind == kindAbsent || v.kind == kindNull || (v.kind == kindString && v.str == "")
 }
 
