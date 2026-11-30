@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -38,13 +39,24 @@ const deadCKAN = "http://127.0.0.1:1"
 
 // serverConfig writes a pc.toml of serverLines in its [server] section, then
 // rules, then a CKAN collector at ckanURL over a fresh storage directory, and
-// returns a Config that serves it on 127.0.0.1:0.
-func serverConfig(t *testing.T, serverLines, rules, ckanURL string) Config {
+// returns it loaded, to serve on 127.0.0.1:0, with its path.
+func serverConfig(t *testing.T, serverLines, rules, ckanURL string) (*config.Config, string) {
 	t.Helper()
-	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "pc.toml"), []byte("[server]\n"+serverLines+"\n"+rules+
+	return loadConfig(t, testkit.WriteFile(t, filepath.Join(t.TempDir(), "pc.toml"), []byte("[server]\n"+serverLines+"\n"+rules+
 		"[collector.CkanCollector]\n"+
-		"attrs = {url = \""+ckanURL+"\", token = \"\", verify = false, ckan_storage_path = \""+t.TempDir()+"\"}\n"))
-	return Config{Address: "127.0.0.1:0", ConfigPath: path}
+		"attrs = {url = \""+ckanURL+"\", token = \"\", verify = false, ckan_storage_path = \""+t.TempDir()+"\"}\n")))
+}
+
+// loadConfig loads the pc.toml at path, to serve on 127.0.0.1:0, and returns
+// it with its path.
+func loadConfig(t *testing.T, path string) (*config.Config, string) {
+	t.Helper()
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server.ListenAddress = "127.0.0.1:0"
+	return cfg, path
 }
 
 // waitListening blocks until addr accepts a TCP connection, giving tests a
@@ -95,7 +107,7 @@ func TestNew_ScrubsConfigToken(t *testing.T) {
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"toml-secret\", verify = false, ckan_storage_path = \"" + dir + "\"}\n"
 	testkit.WriteFile(t, path, []byte(contents))
 
-	srv, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
+	srv, err := New(loadConfig(t, path))
 	if err != nil {
 		t.Fatalf("New failed: %v", err)
 	}
@@ -118,7 +130,7 @@ func TestNew_MissingCKANAttr_FailsAtBoot(t *testing.T) {
 		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false}\n"
 	testkit.WriteFile(t, path, []byte(contents))
 
-	_, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
+	_, err := New(loadConfig(t, path))
 	if err == nil {
 		t.Fatal("expected New to fail at boot for missing CkanCollector attrs")
 	}
@@ -172,14 +184,14 @@ func TestNew_ResultCacheWipeFailure_FailsAtBoot(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	cacheDir := t.TempDir()
-	cfg := serverConfig(t, `resultCacheDir = "`+cacheDir+`"`, testChecksTOML, deadCKAN)
+	cfg, path := serverConfig(t, `resultCacheDir = "`+cacheDir+`"`, testChecksTOML, deadCKAN)
 	// r-x: the entries subdir cannot be created (nor removed once it exists).
 	if err := os.Chmod(cacheDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(cacheDir, 0o700) })
 
-	_, err := New(cfg)
+	_, err := New(cfg, path)
 	if err == nil {
 		t.Fatal("expected New to fail at boot when the result cache cannot be cleared")
 	}
@@ -337,12 +349,12 @@ func TestNew_WriteTimeout_ExceedsRequestTimeout(t *testing.T) {
 // requestTimeoutSeconds set, the WriteTimeout falls back to the default request
 // timeout plus the margin (so the invariant holds for the default too).
 func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
-	cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
-	srv, err := New(cfg)
+	cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
+	srv, err := New(cfg, path)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if want := defaultRequestTimeout + writeTimeoutMargin; srv.httpServer.WriteTimeout != want {
+	if want := time.Duration(config.DefaultServerRequestTimeoutSeconds)*time.Second + writeTimeoutMargin; srv.httpServer.WriteTimeout != want {
 		t.Errorf("WriteTimeout = %s, want default+margin = %s", srv.httpServer.WriteTimeout, want)
 	}
 }
@@ -353,8 +365,8 @@ func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
 // raises the drain with it. A fixed drain would cut a long analysis short.
 func TestServer_DrainTimeout(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
-		cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
-		srv, err := New(cfg)
+		cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
+		srv, err := New(cfg, path)
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -389,9 +401,9 @@ func TestServer_BindFailure_ReturnsError(t *testing.T) {
 	defer ln.Close()
 	addr := ln.Addr().String()
 
-	cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
-	cfg.Address = addr
-	srv, err := New(cfg)
+	cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
+	cfg.Server.ListenAddress = addr
+	srv, err := New(cfg, path)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -416,8 +428,8 @@ func TestServer_BindFailure_ReturnsError(t *testing.T) {
 // causes ListenAndServe to return http.ErrServerClosed (the value main treats as
 // the non-fatal, expected path).
 func TestServer_CleanShutdown_ReturnsErrServerClosed(t *testing.T) {
-	cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
-	srv, err := New(cfg)
+	cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
+	srv, err := New(cfg, path)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

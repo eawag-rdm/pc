@@ -70,7 +70,7 @@ func TestExtractToken_MalformedHeader_InvalidRequest(t *testing.T) {
 
 			req := httptest.NewRequest("POST", "/test", nil)
 			req.Header.Set("Authorization", h)
-			req = withRequestContext(req, "REQ-MALFORMED", DefaultContactMessage)
+			req = withRequestContext(req, "REQ-MALFORMED", config.DefaultServerContactMessage)
 			rr := httptest.NewRecorder()
 
 			handler.ServeHTTP(rr, req)
@@ -167,7 +167,7 @@ func TestAccessLog_NeverLogsToken(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, secret))
-	req = withRequestContext(req, "REQ-LOG", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-LOG", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
 	handler.AccessLog(inner).ServeHTTP(rr, req)
@@ -434,7 +434,7 @@ func TestEnforceKnownRoutes_UnknownPath(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/nope", nil)
-	req = withRequestContext(req, "REQ-404", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-404", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	EnforceKnownRoutes(inner).ServeHTTP(rr, req)
 
@@ -458,7 +458,7 @@ func TestEnforceKnownRoutes_WrongMethod(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/analyze", nil)
-	req = withRequestContext(req, "REQ-405", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-405", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	EnforceKnownRoutes(inner).ServeHTTP(rr, req)
 
@@ -508,7 +508,7 @@ func TestDraining_RejectsNewRequests(t *testing.T) {
 
 	// Before draining: request passes through.
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	req = withRequestContext(req, "REQ-OK", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-OK", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	guarded.ServeHTTP(rr, req)
 	if !called || rr.Code != http.StatusOK {
@@ -519,7 +519,7 @@ func TestDraining_RejectsNewRequests(t *testing.T) {
 	h.BeginDraining()
 	called = false
 	req = httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	req = withRequestContext(req, "REQ-DRAIN", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-DRAIN", config.DefaultServerContactMessage)
 	rr = httptest.NewRecorder()
 	guarded.ServeHTTP(rr, req)
 
@@ -563,7 +563,7 @@ func TestAccessLog_SkipsSuccessfulProbes(t *testing.T) {
 			})
 
 			req := httptest.NewRequest("GET", tt.path, nil)
-			req = withRequestContext(req, "REQ-PROBE", DefaultContactMessage)
+			req = withRequestContext(req, "REQ-PROBE", config.DefaultServerContactMessage)
 			rr := httptest.NewRecorder()
 			handler.AccessLog(inner).ServeHTTP(rr, req)
 
@@ -618,7 +618,7 @@ func TestAccessLog_RealIP(t *testing.T) {
 			if tt.header != "" {
 				req.Header.Set("X-Real-IP", tt.header)
 			}
-			req = withRequestContext(req, "REQ-REALIP", DefaultContactMessage)
+			req = withRequestContext(req, "REQ-REALIP", config.DefaultServerContactMessage)
 			handler.AccessLog(inner).ServeHTTP(httptest.NewRecorder(), req)
 
 			mu.Lock()
@@ -645,29 +645,14 @@ func TestAccessLog_RealIP(t *testing.T) {
 }
 
 // allowlistHandler builds a handler whose allow-list holds the given CIDRs. srv
-// is required (NewHandler builds a limiter only from a present [server] section)
-// and its proxy trust is wired into the limiter exactly as server.New does it,
-// so the rows that send a header run against LIVE header trust: a gate that
-// consulted the limiter's derivation would admit the header address there.
+// carries the [server] settings, and newHandler wires its proxy trust into the
+// limiter as in production, so the rows that send a header run against LIVE
+// header trust: a gate that consulted the limiter's derivation would admit the
+// header address there.
 func allowlistHandler(t *testing.T, srv *config.ServerConfig, cidrs ...string) *Handler {
 	t.Helper()
-	if srv == nil {
-		t.Fatal("allowlistHandler needs a [server] config; without one no limiter is built")
-	}
-	h := testHandler(&config.Config{Server: srv}, discardLogger())
-	if h.limiter != nil {
-		proxies, err := parsePrefixList("trustedProxies", srv.TrustedProxies)
-		if err != nil {
-			t.Fatalf("parsePrefixList(trustedProxies, %q): %v", srv.TrustedProxies, err)
-		}
-		h.limiter.trustedProxies = proxies
-	}
-	prefixes, err := parsePrefixList("allowedClients", cidrs)
-	if err != nil {
-		t.Fatalf("parsePrefixList(allowedClients, %q): %v", cidrs, err)
-	}
-	h.allowedClients = prefixes
-	return h
+	srv.AllowedClients = cidrs
+	return testHandler(&config.Config{Server: srv}, discardLogger())
 }
 
 // TestEnforceClientAllowlist_PeerAddress asserts which client the gate admits.
@@ -746,7 +731,7 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 			if tt.realIP != "" {
 				req.Header.Set("X-Real-IP", tt.realIP)
 			}
-			req = withRequestContext(req, "REQ-ALLOWLIST", DefaultContactMessage)
+			req = withRequestContext(req, "REQ-ALLOWLIST", config.DefaultServerContactMessage)
 			rr := httptest.NewRecorder()
 			h.enforceClientAllowlist(inner).ServeHTTP(rr, req)
 
@@ -778,7 +763,7 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 			})
 			req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
 			req.RemoteAddr = remoteAddr
-			req = withRequestContext(req, "REQ-NOLIMITER", DefaultContactMessage)
+			req = withRequestContext(req, "REQ-NOLIMITER", config.DefaultServerContactMessage)
 			rr := httptest.NewRecorder()
 			h.enforceClientAllowlist(inner).ServeHTTP(rr, req)
 			return called, rr.Code

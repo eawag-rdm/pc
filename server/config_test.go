@@ -7,56 +7,6 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-func TestConfig_Validate(t *testing.T) {
-	tests := []struct {
-		name    string
-		config  Config
-		wantErr bool
-	}{
-		{
-			name: "valid config",
-			config: Config{
-				Address:    ":8080",
-				ConfigPath: "/path/to/pc.toml",
-			},
-			wantErr: false,
-		},
-		{
-			name: "address optional (comes from TOML)",
-			config: Config{
-				Address:    "",
-				ConfigPath: "/path/to/pc.toml",
-			},
-			wantErr: false,
-		},
-		{
-			name: "missing config path",
-			config: Config{
-				Address:    ":8080",
-				ConfigPath: "",
-			},
-			wantErr: true,
-		},
-		{
-			name: "config path required even with address",
-			config: Config{
-				Address:    "",
-				ConfigPath: "",
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.config.Validate()
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 // validServerConfig returns a [server] config with all-valid defaults that
 // validateServerSettings must accept; tests mutate one field to assert rejection.
 func validServerConfig() *config.ServerConfig {
@@ -72,19 +22,6 @@ func validServerConfig() *config.ServerConfig {
 		LogClientIP:               true,
 		RequestTimeoutSeconds:     config.DefaultServerRequestTimeoutSeconds,
 		CKANRequestTimeoutSeconds: config.DefaultServerCKANRequestTimeoutSeconds,
-	}
-}
-
-func TestConfig_ListenAddress(t *testing.T) {
-	pc := &config.Config{Server: &config.ServerConfig{ListenAddress: "0.0.0.0:9000"}}
-
-	// Override wins when set (test injection).
-	if got := (Config{Address: "127.0.0.1:1234"}).ListenAddress(pc); got != "127.0.0.1:1234" {
-		t.Errorf("override not honored: got %q", got)
-	}
-	// Falls back to the TOML value when no override (production).
-	if got := (Config{}).ListenAddress(pc); got != "0.0.0.0:9000" {
-		t.Errorf("TOML fallback not used: got %q", got)
 	}
 }
 
@@ -159,7 +96,8 @@ func TestValidateServerSettings(t *testing.T) {
 			if tt.mutate != nil {
 				tt.mutate(s)
 			}
-			err := validateServerSettings(&config.Config{Server: s}, tt.addr)
+			s.ListenAddress = tt.addr
+			err := validateServerSettings(&config.Config{Server: s})
 			if (err != nil) != tt.wantErr {
 				t.Errorf("validateServerSettings() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -167,7 +105,7 @@ func TestValidateServerSettings(t *testing.T) {
 	}
 
 	t.Run("nil server config", func(t *testing.T) {
-		if err := validateServerSettings(&config.Config{}, "127.0.0.1:8080"); err == nil {
+		if err := validateServerSettings(&config.Config{}); err == nil {
 			t.Error("expected error for nil Server config")
 		}
 	})

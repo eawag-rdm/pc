@@ -411,7 +411,7 @@ func rateRequest(mw http.Handler, remoteAddr string, header http.Header) *httpte
 	for k, v := range header {
 		req.Header[k] = v
 	}
-	req = withRequestContext(req, "REQ-RL", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-RL", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	mw.ServeHTTP(rr, req)
 	return rr
@@ -605,7 +605,7 @@ func TestRateLimit_BusyAndAbandonedCostNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil).WithContext(ctx)
 	req.RemoteAddr = "192.0.2.3:1111"
-	req = withRequestContext(req, "REQ-GONE", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-GONE", config.DefaultServerContactMessage)
 	waited := make(chan struct{})
 	go func() {
 		defer close(waited)
@@ -639,7 +639,7 @@ func TestRateLimit_CacheHitIsFree(t *testing.T) {
 
 	do := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{"package_id":"golden-pkg"}`))
-		req = withRequestContext(req, "REQ-CACHE", DefaultContactMessage)
+		req = withRequestContext(req, "REQ-CACHE", config.DefaultServerContactMessage)
 		req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 		rr := httptest.NewRecorder()
 		mw.ServeHTTP(rr, req)
@@ -674,7 +674,7 @@ func TestHandler_Analyze_CacheHitSkipsTheSlot(t *testing.T) {
 
 	do := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{"package_id":"golden-pkg"}`))
-		req = withRequestContext(req, "REQ-SLOT", DefaultContactMessage)
+		req = withRequestContext(req, "REQ-SLOT", config.DefaultServerContactMessage)
 		req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 		rr := httptest.NewRecorder()
 		h.Analyze(rr, req)
@@ -714,7 +714,7 @@ func slotTestHandler(t *testing.T) (h *Handler, logged func() string) {
 // analyzeVia sends one analyze request with body through mw.
 func analyzeVia(mw http.Handler, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(body))
-	req = withRequestContext(req, "REQ-SLOT", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-SLOT", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	mw.ServeHTTP(rr, req)
 	return rr
@@ -826,7 +826,7 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-HOLD", DefaultContactMessage)
+			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-HOLD", config.DefaultServerContactMessage)
 			mw.ServeHTTP(httptest.NewRecorder(), req)
 		}()
 		<-entered // holder is inside the handler, owns the slot
@@ -835,7 +835,7 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 		rr := httptest.NewRecorder()
 		waiterDone := make(chan struct{})
 		go func() {
-			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-WAIT", DefaultContactMessage)
+			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-WAIT", config.DefaultServerContactMessage)
 			mw.ServeHTTP(rr, req)
 			close(waiterDone)
 		}()
@@ -887,13 +887,13 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-HOLD", DefaultContactMessage)
+			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-HOLD", config.DefaultServerContactMessage)
 			mw.ServeHTTP(httptest.NewRecorder(), req)
 		}()
 		<-entered
 
 		// The second request waits out the busy-wait window and is rejected.
-		req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-BUSY", DefaultContactMessage)
+		req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-BUSY", config.DefaultServerContactMessage)
 		rr := httptest.NewRecorder()
 		done := make(chan struct{})
 		go func() {

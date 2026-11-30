@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/eawag-rdm/pc/config"
 )
 
 // expectOneAlert asserts the next alert on got carries wantCode and no second
@@ -50,7 +52,7 @@ func TestRenderError_AlertsOnlyOnServerFaults(t *testing.T) {
 			a, got := newRecordingAlerter(t, nil)
 
 			req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-			req = withRequestContext(req, "REQ-"+tc.code, DefaultContactMessage)
+			req = withRequestContext(req, "REQ-"+tc.code, config.DefaultServerContactMessage)
 			req = req.WithContext(withAlerter(req.Context(), a))
 			rr := httptest.NewRecorder()
 
@@ -78,7 +80,7 @@ func TestRenderError_CooldownGateSeesPackageID(t *testing.T) {
 
 	fault := func() {
 		req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-		req = withRequestContext(req, "REQ-COOLDOWN", DefaultContactMessage)
+		req = withRequestContext(req, "REQ-COOLDOWN", config.DefaultServerContactMessage)
 		req = req.WithContext(withAlerter(req.Context(), a))
 		// Exactly what AccessLog installs and Analyze writes in production.
 		req = withPackageIDHolder(req)
@@ -107,7 +109,7 @@ func TestRenderError_CooldownGateSeesPackageID(t *testing.T) {
 // exercised in isolation). alerterFromContext returns nil; Notify is nil-safe.
 func TestRenderError_NoAlerterIsNoOp(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	req = withRequestContext(req, "REQ-NOALERTER", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-NOALERTER", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 
 	// Must not panic even though no alerter is in the context.
@@ -126,7 +128,7 @@ func TestRenderError_NoAlerterIsNoOp(t *testing.T) {
 func TestRecover_PanicFiresExactlyOneAlert(t *testing.T) {
 	a, got := newRecordingAlerter(t, nil)
 
-	h := &Handler{logger: discardLogger(), contactMsg: DefaultContactMessage, alerter: a}
+	h := &Handler{logger: discardLogger(), contactMsg: config.DefaultServerContactMessage, alerter: a}
 
 	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("kaboom")

@@ -33,7 +33,7 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 	if err != nil {
 		t.Fatalf("load test config: %v", err)
 	}
-	cfg.Server = &config.ServerConfig{ContactMessage: DefaultContactMessage, LogClientIP: true}
+	cfg.Server = &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true}
 	cfg.CKAN.URL = server.URL
 	cfg.CKAN.Verify = false
 	cfg.CKAN.StoragePath = storage
@@ -59,7 +59,7 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 	handler := testHandler(pcConfig, logger)
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
-	req = withRequestContext(req, "REQ-DIAG", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-DIAG", config.DefaultServerContactMessage)
 	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 	rec := httptest.NewRecorder()
 	handler.Analyze(rec, req)
@@ -120,7 +120,7 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 	handler := testHandler(pcConfig, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
-	req = withRequestContext(req, "REQ-RULES", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-RULES", config.DefaultServerContactMessage)
 	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 	rec := httptest.NewRecorder()
 	handler.Analyze(rec, req)

@@ -34,7 +34,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// testPlan compiles the rule plan NewHandler requires, the way server.New does
+// testPlan compiles the rule plan newHandler requires, the way server.New does
 // at boot. A handler test that never analyses still needs one: a nil plan would
 // dispatch nothing and report every package clean. Configs built without a
 // [general] section get the shipped defaults, which is what checks.Compile
@@ -77,8 +77,24 @@ func testHandler(pcConfig *config.Config, logger *slog.Logger) *Handler {
 }
 
 // testHandlerWithPlan builds the handler for pcConfig and plan, with the CKAN
-// client server.New builds when the config names a CKAN.
+// client server.New builds when the config names a CKAN. A test config leaves
+// out the [server] settings it does not care about: a missing section gets
+// unlimited rate budgets and client IP logging, and zero timeouts and busy
+// wait get the parser's defaults, in pcConfig itself.
 func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan) *Handler {
+	if pcConfig.Server == nil {
+		pcConfig.Server = &config.ServerConfig{LogClientIP: true, MaxTrackedRateKeys: config.DefaultServerMaxTrackedRateKeys}
+	}
+	s := pcConfig.Server
+	if s.AnalysisBusyWaitSeconds == 0 {
+		s.AnalysisBusyWaitSeconds = config.DefaultServerAnalysisBusyWaitSeconds
+	}
+	if s.RequestTimeoutSeconds == 0 {
+		s.RequestTimeoutSeconds = config.DefaultServerRequestTimeoutSeconds
+	}
+	if s.CKANRequestTimeoutSeconds == 0 {
+		s.CKANRequestTimeoutSeconds = config.DefaultServerCKANRequestTimeoutSeconds
+	}
 	var ckan *sources.CKANClient
 	if pcConfig.CKAN != nil && pcConfig.CKAN.URL != "" {
 		var err error
@@ -86,7 +102,11 @@ func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *che
 			panic("server test client: " + err.Error())
 		}
 	}
-	return NewHandler(pcConfig, logger, plan, ckan)
+	h, err := newHandler(pcConfig, logger, plan, ckan)
+	if err != nil {
+		panic("server test handler: " + err.Error())
+	}
+	return h
 }
 
 // discardLogger returns a slog logger that throws away output, for tests that
@@ -109,7 +129,7 @@ func withRequestContext(req *http.Request, requestID, contact string) *http.Requ
 func TestNewHandler_NilPlanPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Fatal("NewHandler must panic on a nil plan")
+			t.Fatal("newHandler must panic on a nil plan")
 		}
 	}()
 	testHandlerWithPlan(&config.Config{}, discardLogger(), nil)
@@ -158,7 +178,7 @@ func TestHandler_Analyze_MissingPackageID(t *testing.T) {
 
 	body := bytes.NewBufferString(`{}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-MISSING", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-MISSING", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
 	handler.Analyze(rr, req)
@@ -177,7 +197,7 @@ func TestHandler_Analyze_InvalidJSON(t *testing.T) {
 
 	body := bytes.NewBufferString(`{invalid json}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-BADJSON", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-BADJSON", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
 	handler.Analyze(rr, req)
@@ -198,7 +218,7 @@ func TestHandler_Analyze_NoCKANURL(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"package_id": "test-package"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-NOURL", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-NOURL", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
 	handler.Analyze(rr, req)
@@ -351,7 +371,7 @@ func ckanPCConfig(ckanURL string) *config.Config {
 			MaxTotalArchiveMemory:  100 * 1024 * 1024,
 			MaxContentScanFileSize: 20 * 1024 * 1024,
 		},
-		Server: &config.ServerConfig{ContactMessage: DefaultContactMessage, LogClientIP: true},
+		Server: &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true},
 		Rules: []config.RuleSpec{{
 			Name: "HasReadme", Check: "HasReadme", Enabled: true,
 			Params: []map[string]interface{}{
@@ -376,7 +396,7 @@ func TestHandler_Analyze_NoUploadResources_OK(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"package_id": "empty-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-NOFILES", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-NOFILES", config.DefaultServerContactMessage)
 	ctx := context.WithValue(req.Context(), CKANTokenKey, "tok-abc")
 	req = req.WithContext(ctx)
 
@@ -482,7 +502,7 @@ func TestHandler_Analyze_NoTokenBleed(t *testing.T) {
 			defer wg.Done()
 			body := bytes.NewBufferString(`{"package_id":"` + pkgs[i] + `"}`)
 			req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-			req = withRequestContext(req, "REQ-"+pkgs[i], DefaultContactMessage)
+			req = withRequestContext(req, "REQ-"+pkgs[i], config.DefaultServerContactMessage)
 			req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, tokens[i]))
 			rr := httptest.NewRecorder()
 			handler.Analyze(rr, req)
@@ -589,7 +609,7 @@ func TestHandler_Analyze_NoToken_PublicPath(t *testing.T) {
 	body := bytes.NewBufferString(`{"package_id": "public-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 	// No CKANTokenKey in the context: this is the anonymous / public path.
-	req = withRequestContext(req, "REQ-PUBLIC", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-PUBLIC", config.DefaultServerContactMessage)
 
 	rr := httptest.NewRecorder()
 	handler.Analyze(rr, req)
@@ -625,7 +645,7 @@ func TestAccessLog_RecordsPackageID(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"package_id": "log-me-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-ACCESSLOG", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-ACCESSLOG", config.DefaultServerContactMessage)
 	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 
 	rr := httptest.NewRecorder()
@@ -664,7 +684,7 @@ func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 	if err != nil {
 		t.Fatalf("load test config: %v", err)
 	}
-	cfg.Server = &config.ServerConfig{ContactMessage: DefaultContactMessage, LogClientIP: true}
+	cfg.Server = &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true}
 	cfg.CKAN.URL = server.URL
 	cfg.CKAN.Verify = false
 	cfg.CKAN.StoragePath = storage
@@ -690,7 +710,7 @@ func TestHandler_Analyze_ConcurrentPDF_RaceClean(t *testing.T) {
 			defer wg.Done()
 			body := bytes.NewBufferString(`{"package_id":"pdf-pkg"}`)
 			req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-			req = withRequestContext(req, fmt.Sprintf("REQ-PDF-%d", i), DefaultContactMessage)
+			req = withRequestContext(req, fmt.Sprintf("REQ-PDF-%d", i), config.DefaultServerContactMessage)
 			req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 			rr := httptest.NewRecorder()
 			handler.Analyze(rr, req)
@@ -802,7 +822,7 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 	// the id-injection assertion below is meaningful.
 	body2 := bytes.NewBufferString(`{"package_id":"cache-pkg"}`)
 	req2 := httptest.NewRequest("POST", "/api/v1/analyze", body2)
-	req2 = withRequestContext(req2, "REQ-SECOND", DefaultContactMessage)
+	req2 = withRequestContext(req2, "REQ-SECOND", config.DefaultServerContactMessage)
 	req2 = req2.WithContext(context.WithValue(req2.Context(), CKANTokenKey, token))
 	rr2 := httptest.NewRecorder()
 	handler.Analyze(rr2, req2)
@@ -1309,7 +1329,7 @@ func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"package_id":"cancel-cache-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-CANCEL-CACHE", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-CANCEL-CACHE", config.DefaultServerContactMessage)
 	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
@@ -1464,7 +1484,7 @@ func TestHandler_Analyze_MetadataInResponse(t *testing.T) {
 func analyzeWithToken(handler *Handler, packageID, token string) *httptest.ResponseRecorder {
 	body := bytes.NewBufferString(`{"package_id":` + mustJSON(packageID) + `}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-"+packageID, DefaultContactMessage)
+	req = withRequestContext(req, "REQ-"+packageID, config.DefaultServerContactMessage)
 	if token != "" {
 		req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, token))
 	}
@@ -1708,7 +1728,7 @@ func TestHandler_Analyze_UnusableCKANBody(t *testing.T) {
 
 			body := bytes.NewBufferString(`{"package_id":"garbage-pkg"}`)
 			req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-			req = withRequestContext(req, "REQ-UNUSABLE", DefaultContactMessage)
+			req = withRequestContext(req, "REQ-UNUSABLE", config.DefaultServerContactMessage)
 			req = req.WithContext(withAlerter(req.Context(), a))
 			req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 			rr := httptest.NewRecorder()
@@ -1815,7 +1835,7 @@ func TestHandler_Analyze_BodyTooLarge(t *testing.T) {
 
 	huge := `{"package_id":"` + strings.Repeat("a", 8000) + `"}`
 	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(huge))
-	req = withRequestContext(req, "REQ-HUGE", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-HUGE", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	handler.Analyze(rr, req)
 
@@ -1886,7 +1906,7 @@ func TestHandler_Analyze_ClientCancelled_ServiceBusy(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"package_id":"cancel-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-CANCEL", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-CANCEL", config.DefaultServerContactMessage)
 	req = req.WithContext(context.WithValue(req.Context(), CKANTokenKey, "tok"))
 
 	// Pre-cancel the request context: simulate the client disconnecting before /
@@ -2120,7 +2140,7 @@ func TestHandler_Analyze_SlowCKAN_TimesOutAsUnavailable(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"package_id": "slow-pkg"}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-SLOWCKAN", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-SLOWCKAN", config.DefaultServerContactMessage)
 
 	start := time.Now()
 	rr := httptest.NewRecorder()

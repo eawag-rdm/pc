@@ -34,25 +34,15 @@ func paddedRequestTimeout(cfg *config.Config) time.Duration {
 type Server struct {
 	httpServer *http.Server
 	pcConfig   *config.Config
-	serverCfg  Config
+	configPath string // where pcConfig was loaded from, for the startup log
 	handler    *Handler
 }
 
-// New creates a new server instance. Side effect when the result cache is
-// enabled ([server] resultCacheDir): the cache's entries subdirectory is
-// deleted and recreated here, and a failure to do so fails the construction.
-func New(cfg Config) (*Server, error) {
-	// Validate configuration
-	if err := cfg.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid server configuration: %w", err)
-	}
-
-	// Load PC configuration
-	pcConfig, err := cfg.LoadPCConfig()
-	if err != nil {
-		return nil, fmt.Errorf("failed to load PC config: %w", err)
-	}
-
+// New creates a new server instance from the PC config loaded from
+// configPath. Side effect when the result cache is enabled ([server]
+// resultCacheDir): the cache's entries subdirectory is deleted and recreated
+// here, and a failure to do so fails the construction.
+func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	// Fail fast at boot if the required CkanCollector attrs are missing or
 	// wrong-typed (spec §5): otherwise a bad/absent TOML key only surfaces as an
 	// opaque internal_error 500 on the FIRST /analyze request. Catching it here
@@ -72,21 +62,10 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
-	// Resolve the listen address from the [server] config (the server takes no
-	// flags) and fail fast if it - or any other [server] setting - is invalid,
-	// so a bad value is caught at boot rather than at bind time or per request.
-	listenAddr := cfg.ListenAddress(pcConfig)
-	if err := validateServerSettings(pcConfig, listenAddr); err != nil {
-		return nil, fmt.Errorf("invalid PC config: %w", err)
-	}
-	// Reading pcConfig.Server here is safe only because validateServerSettings
-	// above has already rejected a nil [server] section.
-	allowedClients, err := parsePrefixList("allowedClients", pcConfig.Server.AllowedClients)
-	if err != nil {
-		return nil, fmt.Errorf("invalid PC config: %w", err)
-	}
-	trustedProxies, err := parsePrefixList("trustedProxies", pcConfig.Server.TrustedProxies)
-	if err != nil {
+	// The listen address comes from the [server] config (the server takes no
+	// flags); fail fast if it - or any other [server] setting - is invalid, so
+	// a bad value is caught at boot rather than at bind time or per request.
+	if err := validateServerSettings(pcConfig); err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
@@ -95,21 +74,19 @@ func New(cfg Config) (*Server, error) {
 	// records (convertScanDiagnostics).
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
+	handler, err := newHandler(pcConfig, logger, plan, ckan)
+	if err != nil {
+		return nil, err
+	}
+
 	// The TOML collector token is CLI-only. Blank it so the server can never
 	// authenticate upstream with it: per-request Bearer tokens (or anonymous
 	// access) are the only auth paths (see scrubConfigToken).
 	scrubConfigToken(pcConfig)
 	logger.Info("ignoring [collector.CkanCollector] token: the server authenticates CKAN calls with per-request Bearer tokens only")
-
-	// Create handler
-	handler := NewHandler(pcConfig, logger, plan, ckan)
-	handler.allowedClients = allowedClients
-	if len(allowedClients) > 0 {
-		logger.Info("client allow-list enabled", slog.Int("entries", len(allowedClients)))
+	if len(handler.allowedClients) > 0 {
+		logger.Info("client allow-list enabled", slog.Int("entries", len(handler.allowedClients)))
 	}
-	// NewHandler builds the limiter without proxy trust, so the prefixes parsed
-	// above are installed here: the [server] strings are parsed exactly once.
-	handler.limiter.trustedProxies = trustedProxies
 
 	// Optional per-package result cache (§ result caching): keyed on CKAN's
 	// metadata_modified, and cleared here at startup. A changed config or
@@ -184,7 +161,7 @@ func New(cfg Config) (*Server, error) {
 
 	return &Server{
 		httpServer: &http.Server{
-			Addr:              listenAddr,
+			Addr:              pcConfig.Server.ListenAddress,
 			Handler:           chain,
 			ReadTimeout:       30 * time.Second,
 			ReadHeaderTimeout: 10 * time.Second, // slowloris guard (§9)
@@ -192,9 +169,9 @@ func New(cfg Config) (*Server, error) {
 			IdleTimeout:       120 * time.Second,
 			MaxHeaderBytes:    1 << 20, // 1 MiB header cap (§9)
 		},
-		pcConfig:  pcConfig,
-		serverCfg: cfg,
-		handler:   handler,
+		pcConfig:   pcConfig,
+		configPath: configPath,
+		handler:    handler,
 	}, nil
 }
 
@@ -210,11 +187,8 @@ func (s *Server) DrainTimeout() time.Duration {
 // ListenAndServe starts the HTTP server
 func (s *Server) ListenAndServe() error {
 	log.Printf("PC Server starting on %s", s.httpServer.Addr)
-	log.Printf("PC Config loaded from: %s", s.serverCfg.ConfigPath)
-
-	if s.pcConfig != nil && s.pcConfig.CKAN != nil && s.pcConfig.CKAN.URL != "" {
-		log.Printf("CKAN URL: %s", s.pcConfig.CKAN.URL)
-	}
+	log.Printf("PC Config loaded from: %s", s.configPath)
+	log.Printf("CKAN URL: %s", s.pcConfig.CKAN.URL)
 
 	return s.httpServer.ListenAndServe()
 }

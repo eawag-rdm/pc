@@ -60,17 +60,10 @@ func main() {
 	}
 	log.Printf("CPU budget: %d %s ([general] maxCores %d)", budget, noun, maxCores)
 
-	// Create server configuration. The listen address comes from the TOML
-	// ([server] listenAddress), not a flag, so Address is left empty here.
-	// The config read above is handed in so the cap and the rules come from one read; ConfigPath
-	// stays set for logging and any path-based re-read.
-	cfg := server.Config{
-		ConfigPath: *configPath,
-		PCConfig:   pcConfig,
-	}
-
-	// Create server
-	srv, err := server.New(cfg)
+	// Create the server from the config read above, so the cap and the rules
+	// come from one read. The listen address comes from the TOML ([server]
+	// listenAddress), not a flag; the path is for the startup log.
+	srv, err := server.New(pcConfig, *configPath)
 	if err != nil {
 		log.Fatalf("Failed to create server: %v", err)
 	}

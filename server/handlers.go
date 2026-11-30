@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -25,14 +26,6 @@ const maxAnalyzeBodyBytes = 4 << 10 // 4 KiB
 
 // serverVersion is reported by /health and /ready.
 const serverVersion = "1.0.0"
-
-// The fallback timeouts (applied only when the config or its Server section is
-// nil, i.e. hand-built configs in tests - ParseConfig always sets both fields)
-// derive from the same config defaults, so there is one source of truth.
-const (
-	defaultRequestTimeout     = time.Duration(config.DefaultServerRequestTimeoutSeconds) * time.Second
-	defaultCKANRequestTimeout = time.Duration(config.DefaultServerCKANRequestTimeoutSeconds) * time.Second
-)
 
 // packageIDPattern is CKAN's name grammar; it also matches lowercase UUIDs
 // (spec §2). A package_id that does not match is rejected as
@@ -63,14 +56,13 @@ type Handler struct {
 	rules map[string]report.RuleInfo
 
 	// limiter is the proxy-aware fixed-window rate limiter applied to /analyze
-	// only (§4). It is nil only in handler-isolation tests that never exercise
-	// the rate-limit middleware.
+	// only (§4). Only a test sets it to nil, to bypass the rate-limit middleware.
 	limiter *rateLimiter
 	// sem is the single analysis gate (concurrency = 1, §4/§9): a buffered
 	// channel of capacity 1. Analyze takes it (enterAnalysisSlot: waiting up to
 	// analysisBusyWait, then rejecting with service_busy) for every request the
-	// cache does not answer, and holds it until the response is written. A nil
-	// channel disables the gate (used by handler-isolation tests).
+	// cache does not answer, and holds it until the response is written. Only a
+	// handler built by hand in a test has none, which disables the gate.
 	sem chan struct{}
 	// analysisBusyWait is how long enterAnalysisSlot waits for the gate
 	// slot before rejecting with service_busy (503). Sourced from
@@ -86,7 +78,7 @@ type Handler struct {
 	allowedOrigins []string
 
 	// allowedClients holds the [server] allowedClients CIDRs, parsed once at boot
-	// (server.New). It is empty unless the operator configured the allow-list;
+	// (newHandler). It is empty unless the operator configured the allow-list;
 	// New then installs enforceClientAllowlist as the outermost analyze gate.
 	allowedClients []netip.Prefix
 
@@ -112,66 +104,56 @@ type Handler struct {
 	afterChecks func()
 }
 
-// NewHandler creates a new handler with the given configuration. The slog
-// logger writes JSON access records to stdout. plan is the compiled rule set
-// (checks.Compile) and is REQUIRED: without it the dispatch runs no check at
-// all, and the result would be a clean report - cached as such. Construction
-// panics on a nil plan. The two [server] CIDR lists are NOT wired here: server.New
-// parses them and installs the trusted-proxy prefixes and the client allow-list
-// on the constructed handler. ckan is the client for the configured CKAN.
-func NewHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) *Handler {
+// newHandler builds the handler from a PC config whose [server] section
+// validateServerSettings accepted. logger writes the JSON access records. plan
+// is the compiled rule set (checks.Compile) and is REQUIRED: without it the
+// dispatch runs no check at all, and the result would be a clean report -
+// cached as such, so a nil plan panics. ckan is the client for the configured
+// CKAN. It parses the two [server] CIDR lists; a bad entry refuses the boot.
+// The optional result cache is New's to install, after its startup logs.
+func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) (*Handler, error) {
 	if plan == nil {
-		panic("server: NewHandler requires a compiled *checks.Plan")
+		panic("server: newHandler requires a compiled *checks.Plan")
 	}
-	contact := DefaultContactMessage
-	logClientIP := true
-	var limiter *rateLimiter
-	var sem chan struct{}
-	var allowedOrigins []string
-	var alerter *alerter
-	// The analysis gate is ALWAYS concurrency = 1: one analysis at a time
-	// (§4/§9). The busy-wait duration is configurable; the capacity is not.
-	busyWait := time.Duration(config.DefaultServerAnalysisBusyWaitSeconds) * time.Second
-	if pcConfig != nil && pcConfig.Server != nil {
-		s := pcConfig.Server
-		if s.ContactMessage != "" {
-			contact = s.ContactMessage
-		}
-		logClientIP = s.LogClientIP
-		allowedOrigins = s.AllowedOrigins
-
-		limiter = newRateLimiter(s.PerIPRequestsPerHour, s.GlobalRequestsPerHour, s.MaxTrackedRateKeys)
-		if s.AnalysisBusyWaitSeconds > 0 {
-			busyWait = time.Duration(s.AnalysisBusyWaitSeconds) * time.Second
-		}
-		sem = make(chan struct{}, 1)
-
-		// Admin alerts: nil unless [server.smtp] is configured (host + recipients).
-		// newAlerter returns nil when disabled, so the alerter stays nil on the
-		// handler-isolation path (pcConfig/Server nil) as well.
-		alerter = newAlerter(s.SMTP, logger)
+	s := pcConfig.Server
+	allowedClients, err := parsePrefixList("allowedClients", s.AllowedClients)
+	if err != nil {
+		return nil, fmt.Errorf("invalid PC config: %w", err)
+	}
+	trustedProxies, err := parsePrefixList("trustedProxies", s.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
+	contact := s.ContactMessage
+	if contact == "" {
+		contact = config.DefaultServerContactMessage
+	}
+	// The limiter is the only consumer that ACTS on X-Real-IP (the access log
+	// merely records it); the [server] strings are parsed exactly once, above.
+	limiter := newRateLimiter(s.PerIPRequestsPerHour, s.GlobalRequestsPerHour, s.MaxTrackedRateKeys)
+	limiter.trustedProxies = trustedProxies
 	h := &Handler{
-		pcConfig:         pcConfig,
-		ckan:             ckan,
-		logger:           logger,
-		plan:             plan,
-		rules:            report.RulesFrom(plan.RuleMessages()),
-		contactMsg:       contact,
-		logClientIP:      logClientIP,
-		limiter:          limiter,
-		sem:              sem,
-		analysisBusyWait: busyWait,
-		allowedOrigins:   allowedOrigins,
-		alerter:          alerter,
+		pcConfig:    pcConfig,
+		ckan:        ckan,
+		logger:      logger,
+		plan:        plan,
+		rules:       report.RulesFrom(plan.RuleMessages()),
+		contactMsg:  contact,
+		logClientIP: s.LogClientIP,
+		limiter:     limiter,
+		// The analysis gate is ALWAYS concurrency = 1: one analysis at a time
+		// (§4/§9). The busy-wait duration is configurable; the capacity is not.
+		sem:              make(chan struct{}, 1),
+		analysisBusyWait: time.Duration(s.AnalysisBusyWaitSeconds) * time.Second,
+		allowedOrigins:   s.AllowedOrigins,
+		allowedClients:   allowedClients,
+		// Admin alerts: nil unless [server.smtp] is configured (host + recipients).
+		alerter: newAlerter(s.SMTP, logger),
 	}
 	h.readiness = newReadinessChecker(h)
-	return h
+	return h, nil
 }
-
-// DefaultContactMessage is used when no [server] contactMessage is configured.
-const DefaultContactMessage = "If you can't resolve this yourself, please contact rdm@eawag.ch."
 
 // AnalyzeRequest represents the request body for the analyze endpoint. The CKAN
 // base URL is intentionally server-side only and is not accepted from the client
@@ -378,15 +360,11 @@ func (h *Handler) Analyze(w http.ResponseWriter, r *http.Request) {
 }
 
 // configuredRequestTimeout derives the hard request upper bound (spec §2) from
-// the [server] requestTimeoutSeconds setting, falling back to
-// defaultRequestTimeout when the config (or its Server section) is nil/unset. It
-// is the single source of the request-timeout duration so the handler's context
-// deadline and the server's socket WriteTimeout stay in sync.
+// the [server] requestTimeoutSeconds setting. It is the single source of the
+// request-timeout duration so the handler's context deadline and the server's
+// socket WriteTimeout stay in sync.
 func configuredRequestTimeout(pcConfig *config.Config) time.Duration {
-	if pcConfig != nil && pcConfig.Server != nil && pcConfig.Server.RequestTimeoutSeconds > 0 {
-		return time.Duration(pcConfig.Server.RequestTimeoutSeconds) * time.Second
-	}
-	return defaultRequestTimeout
+	return time.Duration(pcConfig.Server.RequestTimeoutSeconds) * time.Second
 }
 
 // configuredCKANRequestTimeout derives the upper bound for the CKAN
@@ -394,10 +372,7 @@ func configuredRequestTimeout(pcConfig *config.Config) time.Duration {
 // most the whole-analysis timeout (enforced by validateServerSettings). The
 // freshness probe is bounded separately (ckanProbeTimeoutCap).
 func configuredCKANRequestTimeout(pcConfig *config.Config) time.Duration {
-	if pcConfig != nil && pcConfig.Server != nil && pcConfig.Server.CKANRequestTimeoutSeconds > 0 {
-		return time.Duration(pcConfig.Server.CKANRequestTimeoutSeconds) * time.Second
-	}
-	return defaultCKANRequestTimeout
+	return time.Duration(pcConfig.Server.CKANRequestTimeoutSeconds) * time.Second
 }
 
 // ckanProbeTimeoutCap is the freshness probe's own upper bound, applied on top

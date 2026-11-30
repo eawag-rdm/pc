@@ -18,7 +18,7 @@ import (
 // given storage root.
 func readyPCConfig(ckanURL, storagePath string) *config.Config {
 	return &config.Config{
-		Server: &config.ServerConfig{ContactMessage: DefaultContactMessage},
+		Server: &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage},
 		CKAN:   &config.CKANConfig{URL: ckanURL, StoragePath: storagePath},
 	}
 }
@@ -36,7 +36,7 @@ func TestReady_Healthy(t *testing.T) {
 	handler := testHandler(readyPCConfig(ckan.URL, storage), discardLogger())
 
 	req := httptest.NewRequest("GET", "/ready", nil)
-	req = withRequestContext(req, "REQ-READY", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-READY", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	handler.Ready(rr, req)
 
@@ -83,7 +83,7 @@ func TestReady_CKANDown(t *testing.T) {
 	handler := testHandler(readyPCConfig(url, storage), discardLogger())
 
 	req := httptest.NewRequest("GET", "/ready", nil)
-	req = withRequestContext(req, "REQ-NOTREADY", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-NOTREADY", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	handler.Ready(rr, req)
 
@@ -108,7 +108,7 @@ func TestReady_MountMissing(t *testing.T) {
 	handler := testHandler(readyPCConfig(ckan.URL, missing), discardLogger())
 
 	req := httptest.NewRequest("GET", "/ready", nil)
-	req = withRequestContext(req, "REQ-NOMOUNT", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-NOMOUNT", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	handler.Ready(rr, req)
 
@@ -141,7 +141,7 @@ func TestReady_CancelledRequestContextDoesNotPoisonCache(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	req := httptest.NewRequest("GET", "/ready", nil).WithContext(ctx)
-	req = withRequestContext(req, "REQ-CANCELLED", DefaultContactMessage)
+	req = withRequestContext(req, "REQ-CANCELLED", config.DefaultServerContactMessage)
 	rr := httptest.NewRecorder()
 	handler.Ready(rr, req)
 
@@ -152,7 +152,7 @@ func TestReady_CancelledRequestContextDoesNotPoisonCache(t *testing.T) {
 	// The next poller (with a live context) must also see ready - i.e. the
 	// cancelled call must not have poisoned the cache with ready=false.
 	req2 := httptest.NewRequest("GET", "/ready", nil)
-	req2 = withRequestContext(req2, "REQ-NEXT", DefaultContactMessage)
+	req2 = withRequestContext(req2, "REQ-NEXT", config.DefaultServerContactMessage)
 	rr2 := httptest.NewRecorder()
 	handler.Ready(rr2, req2)
 

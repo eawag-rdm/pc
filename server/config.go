@@ -12,60 +12,19 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// Config holds server configuration
-type Config struct {
-	// Address optionally overrides the listen address. Production runs the
-	// server with NO flags and reads the address from the [server] listenAddress
-	// TOML key; this field is left empty there. It exists mainly so tests can
-	// inject a specific (e.g. ephemeral) address. When empty, ListenAddress()
-	// falls back to the TOML value.
-	Address string
-
-	// ConfigPath is the path to the PC config file (pc.toml)
-	ConfigPath string
-
-	// PCConfig optionally supplies an already-loaded PC config and takes
-	// precedence over ConfigPath, for a caller that must read the config before
-	// constructing the server (pc-server pins the CPU budget from it). nil means
-	// "not set" - LoadPCConfig reads ConfigPath.
-	PCConfig *config.Config
-}
-
-// Validate ensures the bootstrap configuration is valid. The listen address is
-// NOT checked here: it lives in the [server] TOML section and is validated by
-// validateServerSettings once the PC config is loaded. Address is an optional
-// override (mainly for tests), so its absence is fine.
-func (c Config) Validate() error {
-	if c.ConfigPath == "" {
-		return fmt.Errorf("PC config path is required")
-	}
-	return nil
-}
-
-// ListenAddress resolves the effective listen address: the optional server.Config
-// override if set (tests), otherwise the [server] listenAddress TOML value.
-func (c Config) ListenAddress(pcConfig *config.Config) string {
-	if c.Address != "" {
-		return c.Address
-	}
-	if pcConfig != nil && pcConfig.Server != nil {
-		return pcConfig.Server.ListenAddress
-	}
-	return ""
-}
-
 // validateServerSettings fails fast at boot if a [server] value is invalid, so
 // a bad TOML setting is caught before the server starts rather than surfacing as
-// a runtime failure (or a silent mis-binding). It validates the effective listen
+// a runtime failure (or a silent mis-binding). It validates the listen
 // address plus every other [server] setting except the two CIDR lists:
 // allowedClients and trustedProxies are validated by the parsePrefixList calls
-// New makes beside this one, which turn them into the prefixes the gate and the
+// of newHandler, which turn them into the prefixes the gate and the
 // limiter match against.
-func validateServerSettings(pcConfig *config.Config, addr string) error {
-	if pcConfig == nil || pcConfig.Server == nil {
+func validateServerSettings(pcConfig *config.Config) error {
+	if pcConfig.Server == nil {
 		return fmt.Errorf("server configuration is missing")
 	}
 	s := pcConfig.Server
+	addr := s.ListenAddress
 
 	// Listen address: required, must be a valid host:port (an empty host like
 	// ":8080" is allowed and means all interfaces; the port is mandatory).
@@ -193,15 +152,6 @@ func parsePrefixList(key string, cidrs []string) ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
-// LoadPCConfig returns the preloaded PC configuration if one was supplied,
-// otherwise loads it from the config file.
-func (c Config) LoadPCConfig() (*config.Config, error) {
-	if c.PCConfig != nil {
-		return c.PCConfig, nil
-	}
-	return config.LoadConfig(c.ConfigPath)
-}
-
 // scrubConfigToken blanks the CkanCollector token in the server's loaded PC
 // config. The TOML token exists for the CLI only: the server authenticates
 // every upstream CKAN call with the request's Bearer token (or anonymously
@@ -209,9 +159,9 @@ func (c Config) LoadPCConfig() (*config.Config, error) {
 // analyze path passes the request's token to every CKAN call and the
 // readiness probe is deliberately tokenless; blanking the value at boot makes
 // the guarantee structural - no present or future server code path can send
-// a token that is no longer in memory. Called by New after
-// the boot's CKANConfig.Validate (which only requires the key to be present; "" stays
-// valid).
+// a token that is no longer in memory. Called by New after the
+// boot's CKANConfig.Validate (which only requires the key to be present; ""
+// stays valid).
 func scrubConfigToken(pcConfig *config.Config) {
 	if pcConfig.CKAN != nil {
 		pcConfig.CKAN.Token = ""
