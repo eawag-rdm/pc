@@ -68,11 +68,17 @@ type blFinding struct {
 }
 
 const (
-	// betterleaksMaxReportBytes caps the JSON report accepted from the scanner;
-	// a larger report aborts the scan instead of exhausting memory.
+	// betterleaksMaxReportBytes caps the JSON reports accepted from the
+	// scanner, all runs of one scan together; a larger total aborts the scan
+	// instead of exhausting memory.
 	betterleaksMaxReportBytes = 64 * 1024 * 1024
 	// betterleaksMaxStderrBytes caps captured scanner logging kept for error messages.
 	betterleaksMaxStderrBytes = 8 * 1024
+	// betterleaksMaxArgvBytes caps the path arguments of one run, counted as
+	// the kernel counts them (string, NUL, pointer). Linux refuses an argv plus
+	// environment over ARG_MAX (2 MiB on a default stack) with E2BIG; a
+	// quarter of that leaves room for the environment.
+	betterleaksMaxArgvBytes = 512 * 1024
 )
 
 // limitedBuffer accepts writes up to max bytes and silently discards the rest,
@@ -97,10 +103,12 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Scan scans the given absolute paths with one betterleaks invocation and
-// returns the parsed findings. All unpacking and size gating happens in pc
-// before this call, so the scanner itself never opens archives
-// (--max-archive-depth 0). The caller bounds the run through ctx; on
+// Scan scans the given absolute paths and returns the parsed findings. The
+// paths are split into runs of at most betterleaksMaxArgvBytes, one after the
+// other, so a package of any size fits the argv limit; each path is in exactly
+// one run, and the runs share one report cap. All unpacking and size gating
+// happens in pc before this call, so the scanner itself never opens archives
+// (--max-archive-depth 0). The caller bounds all runs together through ctx; on
 // cancellation the child process is killed.
 func (b betterleaks) Scan(ctx context.Context, paths []string) ([]secretFinding, error) {
 	if len(paths) == 0 {
@@ -123,10 +131,32 @@ func (b betterleaks) Scan(ctx context.Context, paths []string) ([]secretFinding,
 		"--report-path", "-",
 		"--max-archive-depth", "0", // pc unpacks archives itself (size-gated)
 	}
-	args = append(args, paths...)
+	var out []secretFinding
+	// One report budget for all runs together: splitting the paths must not
+	// multiply the cap.
+	budget := betterleaksMaxReportBytes
+	for len(paths) > 0 {
+		n, size := 0, 0
+		for n < len(paths) && (n == 0 || size+len(paths[n])+9 <= betterleaksMaxArgvBytes) {
+			size += len(paths[n]) + 9 // the string, its NUL and its pointer
+			n++
+		}
+		found, used, err := b.run(ctx, append(args[:len(args):len(args)], paths[:n]...), budget)
+		if err != nil {
+			return nil, err
+		}
+		budget -= used
+		out = append(out, found...)
+		paths = paths[n:]
+	}
+	return out, nil
+}
 
+// run is one betterleaks invocation with args. Its report may take up to
+// maxReport bytes; it returns the bytes it took.
+func (b betterleaks) run(ctx context.Context, args []string, maxReport int) ([]secretFinding, int, error) {
 	cmd := exec.CommandContext(ctx, b.binary, args...)
-	stdout := &limitedBuffer{max: betterleaksMaxReportBytes}
+	stdout := &limitedBuffer{max: maxReport}
 	stderr := &limitedBuffer{max: betterleaksMaxStderrBytes}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -136,26 +166,31 @@ func (b betterleaks) Scan(ctx context.Context, paths []string) ([]secretFinding,
 
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("betterleaks: scan aborted: %v", ctx.Err())
+			return nil, 0, fmt.Errorf("betterleaks: scan aborted: %v", ctx.Err())
 		}
-		return nil, fmt.Errorf("betterleaks: %v (stderr: %s)", err, strings.TrimSpace(stderr.buf.String()))
+		return nil, 0, fmt.Errorf("betterleaks: %v (stderr: %s)", err, strings.TrimSpace(stderr.buf.String()))
 	}
 
+	used := stdout.buf.Len()
 	report := bytes.TrimSpace(stdout.buf.Bytes())
 	// No findings: betterleaks writes `[]` (v1.9.0+) or `null` (older); both yield none.
 	if len(report) == 0 || string(report) == "null" {
-		return nil, nil
+		// An empty buffer of a run that wrote output is a spent budget.
+		if stdout.truncated {
+			return nil, 0, fmt.Errorf("betterleaks: report exceeded %d bytes", betterleaksMaxReportBytes)
+		}
+		return nil, used, nil
 	}
 	var findings []blFinding
 	if err := json.Unmarshal(report, &findings); err != nil {
 		if stdout.truncated {
-			return nil, fmt.Errorf("betterleaks: report exceeded %d bytes", betterleaksMaxReportBytes)
+			return nil, 0, fmt.Errorf("betterleaks: report exceeded %d bytes", betterleaksMaxReportBytes)
 		}
-		return nil, fmt.Errorf("betterleaks: unparsable report: %v", err)
+		return nil, 0, fmt.Errorf("betterleaks: unparsable report: %v", err)
 	}
 	out := make([]secretFinding, len(findings))
 	for i, fd := range findings {
 		out[i] = secretFinding{Path: fd.File, Rule: fd.RuleID, Line: fd.StartLine}
 	}
-	return out, nil
+	return out, used, nil
 }

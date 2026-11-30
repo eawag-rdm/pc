@@ -1063,6 +1063,96 @@ func TestBetterleaksScanArgsAndCap(t *testing.T) {
 	}
 }
 
+// TestBetterleaksScanBatchesLongPathLists: a path list larger than one argv
+// can carry (ARG_MAX, 2 MiB on a default Linux stack) is scanned in several
+// runs, every path in exactly one of them, and their findings are joined.
+func TestBetterleaksScanBatchesLongPathLists(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-betterleaks")
+	// One finding per run, naming the run's last argument; every argument is
+	// logged, one per line.
+	argsFile := filepath.Join(dir, "args.txt")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"" + argsFile + "\"\n" +
+		"for last; do :; done\nprintf '[{\"RuleID\":\"r\",\"StartLine\":1,\"File\":\"%s\"}]' \"$last\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 4 MiB of paths: twice what one execve accepts.
+	paths := make([]string, 40000)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("/spool/pc-secrets-1/%06d_%s.txt", i, strings.Repeat("n", 60))
+	}
+	findings, err := betterleaks{binary: bin}.Scan(context.Background(), paths)
+	if err != nil {
+		t.Fatalf("scan of %d paths: %v", len(paths), err)
+	}
+	if len(findings) < 2 {
+		t.Fatalf("want one finding per run from several runs, got %d", len(findings))
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, arg := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(arg, "/spool/") {
+			seen[arg]++
+		}
+	}
+	for _, p := range paths {
+		if seen[p] != 1 {
+			t.Fatalf("path %s scanned %d times, want 1", p, seen[p])
+		}
+	}
+}
+
+// TestBetterleaksReportCapSpansRuns: the report cap is one total for the whole
+// scan. Two runs whose reports are each under the cap but together over it
+// abort the scan, as one report of that size would - also when the first run
+// fills the cap exactly and leaves the second nothing.
+func TestBetterleaksReportCapSpansRuns(t *testing.T) {
+	const prefix, suffix = `[{"RuleID":"r","StartLine":1,"File":"f","Pad":"`, `"}]`
+	// Just over one run's argv: two runs.
+	paths := make([]string, betterleaksMaxArgvBytes/100+1)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("/spool/pc-secrets-1/%06d_%s", i, strings.Repeat("n", 64))
+	}
+	want := fmt.Sprintf("report exceeded %d bytes", betterleaksMaxReportBytes)
+	for _, tt := range []struct {
+		name          string
+		first, second int // padding of each run's one finding
+	}{
+		{"each over half the cap", betterleaksMaxReportBytes/2 + 1024, betterleaksMaxReportBytes/2 + 1024},
+		{"the first fills the cap", betterleaksMaxReportBytes - len(prefix) - len(suffix), 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "fake-betterleaks")
+			// The first run of a scan pads its finding by first, a later one
+			// by second; the marker file tells them apart.
+			ran := filepath.Join(dir, "ran")
+			script := "#!/bin/sh\n" +
+				"if [ -e \"" + ran + "\" ]; then n=" + fmt.Sprint(tt.second) + "; else : > \"" + ran + "\"; n=" + fmt.Sprint(tt.first) + "; fi\n" +
+				"printf '%s' '" + prefix + "'\n" +
+				"head -c \"$n\" /dev/zero | tr '\\0' a\n" +
+				"printf '%s' '" + suffix + "'\n"
+			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if one, err := (betterleaks{binary: bin}).Scan(context.Background(), paths[:1]); err != nil || len(one) != 1 {
+				t.Fatalf("the first run alone: got %d findings, err %v; want 1, nil", len(one), err)
+			}
+			if err := os.Remove(ran); err != nil {
+				t.Fatal(err)
+			}
+			_, err := betterleaks{binary: bin}.Scan(context.Background(), paths)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("two runs over the cap together: err = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestBetterleaksScanEdgeCases(t *testing.T) {
 	scan := func(binary string, paths []string) ([]secretFinding, error) {
 		return betterleaks{binary: binary, maxProcs: 1}.Scan(context.Background(), paths)
