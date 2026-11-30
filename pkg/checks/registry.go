@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
@@ -109,7 +109,7 @@ type Batch struct {
 	// limits and maxContentScan are the effective scan bounds, resolved once at
 	// load. The acquisition reads them here rather than from [general] at scan
 	// time, so per-rule overrides later are a config-surface change only.
-	limits         readers.ArchiveLimits
+	limits         parsers.ArchiveLimits
 	maxContentScan int64
 
 	// admit is the member admission filter an archive-member acquisition runs in

@@ -10,10 +10,10 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/readers"
 )
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed
@@ -23,7 +23,7 @@ import (
 // start workers at all, so the first PDF fixture added would be acked as an
 // unavailable engine while the suite stayed green: a silent scanning gap.
 func TestMain(m *testing.M) {
-	readers.HandlePDFWorkerSentinel()
+	parsers.HandlePDFWorkerSentinel()
 	os.Exit(m.Run())
 }
 
@@ -177,7 +177,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 // name whose bytes are not a zip, with logger holding a collector's warning
 // about collected - what a collector emits before Run. It returns the indexes
 // in the result's diagnostics of the collector's warning, of the archive walk's
-// (pkg/readers, through the run's Session) and of the engine's own about the
+// (parsers, through the run's Session) and of the engine's own about the
 // archive's file list, -1 for one that is missing.
 func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name string) (res Result, fromCollector, fromWalk, fromEngine int) {
 	cfg := testConfig(t)

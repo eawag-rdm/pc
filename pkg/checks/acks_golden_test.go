@@ -12,12 +12,12 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/readers"
 )
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
-// with the readers tests (pkg/readers/acks_golden_test.go, which documents the
+// with the readers tests (parsers/acks_golden_test.go, which documents the
 // format). Ids starting "archive-" or "member-" are the archive iterator's:
 // the readers tests check the skip it records for each against ackSkipsPath,
 // and this test words every skip there and checks the sentence here. Some are
@@ -47,7 +47,7 @@ func skipsOnly(msgs []model.Message) []model.Message {
 
 // ackLimits are distinct small numbers, so every limit a sentence names shows
 // which field it came from.
-var ackLimits = readers.ArchiveLimits{
+var ackLimits = parsers.ArchiveLimits{
 	MaxMemberSize:  1000,
 	MaxTotalMemory: 3000,
 	MaxMemberCount: 7,
@@ -76,17 +76,17 @@ func writeAckFile(t *testing.T, name string, data []byte) model.File {
 }
 
 // loadAckSkips reads ackSkipsPath into the skips it holds, by id.
-func loadAckSkips(t *testing.T) map[string]readers.Skip {
+func loadAckSkips(t *testing.T) map[string]parsers.Skip {
 	t.Helper()
-	kinds := map[string]readers.SkipKind{}
+	kinds := map[string]parsers.SkipKind{}
 	for _, k := range allSkipKinds() {
 		kinds[k.String()] = k
 	}
-	levels := map[string]readers.SkipLevel{}
+	levels := map[string]parsers.SkipLevel{}
 	for _, l := range skipLevels {
 		levels[l.String()] = l
 	}
-	out := map[string]readers.Skip{}
+	out := map[string]parsers.Skip{}
 	for id, cols := range testkit.LoadTable(t, ackSkipsPath) {
 		if len(cols) != 6 {
 			t.Fatalf("malformed typed skip %q: %q", id, cols)
@@ -106,18 +106,18 @@ func loadAckSkips(t *testing.T) map[string]readers.Skip {
 				t.Fatalf("typed skip %q: %v", id, err)
 			}
 		}
-		out[id] = readers.Skip{Kind: kind, Level: level, Member: cols[2], Size: n[0], Limit: n[1], Limit2: n[2]}
+		out[id] = parsers.Skip{Kind: kind, Level: level, Member: cols[2], Size: n[0], Limit: n[1], Limit2: n[2]}
 	}
 	return out
 }
 
-var skipLevels = []readers.SkipLevel{readers.SkipFile, readers.SkipArchive, readers.SkipMember}
+var skipLevels = []parsers.SkipLevel{parsers.SkipFile, parsers.SkipArchive, parsers.SkipMember}
 
 // allSkipKinds is every named kind, up to the first number without a name:
 // the readers tests make sure no kind lacks one.
-func allSkipKinds() []readers.SkipKind {
-	var out []readers.SkipKind
-	for k := readers.SkipKind(1); !strings.HasPrefix(k.String(), "SkipKind("); k++ {
+func allSkipKinds() []parsers.SkipKind {
+	var out []parsers.SkipKind
+	for k := parsers.SkipKind(1); !strings.HasPrefix(k.String(), "SkipKind("); k++ {
 		out = append(out, k)
 	}
 	return out
@@ -125,7 +125,7 @@ func allSkipKinds() []readers.SkipKind {
 
 // extractAcks runs the top-level extraction both content checks share and
 // words what it could not read.
-func extractAcks(t *testing.T, file model.File, limits readers.ArchiveLimits) ackRun {
+func extractAcks(t *testing.T, file model.File, limits parsers.ArchiveLimits) ackRun {
 	t.Helper()
 	_, skips, ok := extractFileText(context.Background(), nil, file, limits)
 	if !ok {
@@ -135,8 +135,8 @@ func extractAcks(t *testing.T, file model.File, limits readers.ArchiveLimits) ac
 }
 
 // typedAcks words one skip no fixture here reaches, about file.
-func typedAcks(file model.File, s readers.Skip) ackRun {
-	return ackRun{msgs: acks(contentScan, file, []readers.Skip{s}), file: file}
+func typedAcks(file model.File, s parsers.Skip) ackRun {
+	return ackRun{msgs: acks(contentScan, file, []parsers.Skip{s}), file: file}
 }
 
 const ackXLSXNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
@@ -239,13 +239,13 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	// No fixture fails the PDF engine, times out or crashes a worker from
 	// this package: the skips the extraction records for them are worded here.
 	"file-pdf-engine": func(t *testing.T) ackRun {
-		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFEngine, Transient: true})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPDFEngine, Transient: true})
 	},
 	"file-pdf-timeout": func(t *testing.T) ackRun {
-		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFTimeout})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPDFTimeout})
 	},
 	"file-pdf-crashed": func(t *testing.T) ackRun {
-		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFCrashed})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPDFCrashed})
 	},
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
@@ -452,9 +452,9 @@ func TestAckTextWordsEveryKind(t *testing.T) {
 		t.Fatal("no kinds")
 	}
 	for _, l := range skipLevels {
-		fallback := ackText(contentScan, readers.Skip{Level: l})
+		fallback := ackText(contentScan, parsers.Skip{Level: l})
 		for _, k := range kinds {
-			if got := ackText(contentScan, readers.Skip{Kind: k, Level: l}); got == fallback {
+			if got := ackText(contentScan, parsers.Skip{Kind: k, Level: l}); got == fallback {
 				t.Errorf("%v at %v has no sentence of its own", k, l)
 			}
 		}
@@ -490,7 +490,7 @@ func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
 		t.Errorf("the member acknowledgement points back as %q, the finding as %q; want both %q", ack.ArchiveName, finding.ArchiveName, "Survey archive")
 	}
 
-	got := acks(contentScan, archive, []readers.Skip{{Kind: readers.SkipCorrupt, Level: readers.SkipArchive}})
+	got := acks(contentScan, archive, []parsers.Skip{{Kind: parsers.SkipCorrupt, Level: parsers.SkipArchive}})
 	if len(got) != 1 || got[0].Source != model.Source(archive) {
 		t.Errorf("the archive acknowledgement must be on the archive File itself, got %+v", got)
 	}

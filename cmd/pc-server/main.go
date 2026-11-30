@@ -11,9 +11,9 @@ import (
 	"syscall"
 
 	"github.com/eawag-rdm/pc/internal/cpucap"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/server"
 )
 
@@ -21,7 +21,7 @@ func main() {
 	// Before anything else, including flag parsing: the PDF pool extracts in
 	// worker processes that are this binary re-executed with an argv sentinel,
 	// and such a process runs the worker loop instead of a server.
-	readers.HandlePDFWorkerSentinel()
+	parsers.HandlePDFWorkerSentinel()
 
 	// The server is configured entirely from the TOML file - no tunable flags.
 	// The only argument is the optional config-file location (with a sensible
@@ -115,7 +115,7 @@ func main() {
 			// closes their pipes anyway - the EOF that reaps them on every
 			// path, with the Linux parent-death signal as the backstop for a
 			// parent killed outright.
-			readers.ClosePDFWorkers()
+			parsers.ClosePDFWorkers()
 		}
 		close(shutdownComplete)
 	}()

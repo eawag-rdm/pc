@@ -16,9 +16,9 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
-	"github.com/eawag-rdm/pc/pkg/readers"
 )
 
 // isFreeOfKeywordsCoreList scans one body with one keyword list, the shape the
@@ -1428,7 +1428,7 @@ func failingReadPath(t *testing.T) string {
 		t.Skipf("no %s: %v", path, err)
 	}
 	defer f.Close()
-	if _, err := f.Read(make([]byte, 1)); !readers.IsTransientReadError(err) {
+	if _, err := f.Read(make([]byte, 1)); !parsers.IsTransientReadError(err) {
 		t.Skipf("%s read = %v, want a read failure", path, err)
 	}
 	return path

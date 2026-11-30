@@ -1,4 +1,4 @@
-package readers
+package parsers
 
 import (
 	"archive/tar"
@@ -33,8 +33,8 @@ import (
 // the iterator produces; the checks tests word those same skips and check the
 // sentences against ackGoldenPath.
 const (
-	ackGoldenPath = "../../testdata/acks.golden"
-	ackSkipsPath  = "../../testdata/acks_skips.golden"
+	ackGoldenPath = "../testdata/acks.golden"
+	ackSkipsPath  = "../testdata/acks_skips.golden"
 )
 
 // formatAckSkip is a skip as ackSkipsPath holds it, after the id, with size

@@ -16,9 +16,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
-	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
@@ -462,10 +462,10 @@ func unreadableSkip(file model.File, reason string, transient bool) model.Messag
 // therefore leaves an unreadable archive unacknowledged - accepted. One of a
 // format that pass does not handle (a bare .gz) is acknowledged here.
 func fileReadSkip(file model.File, err error) []model.Message {
-	if file.IsArchive && readers.IsSupportedArchive(file.Name) {
+	if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 		return nil
 	}
-	return []model.Message{unreadableSkip(file, fileUnreadableReason, readers.IsTransientReadError(err))}
+	return []model.Message{unreadableSkip(file, fileUnreadableReason, parsers.IsTransientReadError(err))}
 }
 
 func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
@@ -477,10 +477,10 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	if err != nil {
 		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
 		// One of a format this pass does not handle is acknowledged at file scope.
-		if !readers.IsSupportedArchive(file.Name) {
+		if !parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
-		return append(messages, unreadableSkip(file, archiveUnreadableReason, readers.IsTransientReadError(err)))
+		return append(messages, unreadableSkip(file, archiveUnreadableReason, parsers.IsTransientReadError(err)))
 	}
 
 	// The acquisition reads its bounds from the batch: they belong to the whole
@@ -516,7 +516,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every
 	// caller but the one dispatch routine that fuses the two walks.
-	skips := readers.WalkArchive(ctx, batch.logger, file, batch.limits, batch.admit, file.MemberNames, func(m readers.Member) bool {
+	skips := parsers.WalkArchive(ctx, batch.logger, file, batch.limits, batch.admit, file.MemberNames, func(m parsers.Member) bool {
 		// Cancellation is observed per MEMBER: the member in progress finishes,
 		// the walk stops, and the messages (plus the walk's acknowledgements
 		// below) stand as partial results.
@@ -615,7 +615,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	// binary). A bare .gz is no format the archive pass takes, so it is
 	// acknowledged here.
 	if fileInfo.Size() > batch.maxContentScan {
-		if file.IsArchive && readers.IsSupportedArchive(file.Name) {
+		if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
 		return append(messages, oversizeSkip(file, "file", fileInfo.Size(), batch.maxContentScan))
@@ -748,7 +748,7 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 		batch.logger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
 		if errors.Is(err, errStreamTooLarge) {
 			// As at the content-scan gate: an archive is left to the archive pass.
-			if file.IsArchive && readers.IsSupportedArchive(file.Name) {
+			if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 				return messages
 			}
 			return append(messages, oversizeSkip(file, "file", size, maxStreamFileSize))
@@ -760,9 +760,9 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 
 // archiveLimits packs the config-derived effective limits into the readers
 // struct (readers stays config-free, so the tuple crosses here).
-func archiveLimits(general *config.GeneralConfig) readers.ArchiveLimits {
+func archiveLimits(general *config.GeneralConfig) parsers.ArchiveLimits {
 	memberSize, totalMemory, memberCount := general.ArchiveLimits()
-	return readers.ArchiveLimits{
+	return parsers.ArchiveLimits{
 		MaxMemberSize:  memberSize,
 		MaxTotalMemory: totalMemory,
 		MaxMemberCount: memberCount,
@@ -785,7 +785,7 @@ func lowerAll(body [][]byte) [][]byte {
 // through the archive checks). OOXML containers are routed before the text
 // sniff and never reach this point.
 func tryReadBinary(file model.File) ([][]byte, *model.Message) {
-	if !readers.IsSupportedArchive(file.Name) {
+	if !parsers.IsSupportedArchive(file.Name) {
 		skip := model.Skip(file, "Binary file detected")
 		return [][]byte{}, &skip
 	}

@@ -17,9 +17,9 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/readers"
 )
 
 // planConfig fills in the [general] section every config needs to compile, so a
@@ -618,9 +618,9 @@ func runPipeline(t *testing.T, cfg config.Config, files []model.File) ([]model.M
 	t.Helper()
 	plan := compilePlan(t, cfg)
 
-	before := readers.TarGzStreamOpens()
+	before := parsers.TarGzStreamOpens()
 	messages, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
-	opens := readers.TarGzStreamOpens() - before
+	opens := parsers.TarGzStreamOpens() - before
 	return messages, opens
 }
 
@@ -922,10 +922,10 @@ func TestFusedWalkSecondMemberCheckListsSeparately(t *testing.T) {
 		return []model.Message{{Content: "the second member check ran"}}
 	})
 
-	before := readers.TarGzStreamOpens()
+	before := parsers.TarGzStreamOpens()
 	messages := streamListArchiveChecks(context.Background(), &diagSink{}, cfg,
 		plan.Scope(checks.ScopeArchiveFileList), []checks.PlanEntry{keywords, echo}, tarGzFixture(t))
-	opens := readers.TarGzStreamOpens() - before
+	opens := parsers.TarGzStreamOpens() - before
 
 	found := map[string]int{}
 	for _, m := range messages {

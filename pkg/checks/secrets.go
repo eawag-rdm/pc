@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
@@ -182,7 +182,7 @@ func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in.
-func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []model.Message {
+func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits parsers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []model.Message {
 	var messages []model.Message
 
 	// The files the scan reads: oversized ones are acknowledged in one
@@ -228,7 +228,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 		}
 		f := repo.Files[i]
 		// Only a format the walk opens is walked; a bare .gz is a plain file.
-		walk := f.IsArchive && readers.IsSupportedArchive(f.Name)
+		walk := f.IsArchive && parsers.IsSupportedArchive(f.Name)
 		index := stage.files
 		if walk {
 			index = stage.archives
@@ -314,13 +314,13 @@ const fileStatFailedReason = "Skipped secrets scan of file: file could not be re
 // extraction notes are dropped: they speak of a scan that never happened. Once
 // the spool has failed, a file named like a pdf/xlsx/docx is counted without
 // being extracted.
-func stageFile(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits) []model.Message {
+func stageFile(ctx context.Context, in *scanInput, i int, limits parsers.ArchiveLimits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
 		in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
 		skip := model.Skip(f, fileStatFailedReason)
-		skip.Transient = readers.IsTransientReadError(err)
+		skip.Transient = parsers.IsTransientReadError(err)
 		return []model.Message{skip}
 	}
 	if !fi.Mode().IsRegular() {
@@ -335,7 +335,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 		if err := in.addFile(i); err != nil {
 			in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
 			skip := model.Skip(f, fileStatFailedReason)
-			skip.Transient = readers.IsTransientReadError(err)
+			skip.Transient = parsers.IsTransientReadError(err)
 			return []model.Message{skip}
 		}
 		return nil
@@ -363,7 +363,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 // the walk. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
-func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits, memberFilter *selector.Selector) []model.Message {
+func walkArchive(ctx context.Context, in *scanInput, i int, limits parsers.ArchiveLimits, memberFilter *selector.Selector) []model.Message {
 	archive := in.files[i]
 	var rec stagedFile
 	if in.run.spool.failed() {
@@ -371,7 +371,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.Archi
 	} else {
 		in.run.walks.Add(1)
 		a := in.run.newArchiveStage(&rec)
-		skips := readers.WalkArchive(ctx, in.logger, archive, limits, memberFilter, nil, func(m readers.Member) bool {
+		skips := parsers.WalkArchive(ctx, in.logger, archive, limits, memberFilter, nil, func(m parsers.Member) bool {
 			if ctx.Err() != nil {
 				return false
 			}
@@ -385,10 +385,10 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.Archi
 }
 
 // dropUnscanned leaves out the member skips about the member failed.
-func dropUnscanned(skips []readers.Skip, failed string) []readers.Skip {
-	kept := make([]readers.Skip, 0, len(skips))
+func dropUnscanned(skips []parsers.Skip, failed string) []parsers.Skip {
+	kept := make([]parsers.Skip, 0, len(skips))
 	for _, s := range skips {
-		if s.Level == readers.SkipMember && s.Member == failed {
+		if s.Level == parsers.SkipMember && s.Member == failed {
 			continue
 		}
 		kept = append(kept, s)

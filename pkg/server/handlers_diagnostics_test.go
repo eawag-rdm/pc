@@ -47,7 +47,7 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 //
 // It asserts PROVENANCE, not just presence, and that is deliberate. Asserting
 // only that the response holds an acknowledgement for broken.zip pins nothing:
-// pkg/readers emits its own subject-tagged warning for the same file through
+// parsers emits its own subject-tagged warning for the same file through
 // the run's logger, so the acknowledgement appears either way. Only the
 // engine's own text ("archive filelist checks") is unique to the value channel.
 func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {

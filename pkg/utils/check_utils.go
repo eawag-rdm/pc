@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/readers"
 )
 
 // matchRules picks the rules of one check that admit this file, read from the
@@ -363,7 +363,7 @@ func refuseStreamListArchives(ctx context.Context, general *config.GeneralConfig
 	for i, file := range files {
 		var size int64
 		refused := false
-		if file.IsArchive && readers.IsStreamListArchive(file.Name) {
+		if file.IsArchive && parsers.IsStreamListArchive(file.Name) {
 			if info, err := os.Stat(file.Path); err == nil && info.Size() > limit {
 				size, refused = info.Size(), true
 			}
@@ -422,7 +422,7 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 	// member phase owns their listing instead (streamListArchiveChecks).
 	var archiveFiles []model.File
 	for _, file := range files {
-		if file.IsArchive && readers.IsSupportedArchive(file.Name) && !readers.IsStreamListArchive(file.Name) {
+		if file.IsArchive && parsers.IsSupportedArchive(file.Name) && !parsers.IsStreamListArchive(file.Name) {
 			archiveFiles = append(archiveFiles, file)
 		}
 	}
@@ -503,7 +503,7 @@ func archiveWalkSkipMessage(archiveFile model.File, maxMembers int, maxTotalMemo
 	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", maxMembers)
 	// A stream-list walk stops on the member cap OR on its decompressed-byte
 	// budget and reports both as one truncation flag, so both are named.
-	if readers.IsStreamListArchive(archiveFile.Name) {
+	if parsers.IsStreamListArchive(archiveFile.Name) {
 		reason = fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", maxMembers, maxTotalMemory)
 	}
 	skip := model.Skip(archiveFile, reason)
@@ -517,7 +517,7 @@ func archiveWalkSkipMessage(archiveFile model.File, maxMembers int, maxTotalMemo
 // Transient (uncached); any other error a retry cannot clear is acknowledged as
 // a corrupt archive.
 func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
-	transient := readers.IsTransientReadError(err)
+	transient := parsers.IsTransientReadError(err)
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
 	if transient {
 		reason = "Skipped name checks of archive members: archive could not be read."
@@ -545,7 +545,7 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Confi
 	var messages []model.Message
 
 	maxMembers, maxTotalMemory := archiveWalkLimits(cfg)
-	fileList, truncated, err := readers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
+	fileList, truncated, err := parsers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
 	if err != nil {
 		sink.add(model.DiagWarning, &archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err))
@@ -673,10 +673,10 @@ func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, cfg
 	// other archive's, and the pool's worker count is what bounds it.
 	var archiveFiles, streamList []model.File
 	for _, file := range files {
-		if !file.IsArchive || !readers.IsSupportedArchive(file.Name) {
+		if !file.IsArchive || !parsers.IsSupportedArchive(file.Name) {
 			continue
 		}
-		if readers.IsStreamListArchive(file.Name) {
+		if parsers.IsStreamListArchive(file.Name) {
 			streamList = append(streamList, file)
 			continue
 		}
@@ -917,7 +917,7 @@ func noFilesNotice() model.Message {
 // its messages arrive in completion order and the order varies between runs.
 //
 // The second return value carries the scan's diagnostics, none of them a
-// finding: first what pkg/checks and pkg/readers reported through the run's
+// finding: first what pkg/checks and parsers reported through the run's
 // Session, then what THIS PACKAGE emits - what happened to the SCAN (an archive
 // whose file list could not be read, a check that panicked), and - on a run
 // that was not cancelled - verdicts on the rule CONFIGURATION, namely a
@@ -964,7 +964,7 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 	var begin func(int) func(int)
 	if progress != nil {
 		for _, file := range files {
-			if file.IsArchive && readers.IsSupportedArchive(file.Name) {
+			if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 				archives++
 			}
 		}

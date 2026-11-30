@@ -1,7 +1,7 @@
 //go:build ignore
 
 // Generator for the filter_semantics.{zip,tar,7z} fixtures used by
-// TestFiltersDuringArchiveIteration (pkg/readers/archive_iterator_test.go).
+// TestFiltersDuringArchiveIteration (parsers/archive_iterator_test.go).
 //
 // The four members are chosen so that a literal reading and a regex reading of
 // the same pattern disagree:

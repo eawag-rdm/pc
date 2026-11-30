@@ -3,7 +3,7 @@
 # subject: archive (the archive itself, also for a member without a name),
 # member:<path> (one archive member),
 # file (the file the check was handed) or repository.
-# Read by pkg/readers/acks_golden_test.go and pkg/checks/acks_golden_test.go.
+# Read by parsers/acks_golden_test.go and pkg/checks/acks_golden_test.go.
 
 # The archive iterator: the archive as a whole.
 archive-corrupt	archive	cached	Skipped content scan of archive: archive is corrupt or not a valid archive.

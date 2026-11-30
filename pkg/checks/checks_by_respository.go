@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 )
 
@@ -144,7 +144,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxContentSc
 		logger.FileWarningOf(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
 		reason := "Skipped table-of-contents check: the ReadMe could not be read."
 		skip := model.Skip(readmeFile, reason)
-		skip.Transient = readers.IsTransientReadError(err)
+		skip.Transient = parsers.IsTransientReadError(err)
 		return []model.Message{skip}
 	}
 

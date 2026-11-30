@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/readers"
+	"github.com/eawag-rdm/pc/parsers"
 )
 
 // fileText is the text pc extracts from a top-level container file.
@@ -33,8 +33,8 @@ type fileText struct {
 // deterministic, and a container that happens to pass the printable heuristic
 // is never raw-scanned. A text file misnamed .xlsx is not a zip, so it falls
 // through to the caller's ordinary flow.
-func extractFileText(ctx context.Context, logger *model.Logger, file model.File, limits readers.ArchiveLimits) (text fileText, skips []readers.Skip, ok bool) {
-	if kind := readers.OOXMLKind(file.Name); kind != "" {
+func extractFileText(ctx context.Context, logger *model.Logger, file model.File, limits parsers.ArchiveLimits) (text fileText, skips []parsers.Skip, ok bool) {
+	if kind := parsers.OOXMLKind(file.Name); kind != "" {
 		if text, skips, ok := extractOOXML(logger, file, limits, kind); ok {
 			return text, skips, true
 		}
@@ -49,57 +49,57 @@ func extractFileText(ctx context.Context, logger *model.Logger, file model.File,
 // name: an xlsx/docx or a pdf. A file so named that is no such container is
 // then scanned where it is.
 func extractsText(name string) bool {
-	return readers.OOXMLKind(name) != "" || strings.EqualFold(filepath.Ext(name), ".pdf")
+	return parsers.OOXMLKind(name) != "" || strings.EqualFold(filepath.Ext(name), ".pdf")
 }
 
 // extractOOXML reads a top-level xlsx/docx. ok = false means the file did not
 // open as a zip container at all.
-func extractOOXML(logger *model.Logger, file model.File, limits readers.ArchiveLimits, kind string) (fileText, []readers.Skip, bool) {
+func extractOOXML(logger *model.Logger, file model.File, limits parsers.ArchiveLimits, kind string) (fileText, []parsers.Skip, bool) {
 	var content [][]byte
 	var truncated, incomplete bool
 	var err error
 	if kind == "xlsx" {
-		content, truncated, incomplete, err = readers.ReadXLSXFile(file, limits)
+		content, truncated, incomplete, err = parsers.ReadXLSXFile(file, limits)
 	} else {
-		content, truncated, incomplete, err = readers.ReadDOCXFile(file, limits)
+		content, truncated, incomplete, err = parsers.ReadDOCXFile(file, limits)
 	}
-	if errors.Is(err, readers.ErrOOXMLNotZip) {
+	if errors.Is(err, parsers.ErrOOXMLNotZip) {
 		return fileText{}, nil, false
 	}
 
-	if errors.Is(err, readers.ErrOOXMLDeclaredSize) {
-		return fileText{}, []readers.Skip{{Kind: readers.SkipOOXMLDeclared, Limit: limits.MaxMemberSize, Limit2: limits.MaxTotalMemory}}, true
+	if errors.Is(err, parsers.ErrOOXMLDeclaredSize) {
+		return fileText{}, []parsers.Skip{{Kind: parsers.SkipOOXMLDeclared, Limit: limits.MaxMemberSize, Limit2: limits.MaxTotalMemory}}, true
 	}
 	if err != nil {
 		logger.FileWarningOf(file, "Error reading %s file '%s': %v", kind, file.Path, err)
-		if readers.IsTransientReadError(err) {
-			return fileText{}, []readers.Skip{{Kind: readers.SkipUnreadable, Transient: true}}, true
+		if parsers.IsTransientReadError(err) {
+			return fileText{}, []parsers.Skip{{Kind: parsers.SkipUnreadable, Transient: true}}, true
 		}
-		return fileText{}, []readers.Skip{{Kind: readers.SkipOOXMLUnparsable}}, true
+		return fileText{}, []parsers.Skip{{Kind: parsers.SkipOOXMLUnparsable}}, true
 	}
-	var skips []readers.Skip
+	var skips []parsers.Skip
 	if incomplete {
-		k := readers.SkipWorkbookIncomplete
+		k := parsers.SkipWorkbookIncomplete
 		if kind != "xlsx" {
-			k = readers.SkipDocumentIncomplete
+			k = parsers.SkipDocumentIncomplete
 		}
-		skips = append(skips, readers.Skip{Kind: k})
+		skips = append(skips, parsers.Skip{Kind: k})
 	}
 	if truncated {
 		// Partial content WAS scanned - walk-cap wording, not "Skipped".
-		skips = append(skips, readers.Skip{Kind: readers.SkipTextTruncated, Limit: limits.MaxMemberSize})
+		skips = append(skips, parsers.Skip{Kind: parsers.SkipTextTruncated, Limit: limits.MaxMemberSize})
 	}
 	return fileText{units: content}, skips, true
 }
 
 // pdfLimits packs the effective PDF extraction bounds: the new page knob,
 // the shared per-member text cap, and the internal wall-time backstop.
-func pdfLimits(limits readers.ArchiveLimits) readers.PDFLimits {
-	return readers.PDFLimits{
+func pdfLimits(limits parsers.ArchiveLimits) parsers.PDFLimits {
+	return parsers.PDFLimits{
 		MaxFileBytes: limits.MaxPDFFileSize,
 		MaxPages:     limits.MaxPDFPages,
 		MaxTextBytes: limits.MaxMemberSize,
-		Timeout:      readers.DefaultPDFTimeout,
+		Timeout:      parsers.DefaultPDFTimeout,
 	}
 }
 
@@ -119,15 +119,15 @@ func totalTextLen(pages [][]byte) int {
 // first 1028 bytes (1024 + the 4 magic bytes) BEFORE the whole-file read, so a
 // large non-PDF named .pdf costs ~1 KiB of I/O here instead of a full read that
 // gets discarded.
-func extractPDF(ctx context.Context, logger *model.Logger, file model.File, al readers.ArchiveLimits) (fileText, []readers.Skip, bool) {
+func extractPDF(ctx context.Context, logger *model.Logger, file model.File, al parsers.ArchiveLimits) (fileText, []parsers.Skip, bool) {
 	limits := pdfLimits(al)
 	// The one skip a PDF that is not read gets.
-	skip := func(kind readers.SkipKind, limit int64) []readers.Skip {
-		return []readers.Skip{{Kind: kind, Limit: limit}}
+	skip := func(kind parsers.SkipKind, limit int64) []parsers.Skip {
+		return []parsers.Skip{{Kind: kind, Limit: limit}}
 	}
-	readAck := func(err error) []readers.Skip {
+	readAck := func(err error) []parsers.Skip {
 		logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
-		return []readers.Skip{{Kind: readers.SkipUnreadable, Transient: readers.IsTransientReadError(err)}}
+		return []parsers.Skip{{Kind: parsers.SkipUnreadable, Transient: parsers.IsTransientReadError(err)}}
 	}
 
 	f, err := os.Open(file.Path)
@@ -136,13 +136,13 @@ func extractPDF(ctx context.Context, logger *model.Logger, file model.File, al r
 	}
 	defer f.Close()
 
-	head := make([]byte, readers.PDFMagicWindow)
+	head := make([]byte, parsers.PDFMagicWindow)
 	n, err := io.ReadFull(f, head)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return fileText{}, readAck(err), true
 	}
 	head = head[:n]
-	if !bytes.Contains(head, readers.PDFMagic) {
+	if !bytes.Contains(head, parsers.PDFMagic) {
 		return fileText{}, nil, false
 	}
 
@@ -161,7 +161,7 @@ func extractPDF(ctx context.Context, logger *model.Logger, file model.File, al r
 	// Gate on size before reading the body at all: an over-limit PDF costs
 	// one stat, not a full read.
 	if st.Size() > limits.MaxFileBytes {
-		return fileText{}, skip(readers.SkipPDFTooLarge, limits.MaxFileBytes), true
+		return fileText{}, skip(parsers.SkipPDFTooLarge, limits.MaxFileBytes), true
 	}
 	// Exact-size buffer, filled in one read: bytes.Buffer.ReadFrom would
 	// reallocate to 2x and memcpy the whole document (it always grows by
@@ -176,36 +176,36 @@ func extractPDF(ctx context.Context, logger *model.Logger, file model.File, al r
 		data = data[:len(head)+rest] // file shrank between stat and read
 	}
 
-	pages, truncated, err := readers.ReadPDF(ctx, logger, data, limits)
+	pages, truncated, err := parsers.ReadPDF(ctx, logger, data, limits)
 
 	switch {
-	case errors.Is(err, readers.ErrPDFTooLarge):
-		return fileText{}, skip(readers.SkipPDFTooLarge, limits.MaxFileBytes), true
-	case errors.Is(err, readers.ErrPDFTooManyPages):
-		return fileText{}, skip(readers.SkipPDFPages, int64(limits.MaxPages)), true
-	case errors.Is(err, readers.ErrPDFRuntime):
+	case errors.Is(err, parsers.ErrPDFTooLarge):
+		return fileText{}, skip(parsers.SkipPDFTooLarge, limits.MaxFileBytes), true
+	case errors.Is(err, parsers.ErrPDFTooManyPages):
+		return fileText{}, skip(parsers.SkipPDFPages, int64(limits.MaxPages)), true
+	case errors.Is(err, parsers.ErrPDFRuntime):
 		logger.FileWarningOf(file, "PDF engine unavailable: %v", err)
-		return fileText{}, []readers.Skip{{Kind: readers.SkipPDFEngine, Transient: true}}, true
-	case errors.Is(err, readers.ErrPDFTimeout):
-		return fileText{}, skip(readers.SkipPDFTimeout, 0), true
-	case errors.Is(err, readers.ErrPDFWorkerCrashed):
-		return fileText{}, skip(readers.SkipPDFCrashed, 0), true
+		return fileText{}, []parsers.Skip{{Kind: parsers.SkipPDFEngine, Transient: true}}, true
+	case errors.Is(err, parsers.ErrPDFTimeout):
+		return fileText{}, skip(parsers.SkipPDFTimeout, 0), true
+	case errors.Is(err, parsers.ErrPDFWorkerCrashed):
+		return fileText{}, skip(parsers.SkipPDFCrashed, 0), true
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		// The scan was abandoned, not the document: no ack, because the
 		// request it would appear in is already dead.
 		return fileText{}, nil, true
 	case err != nil:
 		logger.FileWarningOf(file, "Error reading PDF '%s': %v", file.Path, err)
-		return fileText{}, skip(readers.SkipPDFUnparsable, 0), true
+		return fileText{}, skip(parsers.SkipPDFUnparsable, 0), true
 	}
 	if totalTextLen(pages) == 0 {
 		// Scanned/image-only PDF: the highest-risk shape (secrets live in
 		// the image), so it must not read as "scanned and clean".
-		return fileText{}, skip(readers.SkipPDFNoText, 0), true
+		return fileText{}, skip(parsers.SkipPDFNoText, 0), true
 	}
-	var skips []readers.Skip
+	var skips []parsers.Skip
 	if truncated {
-		skips = []readers.Skip{{Kind: readers.SkipPDFTruncated, Limit: int64(limits.MaxPages), Limit2: limits.MaxTextBytes}}
+		skips = []parsers.Skip{{Kind: parsers.SkipPDFTruncated, Limit: int64(limits.MaxPages), Limit2: limits.MaxTextBytes}}
 	}
 	return fileText{units: pages}, skips, true
 }

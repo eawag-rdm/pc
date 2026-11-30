@@ -1,4 +1,4 @@
-package readers
+package parsers
 
 import (
 	"archive/zip"
@@ -97,7 +97,7 @@ func TestOOXMLNotZipSentinel(t *testing.T) {
 // cap exists for.
 func buildAmplifiedXLSX(t *testing.T) []byte {
 	t.Helper()
-	src, err := zip.OpenReader("../../testdata/test.xlsx")
+	src, err := zip.OpenReader("../testdata/test.xlsx")
 	assert.NoError(t, err)
 	defer src.Close()
 
@@ -165,7 +165,7 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 }
 
 func TestWrapperMatchesCore(t *testing.T) {
-	file := model.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}
+	file := model.File{Path: "../testdata/test.xlsx", Name: "test.xlsx"}
 	viaWrapper, truncatedW, _, err := ReadXLSXFile(file, testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.False(t, truncatedW)

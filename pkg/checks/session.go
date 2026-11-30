@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/readers"
+	"github.com/eawag-rdm/pc/parsers"
 )
 
 // Session is one analysis run over a Plan. It owns what a run creates and
@@ -101,7 +101,7 @@ func (p *Plan) newSecretStage() *secretStage {
 // top-level file under batch - extractFileText's results - for the secrets
 // scan to reuse. It is nil-safe: in a run without a secrets scan the receiver
 // is nil, and this nil check is all the keyword check pays.
-func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []readers.Skip, ok bool) {
+func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []parsers.Skip, ok bool) {
 	if s == nil || !ok {
 		return
 	}
@@ -121,7 +121,7 @@ func (s *Session) beginArchive(batch *Batch, f model.File) *archiveStage {
 }
 
 // addMember stages the member the walk has just handed over.
-func (s *Session) addMember(a *archiveStage, m readers.Member) {
+func (s *Session) addMember(a *archiveStage, m parsers.Member) {
 	if a == nil {
 		return
 	}
@@ -130,7 +130,7 @@ func (s *Session) addMember(a *archiveStage, m readers.Member) {
 
 // endArchive ends the staging when the walk stops, for whatever reason, with
 // the walk's skips.
-func (s *Session) endArchive(ctx context.Context, a *archiveStage, skips []readers.Skip) {
+func (s *Session) endArchive(ctx context.Context, a *archiveStage, skips []parsers.Skip) {
 	if a == nil {
 		return
 	}

@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/readers"
+	"github.com/eawag-rdm/pc/parsers"
 )
 
 // scanNameUnsafe matches the characters a temp file name does not keep. What
@@ -272,7 +272,7 @@ type stagedItem struct {
 // to word as its own acknowledgements.
 type stagedFile struct {
 	items []stagedItem
-	skips []readers.Skip
+	skips []parsers.Skip
 	lost  bool // the spool's failure left it, or part of it, unscanned
 	done  bool // its walk or extraction finished, uncancelled; an unfinished record is not used
 }
@@ -284,7 +284,7 @@ type stagedFile struct {
 // record: each record is then filled by the one worker that inserted it.
 type secretStage struct {
 	gates  []secretGate          // one per enabled secrets rule
-	limits readers.ArchiveLimits // what the secrets side extracts under: a batch under others shares nothing
+	limits parsers.ArchiveLimits // what the secrets side extracts under: a batch under others shares nothing
 	// wantsAllMembers says every secrets rule's selector - also its member
 	// filter - is unfiltered: only then can a walk that yields every member
 	// stand for its own.
@@ -342,7 +342,7 @@ func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stage
 // limits - and some secrets rule reads f. The record counts as finished only
 // when the caller had not cancelled: a cancelled extraction may have stopped
 // short, and the repository phase then extracts the file itself.
-func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []readers.Skip) {
+func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []parsers.Skip) {
 	s.extractions.Add(1)
 	st := s.stage
 	if batch.limits != st.limits || !st.admits(f) {
@@ -360,7 +360,7 @@ func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, tex
 // copy with the extraction's skips, the skips alone when there is no text,
 // and nothing but the loss when the spool has failed or the write fails - the
 // skips then speak of a scan that never happened.
-func (s *Session) writeText(rec *stagedFile, f model.File, text fileText, skips []readers.Skip) {
+func (s *Session) writeText(rec *stagedFile, f model.File, text fileText, skips []parsers.Skip) {
 	switch {
 	case s.spool.failed():
 		rec.lost = true
@@ -435,7 +435,7 @@ func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
 }
 
 // add writes the member the walk has just handed over.
-func (a *archiveStage) add(m readers.Member) {
+func (a *archiveStage) add(m parsers.Member) {
 	if a.stopped {
 		return
 	}
@@ -457,7 +457,7 @@ func (a *archiveStage) add(m readers.Member) {
 // one whose record is looked up - ends early only on a cancel; the walk's own
 // stops, a member-count stop included, end it as finished. A walk that
 // panicked never gets here, and stays unfinished too.
-func (a *archiveStage) end(ctx context.Context, skips []readers.Skip) {
+func (a *archiveStage) end(ctx context.Context, skips []parsers.Skip) {
 	switch {
 	case a.whole:
 	case a.stopped:

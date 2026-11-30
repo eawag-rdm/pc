@@ -1,4 +1,4 @@
-package readers
+package parsers
 
 import (
 	"archive/zip"
@@ -43,7 +43,7 @@ func failReads(t *testing.T, path string) {
 func TestArchiveMemberOpenErrorIsTransient(t *testing.T) {
 	for _, ext := range []string{".zip", ".7z"} {
 		t.Run(ext, func(t *testing.T) {
-			raw, err := os.ReadFile("../../testdata/archives/ten_valid_files" + ext)
+			raw, err := os.ReadFile("../testdata/archives/ten_valid_files" + ext)
 			require.NoError(t, err)
 			path := filepath.Join(t.TempDir(), "open"+ext)
 			require.NoError(t, os.WriteFile(path, raw, 0o600))

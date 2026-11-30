@@ -12,7 +12,7 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/readers"
+	"github.com/eawag-rdm/pc/parsers"
 )
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed
@@ -21,7 +21,7 @@ import (
 // again. Without the handover the pool refuses to start workers at all, so
 // every PDF here would report an unavailable engine.
 func TestMain(m *testing.M) {
-	readers.HandlePDFWorkerSentinel()
+	parsers.HandlePDFWorkerSentinel()
 	os.Exit(m.Run())
 }
 

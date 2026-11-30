@@ -17,6 +17,7 @@ import (
 	"github.com/eawag-rdm/pc/internal/analysis"
 	"github.com/eawag-rdm/pc/internal/cpucap"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
@@ -26,7 +27,6 @@ import (
 	plainformatter "github.com/eawag-rdm/pc/pkg/output/plain"
 	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/output/tui"
-	"github.com/eawag-rdm/pc/pkg/readers"
 )
 
 func main() {
@@ -34,7 +34,7 @@ func main() {
 	// Before anything else, including flag parsing: the PDF pool extracts in
 	// worker processes that are this binary re-executed with an argv sentinel,
 	// and such a process runs the worker loop instead of a scan.
-	readers.HandlePDFWorkerSentinel()
+	parsers.HandlePDFWorkerSentinel()
 
 	// Small CLI: collect files via the configured collector, apply the checks,
 	// and render the results (TUI by default; -json/-plain/-html otherwise).

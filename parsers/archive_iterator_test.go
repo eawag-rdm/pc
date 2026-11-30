@@ -1,4 +1,4 @@
-package readers
+package parsers
 
 import (
 	"archive/tar"
@@ -71,9 +71,9 @@ func TestIterareUnpackedFiles(t *testing.T) {
 		name     string
 		filepath string
 	}{
-		{"Test with zip file", "../../testdata/archives/test.zip"},
-		{"Test with tar file", "../../testdata/archives/test.tar"},
-		{"Test with 7z file", "../../testdata/archives/test.7z"},
+		{"Test with zip file", "../testdata/archives/test.zip"},
+		{"Test with tar file", "../testdata/archives/test.tar"},
+		{"Test with 7z file", "../testdata/archives/test.7z"},
 	}
 
 	for _, test := range tests {
@@ -95,9 +95,9 @@ func TestValidFileCount(t *testing.T) {
 		name     string
 		filepath string
 	}{
-		{"Test with zip file", "../../testdata/archives/ten_valid_files.zip"},
-		{"Test with tar file", "../../testdata/archives/ten_valid_files.tar"},
-		{"Test with 7z file", "../../testdata/archives/ten_valid_files.7z"},
+		{"Test with zip file", "../testdata/archives/ten_valid_files.zip"},
+		{"Test with tar file", "../testdata/archives/ten_valid_files.tar"},
+		{"Test with 7z file", "../testdata/archives/ten_valid_files.7z"},
 	}
 
 	for _, test := range tests {
@@ -119,9 +119,9 @@ func TestIterareEmpty(t *testing.T) {
 		name     string
 		filepath string
 	}{
-		{"Empty zip", "../../testdata/archives/only_folders.zip"},
-		{"Empty tar", "../../testdata/archives/only_folders.tar"},
-		{"Empty 7z", "../../testdata/archives/only_folders.7z"},
+		{"Empty zip", "../testdata/archives/only_folders.zip"},
+		{"Empty tar", "../testdata/archives/only_folders.tar"},
+		{"Empty 7z", "../testdata/archives/only_folders.7z"},
 	}
 
 	for _, test := range tests {
@@ -141,12 +141,12 @@ func TestIterareUnpackedFilesMaxSize(t *testing.T) {
 		maxLen      int
 		expectedLen int
 	}{
-		{"Zip with 2 files excluded (one empty, one too large)", "../../testdata/archives/test.zip", 5, 0},
-		{"Zip with one file accepted (one empty)", "../../testdata/archives/test.zip", 10, 1},
-		{"Tar with 2 files excluded (one empty, one too large)", "../../testdata/archives/test.tar", 5, 0},
-		{"Tar with one file accepted (one empty)", "../../testdata/archives/test.tar", 10, 1},
-		{"7z with 2 files excluded (one empty, one too large)", "../../testdata/archives/test.7z", 5, 0},
-		{"7z wwith one file accepted (one empty)", "../../testdata/archives/test.7z", 10, 1},
+		{"Zip with 2 files excluded (one empty, one too large)", "../testdata/archives/test.zip", 5, 0},
+		{"Zip with one file accepted (one empty)", "../testdata/archives/test.zip", 10, 1},
+		{"Tar with 2 files excluded (one empty, one too large)", "../testdata/archives/test.tar", 5, 0},
+		{"Tar with one file accepted (one empty)", "../testdata/archives/test.tar", 10, 1},
+		{"7z with 2 files excluded (one empty, one too large)", "../testdata/archives/test.7z", 5, 0},
+		{"7z wwith one file accepted (one empty)", "../testdata/archives/test.7z", 10, 1},
 	}
 
 	for _, test := range tests {
@@ -166,18 +166,18 @@ func TestIteratorEdgeCases(t *testing.T) {
 		maxSize     int
 		expectedLen int
 	}{
-		{"Empty ZIP", "../../testdata/archives/empty.zip", 1024, 0},
-		{"Empty TAR", "../../testdata/archives/empty.tar", 1024, 0},
-		{"Empty 7Z", "../../testdata/archives/empty.7z", 1024, 0},
-		{"Huge ZIP", "../../testdata/archives/huge_file.zip", 1024, 0},
-		{"Huge TAR", "../../testdata/archives/huge_file.tar", 1024, 0},
-		{"Huge 7Z", "../../testdata/archives/huge_file.7z", 1024, 0},
-		{"Mixed ZIP", "../../testdata/archives/mixed.zip", 1024, 1},
-		{"Mixed TAR", "../../testdata/archives/mixed.tar", 1024, 1},
-		{"Mixed 7Z", "../../testdata/archives/mixed.7z", 1024, 1},
-		{"Mixed ZIP All", "../../testdata/archives/mixed.zip", 20000, 2},
-		{"Mixed TAR All", "../../testdata/archives/mixed.tar", 20000, 2},
-		{"Mixed 7Z All", "../../testdata/archives/mixed.7z", 20000, 2},
+		{"Empty ZIP", "../testdata/archives/empty.zip", 1024, 0},
+		{"Empty TAR", "../testdata/archives/empty.tar", 1024, 0},
+		{"Empty 7Z", "../testdata/archives/empty.7z", 1024, 0},
+		{"Huge ZIP", "../testdata/archives/huge_file.zip", 1024, 0},
+		{"Huge TAR", "../testdata/archives/huge_file.tar", 1024, 0},
+		{"Huge 7Z", "../testdata/archives/huge_file.7z", 1024, 0},
+		{"Mixed ZIP", "../testdata/archives/mixed.zip", 1024, 1},
+		{"Mixed TAR", "../testdata/archives/mixed.tar", 1024, 1},
+		{"Mixed 7Z", "../testdata/archives/mixed.7z", 1024, 1},
+		{"Mixed ZIP All", "../testdata/archives/mixed.zip", 20000, 2},
+		{"Mixed TAR All", "../testdata/archives/mixed.tar", 20000, 2},
+		{"Mixed 7Z All", "../testdata/archives/mixed.7z", 20000, 2},
 	}
 
 	for _, test := range tests {
@@ -292,7 +292,7 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 	// anew. The 7z rows read its members stored instead, copied from the zip:
 	// the same input to the filter at a fraction of the cost. Other tests walk
 	// the solid fixture.
-	zr, err := zip.OpenReader("../../testdata/archives/one_of_each.zip")
+	zr, err := zip.OpenReader("../testdata/archives/one_of_each.zip")
 	require.NoError(t, err)
 	var stored []namedText
 	for _, f := range zr.File {
@@ -311,7 +311,7 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 
 	for _, base := range baseTests {
 		for _, ext := range formats {
-			path := fmt.Sprintf("../../testdata/archives/%s%s", base.baseFile, ext)
+			path := fmt.Sprintf("../testdata/archives/%s%s", base.baseFile, ext)
 			if base.baseFile == "one_of_each" && ext == ".7z" {
 				path = oneOfEach7z
 			}
@@ -419,9 +419,9 @@ func TestSkippingALotOfFiles(t *testing.T) {
 		name     string
 		filepath string
 	}{
-		{"A lot of empty files in ZIP", "../../testdata/archives/a_lot_of_empty_files.zip"},
-		{"A lot of empty files in TAR", "../../testdata/archives/a_lot_of_empty_files.tar"},
-		{"A lot of empty files in 7Z", "../../testdata/archives/a_lot_of_empty_files.7z"},
+		{"A lot of empty files in ZIP", "../testdata/archives/a_lot_of_empty_files.zip"},
+		{"A lot of empty files in TAR", "../testdata/archives/a_lot_of_empty_files.tar"},
+		{"A lot of empty files in 7Z", "../testdata/archives/a_lot_of_empty_files.7z"},
 	}
 
 	for _, test := range tests {
@@ -439,9 +439,9 @@ func TestALotOfBinaryFiles(t *testing.T) {
 		name     string
 		filepath string
 	}{
-		{"A lot of empty files in ZIP", "../../testdata/archives/a_lot_of_binary_files.zip"},
-		{"A lot of empty files in 7z", "../../testdata/archives/a_lot_of_binary_files.7z"},
-		{"A lot of empty files in TAR", "../../testdata/archives/a_lot_of_binary_files.tar"},
+		{"A lot of empty files in ZIP", "../testdata/archives/a_lot_of_binary_files.zip"},
+		{"A lot of empty files in 7z", "../testdata/archives/a_lot_of_binary_files.7z"},
+		{"A lot of empty files in TAR", "../testdata/archives/a_lot_of_binary_files.tar"},
 	}
 
 	for _, test := range tests {
@@ -458,7 +458,7 @@ func TestArchiveIterator_MemberSizeSkipEmitsMessages(t *testing.T) {
 	formats := []string{".zip", ".tar", ".7z"}
 	for _, ext := range formats {
 		t.Run("size skip "+ext, func(t *testing.T) {
-			path := "../../testdata/archives/one_of_each" + ext
+			path := "../testdata/archives/one_of_each" + ext
 			filename := "one_of_each" + ext
 
 			// maxLen 0.5MB excludes the 1.2MB and 2.3MB members by size while the
@@ -779,7 +779,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 	pdfHead := append([]byte("%PDF-1.4\n"), text(2*PDFMagicWindow)...)
 	// Valid documents with a wrong CRC32: only reading to EOF reveals it.
 	readFixture := func(name string) []byte {
-		data, err := os.ReadFile(filepath.Join("../../testdata", name))
+		data, err := os.ReadFile(filepath.Join("../testdata", name))
 		require.NoError(t, err)
 		return data
 	}
@@ -841,7 +841,7 @@ func TestMemberTransientReadErrorNotCached(t *testing.T) {
 }
 
 func TestTarGzMemberNamesMatchFileList(t *testing.T) {
-	archive := model.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}
+	archive := model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}
 	want, truncated, err := ReadArchiveFileList(archive, 1000, 100*1024*1024)
 	require.NoError(t, err)
 	require.False(t, truncated)
@@ -931,7 +931,7 @@ func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 
 func TestOOXMLMemberExtraction(t *testing.T) {
 	xlsxData := buildAmplifiedXLSX(t)
-	docxData, err := os.ReadFile("../../testdata/test.docx")
+	docxData, err := os.ReadFile("../testdata/test.docx")
 	assert.NoError(t, err)
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
 		{"report.xlsx", string(xlsxData)},
@@ -1199,14 +1199,14 @@ func TestMemberCountLimitZip7z(t *testing.T) {
 	// ZERO member reads; at the limit everything scans with no ack.
 	for _, ext := range []string{".zip", ".7z"} {
 		t.Run("over limit "+ext, func(t *testing.T) {
-			nfi := newWalker(context.Background(), nil, archiveAt("../../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
+			nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
 				ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}, nil)
 			assert.Empty(t, nfi.drain(nil))
 			assert.Equal(t, 1, countMemberCountAcks(nfi.skips))
 			assert.Equal(t, int64(0), nfi.used, "over-limit archive must have zero member reads")
 		})
 		t.Run("at limit "+ext, func(t *testing.T) {
-			nfi := newWalker(context.Background(), nil, archiveAt("../../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
+			nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
 				ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 10}, nil)
 			count := len(nfi.drain(nil))
 			assert.Equal(t, 10, count)
@@ -1244,7 +1244,7 @@ func TestMemberCountLimitFilteredMembersDoNotCount(t *testing.T) {
 func TestMemberCountLimitTarInline(t *testing.T) {
 	// tar family counts inline: members yielded before the limit stay
 	// scanned, then one archive-level ack and the iteration stops.
-	nfi := newWalker(context.Background(), nil, archiveAt("../../testdata/archives/ten_valid_files.tar", "ten_valid_files.tar"),
+	nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files.tar", "ten_valid_files.tar"),
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}, nil)
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 5, count, "members before the limit stay scanned")
@@ -1269,7 +1269,7 @@ func TestMemberCountLimitTarGz(t *testing.T) {
 
 func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
 	// Directory entries carry size 0 and never count as candidates.
-	nfi := newWalker(context.Background(), nil, archiveAt("../../testdata/archives/only_folders.zip", "only_folders.zip"),
+	nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/only_folders.zip", "only_folders.zip"),
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1}, nil)
 	assert.Empty(t, nfi.drain(nil))
 	assert.Equal(t, 0, countMemberCountAcks(nfi.skips), "folder-only archives must not trip the member count")
@@ -1430,7 +1430,7 @@ func TestTarCorruptHeaderAcknowledged(t *testing.T) {
 func TestWalkStopsWhenYieldReturnsFalse(t *testing.T) {
 	for _, ext := range []string{".zip", ".tar", ".7z"} {
 		t.Run(ext, func(t *testing.T) {
-			w := newWalker(context.Background(), nil, archiveAt("../../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
+			w := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
 				testLimits(1024*1024), nil)
 			calls := 0
 			var first Member
@@ -1452,7 +1452,7 @@ func TestArchiveIterator_MembersDecompressedAndChargedOnce(t *testing.T) {
 	formats := []string{".zip", ".tar", ".7z"}
 	for _, ext := range formats {
 		t.Run("single charge "+ext, func(t *testing.T) {
-			path := "../../testdata/archives/ten_valid_files" + ext
+			path := "../testdata/archives/ten_valid_files" + ext
 			filename := "ten_valid_files" + ext
 
 			nfi := newWalker(context.Background(), nil, archiveAt(path, filename), testLimits(1024*1024), nil)
@@ -1476,7 +1476,7 @@ func TestArchiveIterator_TotalMemorySkipEmitsMessages(t *testing.T) {
 	formats := []string{".zip", ".tar", ".7z"}
 	for _, ext := range formats {
 		t.Run("memory skip "+ext, func(t *testing.T) {
-			path := "../../testdata/archives/one_of_each" + ext
+			path := "../testdata/archives/one_of_each" + ext
 			filename := "one_of_each" + ext
 
 			// Large per-member size limit but a small total-memory budget: members

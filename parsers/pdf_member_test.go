@@ -1,4 +1,4 @@
-package readers
+package parsers
 
 import (
 	"archive/zip"
@@ -415,7 +415,7 @@ func writeLyingZip(t *testing.T, members []testkit.Member) string {
 }
 
 func TestOverDeclaredMembersStillScanned(t *testing.T) {
-	xlsx, err := os.ReadFile("../../testdata/test.xlsx")
+	xlsx, err := os.ReadFile("../testdata/test.xlsx")
 	assert.NoError(t, err)
 
 	path := writeLyingZip(t, []testkit.Member{

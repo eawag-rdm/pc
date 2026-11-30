@@ -1,4 +1,4 @@
-package readers
+package parsers
 
 import (
 	"archive/zip"
@@ -17,7 +17,7 @@ import (
 )
 
 func TestReadDOCXFile(t *testing.T) {
-	xlsxFile := model.File{Path: "../../testdata/test.docx", Name: "test.docx", Size: 0, Suffix: ".docx"}
+	xlsxFile := model.File{Path: "../testdata/test.docx", Name: "test.docx", Size: 0, Suffix: ".docx"}
 	content, _, _, err := ReadDOCXFile(xlsxFile, testOOXMLLimits)
 	if err != nil {
 		t.Fatalf("Failed to read XLSX file: %v", err)
