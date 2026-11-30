@@ -133,13 +133,7 @@ func runItem(ctx context.Context, sink *diagSink, item workItem) []model.Message
 	var allMessages []model.Message
 	for _, entry := range item.Checks {
 		messages, _ := safeRunCheck(ctx, sink, entry, item.File, item.Scope)
-		if len(messages) > 0 {
-			// Add test name to each message
-			for i := range messages {
-				messages[i].TestName = entry.Def.Name
-			}
-			allMessages = append(allMessages, messages...)
-		}
+		allMessages = append(allMessages, messages...)
 	}
 	return allMessages
 }
@@ -186,11 +180,22 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 	return skip
 }
 
-// safeRunCheck is safeRun specialized for one check over one file: a panic
-// yields one skip of the check for file as passed. Its panic label and skip are
-// built inside the recover branch, not handed in: building them up front costs a
-// string and an allocation for every check that did NOT panic - which is every
-// check, on every file.
+// stampTestName names the check that produced messages on each of them. It is
+// the one place a check's returned messages get their TestName: safeRunCheck
+// and the repository phase call it on what a check returns.
+func stampTestName(messages []model.Message, name string) []model.Message {
+	for i := range messages {
+		messages[i].TestName = name
+	}
+	return messages
+}
+
+// safeRunCheck is safeRun specialized for one check over one file. It returns
+// the check's messages stamped with its name; a panic yields one skip of the
+// check for file as passed. Its panic label and skip are built inside the
+// recover branch, not handed in: building them up front costs a string and an
+// allocation for every check that did NOT panic - which is every check, on
+// every file.
 func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -205,5 +210,5 @@ func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file mod
 		// recover turns it into a logged internal error rather than bad results.
 		panic("check " + entry.Def.Name + " does not serve scope " + scope.String())
 	}
-	return entry.Def.RunFile(ctx, file, scope, entry.Batch, entry.Rules), false
+	return stampTestName(entry.Def.RunFile(ctx, file, scope, entry.Batch, entry.Rules), entry.Def.Name), false
 }

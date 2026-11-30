@@ -443,12 +443,7 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 				// check, on the archive.
 				continue
 			}
-			if ret != nil {
-				for j := range ret {
-					ret[j].TestName = entry.Def.Name
-				}
-				messages = append(messages, ret...)
-			}
+			messages = append(messages, ret...)
 		}
 	}
 	if panicked != nil {
@@ -559,12 +554,7 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, cfg config.Con
 	var messages []model.Message
 	for _, entry := range matched {
 		ret, _ := safeRunCheck(ctx, sink, entry, handed, ScopeArchiveMember)
-		if ret != nil {
-			for j := range ret {
-				ret[j].TestName = entry.Def.Name
-			}
-			messages = append(messages, ret...)
-		}
+		messages = append(messages, ret...)
 	}
 	if collector != nil {
 		// The collector is dispatch's private hand-off to the calls above, and a
@@ -620,18 +610,12 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 		}
 		testName := entry.Def.Name
 		ret, panicked := safeRun(sink, "Check "+testName, nil, func() []model.Message {
-			return entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules)
+			return stampTestName(entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules), testName)
 		})
 		if panicked {
 			ret = []model.Message{panicSkip(model.Repository{}, testName, checkPanicReason)}
 		}
-		if ret != nil {
-			// Add test name to each message
-			for i := range ret {
-				ret[i].TestName = testName
-			}
-			messages = append(messages, ret...)
-		}
+		messages = append(messages, ret...)
 	}
 	return messages
 }
