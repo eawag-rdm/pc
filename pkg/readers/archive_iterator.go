@@ -500,18 +500,26 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 // make the member vanish silently while extractors still hand the recipient
 // the complete file), so short delivery yields the partial content instead
 // of discarding it - the same stance sniffThenRead takes for text members.
-// err is non-nil only for a hard read error.
+// err is non-nil only for a hard read error. A member read in full is probed
+// one byte past declared, as sniffThenRead does: for zip, only a read that
+// reaches EOF runs the CRC check, so a corrupt member fails here like a text one.
 func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, error) {
 	data := make([]byte, declared)
 	copy(data, prefix)
-	if int64(len(prefix)) >= declared {
-		return data, nil
+	if int64(len(prefix)) < declared {
+		n, err := io.ReadFull(r, data[len(prefix):])
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return data[:len(prefix)+n], nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	n, err := io.ReadFull(r, data[len(prefix):])
-	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+	var probe [1]byte
+	if _, err := r.Read(probe[:]); err != nil && err != io.EOF {
 		return nil, err
 	}
-	return data[:len(prefix)+n], nil
+	return data, nil
 }
 
 // readOOXML extracts the text of an xlsx/docx archive member and yields it as

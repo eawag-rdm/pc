@@ -838,6 +838,14 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 		}
 	}
 	pdfHead := append([]byte("%PDF-1.4\n"), text(2*PDFMagicWindow)...)
+	// Valid documents with a wrong CRC32: only reading to EOF reveals it.
+	readFixture := func(name string) []byte {
+		data, err := os.ReadFile(filepath.Join("../../testdata", name))
+		require.NoError(t, err)
+		return data
+	}
+	smallPDF := writeFlatePDF(t, "secret keyword")
+	require.Less(t, len(smallPDF), PDFMagicWindow, "the PDF must fit the magic prefix")
 
 	members := []func(*zip.Writer){
 		func(zw *zip.Writer) {
@@ -852,6 +860,10 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 		corrupt("prefix.pdf", nil, 4096),
 		corrupt("rest.pdf", pdfHead, 8192),
 		corrupt("misnamed.pdf", text(2*PDFMagicWindow), 8192),
+		badCRC("crc.xlsx", readFixture("test.xlsx")),
+		badCRC("crc.docx", readFixture("test.docx")),
+		badCRC("crc.pdf", smallPDF),
+		badCRC("crc-misnamed.pdf", text(2*PDFMagicWindow)),
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -873,7 +885,8 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 		assert.False(t, m.Transient, "a corrupt member is permanent")
 		skipped[m.Member]++
 	}
-	assert.Equal(t, map[string]int{"crc-after-sniff.txt": 1, "crc-in-sniff.txt": 1, "sheet.xlsx": 1, "prefix.pdf": 1, "rest.pdf": 1, "misnamed.pdf": 1}, skipped)
+	assert.Equal(t, map[string]int{"crc-after-sniff.txt": 1, "crc-in-sniff.txt": 1, "sheet.xlsx": 1, "prefix.pdf": 1, "rest.pdf": 1, "misnamed.pdf": 1,
+		"crc.xlsx": 1, "crc.docx": 1, "crc.pdf": 1, "crc-misnamed.pdf": 1}, skipped)
 }
 
 // TestMemberTransientReadErrorNotCached: an I/O error a retry may clear must
