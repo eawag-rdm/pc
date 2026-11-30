@@ -3,9 +3,6 @@
 # A size of "fixture" is the length of a fixture built with a compressor,
 # computed by the test. The readers tests produce these, the checks tests
 # word them.
-archive-7z-dictionary	Skip7zDictionary	archive		0	104857600	0
-archive-7z-encrypted	Skip7zEncrypted	archive		0	104857600	0
-archive-7z-header	Skip7zHeader	archive		0	104857600	0
 archive-corrupt	SkipCorrupt	archive		0	0	0
 archive-damaged	SkipDamaged	archive		0	0	0
 archive-declared-size	SkipDeclaredSize	archive		0	20	0
@@ -15,8 +12,6 @@ archive-pdf-engine	SkipPDFEngine	archive		0	0	0
 archive-pdf-time	SkipPDFTime	archive		0	0	0
 archive-unreadable	SkipUnreadable	archive		0	0	0
 archive-walk-cap	SkipWalkCap	archive		0	3000	0
-member-7z-dictionary	Skip7zDictionary	member	a.txt	380	104857600	0
-member-7z-encrypted	Skip7zEncrypted	member	a.txt	380	104857600	0
 member-memory	SkipMemory	member	d.txt	900	3000	0
 member-nameless	SkipNameless	member		16	0	0
 member-ooxml-declared	SkipOOXMLDeclared	member	bomb.xlsx	182	1000	3000

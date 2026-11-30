@@ -164,7 +164,7 @@ func (w *walker) walk(names *structs.ArchiveNameCollector, yield func(Member) bo
 		defer r.Close()
 		walkIndexed(w, r.File, zipMeta)
 	case archive7z:
-		r, err := open7z(w.archive.Path, w.lim.MaxTotalMemory)
+		r, err := open7z(w.archive.Path)
 		if err != nil {
 			w.openFailed("opening 7z file", err)
 			return
@@ -210,13 +210,8 @@ func (w *walker) skipMember(kind SkipKind, name string, size, limit int64) *Skip
 // recordUnreadableArchive records an archive that could not be opened, a tar
 // whose first header could not be read, or a tar read failure a retry may
 // clear. A read error a retry may clear is marked Transient so the result is
-// not cached; a refused 7z dictionary, an encrypted 7z header and a 7z header
-// over its limits get their own kinds; any other error is a corrupt archive.
+// not cached; any other error is a corrupt archive.
 func (w *walker) recordUnreadableArchive(err error) {
-	if kind, ok := SevenZipSkipKind(err); ok {
-		w.skipArchive(kind, w.lim.MaxTotalMemory)
-		return
-	}
 	if IsTransientReadError(err) {
 		w.skipArchive(SkipUnreadable, 0).Transient = true
 		return
@@ -423,11 +418,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 		rc, err := f.Open()
 		if err != nil {
 			w.warn("Cannot open archive member '%s' -> %v", name, err)
-			if k, ok := SevenZipSkipKind(err); ok {
-				w.skipMember(k, name, int64(size), w.lim.MaxTotalMemory)
-			} else {
-				w.recordReadSkip(name, int64(size), err)
-			}
+			w.recordReadSkip(name, int64(size), err)
 			continue
 		}
 		w.read(name, int64(size), rc)

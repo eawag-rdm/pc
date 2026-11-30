@@ -6,9 +6,6 @@
 # Read by pkg/readers/acks_golden_test.go and pkg/checks/acks_golden_test.go.
 
 # The archive iterator: the archive as a whole.
-archive-7z-dictionary	archive	cached	Skipped content scan of archive: 7z dictionary exceeds the total archive memory limit (104857600 bytes).
-archive-7z-encrypted	archive	cached	Skipped content scan of archive: archive is encrypted.
-archive-7z-header	archive	cached	Skipped content scan of archive: 7z header exceeds the parser's limits.
 archive-corrupt	archive	cached	Skipped content scan of archive: archive is corrupt or not a valid archive.
 archive-damaged	archive	cached	Stopped content scan of archive: archive is corrupt or truncated; scanned only the members before the damage.
 archive-declared-size	archive	cached	Skipped content scan of archive: total declared uncompressed size exceeds 4x the total archive memory limit (20 bytes).
@@ -20,9 +17,6 @@ archive-unreadable	archive	transient	Skipped content scan of archive: archive co
 archive-walk-cap	archive	cached	Stopped content scan of archive: decompressed data exceeds 4x the total archive memory limit (3000 bytes).
 
 # The archive iterator: one member.
-member-7z-dictionary	member:a.txt	cached	Skipped content scan of archive member: 7z dictionary exceeds the total archive memory limit (104857600 bytes).
-member-7z-encrypted	member:a.txt	cached	Skipped content scan of archive member: member is encrypted.
-member-7z-header	member:a.txt	cached	Skipped content scan of archive member: 7z header exceeds the parser's limits.
 member-memory	member:d.txt	cached	Skipped content scan of archive member: would exceed total archive memory limit (3000 bytes).
 member-nameless	archive	cached	Skipped content scan of archive member: member has no name.
 member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (member limit 1000 bytes, total limit 3000 bytes).

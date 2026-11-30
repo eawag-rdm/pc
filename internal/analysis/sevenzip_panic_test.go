@@ -47,19 +47,12 @@ func runOne(t *testing.T, f structs.File) map[string]bool {
 }
 
 // TestRun_SevenZipPanicAcknowledged pins that a 7z the library panics on in
-// OpenReader is acknowledged on both paths and the run survives. Both inputs
-// trigger upstream parser bugs; a library upgrade that fixes them needs new ones.
+// OpenReader is acknowledged on both paths and the run survives. The input
+// triggers an upstream parser bug; a library upgrade that fixes it needs a new one.
 func TestRun_SevenZipPanicAcknowledged(t *testing.T) {
 	for name, a := range map[string]struct{ body, next []byte }{
 		// Files section, no streams section, one non-empty file.
 		"no streams": {nil, []byte{0x01, 0x05, 0x01, 0x00, 0x00}},
-		// Substreams without CRCs: the digest index is out of range.
-		"no digest": {[]byte{'x'}, []byte{0x01, 0x04,
-			0x06, 0x00, 0x01, 0x09, 0x01, 0x00,
-			0x07, 0x0b, 0x01, 0x00, 0x01, 0x01, 0x00, 0x0c, 0x01, 0x00,
-			0x08, 0x00,
-			0x00,
-			0x05, 0x01, 0x00, 0x00}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := runOne(t, write7z(t, a.body, a.next))

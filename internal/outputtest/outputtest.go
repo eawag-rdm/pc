@@ -126,7 +126,7 @@ func Build() Fixture {
 		skip(bigXLSX, "IsFreeOfKeywords", "Skipped content scan of file: container could not be parsed.", false),
 		skip(bigXLSX, "IsFreeOfSecrets", "Skipped secrets scan of file: container could not be parsed.", false),
 		skip(repo, "IsFreeOfSecrets", "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).", false),
-		skip(secretA, "IsFreeOfKeywords", "Skipped content scan of archive member: member is encrypted.", false),
+		skip(secretA, "IsFreeOfKeywords", "Skipped content scan of archive member: member could not be read.", false),
 		skip(notesB, "IsFreeOfKeywords", "Skipped content scan of file: file could not be read.", true),
 		skip(repoFile, "IsFreeOfKeywords", "Binary file detected", false),
 	)

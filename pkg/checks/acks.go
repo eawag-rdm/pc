@@ -62,8 +62,6 @@ func ackText(noun string, s readers.Skip) string {
 		return skipped("archive is corrupt or not a valid archive.")
 	case readers.SkipDamaged:
 		return stopped("archive is corrupt or truncated; scanned only the members before the damage.")
-	case readers.Skip7zDictionary, readers.Skip7zEncrypted, readers.Skip7zHeader:
-		return skipped(SevenZipSkipText(s.Kind, s.Level, s.Limit))
 	case readers.SkipDeclaredSize:
 		return skipped(fmt.Sprintf("total declared uncompressed size exceeds %dx the total archive memory limit (%d bytes).", budget, s.Limit))
 	case readers.SkipWalkCap:
@@ -117,19 +115,4 @@ func ackText(noun string, s readers.Skip) string {
 		return stopped(fmt.Sprintf("PDF exceeds %d pages or %d extracted bytes; scanned the first part only.", s.Limit, s.Limit2))
 	}
 	return skipped("not read.")
-}
-
-// SevenZipSkipText words a 7z kind (readers.SevenZipSkipKind) as the end of
-// an acknowledgement, after the caller's "Skipped ...: " prefix. limit is the
-// total archive memory limit, which is the dictionary limit.
-func SevenZipSkipText(k readers.SkipKind, level readers.SkipLevel, limit int64) string {
-	switch k {
-	case readers.Skip7zDictionary:
-		return fmt.Sprintf("7z dictionary exceeds the total archive memory limit (%d bytes).", limit)
-	case readers.Skip7zEncrypted:
-		return level.String() + " is encrypted."
-	case readers.Skip7zHeader:
-		return "7z header exceeds the parser's limits."
-	}
-	return ""
 }

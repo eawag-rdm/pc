@@ -112,26 +112,10 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		require.NoError(t, os.WriteFile(path, buf.Bytes()[:1024+256], 0o600))
 		return walkAcks(path, "cut.tar", smallLimits)
 	},
-	"archive-7z-dictionary": func(t *testing.T) ackRun {
-		const limit = 100 << 20
-		limits := testMemberLimits
-		limits.MaxTotalMemory = limit
-		return walkAcks(encodedHeaderArchive(t, lzmaProps(1<<30)), "dict.7z", limits)
-	},
-	"archive-7z-encrypted": func(t *testing.T) ackRun {
-		packed := make([]byte, 384)
-		next := append([]byte{0x17}, sevenZipStreams(0, uint64(len(packed)), sevenZipAES, aesProps(19), 64)...)
-		return walkAcks(writeSevenZip(t, packed, next), "enc.7z", testMemberLimits)
-	},
-	"archive-7z-header": func(t *testing.T) ackRun {
-		return walkAcks(writeSevenZipSized(t, nil, []byte{0x01}, 32<<20), "hdr.7z", testMemberLimits)
-	},
 	"archive-declared-size": func(t *testing.T) ackRun {
-		body := []byte(strings.Repeat("x", 100))
-		path := writeSevenZip(t, body, sevenZipHeader(uint64(len(body)), []byte{0x00}, nil, uint64(len(body))))
 		limits := smallLimits
-		limits.MaxTotalMemory = 20 // 4 x 20 < 100 declared
-		return walkAcks(path, "big.7z", limits)
+		limits.MaxTotalMemory = 20 // 4 x 20 < 380 declared
+		return walkAcks(lzma2Archive(t), "big.7z", limits)
 	},
 	"archive-walk-cap": func(t *testing.T) ackRun {
 		path := filepath.Join(t.TempDir(), "flood.tar.gz")
@@ -212,17 +196,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		u := newWalker(context.Background(), nil, archiveAt("/data/a.tar", "a.tar"), smallLimits, nil)
 		u.recordReadSkip("m.txt", 5, &fs.PathError{Op: "read", Path: "/data/a.tar", Err: syscall.EIO})
 		return ackRun{skips: u.skips}
-	},
-	"member-7z-dictionary": func(t *testing.T) ackRun {
-		const limit = 100 << 20
-		limits := testMemberLimits
-		limits.MaxTotalMemory = limit
-		return walkAcks(lzmaMemberArchive(t, lzmaProps(1<<30)), "dict.7z", limits)
-	},
-	"member-7z-encrypted": func(t *testing.T) ackRun {
-		packed := make([]byte, 384)
-		path := writeSevenZip(t, packed, sevenZipHeader(uint64(len(packed)), sevenZipAES, aesProps(19), uint64(len(sevenZipText))))
-		return walkAcks(path, "enc.7z", testMemberLimits)
 	},
 	"member-ooxml-declared": func(t *testing.T) ackRun {
 		var raw bytes.Buffer

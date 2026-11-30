@@ -46,7 +46,7 @@
       "skipped": [
         {
           "check": "IsFreeOfKeywords",
-          "reason": "Skipped content scan of archive member: member is encrypted."
+          "reason": "Skipped content scan of archive member: member could not be read."
         }
       ]
     },

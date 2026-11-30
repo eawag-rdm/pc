@@ -288,7 +288,7 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"rules", "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.", ""},
 		{"byRule", "b/data.zip &gt; readme.txt</button>", ""},
 		{"skipped", ">Repository</button>", ""},
-		{"skipped", "member is encrypted", ""},
+		{"skipped", "member could not be read", ""},
 		{"pdfs", "a/data.zip &gt; docs/guide.pdf", ""},
 		{"errors", "<b>File: results.csv</b>", ""},
 		{"errors", "Secrets scan could not start the scanner", ""},

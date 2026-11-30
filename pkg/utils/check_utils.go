@@ -514,16 +514,13 @@ func archiveWalkSkipMessage(archiveFile structs.File, maxMembers int, maxTotalMe
 // archiveReadSkipMessage acknowledges an archive whose member list could not be
 // read, whether opening it or listing it part-way failed, so its member names
 // never read as checked and clean. A read error a retry may clear is marked
-// Transient (uncached); a refused 7z dictionary, an encrypted 7z header and a 7z
-// header over its limits get their own reasons; any other error a retry
-// cannot clear is acknowledged as a corrupt archive.
-func archiveReadSkipMessage(archiveFile structs.File, err error, maxTotalMemory int64) structs.Message {
+// Transient (uncached); any other error a retry cannot clear is acknowledged as
+// a corrupt archive.
+func archiveReadSkipMessage(archiveFile structs.File, err error) structs.Message {
 	transient := readers.IsTransientReadError(err)
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
 	if transient {
 		reason = "Skipped name checks of archive members: archive could not be read."
-	} else if kind, ok := readers.SevenZipSkipKind(err); ok {
-		reason = "Skipped name checks of archive members: " + checks.SevenZipSkipText(kind, readers.SkipArchive, maxTotalMemory)
 	}
 	skip := structs.Skip(archiveFile, reason)
 	skip.TestName = "ArchiveFileList"
@@ -551,7 +548,7 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Confi
 	fileList, truncated, err := readers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
 	if err != nil {
 		sink.add(structs.DiagWarning, &archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
-		return append(messages, archiveReadSkipMessage(archiveFile, err, maxTotalMemory))
+		return append(messages, archiveReadSkipMessage(archiveFile, err))
 	}
 	if truncated {
 		// The list is partial by construction: run no checks on it.

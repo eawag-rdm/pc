@@ -27,9 +27,6 @@ const (
 	SkipUnreadable         SkipKind = iota + 1 // file, archive, member: could not be opened or read
 	SkipCorrupt                                // archive: not a valid archive, or its first header is bad
 	SkipDamaged                                // archive: a tar stream failed after a header was read
-	Skip7zDictionary                           // archive, member: Limit, the dictionary limit
-	Skip7zEncrypted                            // archive, member: Limit, the dictionary limit (not worded)
-	Skip7zHeader                               // archive, member: Limit, the dictionary limit (not worded)
 	SkipDeclaredSize                           // archive: Limit, total archive memory
 	SkipWalkCap                                // archive: Limit, total archive memory
 	SkipOOXMLBudget                            // archive: Limit, total archive memory
@@ -60,9 +57,6 @@ var skipKindNames = [skipKindEnd]string{
 	SkipUnreadable:         "SkipUnreadable",
 	SkipCorrupt:            "SkipCorrupt",
 	SkipDamaged:            "SkipDamaged",
-	Skip7zDictionary:       "Skip7zDictionary",
-	Skip7zEncrypted:        "Skip7zEncrypted",
-	Skip7zHeader:           "Skip7zHeader",
 	SkipDeclaredSize:       "SkipDeclaredSize",
 	SkipWalkCap:            "SkipWalkCap",
 	SkipOOXMLBudget:        "SkipOOXMLBudget",

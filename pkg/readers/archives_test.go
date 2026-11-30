@@ -153,19 +153,16 @@ func TestReadArchiveFileList(t *testing.T) {
 // ReadArchiveFileList's format dispatch in step: the decompressed-byte budget
 // truncates the tar.gz reader alone, so a one-byte budget truncates exactly the
 // walks that decompress a stream - and those are exactly the names the predicate
-// must claim. (The 7z reader takes the budget as its dictionary cap, so its
-// row is a hand-built stored archive, which has no dictionary.) It is an
-// agreement check between the predicate and ReadArchiveFileList's dispatch for
-// exactly the names listed below, no more.
+// must claim. It is an agreement check between the predicate and
+// ReadArchiveFileList's dispatch for exactly the names listed below, no more.
 func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
-	stored7z := sevenZipStored(t, []namedText{{"a.txt", "a\n"}, {"b.txt", "b\n"}, {"c.txt", "c\n"}})
 	fixtures := []struct {
 		file    structs.File
 		members int // what a complete listing returns; 0 where the walk stops or the format is not listed
 	}{
 		{file: structs.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}, members: 3},
 		{file: structs.File{Path: "../../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"}, members: 3},
-		{file: structs.File{Path: stored7z, Name: "test.7z", DisplayName: "test.7z", Suffix: ".7z"}, members: 3},
+		{file: structs.File{Path: "../../testdata/archives/test.7z", Name: "test.7z", DisplayName: "test.7z", Suffix: ".7z"}, members: 3},
 		{file: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}},
 		// A bare .gz matches no branch of the dispatch, so the path behind the
 		// name is never opened.
@@ -229,7 +226,7 @@ func TestRead7ZipFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := Read7ZipFileListWithDisplayName(test.filepath, "", 1000, testMemberLimits.MaxTotalMemory)
+		actual, truncated, err := Read7ZipFileListWithDisplayName(test.filepath, "", 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}

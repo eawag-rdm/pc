@@ -258,11 +258,6 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"file-pdf-crashed": func(t *testing.T) ackRun {
 		return typedAcks(structs.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFCrashed})
 	},
-	// The library refuses a 7z header when the archive is opened, so no member
-	// open reaches this kind; it is worded all the same.
-	"member-7z-header": func(t *testing.T) ackRun {
-		return typedAcks(structs.File{Path: "/data/a.7z", Name: "a.7z"}, readers.Skip{Kind: readers.Skip7zHeader, Level: readers.SkipMember, Member: "a.txt", Size: 10})
-	},
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
 		limits.MaxMemberSize = 10

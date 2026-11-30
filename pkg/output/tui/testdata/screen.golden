@@ -207,7 +207,7 @@ IsValidName (4)
 
 [cyan]1.[white] a/data.zip > secret.txt
    [dim]Check: IsFreeOfKeywords[white]
-   [dim]Reason: Skipped content scan of archive member: member is encrypted.[white]
+   [dim]Reason: Skipped content scan of archive member: member could not be read.[white]
 
 [cyan]2.[white] b/notes.txt
    [dim]Check: IsFreeOfKeywords[white]

@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
@@ -581,27 +580,5 @@ func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, config.Config{}, nameChecks, []structs.File{archive})
 	if len(msgs) != 0 {
 		t.Errorf("the nameless member must not be checked as %q, got %v", archive.Name, msgs)
-	}
-}
-
-// TestArchiveReadSkipMessage_DictionaryTooLarge pins the file-list
-// acknowledgement of a 7z refused for its dictionary: specific and cacheable.
-func TestArchiveReadSkipMessage_DictionaryTooLarge(t *testing.T) {
-	err := fmt.Errorf("sevenzip: error initialising: %w", sevenzip.ErrDictionaryTooLarge)
-	m := archiveReadSkipMessage(structs.File{Name: "a.7z"}, err, 1<<20)
-	want := "Skipped name checks of archive members: 7z dictionary exceeds the total archive memory limit (1048576 bytes)."
-	if m.Content != want || !m.Skipped || m.Transient {
-		t.Fatalf("got %+v, want a non-transient skip with reason %q", m, want)
-	}
-}
-
-// TestArchiveReadSkipMessage_Encrypted pins the file-list acknowledgement of a
-// 7z whose header is encrypted: not "corrupt", and cacheable.
-func TestArchiveReadSkipMessage_Encrypted(t *testing.T) {
-	err := fmt.Errorf("sevenzip: error initialising: %w", sevenzip.ErrPasswordRequired)
-	m := archiveReadSkipMessage(structs.File{Name: "a.7z"}, err, 1<<20)
-	want := "Skipped name checks of archive members: archive is encrypted."
-	if m.Content != want || !m.Skipped || m.Transient {
-		t.Fatalf("got %+v, want a non-transient skip with reason %q", m, want)
 	}
 }

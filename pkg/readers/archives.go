@@ -243,13 +243,13 @@ func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string
 }
 
 // Read7ZipFileListWithDisplayName reads the file list with archive display
-// name; maxTotalMemory caps the 7z dictionaries (open7z).
-func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int, maxTotalMemory int64) ([]structs.File, bool, error) {
+// name.
+func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]structs.File, bool, error) {
 	if archiveDisplayName == "" {
 		archiveDisplayName = path.Base(filePath)
 	}
 
-	r, err := open7z(filePath, maxTotalMemory)
+	r, err := open7z(filePath)
 	if err != nil {
 		return nil, false, err
 	}
@@ -269,24 +269,9 @@ func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string,
 	return fileList, false, nil
 }
 
-// open7z opens a 7z whose coders may declare dictionaries of up to
-// maxTotalMemory bytes per folder, the archive's whole memory budget.
-func open7z(path string, maxTotalMemory int64) (*sevenzip.ReadCloser, error) {
-	return sevenzip.OpenReader(path, sevenzip.Options{MaxDictionarySize: uint64(maxTotalMemory)})
-}
-
-// SevenZipSkipKind maps the error of a 7z refused by one of the library's
-// limits to its kind, and false for any other error.
-func SevenZipSkipKind(err error) (SkipKind, bool) {
-	switch {
-	case errors.Is(err, sevenzip.ErrDictionaryTooLarge):
-		return Skip7zDictionary, true
-	case errors.Is(err, sevenzip.ErrPasswordRequired):
-		return Skip7zEncrypted, true
-	case errors.Is(err, sevenzip.ErrHeaderTooLarge):
-		return Skip7zHeader, true
-	}
-	return 0, false
+// open7z opens a 7z archive.
+func open7z(path string) (*sevenzip.ReadCloser, error) {
+	return sevenzip.OpenReader(path)
 }
 
 // archiveKind is an archive format as told by the file name.
@@ -369,7 +354,7 @@ func ReadArchiveFileList(file structs.File, maxMembers int, maxTotalMemory int64
 	case archiveTar:
 		return ReadTarFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
 	case archive7z:
-		return Read7ZipFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers, maxTotalMemory)
+		return Read7ZipFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
 	case archiveTarGz:
 		return ReadTarGzFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers, maxTotalMemory)
 	default:
