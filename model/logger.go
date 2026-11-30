@@ -7,7 +7,7 @@ import (
 )
 
 // Logger buffers the diagnostics of one run: each run makes its own and hands
-// it to whatever reports during the run - collectors, checks, readers - and
+// it to whatever reports during the run - collectors, checks, parsers - and
 // the run's entry point drains it into its result. The zero value is ready to
 // use, and it is safe for concurrent use. A nil *Logger discards what it is
 // given: for callers that report to no run. The buffered items are plain

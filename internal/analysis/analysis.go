@@ -60,7 +60,7 @@ func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *che
 	fileMessages, diagnostics, pdfs := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)
 	// Diagnostics are GROUPED, not chronological: the collectors' first, then
-	// the checks' and readers', then the engine's own. Each item carries its own
+	// the checks' and parsers', then the engine's own. Each item carries its own
 	// emission Timestamp for a consumer that needs the real order.
 	return Result{
 		Messages:    messages,

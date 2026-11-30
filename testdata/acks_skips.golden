@@ -1,7 +1,7 @@
 # The typed skip the archive iterator records for each of its golden ids in
 # acks.golden: id, kind, level, member, size, limit, limit2 (tab-separated).
 # A size of "fixture" is the length of a fixture built with a compressor,
-# computed by the test. The readers tests produce these, the checks tests
+# computed by the test. The parsers tests produce these, the checks tests
 # word them.
 archive-corrupt	SkipCorrupt	archive		0	0	0
 archive-damaged	SkipDamaged	archive		0	0	0

@@ -16,7 +16,7 @@ const (
 	secretsScan = "secrets scan"
 )
 
-// acks words what the readers could not read in full of src - a top-level
+// acks words what the parsers could not read in full of src - a top-level
 // file, or an archive and its members - as acknowledgements of the named scan.
 // It is the one place a parsers.Skip becomes a Message. The caller's dispatch
 // stamps the check name.

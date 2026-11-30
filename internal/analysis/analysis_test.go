@@ -203,7 +203,7 @@ func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name stri
 }
 
 // TestRun_MergesDiagnostics pins Run as the run's single merge point: what the
-// collectors wrote to the run's logger, what checks and readers reported
+// collectors wrote to the run's logger, what checks and parsers reported
 // during the scan and what the engine returns by value all come back in one
 // Result.Diagnostics, in that order, and the logger is left empty.
 func TestRun_MergesDiagnostics(t *testing.T) {

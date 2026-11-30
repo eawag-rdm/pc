@@ -981,7 +981,7 @@ func TestFusedWalkUnopenedArchiveStillGetsListed(t *testing.T) {
 // TestUnreadableArchiveAcknowledgedOncePerPass: an archive whose file cannot be
 // read is acknowledged once by the content scan and once by the name checks,
 // both uncached - through the plain zip passes and the fused tar.gz walk alike.
-// One the readers cannot parse - a zip, a tar.gz with a broken gzip header, a
+// One the parsers cannot parse - a zip, a tar.gz with a broken gzip header, a
 // 7z - is acknowledged the same way, cached and worded as corrupt.
 func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 	tests := []struct {

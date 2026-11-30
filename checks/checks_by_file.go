@@ -756,8 +756,8 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 	return messages
 }
 
-// archiveLimits packs the config-derived effective limits into the readers
-// struct (readers stays config-free, so the tuple crosses here).
+// archiveLimits packs the config-derived effective limits into the parsers
+// struct the archive walk takes.
 func archiveLimits(general *config.GeneralConfig) parsers.ArchiveLimits {
 	memberSize, totalMemory, memberCount := general.ArchiveLimits()
 	return parsers.ArchiveLimits{

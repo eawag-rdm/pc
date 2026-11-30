@@ -23,12 +23,12 @@ import (
 )
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
-// by the readers and the checks tests. Each line is: id, subject, transient,
+// by the parsers and the checks tests. Each line is: id, subject, transient,
 // content (tab-separated). subject is "archive" (the archive itself, or a
 // member without a name), "member:"
 // plus the member path, "file" (the top-level file) or "repository".
 //
-// The readers record skips and do not word them, so this test checks each
+// The parsers record skips and do not word them, so this test checks each
 // produced skip against ackSkipsPath, which holds the typed skip of every id
 // the iterator produces; the checks tests word those same skips and check the
 // sentences against ackGoldenPath.

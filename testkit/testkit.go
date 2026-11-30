@@ -280,7 +280,7 @@ func Tool(t testing.TB, name string) string {
 	return path
 }
 
-// AckGolden is one line of the acknowledgement table the readers and the
+// AckGolden is one line of the acknowledgement table the parsers and the
 // checks tests share (testdata/acks.golden): the subject ("archive",
 // "member:" plus the member path, "file" or "repository"), whether the
 // acknowledgement is transient, and its sentence.

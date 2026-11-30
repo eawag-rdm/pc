@@ -1,8 +1,8 @@
-// The CKAN metadata checks: a platform-agnostic model for data-package
-// metadata and a deferred check mechanism.
+// The CKAN metadata checks: a model for a CKAN package's metadata and a
+// deferred check mechanism.
 //
-// A collector maps a source document (e.g. a CKAN package_show response) into
-// Entities, attaching fields and the checks to run against them. The checks
+// NewCkanMetadata maps a CKAN package_show response into Entities, attaching
+// fields and the checks to run against them. The checks
 // are recorded during collection but executed later by RunMetadataChecks - the same
 // collect-then-check split used for files elsewhere in pc.
 

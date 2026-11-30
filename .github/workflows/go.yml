@@ -41,7 +41,7 @@ jobs:
     - name: Run tests
       run: go test ./...
 
-    - name: Run race detector (server, collectors)
+    - name: Run race detector (server, sources, tui)
       run: go test -race ./server/... ./sources/... ./output/tui/...
 
     - name: Build

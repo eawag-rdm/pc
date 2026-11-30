@@ -27,7 +27,7 @@ import (
 // when the run ends. A nil rules is reporting OFF - the zero value every test
 // and benchmark sink has. pdfs is the run's PDF list (pdf_files in the
 // report); its zero value is an empty tracker, so every sink has one. logger
-// is what the run's checks and readers report to, through its Session.
+// is what the run's checks and parsers report to, through its Session.
 type diagSink struct {
 	mu     sync.Mutex
 	items  []model.Diagnostic

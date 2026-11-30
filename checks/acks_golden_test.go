@@ -17,9 +17,9 @@ import (
 )
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
-// with the readers tests (parsers/acks_golden_test.go, which documents the
+// with the parsers tests (parsers/acks_golden_test.go, which documents the
 // format). Ids starting "archive-" or "member-" are the archive iterator's:
-// the readers tests check the skip it records for each against ackSkipsPath,
+// the parsers tests check the skip it records for each against ackSkipsPath,
 // and this test words every skip there and checks the sentence here. Some are
 // also produced end to end, through the checks that hand them on.
 const (
@@ -97,7 +97,7 @@ func loadAckSkips(t *testing.T) map[string]parsers.Skip {
 			t.Fatalf("unknown kind or level in typed skip %q: %q", id, cols)
 		}
 		if cols[3] == "fixture" {
-			cols[3] = "0" // worded by no member kind; the readers tests check it
+			cols[3] = "0" // worded by no member kind; the parsers tests check it
 		}
 		var n [3]int64
 		for i, c := range cols[3:] {
@@ -114,7 +114,7 @@ func loadAckSkips(t *testing.T) map[string]parsers.Skip {
 var skipLevels = []parsers.SkipLevel{parsers.SkipFile, parsers.SkipArchive, parsers.SkipMember}
 
 // allSkipKinds is every named kind, up to the first number without a name:
-// the readers tests make sure no kind lacks one.
+// the parsers tests make sure no kind lacks one.
 func allSkipKinds() []parsers.SkipKind {
 	var out []parsers.SkipKind
 	for k := parsers.SkipKind(1); !strings.HasPrefix(k.String(), "SkipKind("); k++ {
@@ -332,7 +332,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		batch := &Batch{limits: ackLimits, maxContentScan: 1 << 30, run: testRun(t, newSpool())}
 		return ackRun{msgs: isFreeOfSecrets(context.Background(), model.Repository{Files: []model.File{file}}, ctxScanner{}, attrs, batch, nil)}
 	},
-	// What the readers could not read, as the secrets check words it.
+	// What the parsers could not read, as the secrets check words it.
 	"secrets-file-ooxml-unparsable": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"}))
 		return ackRun{msgs: skipsOnly(secretsAcks(t, []model.File{file}, 0, 1<<30, nil).msgs), file: file}
