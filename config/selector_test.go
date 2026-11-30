@@ -56,8 +56,8 @@ func TestSelectorCompileErrors(t *testing.T) {
 	if strings.Contains(msg, `"ok"`) || strings.Contains(msg, `\.log`) {
 		t.Errorf("error %q blames a valid pattern", msg)
 	}
-	if !errors.Is(err, ErrUnknownSubject) {
-		t.Error("errors.Is(err, ErrUnknownSubject) = false")
+	if !errors.Is(err, errUnknownSubject) {
+		t.Error("errors.Is(err, errUnknownSubject) = false")
 	}
 
 	// A SelectorFault is an error itself, reachable with errors.As.
@@ -68,8 +68,8 @@ func TestSelectorCompileErrors(t *testing.T) {
 	if fault.Field != "subject" || fault.Index != -1 || fault.Value != "basename" {
 		t.Errorf("first fault = %+v, want the subject fault", fault)
 	}
-	if !errors.Is(fault, ErrUnknownSubject) {
-		t.Error("errors.Is(fault, ErrUnknownSubject) = false")
+	if !errors.Is(fault, errUnknownSubject) {
+		t.Error("errors.Is(fault, errUnknownSubject) = false")
 	}
 
 	// A single bad pattern still names the rule.
@@ -139,11 +139,11 @@ func TestSelectorSubjects(t *testing.T) {
 		}
 	}
 
-	if _, err := ParseSubject("relpath"); !errors.Is(err, ErrUnknownSubject) {
-		t.Errorf("ParseSubject(%q) error = %v, want ErrUnknownSubject", "relpath", err)
+	if _, err := ParseSubject("relpath"); !errors.Is(err, errUnknownSubject) {
+		t.Errorf("ParseSubject(%q) error = %v, want errUnknownSubject", "relpath", err)
 	}
-	if _, err := CompileSelector(SelectorSpec{Rule: "r", Subject: "relpath"}); !errors.Is(err, ErrUnknownSubject) {
-		t.Errorf("unknown subject error = %v, want ErrUnknownSubject", err)
+	if _, err := CompileSelector(SelectorSpec{Rule: "r", Subject: "relpath"}); !errors.Is(err, errUnknownSubject) {
+		t.Errorf("unknown subject error = %v, want errUnknownSubject", err)
 	}
 	if got := Subject(3).String(); got != "subject(3)" {
 		t.Errorf("Subject(3).String() = %q, want %q", got, "subject(3)")

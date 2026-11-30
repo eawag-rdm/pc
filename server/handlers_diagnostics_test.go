@@ -29,7 +29,7 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 	server := testkit.FakeCKAN(t, storage, "zip-pkg", "", "",
 		testkit.Upload{ID: "abcdef0123456789", Name: "broken.zip", Data: []byte("not a zip at all")})
 
-	cfg, err := config.ParseConfig("../testdata/test_config.toml")
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("load test config: %v", err)
 	}

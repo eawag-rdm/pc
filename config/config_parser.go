@@ -93,23 +93,23 @@ type OperationConfig struct {
 }
 
 // Default intro text for summary when not configured
-const DefaultSummaryIntroText = "We have analyzed your data package and found a few issues. Please address them and get back to us once you're done. Then, we can continue with the publication process. Feel free to get back to us, if something is unclear."
+const defaultSummaryIntroText = "We have analyzed your data package and found a few issues. Please address them and get back to us once you're done. Then, we can continue with the publication process. Feel free to get back to us, if something is unclear."
 
 // Default truncation settings for summary
 const (
-	DefaultSummaryMaxIssuesBeforeTruncation = 5 // Number of issues to show before truncating
-	DefaultSummaryMinGroupSizeForTruncation = 3 // Minimum group size to trigger truncation
+	defaultSummaryMaxIssuesBeforeTruncation = 5 // Number of issues to show before truncating
+	defaultSummaryMinGroupSizeForTruncation = 3 // Minimum group size to trigger truncation
 )
 
 // Default archive-unpacking limits (see GeneralConfig.ArchiveLimits).
 const (
-	DefaultMaxArchiveFileSize     = 10 * 1024 * 1024  // per archive member (bytes)
-	DefaultMaxTotalArchiveMemory  = 100 * 1024 * 1024 // per archive (bytes)
-	DefaultMaxArchiveMemberCount  = 1000              // unpack candidates per archive
+	defaultMaxArchiveFileSize     = 10 * 1024 * 1024  // per archive member (bytes)
+	defaultMaxTotalArchiveMemory  = 100 * 1024 * 1024 // per archive (bytes)
+	defaultMaxArchiveMemberCount  = 1000              // unpack candidates per archive
 	DefaultMaxContentScanFileSize = 20 * 1024 * 1024  // whole-file content scan gate (bytes)
-	DefaultMaxPDFPages            = 10                // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
-	DefaultMaxPDFFileSize         = 1024 * 1024       // PDF admission gate (bytes); larger PDFs are not read at all
-	DefaultMaxCores               = 4                 // CPU cores pc may use; every pool and the leak scanner size from it
+	defaultMaxPDFPages            = 10                // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
+	defaultMaxPDFFileSize         = 1024 * 1024       // PDF admission gate (bytes); larger PDFs are not read at all
+	defaultMaxCores               = 4                 // CPU cores pc may use; every pool and the leak scanner size from it
 )
 
 type GeneralConfig struct {
@@ -131,7 +131,7 @@ type GeneralConfig struct {
 // run, so a config shared across machines never oversubscribes the small ones.
 func (g *GeneralConfig) EffectiveMaxCores() int {
 	if g.MaxCores <= 0 {
-		return DefaultMaxCores
+		return defaultMaxCores
 	}
 	return g.MaxCores
 }
@@ -141,7 +141,7 @@ func (g *GeneralConfig) EffectiveMaxCores() int {
 // unlimited).
 func (g *GeneralConfig) EffectiveMaxPDFPages() int {
 	if g.MaxPDFPages <= 0 {
-		return DefaultMaxPDFPages
+		return defaultMaxPDFPages
 	}
 	return g.MaxPDFPages
 }
@@ -150,7 +150,7 @@ func (g *GeneralConfig) EffectiveMaxPDFPages() int {
 // values (same convention as ArchiveLimits; 0 never means unlimited).
 func (g *GeneralConfig) EffectiveMaxPDFFileSize() int64 {
 	if g.MaxPDFFileSize <= 0 {
-		return DefaultMaxPDFFileSize
+		return defaultMaxPDFFileSize
 	}
 	return g.MaxPDFFileSize
 }
@@ -166,22 +166,22 @@ func (g *GeneralConfig) EffectiveMaxContentScanFileSize() int64 {
 }
 
 // ArchiveLimits returns the effective per-archive unpacking limits, applying
-// the documented defaults to non-positive values. ParseConfig sets the same
+// the documented defaults to non-positive values. parseConfig sets the same
 // defaults first; this covers GeneralConfig values built in code that never
-// pass ParseConfig, so 0 never means "unlimited". The MaxContentScanFileSize
+// pass parseConfig, so 0 never means "unlimited". The MaxContentScanFileSize
 // whole-file gates are deliberately not part of these limits.
 func (g *GeneralConfig) ArchiveLimits() (memberSize int64, totalMemory int64, memberCount int) {
 	memberSize = g.MaxArchiveFileSize
 	if memberSize <= 0 {
-		memberSize = DefaultMaxArchiveFileSize
+		memberSize = defaultMaxArchiveFileSize
 	}
 	totalMemory = g.MaxTotalArchiveMemory
 	if totalMemory <= 0 {
-		totalMemory = DefaultMaxTotalArchiveMemory
+		totalMemory = defaultMaxTotalArchiveMemory
 	}
 	memberCount = g.MaxArchiveMemberCount
 	if memberCount <= 0 {
-		memberCount = DefaultMaxArchiveMemberCount
+		memberCount = defaultMaxArchiveMemberCount
 	}
 	return memberSize, totalMemory, memberCount
 }
@@ -194,11 +194,11 @@ const (
 	DefaultServerAnalysisBusyWaitSeconds   = 2
 	DefaultServerMaxTrackedRateKeys        = 10000
 	DefaultServerContactMessage            = "If you can't resolve this yourself, please contact rdm@eawag.ch."
-	DefaultServerLogClientIP               = true
+	defaultServerLogClientIP               = true
 	DefaultServerRequestTimeoutSeconds     = 300
 	DefaultServerCKANRequestTimeoutSeconds = 10
-	DefaultServerResultCacheMaxEntries     = 500
-	DefaultServerResultCacheMaxAgeHours    = 0 // no age limit: metadata_modified alone keys freshness
+	defaultServerResultCacheMaxEntries     = 500
+	defaultServerResultCacheMaxAgeHours    = 0 // no age limit: metadata_modified alone keys freshness
 )
 
 // Default values for the [server.smtp] sub-section.
@@ -247,8 +247,8 @@ type Config struct {
 	Local     LocalConfig
 }
 
-// ParseConfigNew parses the TOML file into a ConfigNew structure
-func ParseConfig(filename string) (*Config, error) {
+// parseConfig parses the TOML file into a Config
+func parseConfig(filename string) (*Config, error) {
 	var raw map[string]interface{}
 	if _, err := toml.DecodeFile(filename, &raw); err != nil {
 		return nil, err
@@ -279,16 +279,16 @@ func ParseConfig(filename string) (*Config, error) {
 
 	c := &Config{
 		General: &GeneralConfig{
-			MaxArchiveFileSize:               DefaultMaxArchiveFileSize,
-			MaxTotalArchiveMemory:            DefaultMaxTotalArchiveMemory,
-			MaxArchiveMemberCount:            DefaultMaxArchiveMemberCount,
-			MaxPDFPages:                      DefaultMaxPDFPages,
-			MaxPDFFileSize:                   DefaultMaxPDFFileSize,
+			MaxArchiveFileSize:               defaultMaxArchiveFileSize,
+			MaxTotalArchiveMemory:            defaultMaxTotalArchiveMemory,
+			MaxArchiveMemberCount:            defaultMaxArchiveMemberCount,
+			MaxPDFPages:                      defaultMaxPDFPages,
+			MaxPDFFileSize:                   defaultMaxPDFFileSize,
 			MaxContentScanFileSize:           DefaultMaxContentScanFileSize,
-			MaxCores:                         DefaultMaxCores,
-			SummaryIntroText:                 DefaultSummaryIntroText,
-			SummaryMaxIssuesBeforeTruncation: DefaultSummaryMaxIssuesBeforeTruncation,
-			SummaryMinGroupSizeForTruncation: DefaultSummaryMinGroupSizeForTruncation,
+			MaxCores:                         defaultMaxCores,
+			SummaryIntroText:                 defaultSummaryIntroText,
+			SummaryMaxIssuesBeforeTruncation: defaultSummaryMaxIssuesBeforeTruncation,
+			SummaryMinGroupSizeForTruncation: defaultSummaryMinGroupSizeForTruncation,
 		},
 		Server: &ServerConfig{
 			ListenAddress:             DefaultServerListenAddress,
@@ -300,12 +300,12 @@ func ParseConfig(filename string) (*Config, error) {
 			AnalysisBusyWaitSeconds:   DefaultServerAnalysisBusyWaitSeconds,
 			MaxTrackedRateKeys:        DefaultServerMaxTrackedRateKeys,
 			ContactMessage:            DefaultServerContactMessage,
-			LogClientIP:               DefaultServerLogClientIP,
+			LogClientIP:               defaultServerLogClientIP,
 			RequestTimeoutSeconds:     DefaultServerRequestTimeoutSeconds,
 			CKANRequestTimeoutSeconds: DefaultServerCKANRequestTimeoutSeconds,
 			ResultCacheDir:            "",
-			ResultCacheMaxEntries:     DefaultServerResultCacheMaxEntries,
-			ResultCacheMaxAgeHours:    DefaultServerResultCacheMaxAgeHours,
+			ResultCacheMaxEntries:     defaultServerResultCacheMaxEntries,
+			ResultCacheMaxAgeHours:    defaultServerResultCacheMaxAgeHours,
 			SMTP: &SMTPConfig{
 				Port: DefaultServerSMTPPort,
 			},
@@ -781,11 +781,10 @@ func tomlStringSlice(label string, m map[string]interface{}, key string, dst *[]
 	return nil
 }
 
-// LoadConfig loads the configuration from a TOML file. ParseConfig owns every
-// check the load performs, so both entry points accept and reject exactly the
-// same configs; this wrapper only names the file in the error.
+// LoadConfig loads the configuration from a TOML file. parseConfig owns every
+// check the load performs; this wrapper only names the file in the error.
 func LoadConfig(file string) (*Config, error) {
-	config, err := ParseConfig(file)
+	config, err := parseConfig(file)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse config file '%s': %w", file, err)
 	}

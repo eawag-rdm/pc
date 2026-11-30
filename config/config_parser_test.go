@@ -23,7 +23,7 @@ func createTempConfigFile(t *testing.T, content string) string {
 
 func TestConfigFile(t *testing.T) {
 	// Read the config file in testdata
-	cfg, err := ParseConfig("../testdata/test_config.toml")
+	cfg, err := parseConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestParseConfig(t *testing.T) {
 	[collector.CkanCollector]
 	attrs = { "url" = "https://ckan.example.org", "token" = "" }
 	`
-	config, err := ParseConfig(createTempConfigFile(t, tomlContent))
+	config, err := parseConfig(createTempConfigFile(t, tomlContent))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestParseSummaryIntroText(t *testing.T) {
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
 		assert.Equal(t, "Custom intro text for testing.", config.General.SummaryIntroText)
 	})
@@ -107,7 +107,7 @@ func TestParseSummaryIntroText(t *testing.T) {
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
 		assert.Equal(t, "", config.General.SummaryIntroText)
 	})
@@ -119,18 +119,18 @@ func TestParseSummaryIntroText(t *testing.T) {
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
-		assert.Equal(t, DefaultSummaryIntroText, config.General.SummaryIntroText)
+		assert.Equal(t, defaultSummaryIntroText, config.General.SummaryIntroText)
 	})
 
 	t.Run("NoGeneralSection", func(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
-		assert.Equal(t, DefaultSummaryIntroText, config.General.SummaryIntroText)
+		assert.Equal(t, defaultSummaryIntroText, config.General.SummaryIntroText)
 	})
 }
 
@@ -143,7 +143,7 @@ func TestParseSummaryTruncationSettings(t *testing.T) {
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
 		assert.Equal(t, 10, config.General.SummaryMaxIssuesBeforeTruncation)
 		assert.Equal(t, 5, config.General.SummaryMinGroupSizeForTruncation)
@@ -156,20 +156,20 @@ func TestParseSummaryTruncationSettings(t *testing.T) {
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
-		assert.Equal(t, DefaultSummaryMaxIssuesBeforeTruncation, config.General.SummaryMaxIssuesBeforeTruncation)
-		assert.Equal(t, DefaultSummaryMinGroupSizeForTruncation, config.General.SummaryMinGroupSizeForTruncation)
+		assert.Equal(t, defaultSummaryMaxIssuesBeforeTruncation, config.General.SummaryMaxIssuesBeforeTruncation)
+		assert.Equal(t, defaultSummaryMinGroupSizeForTruncation, config.General.SummaryMinGroupSizeForTruncation)
 	})
 
 	t.Run("NoGeneralSection", func(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
-		assert.Equal(t, DefaultSummaryMaxIssuesBeforeTruncation, config.General.SummaryMaxIssuesBeforeTruncation)
-		assert.Equal(t, DefaultSummaryMinGroupSizeForTruncation, config.General.SummaryMinGroupSizeForTruncation)
+		assert.Equal(t, defaultSummaryMaxIssuesBeforeTruncation, config.General.SummaryMaxIssuesBeforeTruncation)
+		assert.Equal(t, defaultSummaryMinGroupSizeForTruncation, config.General.SummaryMinGroupSizeForTruncation)
 	})
 }
 
@@ -178,7 +178,7 @@ func TestParseServerConfig(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
 		assert.NotNil(t, config.Server)
 		assert.Nil(t, config.Server.TrustedProxies)
@@ -189,7 +189,7 @@ func TestParseServerConfig(t *testing.T) {
 		assert.Equal(t, DefaultServerAnalysisBusyWaitSeconds, config.Server.AnalysisBusyWaitSeconds)
 		assert.Equal(t, DefaultServerMaxTrackedRateKeys, config.Server.MaxTrackedRateKeys)
 		assert.Equal(t, DefaultServerContactMessage, config.Server.ContactMessage)
-		assert.Equal(t, DefaultServerLogClientIP, config.Server.LogClientIP)
+		assert.Equal(t, defaultServerLogClientIP, config.Server.LogClientIP)
 		assert.Equal(t, DefaultServerRequestTimeoutSeconds, config.Server.RequestTimeoutSeconds)
 	})
 
@@ -209,7 +209,7 @@ func TestParseServerConfig(t *testing.T) {
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
 		assert.Equal(t, []string{"10.0.0.0/8", "192.168.0.0/16"}, config.Server.TrustedProxies)
 		assert.Equal(t, []string{"192.0.2.0/24", "2001:db8::/32"}, config.Server.AllowedClients)
@@ -227,7 +227,7 @@ func TestParseServerConfig(t *testing.T) {
 		tomlContent := ""
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
 		// SMTP defaults: port 25, no host/from/to (alerts disabled).
 		assert.NotNil(t, config.Server.SMTP)
@@ -247,7 +247,7 @@ func TestParseServerConfig(t *testing.T) {
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
-		config, err := ParseConfig(configFile)
+		config, err := parseConfig(configFile)
 		assert.NoError(t, err)
 		assert.Equal(t, "smtp.example.org", config.Server.SMTP.Host)
 		assert.Equal(t, 587, config.Server.SMTP.Port)
@@ -271,7 +271,7 @@ func TestParseCollectorAttrTypes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			configFile := createTempConfigFile(t, tc.toml)
-			config, err := ParseConfig(configFile)
+			config, err := parseConfig(configFile)
 			assert.NoError(t, err)
 			assert.Equal(t, tc.want, config.Local)
 		})
@@ -282,7 +282,7 @@ func TestParseCollectorAttrTypes(t *testing.T) {
 		[collector.LocalCollector]
 		attrs = {maxFolderDepth = 1.5}
 		`)
-		_, err := ParseConfig(configFile)
+		_, err := parseConfig(configFile)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "maxFolderDepth")
 	})
@@ -300,21 +300,21 @@ func TestParseGeneralCountKeys(t *testing.T) {
 		get       func(*GeneralConfig) int64
 		effective func(*GeneralConfig) int64
 	}{
-		{"maxArchiveMemberCount", 250, DefaultMaxArchiveMemberCount,
+		{"maxArchiveMemberCount", 250, defaultMaxArchiveMemberCount,
 			func(g *GeneralConfig) int64 { return int64(g.MaxArchiveMemberCount) }, nil},
-		{"maxCores", 2, DefaultMaxCores,
+		{"maxCores", 2, defaultMaxCores,
 			func(g *GeneralConfig) int64 { return int64(g.MaxCores) },
 			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxCores()) }},
-		{"maxPDFPages", 42, DefaultMaxPDFPages,
+		{"maxPDFPages", 42, defaultMaxPDFPages,
 			func(g *GeneralConfig) int64 { return int64(g.MaxPDFPages) },
 			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxPDFPages()) }},
-		{"maxPDFFileSize", 1234567, DefaultMaxPDFFileSize,
+		{"maxPDFFileSize", 1234567, defaultMaxPDFFileSize,
 			func(g *GeneralConfig) int64 { return g.MaxPDFFileSize },
 			func(g *GeneralConfig) int64 { return g.EffectiveMaxPDFFileSize() }},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			load := func(line string) (*Config, error) {
-				return ParseConfig(createTempConfigFile(t, "[general]\n"+line+"\n"))
+				return parseConfig(createTempConfigFile(t, "[general]\n"+line+"\n"))
 			}
 			cfg, err := load(fmt.Sprintf("%s = %d", tc.key, tc.value))
 			if assert.NoError(t, err) {
@@ -348,7 +348,7 @@ func TestMaxContentScanFileSizeZeroIsDefault(t *testing.T) {
 	[general]
 	maxContentScanFileSize = 0
 	`)
-	cfg, err := ParseConfig(configFile)
+	cfg, err := parseConfig(configFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,14 +359,14 @@ func TestMaxContentScanFileSizeZeroIsDefault(t *testing.T) {
 
 // TestArchiveLimits verifies the single defaulting site for per-archive
 // unpacking limits: non-positive values (e.g. from hand-built GeneralConfig
-// structs that never pass ParseConfig) map to the documented defaults.
+// structs that never pass parseConfig) map to the documented defaults.
 func TestArchiveLimits(t *testing.T) {
 	t.Run("ZeroValuesDefault", func(t *testing.T) {
 		g := &GeneralConfig{}
 		ms, tm, mc := g.ArchiveLimits()
-		assert.Equal(t, int64(DefaultMaxArchiveFileSize), ms)
-		assert.Equal(t, int64(DefaultMaxTotalArchiveMemory), tm)
-		assert.Equal(t, DefaultMaxArchiveMemberCount, mc)
+		assert.Equal(t, int64(defaultMaxArchiveFileSize), ms)
+		assert.Equal(t, int64(defaultMaxTotalArchiveMemory), tm)
+		assert.Equal(t, defaultMaxArchiveMemberCount, mc)
 	})
 
 	t.Run("ConfiguredPassthrough", func(t *testing.T) {
@@ -394,7 +394,7 @@ func TestParseServerConfigStringSlices(t *testing.T) {
 		to = ["admin1@example.org", "admin2@example.org"]
 		`)
 
-	config, err := ParseConfig(configFile)
+	config, err := parseConfig(configFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 	`
 	configFile := createTempConfigFile(t, tomlContent)
 
-	config, err := ParseConfig(configFile)
+	config, err := parseConfig(configFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 
 // TestParseShippedConfigsLoad confirms the shipped, correctly-typed configs
 // still load cleanly. It goes through LoadConfig, the entry point both
-// frontends use, so the strict top-level and [[rule]] decode ParseConfig owns
+// frontends use, so the strict top-level and [[rule]] decode parseConfig owns
 // is exercised against the configs it is meant to gate.
 func TestParseShippedConfigsLoad(t *testing.T) {
 	for _, path := range []string{
@@ -687,7 +687,7 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 		if err != nil {
 			t.Fatalf("0 must load: %v", err)
 		}
-		if size, _, _ := cfg.General.ArchiveLimits(); size != DefaultMaxArchiveFileSize {
+		if size, _, _ := cfg.General.ArchiveLimits(); size != defaultMaxArchiveFileSize {
 			t.Errorf("maxArchiveFileSize = 0 must mean the default, got %d", size)
 		}
 	})

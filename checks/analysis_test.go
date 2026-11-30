@@ -44,7 +44,7 @@ func buildMetadata() *CKANMetadata {
 // settings from it.
 func testConfig(t *testing.T) config.Config {
 	t.Helper()
-	cfg, err := config.ParseConfig("../testdata/test_config.toml")
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("parse test config: %v", err)
 	}

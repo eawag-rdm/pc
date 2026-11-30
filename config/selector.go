@@ -53,8 +53,8 @@ import (
 // "x{0}") are the same error.
 var ErrEmptyPattern = errors.New("empty pattern")
 
-// ErrUnknownSubject rejects a subject other than "name" or "path".
-var ErrUnknownSubject = errors.New(`unknown subject (want "name" or "path")`)
+// errUnknownSubject rejects a subject other than "name" or "path".
+var errUnknownSubject = errors.New(`unknown subject (want "name" or "path")`)
 
 // Subject names the string a selector matches against. The dispatch site knows
 // its own scope and extracts it: file scope passes the file's base name or its
@@ -86,7 +86,7 @@ func ParseSubject(s string) (Subject, error) {
 	case "path":
 		return SubjectPath, nil
 	default:
-		return SubjectName, ErrUnknownSubject
+		return SubjectName, errUnknownSubject
 	}
 }
 
