@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/outputtest"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/outputtest"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 )
 

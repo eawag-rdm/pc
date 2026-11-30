@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/internal/outputtest"
 	"github.com/eawag-rdm/pc/model"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
+	"github.com/eawag-rdm/pc/outputtest"
 )
 
 // ruleInfo is a fixture rule's data from its message.

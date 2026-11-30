@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/eawag-rdm/pc/internal/outputtest"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/outputtest"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/testkit"
