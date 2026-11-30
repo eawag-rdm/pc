@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -118,48 +119,44 @@ func TestWorkerPool_MultipleChecks(t *testing.T) {
 	}
 }
 
+// TestWorkerPool_ConcurrentProcessing pins that the pool runs numWorkers
+// checks at once: each check waits until every worker holds one, so a pool
+// that runs fewer deadlocks the bubble instead of passing.
 func TestWorkerPool_ConcurrentProcessing(t *testing.T) {
-	pool := newWorkerPool(context.Background(), &diagSink{}, 4)
-	pool.start()
-	defer pool.stop()
+	synctest.Test(t, func(t *testing.T) {
+		const workers = 4
+		pool := newWorkerPool(context.Background(), &diagSink{}, workers)
+		pool.start()
+		defer pool.stop()
 
-	testCheck := mockEntry("testCheck", func(file structs.File) []structs.Message {
-		// Simulate some processing time
-		time.Sleep(10 * time.Millisecond)
-		return []structs.Message{{Content: "Message for " + file.Name, Source: file}}
-	})
-
-	numJobs := 10
-	submitted := 0
-
-	// Submit multiple work items
-	for i := 0; i < numJobs; i++ {
-		testFile := structs.File{Name: fmt.Sprintf("test%d.txt", i), Path: "/test/"}
-		if pool.submit(workItem{File: testFile, Checks: []checks.PlanEntry{testCheck}}) {
-			submitted++
+		var mu sync.Mutex
+		inside := 0
+		allInside := make(chan struct{})
+		barrier := mockEntry("barrier", func(file structs.File) []structs.Message {
+			mu.Lock()
+			if inside++; inside == workers {
+				close(allInside)
+			}
+			mu.Unlock()
+			<-allInside
+			return []structs.Message{{Content: "Message for " + file.Name, Source: file}}
+		})
+		for i := range workers {
+			if !pool.submit(workItem{File: structs.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []checks.PlanEntry{barrier}}) {
+				t.Fatalf("submit %d refused", i)
+			}
 		}
-	}
-
-	// Collect results
-	results := 0
-	timeout := time.After(5 * time.Second)
-
-	for results < submitted {
-		select {
-		case result := <-pool.results():
-			if len(result.Messages) != 1 {
+		for range workers {
+			if result := <-pool.results(); len(result.Messages) != 1 {
 				t.Errorf("Expected 1 message, got %d", len(result.Messages))
 			}
-			results++
-
-		case <-timeout:
-			t.Fatalf("Timeout waiting for results. Got %d/%d", results, submitted)
 		}
-	}
+	})
 }
 
-func TestWorkerPool_ChannelFullHandling(t *testing.T) {
-	// Create pool with small buffer (but start workers so it processes)
+// TestWorkerPool_SubmitAfterStop pins that submit refuses work once stop has
+// run, instead of sending on the closed work channel.
+func TestWorkerPool_SubmitAfterStop(t *testing.T) {
 	pool := newWorkerPool(context.Background(), &diagSink{}, 1)
 
 	testFile := structs.File{Name: "test.txt", Path: "/test/test.txt"}
@@ -169,18 +166,14 @@ func TestWorkerPool_ChannelFullHandling(t *testing.T) {
 
 	workItem := workItem{File: testFile, Checks: []checks.PlanEntry{testCheck}}
 
-	// Submit should succeed when workers are running
-	success := pool.submit(workItem)
-	if !success {
-		t.Error("Expected Submit to return true when pool is running")
+	// Before stop, submit queues the item in the work channel's buffer.
+	if !pool.submit(workItem) {
+		t.Error("Expected Submit to return true before the pool is stopped")
 	}
 
-	// Test that Submit returns false after Stop is called
 	pool.stop()
 
-	// After stop, context is cancelled so Submit should return false
-	success = pool.submit(workItem)
-	if success {
+	if pool.submit(workItem) {
 		t.Error("Expected Submit to return false after pool is stopped")
 	}
 }
