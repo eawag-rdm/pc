@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/eawag-rdm/pc/internal/testkit"
 )
 
 // chainServer is the handler New builds for a pc.toml whose [server] section
@@ -32,11 +30,7 @@ func chainServer(t *testing.T, serverLines string, started chan<- struct{}, rele
 			`{"url_type":"link","url":"https://example.org/external.csv","name":"external.csv","size":10}]}}`)
 	}))
 	t.Cleanup(ckan.Close)
-	storage := t.TempDir()
-	path := testkit.WriteFile(t, t.TempDir()+"/pc.toml", []byte("[server]\n"+serverLines+"\n"+testChecksTOML+
-		"[collector.CkanCollector]\n"+
-		"attrs = {url = \""+ckan.URL+"\", token = \"\", verify = false, ckan_storage_path = \""+storage+"\"}\n"))
-	srv, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
+	srv, err := New(serverConfig(t, serverLines, testChecksTOML, ckan.URL))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

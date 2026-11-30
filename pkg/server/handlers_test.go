@@ -905,16 +905,8 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			const mm = "2026-07-28T10:00:00.000000"
-			ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				if isPackageSearch(r) {
-					io.WriteString(w, `{"success":true,"result":{"count":1,"results":[`+
-						`{"id":"transient-pkg","metadata_modified":"`+mm+`"}]}}`)
-					return
-				}
-				io.WriteString(w, `{"success":true,"result":{"name":"transient-pkg","metadata_modified":"`+mm+`","resources":[]}}`)
-			}))
-			defer ckan.Close()
+			ckan := testkit.FakeCKAN(t, "", "transient-pkg", `"metadata_modified":"`+mm+`"`,
+				`{"success":true,"result":{"count":1,"results":[{"id":"transient-pkg","metadata_modified":"`+mm+`"}]}}`)
 
 			var mu sync.Mutex
 			runs := 0
@@ -1287,11 +1279,7 @@ func TestHandler_Analyze_CacheDisabled_NeverProbes(t *testing.T) {
 // cancellation deterministic (no sleeps). Real truncation is NOT exercised here:
 // the fixture has zero resources, so nothing is cut short - only the guard is.
 func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
-	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"success":true,"result":{"name":"cancel-cache-pkg","metadata_modified":"2026-07-28T10:00:00.000000","resources":[]}}`)
-	}))
-	defer ckan.Close()
+	ckan := testkit.FakeCKAN(t, "", "cancel-cache-pkg", `"metadata_modified":"2026-07-28T10:00:00.000000"`, "")
 
 	handler := NewHandler(ckanPCConfig(ckan.URL), Config{}, discardLogger(), testPlan(ckanPCConfig(ckan.URL)))
 	cache, err := newResultCache(t.TempDir(), 10, 0)

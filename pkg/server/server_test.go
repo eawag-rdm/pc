@@ -33,18 +33,18 @@ const testChecksTOML = "" +
 	"check = \"HasReadme\"\n" +
 	"params = [{readme_names = [\"readme.md\", \"readme.txt\"]}]\n"
 
-// newTestServerConfig writes a minimal valid PC config to a temp file and
-// returns a server.Config pointing at it, with the listen address overridden to
-// addr.
-func newTestServerConfig(t *testing.T, addr, ckanURL, storagePath string) Config {
+// deadCKAN is a CKAN URL nothing answers, for tests that never reach CKAN.
+const deadCKAN = "http://127.0.0.1:1"
+
+// serverConfig writes a pc.toml of serverLines in its [server] section, then
+// rules, then a CKAN collector at ckanURL over a fresh storage directory, and
+// returns a Config that serves it on 127.0.0.1:0.
+func serverConfig(t *testing.T, serverLines, rules, ckanURL string) Config {
 	t.Helper()
-	dir := t.TempDir()
-	path := dir + "/pc.toml"
-	contents := testChecksTOML +
-		"[collector.CkanCollector]\n" +
-		"attrs = {url = \"" + ckanURL + "\", token = \"\", verify = false, ckan_storage_path = \"" + storagePath + "\"}\n"
-	testkit.WriteFile(t, path, []byte(contents))
-	return Config{Address: addr, ConfigPath: path}
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "pc.toml"), []byte("[server]\n"+serverLines+"\n"+rules+
+		"[collector.CkanCollector]\n"+
+		"attrs = {url = \""+ckanURL+"\", token = \"\", verify = false, ckan_storage_path = \""+t.TempDir()+"\"}\n"))
+	return Config{Address: "127.0.0.1:0", ConfigPath: path}
 }
 
 // waitListening blocks until addr accepts a TCP connection, giving tests a
@@ -71,18 +71,7 @@ func waitListening(t *testing.T, addr string) {
 // (the operator's config is wrong), instead of failing - and alerting on -
 // every /analyze request while /ready reports the server usable.
 func TestNew_RejectsInvalidFilterPattern(t *testing.T) {
-	dir := t.TempDir()
-	path := dir + "/pc.toml"
-	contents := testChecksTOML +
-		"[[rule]]\n" +
-		"name    = \"HasOnlyASCII\"\n" +
-		"check   = \"HasOnlyASCII\"\n" +
-		"include = [\"(\"]\n" +
-		"[collector.CkanCollector]\n" +
-		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + dir + "\"}\n"
-	testkit.WriteFile(t, path, []byte(contents))
-
-	srv, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
+	srv, err := New(serverConfig(t, "", testChecksTOML+"[[rule]]\nname    = \"HasOnlyASCII\"\ncheck   = \"HasOnlyASCII\"\ninclude = [\"(\"]\n", deadCKAN))
 	if err == nil {
 		t.Fatal("New accepted a config whose filter pattern does not compile")
 	}
@@ -142,21 +131,9 @@ func TestNew_MissingCkanAttr_FailsAtBoot(t *testing.T) {
 // parameter makes server.New fail at startup with a clear error - instead of
 // booting and misbehaving on the first /analyze.
 func TestNew_BadCheckParams_FailsAtBoot(t *testing.T) {
-	dir := t.TempDir()
-	path := dir + "/pc.toml"
 	// Valid CkanCollector, one [[rule]] with a wrong-typed parameter.
-	contents := "" +
-		"[[rule]]\n" +
-		"name  = \"credentials\"\n" +
-		"check = \"IsFreeOfKeywords\"\n" +
-		"  [rule.params]\n" +
-		"  keywords = \"password\"\n" +
-		"  info     = \"found\"\n" +
-		"[collector.CkanCollector]\n" +
-		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + t.TempDir() + "\"}\n"
-	testkit.WriteFile(t, path, []byte(contents))
-
-	_, err := New(Config{Address: "127.0.0.1:0", ConfigPath: path})
+	badRule := "[[rule]]\nname  = \"credentials\"\ncheck = \"IsFreeOfKeywords\"\n  [rule.params]\n  keywords = \"password\"\n  info     = \"found\"\n"
+	_, err := New(serverConfig(t, "", badRule, deadCKAN))
 	if err == nil {
 		t.Fatal("expected New to fail at boot for a wrong-typed rule parameter")
 	}
@@ -165,27 +142,12 @@ func TestNew_BadCheckParams_FailsAtBoot(t *testing.T) {
 	}
 }
 
-// newTestServerConfigWithResultCache builds a server Config whose pc.toml sets
-// [server] resultCacheDir, for the boot-time cache tests.
-func newTestServerConfigWithResultCache(t *testing.T, cacheDir string) Config {
-	t.Helper()
-	path := t.TempDir() + "/pc.toml"
-	contents := "" +
-		"[server]\n" +
-		"resultCacheDir = \"" + cacheDir + "\"\n" +
-		testChecksTOML +
-		"[collector.CkanCollector]\n" +
-		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + t.TempDir() + "\"}\n"
-	testkit.WriteFile(t, path, []byte(contents))
-	return Config{Address: "127.0.0.1:0", ConfigPath: path}
-}
-
 // TestNew_ResultCacheEnabled_ClearsEntriesAtBoot asserts the success path of the
 // same contract: with a healthy cache dir, New wires the cache into the handler
 // and the (cleared) entries subdir exists before the first request.
 func TestNew_ResultCacheEnabled_ClearsEntriesAtBoot(t *testing.T) {
 	cacheDir := t.TempDir()
-	srv, err := New(newTestServerConfigWithResultCache(t, cacheDir))
+	srv, err := New(serverConfig(t, `resultCacheDir = "`+cacheDir+`"`, testChecksTOML, deadCKAN))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -210,7 +172,7 @@ func TestNew_ResultCacheWipeFailure_FailsAtBoot(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	cacheDir := t.TempDir()
-	cfg := newTestServerConfigWithResultCache(t, cacheDir)
+	cfg := serverConfig(t, `resultCacheDir = "`+cacheDir+`"`, testChecksTOML, deadCKAN)
 	// r-x: the entries subdir cannot be created (nor removed once it exists).
 	if err := os.Chmod(cacheDir, 0o500); err != nil {
 		t.Fatal(err)
@@ -234,7 +196,7 @@ func TestNew_ResultCacheWipeFailure_FailsAtBoot(t *testing.T) {
 // the entry being dropped - a dropped entry silently changes who can reach
 // /analyze.
 func TestNew_BadAllowedClientsCIDR_FailsAtBoot(t *testing.T) {
-	srv, err := New(newTestServerConfigWithServerLine(t, `allowedClients = ["192.0.2.0/24", "10.0.0.1"]`))
+	srv, err := New(serverConfig(t, `allowedClients = ["192.0.2.0/24", "10.0.0.1"]`, testChecksTOML, deadCKAN))
 	if err == nil {
 		t.Fatal("expected New to fail at boot for a non-CIDR allowedClients entry")
 	}
@@ -251,7 +213,7 @@ func TestNew_BadAllowedClientsCIDR_FailsAtBoot(t *testing.T) {
 // start naming both readings. It used to be accepted and masked to 192.0.2.0/24,
 // silently widening proxy trust to the whole /24.
 func TestNew_BadTrustedProxiesCIDR_FailsAtBoot(t *testing.T) {
-	srv, err := New(newTestServerConfigWithServerLine(t, `trustedProxies = ["127.0.0.1/32", "192.0.2.7/24"]`))
+	srv, err := New(serverConfig(t, `trustedProxies = ["127.0.0.1/32", "192.0.2.7/24"]`, testChecksTOML, deadCKAN))
 	if err == nil {
 		t.Fatal("expected New to fail at boot for a trustedProxies entry with host bits")
 	}
@@ -269,7 +231,7 @@ func TestNew_BadTrustedProxiesCIDR_FailsAtBoot(t *testing.T) {
 // X-Real-IP is ignored and every client behind the proxy shares the proxy's
 // rate-limit bucket - and the boot succeeds silently either way.
 func TestNew_TrustedProxies_ReachTheLimiter(t *testing.T) {
-	srv, err := New(newTestServerConfigWithServerLine(t, `trustedProxies = ["127.0.0.1/32"]`))
+	srv, err := New(serverConfig(t, `trustedProxies = ["127.0.0.1/32"]`, testChecksTOML, deadCKAN))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -288,7 +250,7 @@ func TestNew_TrustedProxies_ReachTheLimiter(t *testing.T) {
 // of denied requests can neither fill the limiter map nor push honest clients
 // into the overflow counter. /health and /ready are not wrapped by the gate.
 func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
-	srv, err := New(newTestServerConfigWithServerLine(t, `allowedClients = ["192.0.2.0/24"]`))
+	srv, err := New(serverConfig(t, `allowedClients = ["192.0.2.0/24"]`, testChecksTOML, deadCKAN))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -322,7 +284,7 @@ func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
 // default: with the key absent no gate is installed at all, so an arbitrary
 // client still reaches the analyze chain exactly as before.
 func TestNew_NoAllowedClients_GateNotInstalled(t *testing.T) {
-	srv, err := New(newTestServerConfig(t, "127.0.0.1:0", "http://127.0.0.1:1", t.TempDir()))
+	srv, err := New(serverConfig(t, "", testChecksTOML, deadCKAN))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -348,22 +310,6 @@ func TestNew_NoAllowedClients_GateNotInstalled(t *testing.T) {
 	}
 }
 
-// newTestServerConfigWithServerLine builds a server Config whose pc.toml carries
-// the given extra line in its [server] section, for tests that pin how a single
-// setting is wired at boot.
-func newTestServerConfigWithServerLine(t *testing.T, serverLine string) Config {
-	t.Helper()
-	path := t.TempDir() + "/pc.toml"
-	contents := "" +
-		"[server]\n" +
-		serverLine + "\n" +
-		testChecksTOML +
-		"[collector.CkanCollector]\n" +
-		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = \"" + t.TempDir() + "\"}\n"
-	testkit.WriteFile(t, path, []byte(contents))
-	return Config{Address: "127.0.0.1:0", ConfigPath: path}
-}
-
 // TestNew_WriteTimeout_ExceedsRequestTimeout asserts that the constructed
 // http.Server's WriteTimeout is derived from the configured
 // requestTimeoutSeconds and is strictly LONGER than it (by writeTimeoutMargin).
@@ -372,7 +318,7 @@ func newTestServerConfigWithServerLine(t *testing.T, serverLine string) Config {
 // analysis_timeout (504) envelope and the client would see a dropped connection.
 func TestNew_WriteTimeout_ExceedsRequestTimeout(t *testing.T) {
 	const requestTimeoutSeconds = 600 // raised above the old hardcoded 300s
-	srv, err := New(newTestServerConfigWithServerLine(t, fmt.Sprintf("requestTimeoutSeconds = %d", requestTimeoutSeconds)))
+	srv, err := New(serverConfig(t, fmt.Sprintf("requestTimeoutSeconds = %d", requestTimeoutSeconds), testChecksTOML, deadCKAN))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -391,7 +337,7 @@ func TestNew_WriteTimeout_ExceedsRequestTimeout(t *testing.T) {
 // requestTimeoutSeconds set, the WriteTimeout falls back to the default request
 // timeout plus the margin (so the invariant holds for the default too).
 func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
-	cfg := newTestServerConfig(t, "127.0.0.1:0", "http://127.0.0.1:1", t.TempDir())
+	cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
 	srv, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -407,7 +353,7 @@ func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
 // raises the drain with it. A fixed drain would cut a long analysis short.
 func TestServer_DrainTimeout(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
-		cfg := newTestServerConfig(t, "127.0.0.1:0", "http://127.0.0.1:1", t.TempDir())
+		cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
 		srv, err := New(cfg)
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -418,7 +364,7 @@ func TestServer_DrainTimeout(t *testing.T) {
 	})
 
 	t.Run("custom request timeout", func(t *testing.T) {
-		srv, err := New(newTestServerConfigWithServerLine(t, "requestTimeoutSeconds = 600"))
+		srv, err := New(serverConfig(t, "requestTimeoutSeconds = 600", testChecksTOML, deadCKAN))
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -443,7 +389,8 @@ func TestServer_BindFailure_ReturnsError(t *testing.T) {
 	defer ln.Close()
 	addr := ln.Addr().String()
 
-	cfg := newTestServerConfig(t, addr, "http://127.0.0.1:1", t.TempDir())
+	cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
+	cfg.Address = addr
 	srv, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -469,7 +416,7 @@ func TestServer_BindFailure_ReturnsError(t *testing.T) {
 // causes ListenAndServe to return http.ErrServerClosed (the value main treats as
 // the non-fatal, expected path).
 func TestServer_CleanShutdown_ReturnsErrServerClosed(t *testing.T) {
-	cfg := newTestServerConfig(t, "127.0.0.1:0", "http://127.0.0.1:1", t.TempDir())
+	cfg := serverConfig(t, "", testChecksTOML, deadCKAN)
 	srv, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
