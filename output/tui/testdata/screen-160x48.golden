@@ -1,0 +1,48 @@
+┌ pc: /scan ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Must fix 5    Should fix 6    Recommended to fix 4   2024-01-14T10:30:00Z                                                                                    │
+│Files 12  Files with findings 8  File findings 12  Repository findings 1  Metadata findings 2  Skipped files 4  Warnings 3  Errors 2                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+Files 12  Checks 4  Rules 5  Metadata 2  Skipped 4  PDFs 2  Warnings 3  Errors 2
+╔ Files ═══════════════════════════════════════════════════╗┌ Details ─────────────────────────────────────────────────────────────────────────────────────────┐
+║1 a/data.zip                                              ║│a/data.zip                                                                                        │
+║1 a/data.zip > readme.txt                                 ║│Name: data.zip                                                                                    │
+║2 a/notes.txt                                             ║│Path: a/data.zip                                                                                  │
+║1 b/data.zip                                              ║│                                                                                                  │
+║1 b/data.zip > config/.env                                ║│Findings (1)                                                                                      │
+║1 b/data.zip > readme.txt                                 ║│                                                                                                  │
+║1 b/notes.txt                                             ║│1.  Recommended to fix  IsValidName                                                               │
+║1 readme.txt                                              ║│   File name 'data.zip' is too generic                                                            │
+║1 repository                                              ║│   names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.         │
+║1 results.csv                                             ║│                                                                                                  │
+║1 results.csv                                             ║│                                                                                                  │
+║1 Repository                                              ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+║                                                          ║│                                                                                                  │
+╚══════════════════════════════════════════════════════════╝└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+Scan complete: 12 files
+Tab pane  Enter details  ←→ view  ↑↓ move  F files  C checks  X summary  Q quit

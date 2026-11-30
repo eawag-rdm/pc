@@ -10,12 +10,12 @@ import (
 )
 
 // The TUI's texts for the shared fixture. Rewrite the goldens with
-// `go test ./output/tui -run 'TestTUIGolden|TestSummaryGolden' -update`.
+// `go test ./output/tui -run 'Golden' -update`.
 
-// tuiNotes name today's known flaws where the screen golden shows them.
+// tuiNotes name today's known flaws where the views golden shows them.
 var tuiNotes = []outputtest.Note{
-	{After: "== subjects ==", Contains: "results.csv (1)",
-		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart (docs/plan-output-json.md, open point 1)."},
+	{After: "== list Files ==", Contains: "1 results.csv",
+		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart."},
 }
 
 // fixtureReport is what main.go hands the TUI: the fixture's report.
@@ -24,53 +24,35 @@ func fixtureReport() *report.Report {
 	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, testTime)
 }
 
-// TestTUIGolden pins the texts the screen shows for the fixture: the info
-// header, the section bar, both lists, the details of every subject and check,
-// and every other panel. Texts keep their tview tags.
-func TestTUIGolden(t *testing.T) {
+// TestViewsGolden pins the texts the view shows for the fixture at 80x24:
+// the progress line, the counts, the tab bar, the key hints, both lists, the
+// details of every row and every other tab. Texts keep their tview tags.
+func TestViewsGolden(t *testing.T) {
 	a := newTestApp(fixtureReport())
 	var sb strings.Builder
 	section := func(title, text string) {
 		fmt.Fprintf(&sb, "== %s ==\n%s\n", title, strings.TrimRight(text, "\n"))
 	}
 	section("progress", a.progressBar.GetText(false))
-	section("info", a.info.GetText(false))
-	section("sections", a.leftSections.GetText(false))
+	section("counts", a.info.GetText(false))
+	section("tabs", a.tabBar.GetText(false))
+	section("keys", a.keys.GetText(false))
 
-	var items []string
-	for i := 0; i < a.subjectsList.GetItemCount(); i++ {
-		main, _ := a.subjectsList.GetItemText(i)
-		items = append(items, main)
+	for tab := range tabs {
+		a.open(tab)
+		name := tabs[tab].name
+		if !a.listed() {
+			section("tab "+name, a.details.GetText(false))
+			continue
+		}
+		list := listRows(a)
+		section("list "+name, strings.Join(list, "\n"))
+		for i, row := range list {
+			a.list.Select(i, 0)
+			section(fmt.Sprintf("%s %d: %s", name, i, row), a.details.GetText(false))
+		}
 	}
-	section("subjects", strings.Join(items, "\n"))
-	a.selectedLeftPanel = 0
-	a.switchToSelectedLeftPanel()
-	for i, item := range items {
-		a.subjectsList.SetCurrentItem(i)
-		a.updateDetailsForCurrentSelection()
-		section(fmt.Sprintf("subject %d: %s", i, item), a.detailsContent.GetText(false))
-	}
-
-	items = nil
-	for i := 0; i < a.checksList.GetItemCount(); i++ {
-		main, _ := a.checksList.GetItemText(i)
-		items = append(items, main)
-	}
-	section("checks", strings.Join(items, "\n"))
-	a.selectedLeftPanel = 1
-	a.switchToSelectedLeftPanel()
-	for i, item := range items {
-		a.checksList.SetCurrentItem(i)
-		a.updateDetailsForCurrentSelection()
-		section(fmt.Sprintf("check %d: %s", i, item), a.detailsContent.GetText(false))
-	}
-
-	for i := 2; i < len(leftPanelSections); i++ {
-		a.selectedLeftPanel = i
-		a.switchToSelectedLeftPanel()
-		section("panel "+leftPanelSections[i], a.detailsContent.GetText(false))
-	}
-	outputtest.Golden(t, "testdata/screen.golden", sb.String(), tuiNotes)
+	outputtest.Golden(t, "testdata/views.golden", sb.String(), tuiNotes)
 }
 
 // TestSummaryGolden pins summaryGenerator.generate for the fixture, with the

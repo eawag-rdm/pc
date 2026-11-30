@@ -1,0 +1,298 @@
+== progress ==
+[green]Scan complete:[-] 12 files
+== counts ==
+[black:red] Must fix 5 [-:-]  [black:yellow] Should fix 6 [-:-]  [black:aqua] Recommended to fix 4 [-:-]  [::d]2024-01-14T10:30:00Z[::-]
+Files [::b]12[::-]  Files with findings [::b]8[::-]  File findings [::b]12[::-]  Repository findings [::b]1[::-]
+Metadata findings [::b]2[::-]  Skipped files [::b]4[::-]  Warnings [::b]3[::-]  Errors [::b]2[::-]
+== tabs ==
+[::r]Files 12[::-]  [::-]Checks 4[::-]  [::-]Rules 5[::-]  [::-]Metadata 2[::-]  [::-]Skipped 4[::-]  [::-]PDFs 2[::-]  [::-]Warnings 3[::-]  [::-]Errors 2[::-]
+== keys ==
+[yellow]Tab[-] pane  [yellow]Enter[-] details  [yellow]←→[-] view  [yellow]↑↓[-] move  [yellow]F[-] files  [yellow]C[-] checks  [yellow]X[-] summary  [yellow]Q[-] quit
+== list Files ==
+1 a/data.zip
+1 a/data.zip > readme.txt
+2 a/notes.txt
+1 b/data.zip
+1 b/data.zip > config/.env
+1 b/data.zip > readme.txt
+1 b/notes.txt
+1 readme.txt
+1 repository
+>>> KNOWN FLAW: two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart.
+1 results.csv
+1 results.csv
+1 Repository
+== Files 0: 1 a/data.zip ==
+[yellow::b]a/data.zip[-::-]
+Name: data.zip
+Path: a/data.zip
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:aqua] Recommended to fix [-:-] [aqua]IsValidName[-]
+   File name 'data.zip' is too generic
+   [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
+== Files 1: 1 a/data.zip > readme.txt ==
+[yellow::b]a/data.zip > readme.txt[-::-]
+Name: readme.txt
+Path: readme.txt
+Archive: a/data.zip
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
+   Found keyword 'password' in line 1
+   [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+== Files 2: 2 a/notes.txt ==
+[yellow::b]a/notes.txt[-::-]
+Name: notes.txt
+Path: a/notes.txt
+
+[green]Findings (2)[-]
+
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
+   Found keyword 'password' in line 3
+   [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+
+[aqua]2.[-] [black:aqua] Recommended to fix [-:-] [aqua]IsValidName[-]
+   File name 'notes.txt' does not follow the naming convention
+   [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
+== Files 3: 1 b/data.zip ==
+[yellow::b]b/data.zip[-::-]
+Name: data.zip
+Path: b/data.zip
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:aqua] Recommended to fix [-:-] [aqua]IsValidName[-]
+   File name 'data.zip' is too generic
+   [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
+== Files 4: 1 b/data.zip > config/.env ==
+[yellow::b]b/data.zip > config/.env[-::-]
+Name: .env
+Path: config/.env
+Archive: b/data.zip
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]IsFreeOfSecrets[-]
+   Possible secret detected: generic-api-key (line 1)
+== Files 5: 1 b/data.zip > readme.txt ==
+[yellow::b]b/data.zip > readme.txt[-::-]
+Name: readme.txt
+Path: readme.txt
+Archive: b/data.zip
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]IsFreeOfKeywords[-]
+   Found keyword 'token' in line 2
+   [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+   [::d]keywords-strict: These words must never appear in a published file.[::-]
+== Files 6: 1 b/notes.txt ==
+[yellow::b]b/notes.txt[-::-]
+Name: notes.txt
+Path: b/notes.txt
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
+   Found keyword 'secret' in line 7
+   [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+== Files 7: 1 readme.txt ==
+[yellow::b]readme.txt[-::-]
+Name: readme.txt
+Path: readme.txt
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
+   Found keyword 'todo' in line 5
+   [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+== Files 8: 1 repository ==
+[yellow::b]repository[-::-]
+Name: repository
+Path: repository
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:aqua] Recommended to fix [-:-] [aqua]IsValidName[-]
+   File name 'repository' has no extension
+   [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
+== Files 9: 1 results.csv ==
+[yellow::b]results.csv[-::-]
+Name: results.csv
+Path: results.csv
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
+   Found keyword 'confidential' in line 4
+   [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+== Files 10: 1 results.csv ==
+[yellow::b]results.csv[-::-]
+Name: results.csv
+Path: results.csv
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
+   Found keyword 'internal' in line 9
+   [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+== Files 11: 1 Repository ==
+[yellow::b]Repository[-::-]
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]HasReadme[-]
+   No ReadMe file found in the package.
+   [::d]readme: Every package needs a readme at the top level that explains its files.[::-]
+== list Checks ==
+1 HasReadme
+7 IsFreeOfKeywords
+1 IsFreeOfSecrets
+4 IsValidName
+== Checks 0: 1 HasReadme ==
+[yellow::b]HasReadme[-::-]
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]Repository[-]
+   No ReadMe file found in the package.
+== Checks 1: 7 IsFreeOfKeywords ==
+[yellow::b]IsFreeOfKeywords[-::-]
+
+[green]Findings (7)[-]
+
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]a/data.zip > readme.txt[-]
+   Found keyword 'password' in line 1
+
+[aqua]2.[-] [black:yellow] Should fix [-:-] [aqua]a/notes.txt[-]
+   Found keyword 'password' in line 3
+
+[aqua]3.[-] [black:red] Must fix [-:-] [aqua]b/data.zip > readme.txt[-]
+   Found keyword 'token' in line 2
+
+[aqua]4.[-] [black:yellow] Should fix [-:-] [aqua]b/notes.txt[-]
+   Found keyword 'secret' in line 7
+
+[aqua]5.[-] [black:yellow] Should fix [-:-] [aqua]readme.txt[-]
+   Found keyword 'todo' in line 5
+
+[aqua]6.[-] [black:yellow] Should fix [-:-] [aqua]results.csv[-]
+   Found keyword 'confidential' in line 4
+
+[aqua]7.[-] [black:yellow] Should fix [-:-] [aqua]results.csv[-]
+   Found keyword 'internal' in line 9
+== Checks 2: 1 IsFreeOfSecrets ==
+[yellow::b]IsFreeOfSecrets[-::-]
+
+[green]Findings (1)[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]b/data.zip > config/.env[-]
+   Possible secret detected: generic-api-key (line 1)
+== Checks 3: 4 IsValidName ==
+[yellow::b]IsValidName[-::-]
+
+[green]Findings (4)[-]
+
+[aqua]1.[-] [black:aqua] Recommended to fix [-:-] [aqua]a/data.zip[-]
+   File name 'data.zip' is too generic
+
+[aqua]2.[-] [black:aqua] Recommended to fix [-:-] [aqua]a/notes.txt[-]
+   File name 'notes.txt' does not follow the naming convention
+
+[aqua]3.[-] [black:aqua] Recommended to fix [-:-] [aqua]b/data.zip[-]
+   File name 'data.zip' is too generic
+
+[aqua]4.[-] [black:aqua] Recommended to fix [-:-] [aqua]repository[-]
+   File name 'repository' has no extension
+== tab Rules ==
+[yellow::b]Rule findings (13)[-::-]
+
+[green]keywords (7)[-] [black:yellow] Should fix [-:-]
+Sensitive words were found. Remove or anonymise them before you publish.
+[::d]Check: IsFreeOfKeywords[::-]
+[aqua]1.[-] a/data.zip > readme.txt [::d](1)[::-]
+[aqua]2.[-] a/notes.txt [::d](1)[::-]
+[aqua]3.[-] b/data.zip > readme.txt [::d](1)[::-]
+[aqua]4.[-] b/notes.txt [::d](1)[::-]
+[aqua]5.[-] readme.txt [::d](1)[::-]
+[aqua]6.[-] results.csv [::d](1)[::-]
+[aqua]7.[-] results.csv [::d](1)[::-]
+
+[green]keywords-strict (1)[-] [black:red] Must fix [-:-]
+These words must never appear in a published file.
+[::d]Check: IsFreeOfKeywords[::-]
+[aqua]1.[-] b/data.zip > readme.txt [::d](1)[::-]
+
+[green]names (4)[-] [black:aqua] Recommended to fix [-:-]
+Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.
+[::d]Check: IsValidName[::-]
+[aqua]1.[-] a/data.zip [::d](1)[::-]
+[aqua]2.[-] a/notes.txt [::d](1)[::-]
+[aqua]3.[-] b/data.zip [::d](1)[::-]
+[aqua]4.[-] repository [::d](1)[::-]
+
+[green]readme (1)[-] [black:red] Must fix [-:-]
+Every package needs a readme at the top level that explains its files.
+[::d]Check: HasReadme[::-]
+[aqua]1.[-] Repository [::d](1)[::-]
+
+[green]secrets (1)[-] [black:red] Must fix [-:-]
+[::d]Check: IsFreeOfSecrets[::-]
+[aqua]1.[-] b/data.zip > config/.env [::d](1)[::-]
+== tab Metadata ==
+[yellow::b]Metadata findings (2)[-::-]
+
+[green]package: pkg-one[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]Required[-]
+   package "pkg-one", field "author": required, but not set
+
+[green]resource: results.csv[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]Equals[-]
+   resource "results.csv", field "restricted_level": must be "public", got: private
+== tab Skipped ==
+[yellow::b]Skipped files (4)[-::-]
+
+[aqua]1.[-] a/data.zip > secret.txt
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Skipped content scan of archive member: member could not be read.[::-]
+
+[aqua]2.[-] b/notes.txt
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Skipped content scan of file: file could not be read.[::-]
+
+[aqua]3.[-] repository
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Binary file detected[::-]
+
+[aqua]4.[-] tables/big.xlsx
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Skipped content scan of file: container could not be parsed.[::-]
+
+[aqua]5.[-] tables/big.xlsx
+   [::d]Check: IsFreeOfSecrets[::-]
+   [::d]Reason: Skipped secrets scan of file: container could not be parsed.[::-]
+
+[aqua]6.[-] Repository
+   [::d]Check: IsFreeOfSecrets[::-]
+   [::d]Reason: Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).[::-]
+== tab PDFs ==
+[yellow::b]PDF files (2)[-::-]
+
+[aqua]1.[-] a/data.zip > docs/guide.pdf
+[aqua]2.[-] manual.pdf
+== tab Warnings ==
+[yellow::b]Warnings (3)[-::-]
+
+[yellow]1.[-] [::d]2026-11-26T10:00:01Z[::-] a/notes.txt: a/notes.txt: invalid UTF-8, scanned as binary
+[yellow]2.[-] [::d]2026-11-26T10:00:02Z[::-] b/notes.txt: b/notes.txt: invalid UTF-8, scanned as binary
+[yellow]3.[-] [::d]2026-11-26T10:00:03Z[::-] CKAN answered slowly
+== tab Errors ==
+[yellow::b]Errors (2)[-::-]
+
+[red]1.[-] [::d]2026-11-26T10:00:00Z[::-] results.csv: open /store/resources/abc/def/0123456789: permission denied
+[red]2.[-] [::d]2026-11-26T10:00:00Z[::-] Secrets scan could not start the scanner

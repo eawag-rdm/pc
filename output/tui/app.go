@@ -1,73 +1,57 @@
+// Package tui is pc's interactive terminal view. Its layout follows the HTML
+// report: the counts on top, then the views as tabs (the files first), a list
+// beside the details of the selected entry, and the progress line.
 package tui
 
 import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
+	"unicode"
 
 	"github.com/atotto/clipboard"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
-// copyToClipboardOSC52 uses OSC 52 escape sequence to copy to clipboard.
-// This works over SSH/tmux when the terminal supports it.
-// Writes directly to /dev/tty to bypass tview's terminal capture.
-func copyToClipboardOSC52(text string) error {
-	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	defer tty.Close()
-
-	encoded := base64.StdEncoding.EncodeToString([]byte(text))
-	// OSC 52 sequence: \033]52;c;<base64>\a
-	_, err = fmt.Fprintf(tty, "\033]52;c;%s\a", encoded)
-	return err
-}
-
-// leftPanelSections are the navigation sections in index order. The bound in
-// navigateLeftPanelRight and the switch in switchToSelectedLeftPanel are
-// keyed by these indices, so a section is added here and there, never in one
-// place alone.
-var leftPanelSections = []string{"Subjects", "Checks", "PDFs", "Skipped", "Warnings", "Errors", "Metadata", "Rules"}
-
+// App is the terminal view of one scan. Its fields and widgets are touched
+// only on the event loop; the wait animation's fields say where they differ.
 type App struct {
-	app                              *tview.Application
-	data                             *report.Report
-	subjects                         []int // the subjects list's entries: an index into data.Files, or repoEntry
-	subjectsList                     *tview.List
-	checksList                       *tview.List
-	leftSections                     *tview.TextView // Header bar for Subjects/Checks switching
-	leftContent                      *tview.Flex     // Content area for subjects or checks list
-	detailsContent                   *tview.TextView // Content for selected section
-	info                             *tview.TextView
-	controls                         *tview.TextView
-	progressBar                      *tview.TextView // Progress bar for scanning
-	flex                             *tview.Flex
-	leftPanel                        *tview.Flex     // Store reference to left panel for dynamic content
-	rightPanel                       *tview.Flex     // Store reference to right panel for dynamic height
-	currentView                      string          // "subjects", "checks", or "details"
-	current                          int             // Selected entry of the active list (subjects or checks), -1 for none
-	selectedSection                  int             // Currently selected details section (0-3)
-	selectedLeftPanel                int             // Currently selected left panel (0=subjects, 1=checks)
-	startupCallback                  func()          // Called when TUI starts running
-	location                         string          // Location/path being scanned (for summary)
-	summaryModal                     *tview.Flex     // Modal overlay for summary
-	summaryTextView                  *tview.TextView // Scrollable summary content
-	summaryVisible                   bool            // Track modal visibility
-	summaryIntroText                 string          // Configurable intro text for summary
-	summaryMaxIssuesBeforeTruncation int             // Number of issues to show before truncating
-	summaryMinGroupSizeForTruncation int             // Minimum group size to trigger truncation
+	app   *tview.Application
+	data  *report.Report
+	files []int // the Files list's rows: an index into data.Files, or repoEntry
+
+	// The widgets, top to bottom.
+	root        *tview.Flex
+	info        *tview.TextView // the counts
+	tabBar      *tview.TextView
+	body        *tview.Flex     // list and details
+	list        *tview.Table    // the rows of the Files or the Checks tab
+	details     *tview.TextView // what the open tab shows for the selection
+	progressBar *tview.TextView
+	keys        *tview.TextView
+
+	w, h      int    // the screen size the layout is made for
+	tab       int    // the open tab, an index into tabs
+	sel       [2]int // the selected row of the Files and of the Checks tab
+	inDetails bool   // the details have the focus, not the list
+
+	startup func() // called when Run starts
+
+	// The copy-paste summary.
+	summary        *tview.TextView
+	summaryVisible bool
+	copy           func(text string) (title, note string) // copyText outside the tests
+	location       string
+	intro          string
+	maxIssues      int
+	minGroupSize   int
 
 	// The wait animation (progress.go).
 	progress   atomic.Pointer[model.Progress] // the latest report, stored by the scan goroutine
@@ -77,162 +61,178 @@ type App struct {
 	settleOnce sync.Once
 }
 
-// repoEntry is the repository's entry in App.subjects.
+// repoEntry is the repository's entry in App.files.
 const repoEntry = -1
 
-// NewScanningApp creates a new TUI app for live scanning with progress bar
+// The sizes the layout changes at.
+const (
+	twoPaneWidth  = 60 // narrower: one pane at a time, the focused one
+	maxListWidth  = 60
+	roomyHeight   = 20 // lower: no border around the counts, no key hints
+	minInfoHeight = 12 // lower: no counts, a one-line tab bar
+)
+
+// NewScanningApp creates the view of a scan that has not reported yet.
 func NewScanningApp() *App {
-	// No result yet: an empty report, whose zero timestamp reads "Scanning...".
-	app := &App{
-		app:               tview.NewApplication(),
-		data:              &report.Report{},
-		current:           -1,
-		currentView:       "subjects",
-		selectedSection:   0,
-		selectedLeftPanel: 0, // Start with subjects selected
-		started:           time.Now(),
-		settled:           make(chan struct{}),
+	a := &App{
+		app:     tview.NewApplication(),
+		data:    &report.Report{}, // its zero timestamp reads "Scanning..."
+		w:       80,
+		h:       24,
+		copy:    copyText,
+		started: time.Now(),
+		settled: make(chan struct{}),
 	}
-	app.setupUI()
-
-	// Set initial scanning message
-	app.updateInfo()
-	app.frame()
-
-	return app
-}
-
-func (a *App) setupUI() {
-	// Create components
-	a.subjectsList = tview.NewList().ShowSecondaryText(false)
-	a.checksList = tview.NewList().ShowSecondaryText(false)
-	a.leftSections = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
-	a.leftContent = tview.NewFlex().SetDirection(tview.FlexRow)
-	a.detailsContent = tview.NewTextView().SetDynamicColors(true).SetScrollable(true).SetWrap(true)
-
-	// Set up faster scrolling for details content
-	a.detailsContent.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		switch event.Key() {
-		case tcell.KeyUp:
-			// Scroll up by 2 lines
-			row, _ := a.detailsContent.GetScrollOffset()
-			a.detailsContent.ScrollTo(row-2, 0)
-			return nil
-		case tcell.KeyDown:
-			// Scroll down by 2 lines
-			row, _ := a.detailsContent.GetScrollOffset()
-			a.detailsContent.ScrollTo(row+2, 0)
-			return nil
-		}
-		return event
-	})
 	a.info = tview.NewTextView().SetDynamicColors(true)
-	a.controls = tview.NewTextView().SetDynamicColors(true).SetWordWrap(true)
+	a.info.SetTitle(" pc ").SetTitleAlign(tview.AlignLeft)
+	a.tabBar = tview.NewTextView().SetDynamicColors(true)
+	a.list = tview.NewTable().SetContent(rows{a: a}).SetSelectable(true, false)
+	a.list.SetSelectionChangedFunc(func(row, _ int) {
+		if row != a.sel[a.tab] {
+			a.sel[a.tab] = row
+			a.show()
+		}
+	})
+	a.list.SetBorder(true).SetTitleAlign(tview.AlignLeft)
+	a.details = tview.NewTextView().SetDynamicColors(true)
+	a.details.SetBorder(true).SetTitle(" Details ").SetTitleAlign(tview.AlignLeft)
 	a.progressBar = tview.NewTextView().SetDynamicColors(true)
+	a.keys = tview.NewTextView().SetDynamicColors(true)
+	a.body = tview.NewFlex()
+	a.root = tview.NewFlex().SetDirection(tview.FlexRow)
+	a.summary = tview.NewTextView().SetDynamicColors(true)
+	a.summary.SetBorder(true).SetBorderColor(tcell.ColorYellow).SetTitleAlign(tview.AlignLeft)
 
-	// Set up borders and titles
-	a.subjectsList.SetBorder(true).SetTitle(" Issues ")
-	a.checksList.SetBorder(true).SetTitle(" Issues ")
-	a.leftSections.SetBorder(true).SetTitle(" Focused on ")
-	a.detailsContent.SetBorder(true).SetTitle(" Details ")
-	a.info.SetBorder(true).SetTitle(" Summary ")
-	a.controls.SetBorder(true).SetTitle(" Controls ")
-	a.progressBar.SetBorder(true).SetTitle(" Scan Progress ")
-
-	// Create left panel with all categories (subjects, checks, skipped, warnings, errors)
-	a.leftPanel = tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(a.leftSections, 6, 0, false). // Increased height to accommodate all categories
-		AddItem(a.leftContent, 0, 1, true)
-
-	a.rightPanel = tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(a.info, 8, 0, false).
-		AddItem(a.detailsContent, 0, 1, false)
-
-	mainContent := tview.NewFlex().
-		AddItem(a.leftPanel, 0, 1, true).
-		AddItem(a.rightPanel, 0, 1, false) // Changed ratio to give more space to left panel
-
-	// Main layout - the progress bar always at the bottom
-	a.flex = tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(a.controls, 3, 0, false).
-		AddItem(mainContent, 0, 1, false).
-		AddItem(a.progressBar, 3, 0, false)
-
-	// Populate data
-	a.populateSubjectsList()
-	a.populateChecksList()
-	a.populateLeftSections()
-	a.showSubjectsPanel() // Start with subjects visible
-	a.updateInfo()
-	a.updateControls()
-
-	// Set up key bindings
-	a.setupKeyBindings()
-
-	// Set up resize handler for responsive sections
-	a.setupResizeHandler()
-
-	// Set up summary modal
-	a.setupSummaryModal()
-
-	// Set root
-	a.app.SetRoot(a.flex, true)
-}
-
-func (a *App) populateSubjectsList() {
-	a.subjectsList.Clear()
-
-	// The entries are set before the first item is added: adding it calls the
-	// changed handler, which reads them.
-	a.subjects = nil
-	for i := range a.data.Files {
-		if len(a.data.Files[i].Findings) > 0 {
-			a.subjects = append(a.subjects, i)
-		}
-	}
-	if len(a.data.Repository.Findings) > 0 {
-		a.subjects = append(a.subjects, repoEntry)
-	}
-	for _, e := range a.subjects {
-		if e == repoEntry {
-			a.subjectsList.AddItem(fmt.Sprintf("Repository (%d)", len(a.data.Repository.Findings)), "", 0, nil)
-			continue
-		}
-		f := &a.data.Files[e]
-		a.subjectsList.AddItem(fmt.Sprintf("%s (%d)", safeText(report.Label(f.Archive, f.Path)), len(f.Findings)), "", 0, nil)
-	}
-
-	// Set up selection change handler for automatic details update
-	a.subjectsList.SetChangedFunc(func(index int, mainText, secondaryText string, shortcut rune) {
-		if index >= 0 && index < len(a.subjects) {
-			a.current = index
-			if a.currentView == "subjects" {
-				a.showSubjectDetails()
-			}
-		}
+	a.app.SetRoot(a.root, true)
+	a.app.SetInputCapture(a.key)
+	a.app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		a.resize(screen.Size())
+		return false
 	})
+	a.open(tabFiles)
+	a.frame()
+	return a
 }
 
-func (a *App) populateChecksList() {
-	a.checksList.Clear()
+// resize lays the view out again when the screen size has changed.
+func (a *App) resize(w, h int) {
+	if w == a.w && h == a.h {
+		return
+	}
+	a.w, a.h = w, h
+	a.layout()
+	a.reveal()
+}
 
-	for _, check := range a.data.Checks {
-		a.checksList.AddItem(fmt.Sprintf("%s (%d)", safeText(check.Check), check.Findings), "", 0, nil)
+// reveal scrolls the list to its selected row. The table would otherwise
+// stay at its end once all rows have fitted, whatever is selected.
+func (a *App) reveal() {
+	if a.listed() {
+		a.list.SetOffset(a.list.GetOffset())
+		a.list.Select(a.sel[a.tab], 0)
+	}
+}
+
+// layout fits the view to the screen size, the open tab and inDetails. The
+// counts, the tab bar and the key hints are flowed to the width and get the
+// rows they need; a small screen drops what it has no room for.
+func (a *App) layout() {
+	a.root.Clear()
+
+	if a.h >= minInfoHeight {
+		border := a.h >= roomyHeight
+		width := a.w
+		if border {
+			width -= 2
+		}
+		text, n := a.infoText(width)
+		if border {
+			n += 2
+		} else {
+			n = min(n, 2)
+		}
+		a.info.SetBorder(border)
+		a.info.SetText(text)
+		a.root.AddItem(a.info, n, 0, false)
 	}
 
-	// Set up selection change handler for automatic details update
-	a.checksList.SetChangedFunc(func(index int, mainText, secondaryText string, shortcut rune) {
-		if index >= 0 && index < len(a.data.Checks) {
-			a.current = index
-			if a.currentView == "checks" {
-				a.showCheckDetails()
-			}
+	parts := a.tabParts()
+	text, n := flow(parts, "  ", a.w)
+	if a.h < minInfoHeight {
+		// One line, the one with the open tab: no counts name it otherwise.
+		_, m := flow(parts[:a.tab+1], "  ", a.w)
+		text, n = strings.Split(text, "\n")[m-1], 1
+	}
+	a.tabBar.SetText(text)
+	a.root.AddItem(a.tabBar, n, 0, false)
+
+	a.body.Clear()
+	twoPanes := a.w >= twoPaneWidth
+	if a.listed() && (twoPanes || !a.inDetails) {
+		if twoPanes {
+			a.body.AddItem(a.list, min(a.w*2/5, maxListWidth), 0, false)
+		} else {
+			a.body.AddItem(a.list, 0, 1, false)
 		}
-	})
+	}
+	if !a.listed() || twoPanes || a.inDetails {
+		a.body.AddItem(a.details, 0, 1, false)
+	}
+	a.list.SetTitle(" " + tabs[a.tab].name + " ")
+	a.list.SetBorderColor(borderColor(!a.inDetails))
+	a.details.SetBorderColor(borderColor(a.inDetails))
+	a.root.AddItem(a.body, 0, 1, false)
+
+	a.root.AddItem(a.progressBar, 1, 0, false)
+
+	if a.h >= roomyHeight {
+		text, n := flow(a.keyParts(), "  ", a.w)
+		a.keys.SetText(text)
+		a.root.AddItem(a.keys, n, 0, false)
+	}
 }
 
-// repositoryLabel names the repository wherever a subject's label stands.
-const repositoryLabel = "Repository"
+// refocus gives the focus to the pane inDetails names. It is not part of
+// layout: that also runs while the application draws, when the focus cannot
+// be set.
+func (a *App) refocus() {
+	if a.inDetails {
+		a.app.SetFocus(a.details)
+	} else {
+		a.app.SetFocus(a.list)
+	}
+}
+
+// borderColor marks the pane that has the focus.
+func borderColor(focused bool) tcell.Color {
+	if focused {
+		return tcell.ColorGreen
+	}
+	return tview.Styles.BorderColor
+}
+
+// flow joins parts with sep into lines of at most width cells. It returns the
+// text and the number of its lines; a part wider than a line has its own.
+func flow(parts []string, sep string, width int) (string, int) {
+	var sb strings.Builder
+	lines, used := 1, 0
+	for i, part := range parts {
+		w := tview.TaggedStringWidth(part)
+		switch {
+		case i == 0:
+		case used+len(sep)+w > width:
+			sb.WriteByte('\n')
+			lines++
+			used = 0
+		default:
+			sb.WriteString(sep)
+			used += len(sep)
+		}
+		sb.WriteString(part)
+		used += w
+	}
+	return sb.String(), lines
+}
 
 // stamp is the report's timestamp as shown; a report without one is the
 // placeholder of a scan still running.
@@ -243,802 +243,188 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-func (a *App) updateInfo() {
+// infoText is the counts for lines of width cells, and the number of its
+// lines: the findings per priority and the timestamp, then the HTML report's
+// count tiles. The priorities come first because a low screen shows only the
+// first two lines, and the tab bar repeats most of the tiles.
+func (a *App) infoText(width int) (string, int) {
 	s := a.data.Summary
-	info := fmt.Sprintf(
-		"[yellow]PC Scanner Results[white]\n"+
-			"Timestamp: %s\n"+
-			"Files: %d  |  With findings: %d  |  Skipped: %d\n"+
-			"Findings: %d in files  |  %d repository  |  %d metadata\n"+
-			"%s\n"+
-			"Errors: %d  |  Warnings: %d",
-		stamp(a.data.Timestamp),
-		s.Files, s.FilesWithFindings, s.FilesSkipped,
-		s.FileFindings, s.RepositoryFindings, s.MetadataFindings,
-		output.PriorityCounts(s.ByPriority, priorityText),
-		len(a.data.Errors),
-		len(a.data.Warnings),
-	)
-
-	a.info.SetText(info)
+	tile := func(n int, label string) string {
+		if n == 0 {
+			return "[::d]" + label + " 0[::-]"
+		}
+		return fmt.Sprintf("%s [::b]%d[::-]", label, n)
+	}
+	counts, n := flow([]string{
+		tile(s.Files, "Files"),
+		tile(s.FilesWithFindings, "Files with findings"),
+		tile(s.FileFindings, "File findings"),
+		tile(s.RepositoryFindings, "Repository findings"),
+		tile(s.MetadataFindings, "Metadata findings"),
+		tile(s.FilesSkipped, "Skipped files"),
+		tile(len(a.data.Warnings), "Warnings"),
+		tile(len(a.data.Errors), "Errors"),
+	}, "  ", width)
+	levels := make([]string, 0, len(s.ByPriority)+1)
+	for _, level := range s.ByPriority {
+		levels = append(levels, badge(level.Priority, fmt.Sprintf("%s %d", level.Priority.Label(), level.Findings)))
+	}
+	levels = append(levels, "[::d]"+stamp(a.data.Timestamp)+"[::-]")
+	priorities, m := flow(levels, "  ", width)
+	return priorities + "\n" + counts, n + m
 }
 
-func (a *App) updateControls() {
-	var controls string
-
-	// Determine if TAB is available (only for Subjects/Checks that can switch to details)
-	tabAvailable := a.currentView == "details" || a.currentView == "subjects" || a.currentView == "checks"
-
-	if a.currentView == "details" {
-		// When focused on details (right side), no left/right arrow navigation
-		if tabAvailable {
-			controls = "[yellow]TAB[white]=Issues  [yellow]↑↓[white]=Scroll  [yellow]S[white]=Subjects  [yellow]C[white]=Checks  [yellow]X[white]=Summary  [yellow]Q[white]=Quit"
-		} else {
-			controls = "[yellow]↑↓[white]=Scroll  [yellow]S[white]=Subjects  [yellow]C[white]=Checks  [yellow]X[white]=Summary  [yellow]Q[white]=Quit"
+// tabParts is the tab bar's entries: each tab with its count, the open one
+// reversed, one without entries dim.
+func (a *App) tabParts() []string {
+	parts := make([]string, len(tabs))
+	for i, t := range tabs {
+		n := t.count(a)
+		attr := "-"
+		switch {
+		case i == a.tab:
+			attr = "r"
+		case n == 0:
+			attr = "d"
 		}
+		parts[i] = fmt.Sprintf("[::%s]%s %d[::-]", attr, t.name, n)
+	}
+	return parts
+}
+
+// keyParts is the key hints for the open tab and the focus.
+func (a *App) keyParts() []string {
+	hint := func(key, does string) string { return "[yellow]" + key + "[-] " + does }
+	var parts []string
+	if a.listed() {
+		parts = append(parts, hint("Tab", "pane"))
+	}
+	if a.inDetails {
+		parts = append(parts, hint("←→", "view"), hint("↑↓", "scroll"))
 	} else {
-		// When focused on left side, show category navigation
-		if tabAvailable {
-			controls = "[yellow]TAB[white]=Details  [yellow]←→[white]=Categories  [yellow]↑↓[white]=Navigate  [yellow]S[white]=Subjects  [yellow]C[white]=Checks  [yellow]X[white]=Summary  [yellow]Q[white]=Quit"
-		} else {
-			controls = "[yellow]←→[white]=Categories  [yellow]↑↓[white]=Navigate  [yellow]S[white]=Subjects  [yellow]C[white]=Checks  [yellow]X[white]=Summary  [yellow]Q[white]=Quit"
+		parts = append(parts, hint("Enter", "details"), hint("←→", "view"), hint("↑↓", "move"))
+	}
+	return append(parts, hint("F", "files"), hint("C", "checks"), hint("X", "summary"), hint("Q", "quit"))
+}
+
+// key handles the keys of the whole view; the focused widget gets the rest.
+func (a *App) key(event *tcell.EventKey) *tcell.EventKey {
+	if a.summaryVisible {
+		// Esc, X and Q close the summary; the rest scrolls it.
+		if r := unicode.ToLower(event.Rune()); event.Key() == tcell.KeyEsc || r == 'x' || r == 'q' {
+			a.hideSummary()
+			return nil
 		}
+		return event
 	}
 
-	a.controls.SetText(controls)
-}
-
-func (a *App) setupResizeHandler() {
-	// Set up a periodic refresh to check for size changes
-	// This will handle terminal resize events
-	// Width monitoring is no longer needed since detailsSections is removed
-}
-
-func (a *App) setupKeyBindings() {
-	a.app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		// Handle summary modal input separately
-		if a.summaryVisible {
-			switch event.Key() {
-			case tcell.KeyEsc:
-				a.hideSummaryModal()
-				return nil
-			}
-			switch event.Rune() {
-			case 'x', 'X', 'q', 'Q':
-				a.hideSummaryModal()
-				return nil
-			}
-			// Allow scrolling in the modal
+	switch event.Key() {
+	case tcell.KeyEsc, tcell.KeyCtrlC:
+		a.app.Stop()
+	case tcell.KeyTab:
+		a.focus(!a.inDetails)
+	case tcell.KeyEnter:
+		a.focus(true)
+	case tcell.KeyLeft:
+		a.open(a.tab - 1)
+	case tcell.KeyRight:
+		a.open(a.tab + 1)
+	case tcell.KeyUp:
+		return a.scroll(event, -2)
+	case tcell.KeyDown:
+		return a.scroll(event, 2)
+	case tcell.KeyRune:
+		switch unicode.ToLower(event.Rune()) {
+		case 'q':
+			a.app.Stop()
+		case 's', 'f':
+			a.open(tabFiles)
+		case 'c':
+			a.open(tabChecks)
+		case 'd':
+			a.focus(true)
+		case 'x':
+			a.showSummary()
+		default:
 			return event
 		}
-
-		switch event.Key() {
-		case tcell.KeyTab:
-			a.switchFocus()
-			return nil
-		case tcell.KeyEsc, tcell.KeyCtrlC:
-			a.app.Stop()
-			return nil
-		}
-
-		switch event.Rune() {
-		case 'q', 'Q':
-			a.app.Stop()
-			return nil
-		case 's', 'S':
-			a.focusSubjects()
-			return nil
-		case 'c', 'C':
-			a.focusChecks()
-			return nil
-		case 'd', 'D':
-			if a.current >= 0 {
-				a.focusDetails()
-			}
-			return nil
-		case 'x', 'X':
-			a.showSummaryModal()
-			return nil
-		}
-
-		// Handle arrow keys for navigation
-		switch event.Key() {
-		case tcell.KeyLeft:
-			// Only navigate categories when focused on left side
-			if a.currentView != "details" {
-				a.navigateLeftPanelLeft()
-			}
-			return nil
-		case tcell.KeyRight:
-			// Only navigate categories when focused on left side
-			if a.currentView != "details" {
-				a.navigateLeftPanelRight()
-			}
-			return nil
-		}
-
+	default:
 		return event
-	})
-}
-
-func (a *App) switchFocus() {
-	switch a.currentView {
-	case "subjects", "checks":
-		// Switch from left panel (navigation) to right panel (content)
-		if a.current >= 0 {
-			a.focusDetails()
-		} else {
-			// If no subject selected, stay in left panel but ensure proper focus
-			if a.selectedLeftPanel == 0 {
-				a.focusSubjects()
-			} else {
-				a.focusChecks()
-			}
-		}
-	case "details":
-		// Switch from right panel (content) back to left panel (navigation)
-		if a.selectedLeftPanel == 0 {
-			a.focusSubjects()
-		} else {
-			a.focusChecks()
-		}
 	}
+	return nil
 }
 
-func (a *App) focusSubjects() {
-	a.currentView = "subjects"
-	a.selectedLeftPanel = 0
-	a.populateLeftSections()
-	a.showSubjectsPanel()
-	a.app.SetFocus(a.subjectsList)
-	// Set colors: left navigation header = yellow, subjects list = green, others = white
-	a.leftSections.SetBorderColor(tcell.ColorYellow)
-	a.subjectsList.SetBorderColor(tcell.ColorGreen)
-	a.checksList.SetBorderColor(tcell.ColorWhite)
-	a.detailsContent.SetBorderColor(tcell.ColorWhite)
-	a.updateControls()
-}
-
-func (a *App) focusChecks() {
-	a.currentView = "checks"
-	a.selectedLeftPanel = 1
-	a.populateLeftSections()
-	a.showChecksPanel()
-	a.app.SetFocus(a.checksList)
-	// Set colors: left navigation header = yellow, checks list = green, others = white
-	a.leftSections.SetBorderColor(tcell.ColorYellow)
-	a.subjectsList.SetBorderColor(tcell.ColorWhite)
-	a.checksList.SetBorderColor(tcell.ColorGreen)
-	a.detailsContent.SetBorderColor(tcell.ColorWhite)
-	a.updateControls()
-}
-
-func (a *App) focusDetails() {
-	a.currentView = "details"
-	a.app.SetFocus(a.detailsContent)
-	// Set colors: details sections header = yellow, details content = green, others = white
-	a.leftSections.SetBorderColor(tcell.ColorWhite)
-	a.subjectsList.SetBorderColor(tcell.ColorWhite)
-	a.checksList.SetBorderColor(tcell.ColorWhite)
-	a.detailsContent.SetBorderColor(tcell.ColorGreen)
-	a.updateControls()
-}
-
-func (a *App) formatSectionsResponsive(sectionTexts []string) (string, int) {
-	// Get the terminal width for the sections area
-	// Use a reasonable default width since detailsSections is removed
-	width := 80
-
-	availableWidth := width - 4 // Account for borders and padding
-
-	// Ensure minimum width
-	if availableWidth < 20 {
-		availableWidth = 60 // Fallback for initialization phase
+// scroll moves the focused details by lines; the list handles event itself.
+func (a *App) scroll(event *tcell.EventKey, lines int) *tcell.EventKey {
+	if !a.inDetails {
+		return event
 	}
-
-	// Remove color codes to calculate actual text length
-	stripColors := func(text string) string {
-		// Simple color stripping - remove [color] and [-:-] patterns
-		result := text
-		for {
-			start := strings.Index(result, "[")
-			if start == -1 {
-				break
-			}
-			end := strings.Index(result[start:], "]")
-			if end == -1 {
-				break
-			}
-			result = result[:start] + result[start+end+1:]
-		}
-		return result
-	}
-
-	// Try to fit all sections on one line first
-	singleLine := strings.Join(sectionTexts, "  ")
-	if len(stripColors(singleLine)) <= availableWidth {
-		return singleLine, 1
-	}
-
-	// If too wide, wrap to multiple lines
-	lines := []string{}
-	currentLine := ""
-
-	for _, section := range sectionTexts {
-		testLine := currentLine
-		if testLine != "" {
-			testLine += "  "
-		}
-		testLine += section
-
-		if len(stripColors(testLine)) <= availableWidth {
-			currentLine = testLine
-		} else {
-			// Start new line
-			if currentLine != "" {
-				lines = append(lines, currentLine)
-			}
-			currentLine = section
-		}
-	}
-
-	// Add the last line
-	if currentLine != "" {
-		lines = append(lines, currentLine)
-	}
-
-	return strings.Join(lines, "\n"), len(lines)
+	row, column := a.details.GetScrollOffset()
+	a.details.ScrollTo(row+lines, column)
+	return nil
 }
 
-func (a *App) populateLeftSections() {
-	var sectionTexts []string
-
-	for i, section := range leftPanelSections {
-		var count int
-		switch i {
-		case 0: // Subjects
-			count = len(a.subjects)
-		case 1: // Checks
-			count = len(a.data.Checks)
-		case 2: // PDFs
-			count = len(a.data.PDFFiles)
-		case 3: // Skipped
-			count = a.data.Summary.FilesSkipped
-		case 4: // Warnings
-			count = len(a.data.Warnings)
-		case 5: // Errors
-			count = len(a.data.Errors)
-		case 6: // Metadata
-			count = len(a.data.Metadata)
-		case 7: // Rules
-			count = len(a.data.Rules)
-		}
-
-		var sectionText string
-		if i == a.selectedLeftPanel {
-			sectionText = fmt.Sprintf("[black:white]%s (%d)[-:-]", section, count)
-		} else {
-			sectionText = fmt.Sprintf("[white]%s (%d)", section, count)
-		}
-		sectionTexts = append(sectionTexts, sectionText)
-	}
-
-	// Check if sections fit on one line, otherwise wrap them (same logic as right sections)
-	sectionsDisplay, _ := a.formatSectionsResponsive(sectionTexts)
-	a.leftSections.SetText(sectionsDisplay)
-}
-
-func (a *App) showSubjectsPanel() {
-	a.leftContent.Clear()
-	a.leftContent.SetDirection(tview.FlexRow).
-		AddItem(a.subjectsList, 0, 1, true)
-}
-
-func (a *App) showChecksPanel() {
-	a.leftContent.Clear()
-	a.leftContent.SetDirection(tview.FlexRow).
-		AddItem(a.checksList, 0, 1, true)
-}
-
-func (a *App) showEmptyLeftPanel(title string) {
-	a.leftContent.Clear()
-	emptyView := tview.NewTextView().SetDynamicColors(true)
-	emptyView.SetText(fmt.Sprintf("[dim]%s[white]\n\n[dim]Details shown in right panel[white]", title))
-	emptyView.SetBorder(true).SetTitle(fmt.Sprintf(" %s ", title))
-	a.leftContent.SetDirection(tview.FlexRow).
-		AddItem(emptyView, 0, 1, true)
-}
-
-func (a *App) showSubjectDetails() {
-	if a.current < 0 || a.current >= len(a.subjects) {
-		a.detailsContent.SetText("[dim]No subject selected[white]")
+// open switches to a tab; a tab that does not exist changes nothing. The
+// focus goes to the tab's list, or to the details of a tab without one.
+func (a *App) open(tab int) {
+	if tab < 0 || tab >= len(tabs) {
 		return
 	}
-
-	var findings []report.Finding
-	var sb strings.Builder
-	if e := a.subjects[a.current]; e == repoEntry {
-		findings = a.data.Repository.Findings
-		sb.Grow(256 + len(findings)*100) // Pre-allocate estimated size
-		sb.WriteString("[yellow]Subject: " + repositoryLabel + "[white]\n")
-	} else {
-		subject := &a.data.Files[e]
-		findings = subject.Findings
-		sb.Grow(256 + len(findings)*100) // Pre-allocate estimated size
-		sb.WriteString("[yellow]Subject: ")
-		sb.WriteString(safeText(subject.Name))
-		sb.WriteString("[white]\n")
-		if subject.Archive != "" {
-			sb.WriteString("Archive: ")
-			sb.WriteString(safeText(subject.Archive))
-			sb.WriteString("\n")
-		}
-		sb.WriteString("Path: ")
-		sb.WriteString(safeText(subject.Path))
-		sb.WriteString("\n")
-	}
-
-	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", len(findings)))
-
-	// A rule's message is shown under the first finding that names the rule.
-	var shown map[string]bool
-	for i, issue := range findings {
-		sb.WriteString(fmt.Sprintf("\n[cyan]%d.[white] %s [cyan]%s[white]\n", i+1, priorityTag(issue.Priority), safeText(issue.Check)))
-		sb.WriteString("   ")
-		sb.WriteString(safeText(issue.Message))
-		sb.WriteString("\n")
-		for _, rule := range issue.Rules {
-			msg := a.ruleMessage(rule)
-			if msg == "" || shown[rule] {
-				continue
-			}
-			if shown == nil {
-				shown = make(map[string]bool)
-			}
-			shown[rule] = true
-			sb.WriteString("   [dim]")
-			sb.WriteString(safeText(rule + ": " + msg))
-			sb.WriteString("[white]\n")
-		}
-	}
-
-	a.detailsContent.SetText(sb.String())
+	a.tab = tab
+	a.inDetails = !a.listed()
+	a.reveal()
+	a.show()
+	a.layout()
+	a.refocus()
 }
 
-// priorityColors colours the levels by position, most urgent first; the
-// levels past the list stay plain, so renaming a level changes nothing.
-var priorityColors = [...]string{"red", "yellow"}
-
-// priorityText is text in p's colour.
-func priorityText(p model.Priority, text string) string {
-	color := "white"
-	if i := slices.Index(model.Priorities(), p); i >= 0 && i < len(priorityColors) {
-		color = priorityColors[i]
-	}
-	return "[" + color + "]" + safeText(text) + "[white]"
-}
-
-// priorityTag is p's label in brackets and in p's colour, e.g. [Must fix].
-func priorityTag(p model.Priority) string {
-	return priorityText(p, "["+p.Label()+"]")
-}
-
-// ruleMessage is the message of the rule named name, "" when it has none.
-func (a *App) ruleMessage(name string) string {
-	i, ok := slices.BinarySearchFunc(a.data.Rules, name, func(rc report.RuleCount, name string) int {
-		return strings.Compare(rc.Rule, name)
-	})
-	if !ok {
-		return ""
-	}
-	return a.data.Rules[i].Message
-}
-
-func (a *App) showCheckDetails() {
-	if a.current < 0 || a.current >= len(a.data.Checks) {
-		a.detailsContent.SetText("[dim]No check selected[white]")
+// focus moves the focus between the list and the details. The details take
+// it only when a row is selected.
+func (a *App) focus(details bool) {
+	if !a.listed() || details && a.row() < 0 {
 		return
 	}
-	check := a.data.Checks[a.current]
+	a.inDetails = details
+	a.layout()
+	a.refocus()
+}
 
-	// Use strings.Builder with pre-allocation
+// show writes the details of the open tab and its selected row.
+func (a *App) show() {
 	var sb strings.Builder
-	sb.Grow(128 + check.Findings*150)
-
-	sb.WriteString("[yellow]Check: ")
-	sb.WriteString(safeText(check.Check))
-	sb.WriteString("[white]\n")
-	sb.WriteString(fmt.Sprintf("\n[green]Issues (%d):[white]\n", check.Findings))
-
-	// The check's findings over the files, the members and the repository,
-	// in the report's order.
-	n := 0
-	write := func(label string, fs []report.Finding) {
-		for _, f := range fs {
-			if f.Check != check.Check {
-				continue
-			}
-			n++
-			sb.WriteString(fmt.Sprintf("\n[cyan]%d.[white] %s [cyan]%s[white]\n", n, priorityTag(f.Priority), label))
-			sb.WriteString("   ")
-			sb.WriteString(safeText(f.Message))
-			sb.WriteString("\n")
-		}
-	}
-	for i := range a.data.Files {
-		if f := &a.data.Files[i]; len(f.Findings) > 0 {
-			write(safeText(report.Label(f.Archive, f.Path)), f.Findings)
-		}
-	}
-	write(repositoryLabel, a.data.Repository.Findings)
-
-	a.detailsContent.SetText(sb.String())
+	tabs[a.tab].write(a, &sb)
+	a.details.SetText(sb.String()).ScrollToBeginning()
 }
 
-func (a *App) showSkippedDetails() {
-	content := a.getSkippedContent()
-	a.detailsContent.SetText(content)
+// UpdateData shows a finished report, from any goroutine.
+func (a *App) UpdateData(r *report.Report) {
+	a.app.QueueUpdateDraw(func() { a.showReport(r) })
 }
 
-func (a *App) showWarningsDetails() {
-	content := a.getWarningsContent()
-	a.detailsContent.SetText(content)
-}
-
-func (a *App) showErrorsDetails() {
-	content := a.getErrorsContent()
-	a.detailsContent.SetText(content)
-}
-
-func (a *App) showPDFsDetails() {
-	content := a.getPDFsContent()
-	a.detailsContent.SetText(content)
-}
-
-func (a *App) getPDFsContent() string {
-	if len(a.data.PDFFiles) == 0 {
-		return "[dim]No PDF files found[white]"
-	}
-
-	var sb strings.Builder
-	sb.Grow(64 + len(a.data.PDFFiles)*80)
-
-	sb.WriteString(fmt.Sprintf("[yellow]PDF Files (%d):[white]\n\n", len(a.data.PDFFiles)))
-	for i, file := range a.data.PDFFiles {
-		sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", i+1, safeText(report.Label(file.Archive, file.Path))))
-	}
-	return sb.String()
-}
-
-func (a *App) navigateLeftPanelLeft() {
-	if a.selectedLeftPanel > 0 {
-		a.selectedLeftPanel--
-		a.populateLeftSections()
-		a.switchToSelectedLeftPanel()
-		a.updateControls()
-	}
-}
-
-func (a *App) navigateLeftPanelRight() {
-	if a.selectedLeftPanel < len(leftPanelSections)-1 {
-		a.selectedLeftPanel++
-		a.populateLeftSections()
-		a.switchToSelectedLeftPanel()
-		a.updateControls()
-	}
-}
-
-func (a *App) switchToSelectedLeftPanel() {
-	// Reset all colors to white
-	a.subjectsList.SetBorderColor(tcell.ColorWhite)
-	a.checksList.SetBorderColor(tcell.ColorWhite)
-	a.detailsContent.SetBorderColor(tcell.ColorWhite)
-
-	// Set navigation header to yellow
-	a.leftSections.SetBorderColor(tcell.ColorYellow)
-
-	switch a.selectedLeftPanel {
-	case 0: // Subjects
-		a.currentView = "subjects"
-		a.showSubjectsPanel()
-		a.app.SetFocus(a.subjectsList)
-		a.subjectsList.SetBorderColor(tcell.ColorGreen)
-		a.updateDetailsForCurrentSelection()
-
-	case 1: // Checks
-		a.currentView = "checks"
-		a.showChecksPanel()
-		a.app.SetFocus(a.checksList)
-		a.checksList.SetBorderColor(tcell.ColorGreen)
-		a.updateDetailsForCurrentSelection()
-
-	case 2: // PDFs
-		a.currentView = "pdfs"
-		a.showEmptyLeftPanel("PDF Files")
-		a.showPDFsDetails()
-		a.app.SetFocus(a.detailsContent)
-		a.detailsContent.SetBorderColor(tcell.ColorGreen)
-
-	case 3: // Skipped
-		a.currentView = "skipped"
-		a.showEmptyLeftPanel("Skipped Files")
-		a.showSkippedDetails()
-		a.app.SetFocus(a.detailsContent)
-		a.detailsContent.SetBorderColor(tcell.ColorGreen)
-
-	case 4: // Warnings
-		a.currentView = "warnings"
-		a.showEmptyLeftPanel("Warnings")
-		a.showWarningsDetails()
-		a.app.SetFocus(a.detailsContent)
-		a.detailsContent.SetBorderColor(tcell.ColorGreen)
-
-	case 5: // Errors
-		a.currentView = "errors"
-		a.showEmptyLeftPanel("Errors")
-		a.showErrorsDetails()
-		a.app.SetFocus(a.detailsContent)
-		a.detailsContent.SetBorderColor(tcell.ColorGreen)
-
-	case 6: // Metadata
-		a.currentView = "metadata"
-		a.showEmptyLeftPanel("Metadata")
-		a.showMetadataDetails()
-		a.app.SetFocus(a.detailsContent)
-		a.detailsContent.SetBorderColor(tcell.ColorGreen)
-
-	case 7: // Rules
-		a.currentView = "rules"
-		a.showEmptyLeftPanel("Rules")
-		a.showRulesDetails()
-		a.app.SetFocus(a.detailsContent)
-		a.detailsContent.SetBorderColor(tcell.ColorGreen)
-	}
-}
-
-func (a *App) updateDetailsForCurrentSelection() {
-	// Get the currently selected item from the active list
-	if a.currentView == "subjects" {
-		currentIndex := a.subjectsList.GetCurrentItem()
-		if currentIndex >= 0 && currentIndex < len(a.subjects) {
-			a.current = currentIndex
-			// Update details panel with selected subject
-			a.showSubjectDetails()
-		}
-	} else if a.currentView == "checks" {
-		currentIndex := a.checksList.GetCurrentItem()
-		if currentIndex >= 0 && currentIndex < len(a.data.Checks) {
-			a.current = currentIndex
-			// Update details panel with selected check
-			a.showCheckDetails()
-		}
-	}
-}
-
-// skipCount is the number of skip notices, over the files, the members and
-// the repository; the counts shown are files (Summary.FilesSkipped).
-func (a *App) skipCount() int {
-	n := len(a.data.Repository.Skipped)
-	for i := range a.data.Files {
-		n += len(a.data.Files[i].Skipped)
-	}
-	return n
-}
-
-func (a *App) getSkippedContent() string {
-	total := a.skipCount()
-	if total == 0 {
-		return "[dim]No skipped files[white]"
-	}
-
-	var sb strings.Builder
-	sb.Grow(64 + total*100)
-
-	sb.WriteString(fmt.Sprintf("[yellow]Skipped Files (%d):[white]\n\n", a.data.Summary.FilesSkipped))
-	n := 0
-	write := func(label string, ss []report.Skip) {
-		for _, skip := range ss {
-			n++
-			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s\n", n, label))
-			if skip.Check != "" {
-				sb.WriteString("   [dim]Check: ")
-				sb.WriteString(safeText(skip.Check))
-				sb.WriteString("[white]\n")
-			}
-			sb.WriteString("   [dim]Reason: ")
-			sb.WriteString(safeText(skip.Reason))
-			sb.WriteString("[white]\n\n")
-		}
-	}
-	for i := range a.data.Files {
-		if f := &a.data.Files[i]; len(f.Skipped) > 0 {
-			write(safeText(report.Label(f.Archive, f.Path)), f.Skipped)
-		}
-	}
-	write(repositoryLabel, a.data.Repository.Skipped)
-	return sb.String()
-}
-
-func (a *App) getWarningsContent() string {
-	if len(a.data.Warnings) == 0 {
-		return "[dim]No warnings[white]"
-	}
-
-	var sb strings.Builder
-	sb.Grow(64 + len(a.data.Warnings)*100)
-
-	sb.WriteString(fmt.Sprintf("[yellow]Warnings (%d):[white]\n\n", len(a.data.Warnings)))
-	for i, warning := range a.data.Warnings {
-		sb.WriteString(fmt.Sprintf("[yellow]%d.[white] %s %s\n", i+1, safeText("["+warning.Timestamp+"]"), noticeText(warning)))
-	}
-	return sb.String()
-}
-
-func (a *App) getErrorsContent() string {
-	if len(a.data.Errors) == 0 {
-		return "[dim]No errors[white]"
-	}
-
-	var sb strings.Builder
-	sb.Grow(64 + len(a.data.Errors)*100)
-
-	sb.WriteString(fmt.Sprintf("[red]Errors (%d):[white]\n\n", len(a.data.Errors)))
-	for i, err := range a.data.Errors {
-		sb.WriteString(fmt.Sprintf("[red]%d.[white] %s %s\n", i+1, safeText("["+err.Timestamp+"]"), noticeText(err)))
-	}
-	return sb.String()
-}
-
-// noticeText is a notice's message, after the file it concerns when it names
-// one, as plain and HTML show it.
-func noticeText(n report.Notice) string {
-	name := n.Name
-	if n.Path != "" {
-		name = report.Label(n.Archive, n.Path)
-	}
-	if name == "" {
-		return safeText(n.Message)
-	}
-	return safeText(name + ": " + n.Message)
-}
-
-func (a *App) showMetadataDetails() {
-	a.detailsContent.SetText(a.getMetadataContent())
-}
-
-func (a *App) getMetadataContent() string {
-	if len(a.data.Metadata) == 0 {
-		return "[dim]No metadata issues[white]"
-	}
-
-	total := a.data.Summary.MetadataFindings
-
-	var sb strings.Builder
-	sb.Grow(64 + total*120)
-	sb.WriteString(fmt.Sprintf("[yellow]Metadata Issues (%d):[white]\n", total))
-
-	for _, ent := range a.data.Metadata {
-		sb.WriteString(fmt.Sprintf("\n[green]%s: %s[white]\n", safeText(ent.Kind), safeText(ent.Name)))
-		for i, issue := range ent.Findings {
-			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [cyan]%s[white]\n", i+1, priorityTag(issue.Priority), safeText(issue.Check)))
-			sb.WriteString("   ")
-			sb.WriteString(safeText(issue.Message))
-			sb.WriteString("\n")
-		}
-	}
-	return sb.String()
-}
-
-func (a *App) showRulesDetails() {
-	a.detailsContent.SetText(a.getRulesContent())
-}
-
-// ruleHit is one subject a rule flagged and the number of its findings that
-// name the rule.
-type ruleHit struct {
-	label string // safe for display
-	n     int
-}
-
-func (a *App) getRulesContent() string {
-	if len(a.data.Rules) == 0 {
-		return "[dim]No rule attribution[white]"
-	}
-
-	// The subjects of each rule, in the report's order, and the number of
-	// findings that name a rule (one finding of two rules counts once): one
-	// pass over the findings.
-	hits := make(map[string][]ruleHit, len(a.data.Rules))
-	counts := make(map[string]int)
-	total := 0
-	add := func(label string, fs []report.Finding) {
-		clear(counts)
-		for _, f := range fs {
-			if len(f.Rules) > 0 {
-				total++
-			}
-			for _, rule := range f.Rules {
-				counts[rule]++
-			}
-		}
-		for rule, n := range counts {
-			hits[rule] = append(hits[rule], ruleHit{label: label, n: n})
-		}
-	}
-	for i := range a.data.Files {
-		if f := &a.data.Files[i]; len(f.Findings) > 0 {
-			add(safeText(report.Label(f.Archive, f.Path)), f.Findings)
-		}
-	}
-	add(repositoryLabel, a.data.Repository.Findings)
-
-	subjects := 0
-	for _, rule := range a.data.Rules {
-		subjects += len(hits[rule.Rule])
-	}
-
-	var sb strings.Builder
-	sb.Grow(64 + len(a.data.Rules)*80 + subjects*100)
-	sb.WriteString(fmt.Sprintf("[yellow]Rule Issues (%d):[white]\n", total))
-
-	for _, rule := range a.data.Rules {
-		sb.WriteString(fmt.Sprintf("\n[green]%s (%d)[white]\n", safeText(rule.Rule), rule.Findings))
-		if rule.Message != "" {
-			sb.WriteString(safeText(rule.Message))
-			sb.WriteString("\n")
-		}
-		sb.WriteString("[dim]Check: ")
-		sb.WriteString(safeText(rule.Check))
-		sb.WriteString("[white]\n")
-		sb.WriteString("[dim]Priority:[white] ")
-		sb.WriteString(priorityText(rule.Priority, rule.Priority.Label()))
-		sb.WriteString("\n")
-		for i, hit := range hits[rule.Rule] {
-			sb.WriteString(fmt.Sprintf("[cyan]%d.[white] %s [dim](%d)[white]\n", i+1, hit.label, hit.n))
-		}
-	}
-	return sb.String()
-}
-
-func (a *App) UpdateData(newData *report.Report) {
-	// Called from the scan goroutine: state and widgets are touched only on the event loop.
-	a.app.QueueUpdateDraw(func() { a.showReport(newData) })
-}
-
-// showReport puts a finished report on screen; it runs on the event loop.
-func (a *App) showReport(newData *report.Report) {
-	a.data = newData
-	a.current = -1
+// showReport puts a finished report on screen, with the first file selected;
+// it runs on the event loop.
+func (a *App) showReport(r *report.Report) {
+	a.data = r
 	a.settle()
+	// The last frame said "Finalizing results..."; the report replaces it.
+	a.progressBar.SetText("[green]Scan complete:[-] " + plural(r.Summary.Files, "file"))
 
-	// The last progress report said "Finalizing results..."; the report
-	// replaces it, or the bar would read as still working.
-	a.progressBar.SetText("[green]Scan complete:[-] " + plural(newData.Summary.Files, "file"))
-
-	a.populateSubjectsList()
-	a.populateChecksList()
-	a.populateLeftSections() // Update navigation counts
-	a.updateInfo()
-
-	// Auto-select first subject if available
-	a.autoSelectFirstSubject()
-
-	// Focus the navigation panel so user can immediately start navigating
-	a.focusSubjects()
-}
-
-func (a *App) autoSelectFirstSubject() {
-	// Auto-select first subject if any subjects are available
-	if len(a.subjects) > 0 {
-		a.current = 0
-		a.subjectsList.SetCurrentItem(0)
-		// Explicitly update details for the selected subject
-		a.showSubjectDetails()
+	a.files = a.files[:0]
+	for i := range r.Files {
+		if len(r.Files[i].Findings) > 0 {
+			a.files = append(a.files, i)
+		}
 	}
+	if len(r.Repository.Findings) > 0 {
+		a.files = append(a.files, repoEntry)
+	}
+	a.sel = [2]int{}
+	a.open(tabFiles)
 }
 
+// SetStartupCallback sets what Run calls when it starts.
 func (a *App) SetStartupCallback(callback func()) {
-	a.startupCallback = callback
+	a.startup = callback
 }
 
 // Stop closes the viewer, from any goroutine; Run then returns.
@@ -1050,8 +436,8 @@ func (a *App) Stop() {
 // animation share one goroutine.
 func (a *App) Run() error {
 	go func() {
-		if a.startupCallback != nil {
-			a.startupCallback()
+		if a.startup != nil {
+			a.startup()
 		}
 		a.animate()
 	}()
@@ -1059,136 +445,73 @@ func (a *App) Run() error {
 	return a.app.Run()
 }
 
-// SetLocation sets the location/path being scanned (used in summary)
+// SetLocation sets the scanned location, shown in the title and the summary.
 func (a *App) SetLocation(location string) {
 	a.location = location
+	a.info.SetTitle(" pc: " + safeText(location) + " ")
 }
 
-// SetSummaryIntroText sets the introductory text shown at the top of the summary
+// SetSummaryIntroText sets the text at the top of the summary.
 func (a *App) SetSummaryIntroText(text string) {
-	a.summaryIntroText = text
+	a.intro = text
 }
 
-// SetSummaryMaxIssuesBeforeTruncation sets the number of issues to show before truncating
+// SetSummaryMaxIssuesBeforeTruncation sets the number of issues the summary
+// shows of a group before it truncates.
 func (a *App) SetSummaryMaxIssuesBeforeTruncation(n int) {
-	a.summaryMaxIssuesBeforeTruncation = n
+	a.maxIssues = n
 }
 
-// SetSummaryMinGroupSizeForTruncation sets the minimum group size to trigger truncation
+// SetSummaryMinGroupSizeForTruncation sets the smallest group the summary
+// truncates.
 func (a *App) SetSummaryMinGroupSizeForTruncation(n int) {
-	a.summaryMinGroupSizeForTruncation = n
+	a.minGroupSize = n
 }
 
-// setupSummaryModal creates the modal overlay for the copy-paste summary
-func (a *App) setupSummaryModal() {
-	// Create the text view for summary content
-	a.summaryTextView = tview.NewTextView().
-		SetDynamicColors(true).
-		SetScrollable(true).
-		SetWrap(true)
-	a.summaryTextView.SetBorder(true).SetTitle(" Summary (copied to clipboard) ")
+// showSummary generates the copy-paste summary, copies it to the clipboard
+// and shows it in place of the view.
+func (a *App) showSummary() {
+	text := newSummaryGenerator(a.data, a.location, a.intro, a.maxIssues, a.minGroupSize).generate()
+	title, note := a.copy(text)
+	a.summary.SetTitle(" Summary: Esc or X closes, ↑↓ scroll (" + title + ") ")
+	a.summary.SetText(summaryDisplayText(text) + note).ScrollToBeginning()
 
-	// Create instructions text
-	instructions := tview.NewTextView().
-		SetDynamicColors(true).
-		SetText("[yellow]Press ESC or X to close[white]  |  [yellow]↑↓[white] to scroll")
-	instructions.SetTextAlign(tview.AlignCenter)
-
-	// Create the modal container
-	innerFlex := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(a.summaryTextView, 0, 1, true).
-		AddItem(instructions, 1, 0, false)
-	innerFlex.SetBorder(true).SetTitle(" Copy-Paste Summary ")
-	innerFlex.SetBorderColor(tcell.ColorYellow)
-
-	// Create centered modal with padding
-	a.summaryModal = tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(nil, 2, 0, false). // Top padding
-		AddItem(tview.NewFlex().
-			AddItem(nil, 4, 0, false). // Left padding
-			AddItem(innerFlex, 0, 1, true).
-			AddItem(nil, 4, 0, false), // Right padding
-						0, 1, true).
-		AddItem(nil, 2, 0, false) // Bottom padding
-}
-
-// showSummaryModal generates the summary, copies to clipboard, and shows the modal
-func (a *App) showSummaryModal() {
-	if a.summaryVisible {
-		return
-	}
-
-	// Generate the summary
-	generator := newSummaryGenerator(a.data, a.location, a.summaryIntroText, a.summaryMaxIssuesBeforeTruncation, a.summaryMinGroupSizeForTruncation)
-	summary := generator.generate()
-
-	// Try to copy to clipboard
-	clipboardStatus := ""
-	if err := clipboard.WriteAll(summary); err != nil {
-		// Fallback to OSC 52 for remote/tmux environments
-		if osc52Err := copyToClipboardOSC52(summary); osc52Err != nil {
-			clipboardStatus = "\n\n[red]Note: Could not copy to clipboard: " + safeText(err.Error()) + "[white]"
-			a.summaryTextView.SetTitle(" Summary (clipboard unavailable) ")
-		} else {
-			clipboardStatus = "\n\n[yellow]Note: Used OSC 52 for clipboard (works if terminal supports it)[white]"
-			a.summaryTextView.SetTitle(" Summary (OSC 52 clipboard) ")
-		}
-	} else {
-		a.summaryTextView.SetTitle(" Summary (copied to clipboard) ")
-	}
-
-	// Set the summary text
-	a.summaryTextView.SetText(summaryDisplayText(summary) + clipboardStatus)
-	a.summaryTextView.ScrollToBeginning()
-
-	// Show the modal by replacing the root
 	a.summaryVisible = true
-	a.app.SetRoot(a.summaryModal, true)
-	a.app.SetFocus(a.summaryTextView)
+	a.app.SetRoot(a.summary, true)
 }
 
-// hideSummaryModal hides the modal and returns to the main view
-func (a *App) hideSummaryModal() {
-	if !a.summaryVisible {
-		return
-	}
-
+// hideSummary returns from the summary to the view.
+func (a *App) hideSummary() {
 	a.summaryVisible = false
-	a.app.SetRoot(a.flex, true)
-
-	// Restore focus to previous view
-	switch a.currentView {
-	case "subjects":
-		a.app.SetFocus(a.subjectsList)
-	case "checks":
-		a.app.SetFocus(a.checksList)
-	case "details":
-		a.app.SetFocus(a.detailsContent)
-	default:
-		a.app.SetFocus(a.subjectsList)
-	}
+	a.app.SetRoot(a.root, true)
+	a.refocus()
 }
 
-// tagBreak follows every '[' of untrusted text: tview opens a tag only when
-// the byte after '[' is a letter, digit, '"', '#', ':' or '-', and U+034F
-// (combining grapheme joiner) is invisible, zero-width and no line break.
-const tagBreak = "\u034f"
+// copyText copies text to the clipboard, through OSC 52 when there is no
+// clipboard (SSH, tmux). It returns how that went, for the summary's title,
+// and a note to show under the summary when it is not simply copied.
+func copyText(text string) (title, note string) {
+	err := clipboard.WriteAll(text)
+	if err == nil {
+		return "copied to clipboard", ""
+	}
+	if osc52(text) == nil {
+		return "OSC 52 clipboard", "\n\n[yellow]Note: Used OSC 52 for clipboard (works if terminal supports it)[-]"
+	}
+	return "clipboard unavailable", "\n\n[red]Note: Could not copy to clipboard: " + safeText(err.Error()) + "[-]"
+}
 
-// safeText prepares untrusted text for a tview widget. tview.Escape is not
-// enough: it skips tags whose URL field holds other characters, and those
-// reach the terminal as OSC 8 hyperlinks. Text ending in a non-ASCII rune also
-// gets a final tagBreak, so a Prepend rune cannot join a tag written after it.
-func safeText(s string) string {
-	s = output.TermSafe(s)
-	nonASCIIEnd := s != "" && s[len(s)-1] >= utf8.RuneSelf
-	if !nonASCIIEnd && !strings.Contains(s, "[") {
-		return s
+// osc52 copies text with the OSC 52 escape sequence, which works over SSH and
+// tmux when the terminal supports it. It writes to /dev/tty, past tview's
+// screen.
+func osc52(text string) error {
+	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
+	if err != nil {
+		return err
 	}
-	s = strings.ReplaceAll(s, "[", "["+tagBreak)
-	if nonASCIIEnd {
-		s += tagBreak
-	}
-	return s
+	defer tty.Close()
+	_, err = fmt.Fprintf(tty, "\033]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(text)))
+	return err
 }
 
 // summaryDisplayText makes the summary safe for display line by line, so it

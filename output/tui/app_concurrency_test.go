@@ -95,13 +95,13 @@ func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	}
 
 	// Read the UI state on the event loop, after UpdateData has returned.
-	var subjects, checks int
+	var files, checks int
 	var info string
 	checked := make(chan struct{})
 	go func() {
 		a.app.QueueUpdate(func() {
-			subjects = a.subjectsList.GetItemCount()
-			checks = a.checksList.GetItemCount()
+			files = tabs[tabFiles].count(a)
+			checks = tabs[tabChecks].count(a)
 			info = a.info.GetText(true)
 		})
 		close(checked)
@@ -113,11 +113,11 @@ func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	}
 	stop()
 
-	if subjects != len(data.Files) {
-		t.Errorf("subjects list has %d items, want %d", subjects, len(data.Files))
+	if files != len(data.Files) {
+		t.Errorf("the Files tab has %d rows, want %d", files, len(data.Files))
 	}
 	if checks != len(data.Checks) {
-		t.Errorf("checks list has %d items, want %d", checks, len(data.Checks))
+		t.Errorf("the Checks tab has %d rows, want %d", checks, len(data.Checks))
 	}
 	if !strings.Contains(info, testStamp) {
 		t.Errorf("summary does not show the new timestamp: %q", info)
