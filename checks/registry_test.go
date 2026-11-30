@@ -162,7 +162,7 @@ func TestRegistryScopesCoverDispatch(t *testing.T) {
 		"HasReadme":               {ScopeRepository},
 		"ReadMeContainsTOC":       {ScopeRepository},
 		"IsFreeOfSecrets":         {ScopeRepository},
-		"IsNotPublisherPDF":       {ScopeFile},
+		"IsNotPublisherPDF":       {ScopeFile, ScopeArchiveFileList},
 	}
 	registry := NewRegistry()
 	if registry.len() != len(want) {

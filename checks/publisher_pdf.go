@@ -58,20 +58,23 @@ func bindPublisherPDF(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule
 	}, nil
 }
 
-// runPublisherPDF is RunFile for IsNotPublisherPDF: it reads the two ends of a
-// file named .pdf once and hands them to the entry's unit. Nothing is parsed or
-// decompressed, so no PDF gate applies. A read error goes to the run's
-// diagnostics and gives no finding.
-func runPublisherPDF(ctx context.Context, file model.File, _ Scope, batch *Batch, rules []*BoundRule) []model.Message {
+// runPublisherPDF is RunFile for IsNotPublisherPDF: at file scope it reads the
+// two ends of a file named .pdf once and hands them to the entry's unit, with
+// the name. An archive's member has only its name: its Path is the archive's.
+// Nothing is parsed or decompressed, so no PDF gate applies. A read error goes
+// to the run's diagnostics and leaves the name to check.
+func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
 	if !strings.EqualFold(filepath.Ext(file.Name), ".pdf") {
 		return nil
 	}
-	buf := windows.Get().(*[]byte)
-	defer windows.Put(buf) // every finding copies what it keeps
-	ends, err := readEnds(file.Path, *buf)
-	if err != nil {
-		batch.logger.FileWarningOf(file, "IsNotPublisherPDF: cannot read '%s': %v", file.Path, err)
-		return nil
+	var ends [][]byte
+	if scope == ScopeFile {
+		buf := windows.Get().(*[]byte)
+		defer windows.Put(buf) // every finding copies what it keeps
+		var err error
+		if ends, err = readEnds(file.Path, *buf); err != nil {
+			batch.logger.FileWarningOf(file, "IsNotPublisherPDF: cannot read '%s': %v", file.Path, err)
+		}
 	}
 	var src model.Source // the file boxed once, shared by every finding
 	return scanUnits(ctx, nil, file, batch, rules, ends, nil, reportJoined, &src)
@@ -108,16 +111,24 @@ func readEnds(path string, buf []byte) ([][]byte, error) {
 	return [][]byte{buf[:pdfWindow], buf[pdfWindow:]}, nil
 }
 
+// licenceAdvice ends every finding of IsNotPublisherPDF.
+const licenceAdvice = " Check its licence before republishing; otherwise use the accepted manuscript or a DOI link."
+
 // scanPublisherPDF is the unit of IsNotPublisherPDF: one finding when the
-// PDF's own metadata names a DOI of a listed publisher.
-func scanPublisherPDF(_ context.Context, _ model.File, ends, _ [][]byte, _ reporting) []model.Message {
-	doi := publisherDOI(ends)
-	if doi == "" {
-		return nil
+// PDF's own metadata names a DOI of a listed publisher, or else when its name
+// is a publisher's download name.
+func scanPublisherPDF(_ context.Context, file model.File, ends, _ [][]byte, _ reporting) []model.Message {
+	if doi := publisherDOI(ends); doi != "" {
+		publisher := publishers[doi[:strings.IndexByte(doi, '/')]]
+		return []model.Message{{Content: "Looks like the publisher's version of an article (" + publisher + ", DOI " + doi + ")." + licenceAdvice}}
 	}
-	publisher := publishers[doi[:strings.IndexByte(doi, '/')]]
-	return []model.Message{{Content: "Looks like the publisher's version of an article (" + publisher + ", DOI " + doi +
-		"). Check its licence before republishing; otherwise use the accepted manuscript or a DOI link."}}
+	base := filepath.Base(file.Name)
+	for _, d := range downloads {
+		if d.name.MatchString(base) {
+			return []model.Message{{Content: "File name looks like a publisher's download (" + d.publisher + ")." + licenceAdvice}}
+		}
+	}
+	return nil
 }
 
 // publisherDOI returns the DOI of a listed publisher that a PDF's own metadata

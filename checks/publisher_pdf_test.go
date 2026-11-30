@@ -59,6 +59,14 @@ func publisherFinding(publisher, doi string) string {
 		"). Check its licence before republishing; otherwise use the accepted manuscript or a DOI link."
 }
 
+func downloadFinding(publisher string) string {
+	return "File name looks like a publisher's download (" + publisher +
+		"). Check its licence before republishing; otherwise use the accepted manuscript or a DOI link."
+}
+
+// elsevierName is an Elsevier download name.
+const elsevierName = "1-s2.0-S0043135420300336-main.pdf"
+
 func publisherConfig() config.Config {
 	return config.Config{Rules: []config.RuleSpec{{Name: "papers", Check: "IsNotPublisherPDF", Enabled: true}}}
 }
@@ -82,6 +90,10 @@ func TestIsNotPublisherPDF(t *testing.T) {
 		{name: "packet cut by the head window, one in the tail", data: paper("<x:xmpmeta>", "", docXMP(testDOI), far), want: elsevier},
 		{name: "name in capitals", file: "PAPER.PDF", data: paper(docXMP(testDOI), "", "", 10), want: elsevier},
 		{name: "not named .pdf", file: "paper.txt", data: paper(docXMP(testDOI), "", "", 10)},
+		{name: "download name alone", file: elsevierName, data: paper("", "", "", 10), want: downloadFinding("Elsevier")},
+		{name: "download name and metadata give one finding", file: elsevierName, data: paper(docXMP(testDOI), "", "", 10), want: elsevier},
+		{name: "a manuscript label does not clear a download name", file: elsevierName,
+			data: paper(docXMP(testDOI, `<jav:journal_article_version>AM</jav:journal_article_version>`), "", "", 10), want: downloadFinding("Elsevier")},
 
 		{name: "accepted manuscript", data: paper(docXMP(testDOI, `<jav:journal_article_version>AM</jav:journal_article_version>`), "", "", 10)},
 		{name: "author's original as attribute", data: paper(docXMP(testDOI, `<rdf:Description jav:journal_article_version="AO"/>`), "", "", 10)},
@@ -163,29 +175,127 @@ func TestIsNotPublisherPDF(t *testing.T) {
 }
 
 // TestIsNotPublisherPDFReadFailures pins that a file the check cannot read
-// gives no finding: an unreadable one is logged, one that is no regular file
-// is not read at all.
+// gives no finding but by its name: an unreadable one is logged, one that is
+// no regular file is not read at all.
 func TestIsNotPublisherPDFReadFailures(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		path string
+		file string // default paper.pdf
+		want string // the finding, "" for none
 		logs int
 	}{
 		{name: "missing", path: filepath.Join(t.TempDir(), "gone.pdf"), logs: 1},
 		{name: "directory", path: t.TempDir(), logs: 0},
+		{name: "missing, with a download name", path: filepath.Join(t.TempDir(), elsevierName), file: elsevierName,
+			want: downloadFinding("Elsevier"), logs: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			def, rules, batch := bindTestRule(t, "IsNotPublisherPDF", publisherConfig(), ScopeFile)
 			logger := &model.Logger{}
 			batch.logger = logger
-			got := def.RunFile(context.Background(), model.File{Path: tt.path, Name: "paper.pdf"}, ScopeFile, batch, rules)
-			if len(got) != 0 {
-				t.Errorf("got %v, want no finding", got)
+			name := tt.file
+			if name == "" {
+				name = "paper.pdf"
+			}
+			got := def.RunFile(context.Background(), model.File{Path: tt.path, Name: name}, ScopeFile, batch, rules)
+			if tt.want == "" && len(got) != 0 || tt.want != "" && (len(got) != 1 || got[0].Content != tt.want) {
+				t.Errorf("got %v, want %q", got, tt.want)
 			}
 			if logs := logger.Drain(); len(logs) != tt.logs {
 				t.Errorf("got diagnostics %v, want %d", logs, tt.logs)
 			}
 		})
+	}
+}
+
+// TestPublisherDownloadNames pins the download names that identify a
+// publisher, and near misses that must not. The members sit in a container
+// whose own bytes name a listed DOI: a member's Path is the container's, and
+// reading it would report every member named .pdf.
+func TestPublisherDownloadNames(t *testing.T) {
+	container := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "papers.zip"), paper(docXMP(testDOI), "", "", 10)), Name: "papers.zip"}
+	for name, publisher := range map[string]string{
+		elsevierName:                        "Elsevier",
+		"papers/" + elsevierName:            "Elsevier",
+		"1-S2.0-S004313542030033X-MAIN.PDF": "Elsevier",
+		"s10661-020-08123-4.pdf":            "Springer Nature",
+		"s41586-020-2649-2.pdf":             "Springer Nature",
+		"S41598-020-58660-W.pdf":            "Springer Nature",
+		"acs.est.9b01234.pdf":               "American Chemical Society",
+		"acsomega.0c01234.pdf":              "American Chemical Society",
+		"ACS.EST.9B01234.PDF":               "American Chemical Society",
+
+		"paper.pdf":                                   "",
+		"1-s2.0-S0043135420300336-mmc1.pdf":           "", // supplementary material
+		"1-s2.0-S0043135420300336-main.txt":           "",
+		"1-s2.0-S004313542030033-main.pdf":            "", // PII one short
+		"1-s2.0-S00431354203003366-main.pdf":          "", // PII one long
+		"1-s2x0-S0043135420300336-main.pdf":           "",
+		"x1-s2.0-S0043135420300336-main.pdf":          "",
+		"1-s2.0-S0043135420300336-main-v2.pdf":        "",
+		"1-s2.0-S0043135420300336-main.pdf-notes.pdf": "",
+		"xs10661-020-08123-4.pdf":                     "",
+		"s10661-020-08123-4.pdf-notes.pdf":            "",
+		"xacs.est.9b01234.pdf":                        "",
+		"acs.est.9b01234.pdf-notes.pdf":               "",
+		"s1066-020-08123-4.pdf":                       "",
+		"s10661-120-08123-4.pdf":                      "",
+		"s10661-020-081234-4.pdf":                     "",
+		"s10661-020-08123-45.pdf":                     "",
+		"s10661-020-08123.pdf":                        "",
+		"acs.est.9b0123.pdf":                          "",
+		"acs.est.9bb01234.pdf":                        "",
+		"acs.9b01234.pdf":                             "",
+		"es0517116.pdf":                               "",
+		"fulltext.pdf":                                "",
+		"10.1016_j.watres.2020.115498.pdf":            "",
+		"Water Res - 2020 - Smith - A title.pdf":      "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := runRule(t, "IsNotPublisherPDF", publisherConfig(), ScopeArchiveFileList, model.NewMember(container, name, 1))
+			if publisher == "" {
+				if len(got) != 0 {
+					t.Fatalf("got %v, want no finding", got)
+				}
+				return
+			}
+			if want := downloadFinding(publisher); len(got) != 1 || got[0].Content != want {
+				t.Fatalf("got %v, want one finding %q", got, want)
+			}
+		})
+	}
+}
+
+// TestPublisherDownloadNameAnywhere pins that a download name is reported the
+// same at the top level and inside an archive.
+func TestPublisherDownloadNameAnywhere(t *testing.T) {
+	dir := t.TempDir()
+	files := []model.File{
+		{Path: testkit.WriteFile(t, filepath.Join(dir, elsevierName), []byte("%PDF-1.7\n")), Name: elsevierName},
+		{Path: testkit.WriteZip(t, filepath.Join(dir, "papers.zip"), testkit.Member{"papers/" + elsevierName, "%PDF-1.7\n"}),
+			Name: "papers.zip", IsArchive: true},
+	}
+	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, compilePlan(t, publisherConfig()), files, nil)
+	var found []model.Message
+	for _, m := range messages {
+		if slices.Equal(m.Rules, []string{"papers"}) {
+			found = append(found, m)
+		}
+	}
+	if len(found) != 2 {
+		t.Fatalf("got %v, want one finding at the top level and one in the archive", found)
+	}
+	var archives []string
+	for _, m := range found {
+		if m.Content != downloadFinding("Elsevier") {
+			t.Errorf("finding on %v is %q, want %q", m.Source, m.Content, downloadFinding("Elsevier"))
+		}
+		src, _ := m.Source.(model.File)
+		archives = append(archives, src.ArchiveName)
+	}
+	if slices.Sort(archives); !slices.Equal(archives, []string{"", "papers.zip"}) {
+		t.Errorf("findings are in archives %q, want one at the top level and one in papers.zip", archives)
 	}
 }
 

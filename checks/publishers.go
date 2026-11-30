@@ -1,5 +1,7 @@
 package checks
 
+import "regexp"
+
 // publishers maps the DOI prefixes of subscription and hybrid journal
 // publishers to the publisher's name. Open-access-only publishers, preprint
 // servers and data repositories are left out on purpose: their PDFs may be
@@ -42,4 +44,18 @@ var publishers = map[string]string{
 	"10.1146": "Annual Reviews",
 	"10.1098": "Royal Society",
 	"10.1063": "AIP Publishing",
+}
+
+// downloads are the names publishers give an article's PDF on download,
+// matched against a file's base name in any case. Each holds an identifier no
+// researcher's own file carries: Elsevier's PII, Springer Nature's article
+// number, the suffix of an ACS DOI. Springer's article numbers also name the
+// open-access BMC and SpringerOpen papers: a name cannot tell them apart.
+var downloads = []struct {
+	publisher string
+	name      *regexp.Regexp
+}{
+	{"Elsevier", regexp.MustCompile(`(?i)^1-s2\.0-S\d{7}[\dX]\d{7}[\dX]-main\.pdf$`)},
+	{"Springer Nature", regexp.MustCompile(`(?i)^s\d{5}-0\d\d-\d{4,5}-[\da-z]\.pdf$`)},
+	{"American Chemical Society", regexp.MustCompile(`(?i)^acs(\.[a-z]+|[a-z]+)\.\d[a-z]\d{5}\.pdf$`)},
 }

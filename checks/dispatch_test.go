@@ -367,6 +367,7 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 	// pc.toml.example declares IsNotPublisherPDF; test_config.toml does not, so
 	// there its disabled default rule runs nowhere.
 	unfiltered["IsNotPublisherPDF@file"] = files
+	unfiltered["IsNotPublisherPDF@archive-file-list"] = members
 
 	cases := map[string]map[string]int{
 		"../pc.toml.example":           unfiltered,

@@ -529,7 +529,7 @@ func NewRegistry() Registry {
 		{Name: "HasReadme", Scopes: ScopesOf(ScopeRepository), Bind: bindHasReadme, RunRepository: runRepositoryRules},
 		{Name: "ReadMeContainsTOC", Scopes: ScopesOf(ScopeRepository), Bind: bindReadMeContainsTOC, RunRepository: runRepositoryRules},
 		// Not in the old tables: appended, so its finding comes last per file.
-		{Name: "IsNotPublisherPDF", Scopes: ScopesOf(ScopeFile), Bind: bindPublisherPDF, RunFile: runPublisherPDF},
+		{Name: "IsNotPublisherPDF", Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindPublisherPDF, RunFile: runPublisherPDF},
 	}
 	index := make(map[string]int, len(defs))
 	for i, def := range defs {
