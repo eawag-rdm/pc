@@ -15,7 +15,9 @@ RUN go mod download
 
 # Build a static, stripped binary (CGO off -> runs on a minimal base, no libc).
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
+ARG PC_VERSION=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+    -ldflags="-s -w -X github.com/eawag-rdm/pc/config.version=${PC_VERSION}" \
     -o /out/pc-server ./cmd/pc-server
 
 # ---- betterleaks stage ----

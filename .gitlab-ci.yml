@@ -46,6 +46,7 @@ build:
   image: $GO_IMAGE
   variables:
     CGO_ENABLED: "0"
+    LDFLAGS: "-s -w -X github.com/eawag-rdm/pc/config.version=${CI_COMMIT_TAG}"
   script:
     - mkdir -p dist
     - |
@@ -55,8 +56,8 @@ build:
         if [ "$GOOS" = windows ]; then ext=".exe"; fi
         suffix="${CI_COMMIT_TAG}_${GOOS}_${GOARCH}${ext}"
         echo "building $GOOS/$GOARCH"
-        go build -trimpath -ldflags "-s -w" -o "dist/pc_${suffix}" .
-        go build -trimpath -ldflags "-s -w" -o "dist/pc-server_${suffix}" ./cmd/pc-server
+        go build -trimpath -ldflags "$LDFLAGS" -o "dist/pc_${suffix}" .
+        go build -trimpath -ldflags "$LDFLAGS" -o "dist/pc-server_${suffix}" ./cmd/pc-server
       done
     - cd dist && sha256sum pc* > SHA256SUMS && cat SHA256SUMS
   artifacts:

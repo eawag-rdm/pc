@@ -45,7 +45,7 @@ jobs:
       run: go test -race ./server/... ./sources/... ./output/tui/...
 
     - name: Build
-      run: go build -ldflags="-s -w" -buildvcs=false -o pc
+      run: go build -ldflags="-s -w -X github.com/eawag-rdm/pc/config.version=$(echo "$GITHUB_SHA" | cut -c1-7)" -buildvcs=false -o pc
 
     - name: Upload build artifact
       uses: actions/upload-artifact@v4
