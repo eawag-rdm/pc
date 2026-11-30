@@ -1,25 +1,25 @@
-package metadata
+package checks
 
 import "github.com/eawag-rdm/pc/sources"
 
-// CkanMetadata maps a CKAN package_show result into a Metadata: one "package"
+// NewCkanMetadata maps a CKAN package_show result into a CkanMetadata: one "package"
 // entity plus one "resource" entity per resource, with the Eawag publication
 // checks registered against them.
 //
 // This is the pure mapping step - no IO - so it is fully unit-testable.
 // Booleans and numbers are read as their JSON spelling, so the model stays
 // uniformly string-typed; a missing or null field reads as "".
-func CkanMetadata(p *sources.Package) *Metadata {
-	m := &Metadata{}
+func NewCkanMetadata(p *sources.Package) *CkanMetadata {
+	m := &CkanMetadata{}
 
 	pkg := m.Entity("package", p.Name.Text())
-	pkg.Field("title", one(p.Title.Text()), Required(), TitleFormat())
-	pkg.Field("author", p.Author, Required(), AuthorFormat())
-	pkg.Field("private", one(p.Private.Text()), Required(), Equals("false"))
-	pkg.Field("status", one(p.Status.Text()), Required(), Equals("complete"))
-	pkg.Field("review_level", one(p.ReviewLevel.Text()), Required())
-	pkg.Field("reviewed_by", one(p.ReviewedBy.Text()), Required())
-	pkg.Field("usage_contact", one(p.UsageContact.Text()), Required())
+	pkg.Field("title", one(p.Title.Text()), MetaRequired(), TitleFormat())
+	pkg.Field("author", p.Author, MetaRequired(), AuthorFormat())
+	pkg.Field("private", one(p.Private.Text()), MetaRequired(), MetaEquals("false"))
+	pkg.Field("status", one(p.Status.Text()), MetaRequired(), MetaEquals("complete"))
+	pkg.Field("review_level", one(p.ReviewLevel.Text()), MetaRequired())
+	pkg.Field("reviewed_by", one(p.ReviewedBy.Text()), MetaRequired())
+	pkg.Field("usage_contact", one(p.UsageContact.Text()), MetaRequired())
 
 	// embargo: when set, the date must already have passed. DateExpired passes
 	// when the field is absent (nothing to check). The exact CKAN key is
@@ -32,11 +32,11 @@ func CkanMetadata(p *sources.Package) *Metadata {
 		}
 		res := m.Entity("resource", r.Name.Text())
 		res.Field("restricted_level", one(r.RestrictedLevel.Text()),
-			Required(), Equals("public"))
+			MetaRequired(), MetaEquals("public"))
 	}
 	return m
 }
 
-// one wraps a single scalar value as a slice for Entity.Field. A blank value
-// is dropped by Entity.Field, leaving the field unset.
+// one wraps a single scalar value as a slice for MetaEntity.Field. A blank value
+// is dropped by MetaEntity.Field, leaving the field unset.
 func one(v string) []string { return []string{v} }

@@ -38,8 +38,8 @@ func TestKeywordDetectedInTopLevelOOXML(t *testing.T) {
 		fixture string
 		keyword string
 	}{
-		{"../../testdata/test.xlsx", "column2"},
-		{"../../testdata/test.docx", "page"}, // matches "PAGE 1" case-insensitively
+		{"../testdata/test.xlsx", "column2"},
+		{"../testdata/test.docx", "page"}, // matches "PAGE 1" case-insensitively
 	}
 	for _, tt := range tests {
 		t.Run(filepath.Base(tt.fixture), func(t *testing.T) {
@@ -70,11 +70,11 @@ func TestKeywordDetectedInTopLevelOOXML(t *testing.T) {
 // buildArchiveWithOOXML packs both fixtures plus a decoy into zip/tar/tar.gz.
 func buildArchiveWithOOXML(t *testing.T, format string) model.File {
 	t.Helper()
-	xlsxData, err := os.ReadFile("../../testdata/test.xlsx")
+	xlsxData, err := os.ReadFile("../testdata/test.xlsx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	docxData, err := os.ReadFile("../../testdata/test.docx")
+	docxData, err := os.ReadFile("../testdata/test.docx")
 	if err != nil {
 		t.Fatal(err)
 	}

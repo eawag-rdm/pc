@@ -1,7 +1,7 @@
 package model
 
 // Source identifies what a Message refers to: a File, a Repository or a
-// *metadata.Entity.
+// *checks.MetaEntity.
 type Source interface{}
 
 // a struct that defines the message structure, retuned by the failed checks

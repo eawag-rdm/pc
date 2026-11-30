@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/checks"
 )
 
 // ruleMarks records, for ONE scope, which rules the selection pass admitted and
@@ -151,7 +151,7 @@ func newRuleReport(plan *checks.Plan) *ruleReport {
 	// archive, and would pair two
 	// rules with disjoint member patterns that never meet on a single member. The
 	// report that would be honest here belongs where the member gate is actually
-	// consulted - inside the archive acquisition in pkg/checks - which has no
+	// consulted - inside the archive acquisition in checks - which has no
 	// diagnostic sink yet.
 	//
 	// ScopeRepository is out for the opposite reason: nothing there is a dispatch

@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/checks"
 )
 
 // matchRules picks the rules of one check that admit this file, read from the
@@ -344,7 +344,7 @@ func applyFileChecks(ctx context.Context, sink *diagSink, entries []checks.PlanE
 // runs once, before either pass, because the two have to refuse the same
 // archives and only one message stands for both.
 //
-// The size comes from os.Stat, like the content gates in pkg/checks: a CKAN
+// The size comes from os.Stat, like the content gates in checks: a CKAN
 // File.Size is metadata. A stat error leaves the archive to the passes, whose
 // own reads report it. A cancelled run refuses nothing: the passes stop at their
 // own cancellation points.
@@ -917,7 +917,7 @@ func noFilesNotice() model.Message {
 // its messages arrive in completion order and the order varies between runs.
 //
 // The second return value carries the scan's diagnostics, none of them a
-// finding: first what pkg/checks and parsers reported through the run's
+// finding: first what checks and parsers reported through the run's
 // Session, then what THIS PACKAGE emits - what happened to the SCAN (an archive
 // whose file list could not be read, a check that panicked), and - on a run
 // that was not cancelled - verdicts on the rule CONFIGURATION, namely a

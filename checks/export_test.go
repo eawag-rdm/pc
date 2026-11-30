@@ -6,7 +6,7 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// The lifetime tests live in pkg/checks: only its test files reach the fake scanner.
+// The lifetime tests live in checks: only its test files reach the fake scanner.
 
 // SecretsRegistryForTest is the real registry with the secrets check's scanner
 // replaced by the in-process fake, for the tests outside this package that

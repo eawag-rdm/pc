@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/outputtest"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 )
 
 // ruleInfo is a fixture rule's data from its message.
@@ -187,7 +187,7 @@ func TestBuildOrderIndependent(t *testing.T) {
 	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now)
 	md := 0
 	for md < len(f.Messages) {
-		if _, ok := f.Messages[md].Source.(*metadata.Entity); !ok {
+		if _, ok := f.Messages[md].Source.(*checks.MetaEntity); !ok {
 			break
 		}
 		md++
@@ -461,7 +461,7 @@ func TestBuildDirectories(t *testing.T) {
 // TestBuildMetadataFinding: a metadata finding is built like a file's,
 // its rules included.
 func TestBuildMetadataFinding(t *testing.T) {
-	ent := &metadata.Entity{Kind: "package", Name: "p"}
+	ent := &checks.MetaEntity{Kind: "package", Name: "p"}
 	msgs := []model.Message{{Source: ent, TestName: "Required", Content: "missing", Rules: []string{"meta"}}}
 	r := Build(msgs, nil, nil, nil, nil, now)
 	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}}

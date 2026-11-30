@@ -17,7 +17,6 @@ import (
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/optimization"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -26,7 +25,7 @@ import (
 // sources it, since the scan itself leaves Source unset. It lives here, not
 // beside the production code, because nothing but these tests calls it.
 func isFreeOfKeywordsCoreList(file model.File, keywordList []string, info string, body [][]byte) []model.Message {
-	set := keywordSet{matcher: optimization.NewMatcher(keywordList), info: info}
+	set := keywordSet{matcher: NewMatcher(keywordList), info: info}
 	var src model.Source
 	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body), reportJoined))
 }
@@ -672,31 +671,31 @@ func TestIsTextFileExampleFiles(t *testing.T) {
 		expected bool
 	}{
 		{
-			filepath: "../../testdata/readme.txt",
+			filepath: "../testdata/readme.txt",
 			expected: true,
 		},
 		{
-			filepath: "../../testdata/test_ckan_metadata.json",
+			filepath: "../testdata/test_ckan_metadata.json",
 			expected: true,
 		},
 		{
-			filepath: "../../testdata/test_config.toml",
+			filepath: "../testdata/test_config.toml",
 			expected: true,
 		},
 		{
-			filepath: "../../testdata/archives/test.7z",
+			filepath: "../testdata/archives/test.7z",
 			expected: false,
 		},
 		{
-			filepath: "../../testdata/test.docx",
+			filepath: "../testdata/test.docx",
 			expected: false,
 		},
 		{
-			filepath: "../../testdata/test.xml",
+			filepath: "../testdata/test.xml",
 			expected: true,
 		},
 		{
-			filepath: "../../testdata/test.html",
+			filepath: "../testdata/test.html",
 			expected: true,
 		},
 	}
@@ -722,7 +721,7 @@ func TestIsArchiveFreeOfKeywordsMemberFilterWiring(t *testing.T) {
 		whitelisted = "white/to_be_whitelisted.wlst"
 	)
 
-	cfg, err := config.LoadConfig("../../testdata/test_config.toml")
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
 	}
@@ -733,7 +732,7 @@ func TestIsArchiveFreeOfKeywordsMemberFilterWiring(t *testing.T) {
 		}
 	}
 
-	archive := model.File{Path: "../../testdata/archives/one_of_each.zip", Name: "one_of_each.zip", DisplayName: "one_of_each.zip", IsArchive: true}
+	archive := model.File{Path: "../testdata/archives/one_of_each.zip", Name: "one_of_each.zip", DisplayName: "one_of_each.zip", IsArchive: true}
 	hits := map[string]int{}
 	for _, m := range runRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember, archive) {
 		if f, ok := m.Source.(model.File); ok && !m.Skipped {
@@ -750,7 +749,7 @@ func TestIsArchiveFreeOfKeywordsMemberFilterWiring(t *testing.T) {
 }
 
 func TestIsArchiveFreeOfKeywordsWithRealArchives(t *testing.T) {
-	configPath := "../../testdata/test_config.toml"
+	configPath := "../testdata/test_config.toml"
 	cfg, err := config.LoadConfig(configPath)
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
@@ -762,9 +761,9 @@ func TestIsArchiveFreeOfKeywordsWithRealArchives(t *testing.T) {
 		}
 	}
 
-	zipFile := model.File{Path: "../../testdata/archives/complex_archive.zip", Name: "complex_archive.zip", DisplayName: "complex_archive.zip", IsArchive: true}
-	sevenZipFile := model.File{Path: "../../testdata/archives/complex_archive.7z", Name: "complex_archive.7z", DisplayName: "complex_archive.7z", IsArchive: true}
-	tarFile := model.File{Path: "../../testdata/archives/complex_archive.tar", Name: "complex_archive.tar", DisplayName: "complex_archive.tar", IsArchive: true}
+	zipFile := model.File{Path: "../testdata/archives/complex_archive.zip", Name: "complex_archive.zip", DisplayName: "complex_archive.zip", IsArchive: true}
+	sevenZipFile := model.File{Path: "../testdata/archives/complex_archive.7z", Name: "complex_archive.7z", DisplayName: "complex_archive.7z", IsArchive: true}
+	tarFile := model.File{Path: "../testdata/archives/complex_archive.tar", Name: "complex_archive.tar", DisplayName: "complex_archive.tar", IsArchive: true}
 
 	// Expected message contents (without archive suffix - now stored in ArchiveName field)
 	expectedContents := []string{
@@ -967,7 +966,7 @@ func TestOOXMLUnreadableEmitsReadSkipAck(t *testing.T) {
 		t.Skip("chmod 0 does not block root")
 	}
 	path := filepath.Join(t.TempDir(), "locked.xlsx")
-	data, err := os.ReadFile("../../testdata/test.xlsx")
+	data, err := os.ReadFile("../testdata/test.xlsx")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1087,7 +1086,7 @@ func TestIsFreeOfKeywords_NormalFileNotSkipped(t *testing.T) {
 func TestIsArchiveFreeOfKeywords_OversizedArchiveEmitsSkipMessage(t *testing.T) {
 	// Use a real archive but set MaxContentScanFileSize below its size so the
 	// archive-too-large branch fires.
-	archivePath := "../../testdata/archives/complex_archive.zip"
+	archivePath := "../testdata/archives/complex_archive.zip"
 	info, err := os.Stat(archivePath)
 	if err != nil {
 		t.Skipf("test archive not available: %v", err)
@@ -1231,7 +1230,7 @@ func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
 	}
 	for _, name := range []string{"test.zip", "test.tar", "test.tar.gz", "test.7z"} {
 		t.Run(name, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("../../testdata/archives", name))
+			data, err := os.ReadFile(filepath.Join("../testdata/archives", name))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1257,7 +1256,7 @@ func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
 }
 
 func TestIsArchiveFreeOfKeywords_MemberSkipsEmitMessages(t *testing.T) {
-	archivePath := "../../testdata/archives/complex_archive.zip"
+	archivePath := "../testdata/archives/complex_archive.zip"
 	if _, err := os.Stat(archivePath); err != nil {
 		t.Skipf("test archive not available: %v", err)
 	}
@@ -1773,8 +1772,8 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 		keyword string
 		raw     string // a keyword only the raw bytes hold: no finding for it
 	}{
-		{"test.xlsx", read("../../testdata/test.xlsx"), "column2", ""},
-		{"test.docx", read("../../testdata/test.docx"), "page", ""},
+		{"test.xlsx", read("../testdata/test.xlsx"), "column2", ""},
+		{"test.docx", read("../testdata/test.docx"), "page", ""},
 		{"doc.pdf", testkit.PDF("clean first page", "the password lives here"), "password", "endstream"},
 		// Control bytes fail the sniff; only the .txt name marks it as text.
 		{"notes.txt", append([]byte("password=hunter2\n"), bytes.Repeat([]byte{0x01}, 40)...), "password", ""},
@@ -1858,7 +1857,7 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 		},
 		{
 			name:     "OOXML container",
-			file:     model.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"},
+			file:     model.File{Path: "../testdata/test.xlsx", Name: "test.xlsx"},
 			scope:    ScopeFile,
 			cfg:      keywordConfig([]string{"column2"}),
 			findings: 1,
@@ -1874,7 +1873,7 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 			// The member file the walk builds, not the archive: its Path is
 			// still the archive's, which is what the assertion below reads.
 			name:     "archive member",
-			file:     model.File{Path: "../../testdata/archives/one_of_each.zip", Name: "one_of_each.zip", DisplayName: "one_of_each.zip", IsArchive: true},
+			file:     model.File{Path: "../testdata/archives/one_of_each.zip", Name: "one_of_each.zip", DisplayName: "one_of_each.zip", IsArchive: true},
 			scope:    ScopeArchiveMember,
 			cfg:      keywordConfig([]string{"password"}),
 			findings: 5,

@@ -1,4 +1,4 @@
-package metadata
+package checks
 
 import (
 	"strings"
@@ -6,16 +6,16 @@ import (
 )
 
 func TestRequired(t *testing.T) {
-	if Required().Fn(nil) == "" {
+	if MetaRequired().Fn(nil) == "" {
 		t.Error("Required should fail on no values")
 	}
-	if msg := Required().Fn([]string{"x"}); msg != "" {
+	if msg := MetaRequired().Fn([]string{"x"}); msg != "" {
 		t.Errorf("Required should pass with a value, got %q", msg)
 	}
 }
 
 func TestEquals(t *testing.T) {
-	r := Equals("public")
+	r := MetaEquals("public")
 	if msg := r.Fn([]string{"public"}); msg != "" {
 		t.Errorf("expected pass, got %q", msg)
 	}

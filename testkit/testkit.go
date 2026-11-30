@@ -185,7 +185,7 @@ func WriteTarGz(t testing.TB, path string, members ...Member) string {
 // for every check in anchored that rules configure no rule for. Compile
 // refuses a config that leaves an anchored check undeclared, so a fixture
 // that configures only the check under test stays complete. The caller
-// passes checks.AnchoredChecks(); the kit cannot import pkg/checks, whose own
+// passes checks.AnchoredChecks(); the kit cannot import checks, whose own
 // tests use it.
 func WithAnchors(rules []config.RuleSpec, anchored []string) []config.RuleSpec {
 	filled := slices.Clip(slices.Clone(rules))

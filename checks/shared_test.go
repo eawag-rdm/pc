@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/utils"
 	"github.com/eawag-rdm/pc/testkit"
 )
@@ -367,7 +367,7 @@ func TestSharedCleanupManyWorkers(t *testing.T) {
 // times and walked once - not forty and twice.
 func TestSharedBenchWorkload(t *testing.T) {
 	dir := t.TempDir()
-	docx, err := os.ReadFile(filepath.Join("..", "..", "testdata", "test.docx"))
+	docx, err := os.ReadFile(filepath.Join("..", "testdata", "test.docx"))
 	if err != nil {
 		t.Fatal(err)
 	}

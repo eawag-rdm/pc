@@ -430,7 +430,7 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 		text string // a piece of the text the scanner must see
 	}{
 		{model.File{Path: docx, Name: "notes.docx"}, "token in docx"},
-		{model.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}, "column2"},
+		{model.File{Path: "../testdata/test.xlsx", Name: "test.xlsx"}, "column2"},
 		{pdf, "token in pdf"},
 	}
 	for _, tt := range tests {

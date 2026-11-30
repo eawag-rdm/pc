@@ -15,10 +15,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -638,7 +638,7 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	cfg := keywordConfig()
 	// At exactly the cap the archive is still walked: the refusal gate is
 	// strictly greater-than, in step with the content gate in
-	// pkg/checks/checks_by_file.go (fileInfo.Size() > cap).
+	// checks/checks_by_file.go (fileInfo.Size() > cap).
 	cfg.General.MaxContentScanFileSize = info.Size()
 
 	messages, opens := runPipeline(t, cfg, []model.File{archive})

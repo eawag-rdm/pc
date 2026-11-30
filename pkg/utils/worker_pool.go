@@ -7,8 +7,8 @@ import (
 	"runtime/debug"
 	"sync"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/checks"
 )
 
 // workerPool manages concurrent processing of files
@@ -30,7 +30,7 @@ type workerPool struct {
 
 // workItem represents a unit of work to be processed: one file with the checks
 // that matched it, each carrying its own matched rules. It lives here rather
-// than in pkg/optimization because it holds bound rules, and pkg/checks already
+// than in checks because it holds bound rules, and checks already
 // imports that package.
 type workItem struct {
 	File   model.File

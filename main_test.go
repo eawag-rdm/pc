@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
-	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/testkit"
 )
 

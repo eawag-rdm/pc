@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/checks"
 )
 
 // TestNewWorkerPool_RespectsCappedGOMAXPROCS pins the sizing SOURCE: GOMAXPROCS

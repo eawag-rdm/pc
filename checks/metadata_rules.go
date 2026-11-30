@@ -1,4 +1,4 @@
-package metadata
+package checks
 
 import (
 	"regexp"
@@ -9,7 +9,7 @@ import (
 // checkEach is the shared core for simple per-value rules (DRY). It applies
 // pred to each value and returns a problem message naming the offending
 // values, or "" if all pass. A field with no values passes vacuously here -
-// use Required to assert presence.
+// use MetaRequired to assert presence.
 func checkEach(values []string, problem string, pred func(string) bool) string {
 	var bad []string
 	for _, v := range values {
@@ -23,9 +23,9 @@ func checkEach(values []string, problem string, pred func(string) bool) string {
 	return problem + ": " + strings.Join(bad, "; ")
 }
 
-// Required fails when a field has no values.
-func Required() Rule {
-	return Rule{Name: "Required", Fn: func(values []string) string {
+// MetaRequired fails when a field has no values.
+func MetaRequired() MetaRule {
+	return MetaRule{Name: "Required", Fn: func(values []string) string {
 		if len(values) == 0 {
 			return "required, but not set"
 		}
@@ -33,19 +33,19 @@ func Required() Rule {
 	}}
 }
 
-// Equals fails for any value that does not equal want. Absent fields pass
-// vacuously; pair with Required to also assert presence.
-func Equals(want string) Rule {
-	return Rule{Name: "Equals", Fn: func(values []string) string {
+// MetaEquals fails for any value that does not equal want. Absent fields pass
+// vacuously; pair with MetaRequired to also assert presence.
+func MetaEquals(want string) MetaRule {
+	return MetaRule{Name: "Equals", Fn: func(values []string) string {
 		return checkEach(values, "must be \""+want+"\", got", func(s string) bool {
 			return s == want
 		})
 	}}
 }
 
-// matchRule builds a regex-backed Rule for simple per-value format checks.
-func matchRule(name string, re *regexp.Regexp) Rule {
-	return Rule{Name: name, Fn: func(values []string) string {
+// matchRule builds a regex-backed MetaRule for simple per-value format checks.
+func matchRule(name string, re *regexp.Regexp) MetaRule {
+	return MetaRule{Name: name, Fn: func(values []string) string {
 		return checkEach(values, "invalid format", re.MatchString)
 	}}
 }
@@ -54,7 +54,7 @@ func matchRule(name string, re *regexp.Regexp) Rule {
 var titleRe = regexp.MustCompile(`^Data for: \S`)
 
 // TitleFormat checks the title follows "Data for: [title of paper]".
-func TitleFormat() Rule { return matchRule("TitleFormat", titleRe) }
+func TitleFormat() MetaRule { return matchRule("TitleFormat", titleRe) }
 
 // Author-format patterns, ported from the CKAN-side validator
 // eaw_schema_validate_author_format.
@@ -70,8 +70,8 @@ var (
 //   - subsequent authors may omit the email ("Lastname, Firstname").
 //
 // It reports the first offending author.
-func AuthorFormat() Rule {
-	return Rule{Name: "AuthorFormat", Fn: func(values []string) string {
+func AuthorFormat() MetaRule {
+	return MetaRule{Name: "AuthorFormat", Fn: func(values []string) string {
 		for i, author := range values {
 			author = strings.TrimSpace(author)
 			if author == "" {
@@ -152,8 +152,8 @@ func parseDate(s string) (time.Time, bool) {
 // is conditional on the field being set. Unparseable values and dates still in
 // the future are reported as distinct problems so the user knows whether to
 // fix the value or wait out the embargo.
-func DateExpired() Rule {
-	return Rule{Name: "DateExpired", Fn: func(values []string) string {
+func DateExpired() MetaRule {
+	return MetaRule{Name: "DateExpired", Fn: func(values []string) string {
 		var invalid, future []string
 		for _, v := range values {
 			t, ok := parseDate(v)

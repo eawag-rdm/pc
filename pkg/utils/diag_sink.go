@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/helpers"
 )
 
 // diagSink collects the run-scoped diagnostics of ONE scan. It is created by
@@ -32,7 +32,7 @@ type diagSink struct {
 	mu     sync.Mutex
 	items  []model.Diagnostic
 	rules  *ruleReport
-	pdfs   helpers.FileTracker
+	pdfs   checks.FileTracker
 	logger model.Logger
 }
 

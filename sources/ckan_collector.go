@@ -265,7 +265,7 @@ func NewCkanClient(cc *config.CKANConfig) (*Client, error) {
 
 // CollectCkan maps an already-fetched package to its upload files, resolved to
 // their local FileStore paths. It performs no network IO. The caller builds
-// the package's metadata checks itself (metadata.CkanMetadata).
+// the package's metadata checks itself (checks.NewCkanMetadata).
 // Path containment and the missing-on-disk check (spec §5) live in
 // resolveLocalResource; a failure there, a resource URL it cannot map
 // included, carries ErrResourceUnreadable.

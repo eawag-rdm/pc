@@ -1,10 +1,11 @@
-package helpers
+package checks
 
 import (
 	"strings"
 	"sync"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 )
 
 // FileTracker lists the files named like PDFs, in the order they were added.
@@ -20,7 +21,7 @@ type FileTracker struct {
 // AddFileIfPDF records file if its name ends in ".pdf", ignoring case. A
 // member is recorded as the File the walk built for it, ArchiveName and all.
 func (ft *FileTracker) AddFileIfPDF(file model.File) {
-	if !strings.EqualFold(file.Suffix, ".pdf") && !hasSuffixFold(file.Name, ".pdf") {
+	if !strings.EqualFold(file.Suffix, ".pdf") && !parsers.HasSuffixFold(file.Name, ".pdf") {
 		return
 	}
 	ft.mu.Lock()
@@ -35,9 +36,4 @@ func (ft *FileTracker) SnapshotFiles() []model.File {
 	ft.mu.Lock()
 	defer ft.mu.Unlock()
 	return append([]model.File(nil), ft.files...)
-}
-
-// hasSuffixFold reports whether s ends in suffix, ignoring case.
-func hasSuffixFold(s, suffix string) bool {
-	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }

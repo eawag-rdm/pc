@@ -23,8 +23,8 @@ import (
 // and this test words every skip there and checks the sentence here. Some are
 // also produced end to end, through the checks that hand them on.
 const (
-	ackGoldenPath = "../../testdata/acks.golden"
-	ackSkipsPath  = "../../testdata/acks_skips.golden"
+	ackGoldenPath = "../testdata/acks.golden"
+	ackSkipsPath  = "../testdata/acks_skips.golden"
 )
 
 // ackRun is what one producer hands back: the acknowledgements, and the file

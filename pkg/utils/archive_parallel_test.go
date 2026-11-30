@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/checks"
 )
 
 // TestArchiveParallelProcessing tests that all archives of the same type

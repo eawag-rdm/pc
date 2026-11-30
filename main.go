@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/internal/analysis"
 	"github.com/eawag-rdm/pc/model"
@@ -23,8 +24,6 @@ import (
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/output/tui"
 	"github.com/eawag-rdm/pc/parsers"
-	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/sources"
 )
 
@@ -135,7 +134,7 @@ func main() {
 	var (
 		files          []model.File
 		filesErr       error
-		metadataResult *metadata.Metadata
+		metadataResult *checks.CkanMetadata
 		// scanLog holds the run's diagnostics, from the collectors on;
 		// analysis.Run drains it into the result.
 		scanLog = &model.Logger{}
@@ -188,7 +187,7 @@ func main() {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		metadataResult = metadata.CkanMetadata(pkg)
+		metadataResult = checks.NewCkanMetadata(pkg)
 
 	} else {
 		outputError("collector_error", "Unknown collector")

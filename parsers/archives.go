@@ -285,8 +285,8 @@ const (
 	archive7z
 )
 
-// hasSuffixFold is strings.HasSuffix ignoring ASCII case, without allocating.
-func hasSuffixFold(s, suffix string) bool {
+// HasSuffixFold reports whether s ends in suffix, ignoring case, without allocating.
+func HasSuffixFold(s, suffix string) bool {
 	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
@@ -299,18 +299,18 @@ func archiveKindOf(name string) archiveKind {
 	// The last byte rules out most non-archives before any suffix comparison.
 	switch name[len(name)-1] | 0x20 {
 	case 'p':
-		if hasSuffixFold(name, ".zip") {
+		if HasSuffixFold(name, ".zip") {
 			return archiveZip
 		}
 	case 'r':
-		if hasSuffixFold(name, ".tar") {
+		if HasSuffixFold(name, ".tar") {
 			return archiveTar
 		}
 	case 'z':
 		switch {
-		case hasSuffixFold(name, ".7z"):
+		case HasSuffixFold(name, ".7z"):
 			return archive7z
-		case hasSuffixFold(name, ".tar.gz"), hasSuffixFold(name, ".tgz"):
+		case HasSuffixFold(name, ".tar.gz"), HasSuffixFold(name, ".tgz"):
 			return archiveTarGz
 		}
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/optimization"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -38,7 +37,7 @@ func (c *errAfter) Err() error {
 // scan stops early, and what it found before stopping stands. Delete either
 // ctx.Err() and the strict-subset case disappears.
 func TestKeywordScanStopsOnCancellation(t *testing.T) {
-	cfg, err := config.LoadConfig("../../testdata/test_config.toml")
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
 	}
@@ -138,7 +137,7 @@ func TestScanKeywordsStopsBetweenBodyEntries(t *testing.T) {
 		[]byte("page three mentions a password"),
 		[]byte("page four mentions a password"),
 	}
-	set := keywordSet{matcher: optimization.NewMatcher([]string{"password"}), info: "Possible credentials in file"}
+	set := keywordSet{matcher: NewMatcher([]string{"password"}), info: "Possible credentials in file"}
 
 	full := scanKeywords(context.Background(), set, body, lowerAll(body), reportJoined)
 	if len(full) != len(body) {
@@ -186,7 +185,7 @@ func TestStreamChunksStopsBetweenChunks(t *testing.T) {
 // contract: ctx is an UPPER bound, and the checks that read no content are
 // entitled to ignore it. A pre-cancelled context must not silence them.
 func TestNameChecksIgnoreCancellation(t *testing.T) {
-	cfg, err := config.LoadConfig("../../testdata/test_config.toml")
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
 	}

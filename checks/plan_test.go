@@ -449,8 +449,8 @@ func TestRuleMemberScopeGatesMembers(t *testing.T) {
 // unsupported scope.
 func TestCompileShippedConfigs(t *testing.T) {
 	for _, path := range []string{
-		"../../pc.toml.example",
-		"../../testdata/test_config.toml",
+		"../pc.toml.example",
+		"../testdata/test_config.toml",
 	} {
 		t.Run(path, func(t *testing.T) {
 			cfg, err := config.LoadConfig(path)

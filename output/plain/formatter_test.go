@@ -8,9 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 )
 
 // local is a collected top-level file at rel.
@@ -188,7 +188,7 @@ func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 	repoFile := local("repository")
 	messages := []model.Message{
 		{Content: "Repository issue", Source: model.Repository{}, TestName: "RepoCheck"},
-		{Content: "Metadata issue", Source: &metadata.Entity{Kind: "package", Name: "p"}, TestName: "Required"},
+		{Content: "Metadata issue", Source: &checks.MetaEntity{Kind: "package", Name: "p"}, TestName: "Required"},
 		{Content: "File issue", Source: repoFile, TestName: "IsValidName"},
 	}
 
@@ -205,7 +205,7 @@ func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 			t.Errorf("Expected %q, got: %s", want, result)
 		}
 	}
-	// Files first, then the repository, then metadata.
+	// Files first, then the repository, then checks.
 	if !(strings.Index(result, "📄 repository") < strings.Index(result, "📁 Repository") &&
 		strings.Index(result, "📁 Repository") < strings.Index(result, "🏷  Metadata")) {
 		t.Errorf("Expected files, repository, metadata in that order, got: %s", result)
@@ -426,7 +426,7 @@ func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T)
 		zip := local("a.zip")
 		member := model.NewMember(zip, name, 1)
 		messages := []model.Message{
-			{Content: "metadata " + name, Source: &metadata.Entity{Kind: "package", Name: name}, TestName: "Meta"},
+			{Content: "metadata " + name, Source: &checks.MetaEntity{Kind: "package", Name: name}, TestName: "Meta"},
 			{Content: "readme misses " + name, Source: model.Repository{}, TestName: "ReadMeContainsTOC"},
 			{Content: "single " + name, Source: file, TestName: "HasNoWhiteSpace", Rules: []string{"rule " + name}},
 			{Content: "multi " + name, Source: file, TestName: "check " + name},

@@ -11,13 +11,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/internal/analysis"
 	"github.com/eawag-rdm/pc/model"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/sources"
 )
 
@@ -482,7 +481,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// whole-analysis deadline: the checks loop stops between files once it
 	// fires, so the spec's hard upper bound holds over the checks phase too -
 	// the handler then maps the expired context to analysis_timeout (504).
-	res := analysis.Run(ctx, scanLog, *h.pcConfig, h.plan, files, metadata.CkanMetadata(pkg), nil)
+	res := analysis.Run(ctx, scanLog, *h.pcConfig, h.plan, files, checks.NewCkanMetadata(pkg), nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {

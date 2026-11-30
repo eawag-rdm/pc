@@ -7,10 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/outputtest"
-	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -47,13 +46,13 @@ func contractCKAN(t *testing.T) (*httptest.Server, string) {
 // fixturePlan hands the fixture's file and repository messages to the engine:
 // one repository entry per check name, since the engine stamps each message
 // with its entry's name. The first entry also emits the fixture's diagnostics
-// through the run's logger, the way parsers and pkg/checks do.
+// through the run's logger, the way parsers and checks do.
 // Metadata messages are left out: the server makes its own from the package.
 func fixturePlan(f outputtest.Fixture) *checks.Plan {
 	var order []string
 	byCheck := map[string][]model.Message{}
 	for _, m := range f.Messages {
-		if _, isMeta := m.Source.(*metadata.Entity); isMeta {
+		if _, isMeta := m.Source.(*checks.MetaEntity); isMeta {
 			continue
 		}
 		if _, seen := byCheck[m.TestName]; !seen {

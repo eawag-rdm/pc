@@ -1,11 +1,11 @@
-package metadata
+package checks
 
 import "testing"
 
 func TestFieldDropsBlankValues(t *testing.T) {
-	m := &Metadata{}
+	m := &CkanMetadata{}
 	e := m.Entity("package", "p")
-	e.Field("a", []string{"  ", "", "keep"}, Required())
+	e.Field("a", []string{"  ", "", "keep"}, MetaRequired())
 	got := e.Fields["a"]
 	if len(got) != 1 || got[0] != "keep" {
 		t.Errorf("blank values not dropped, got %v", got)
@@ -13,9 +13,9 @@ func TestFieldDropsBlankValues(t *testing.T) {
 }
 
 func TestFieldRegistersChecksWithoutRunning(t *testing.T) {
-	m := &Metadata{}
+	m := &CkanMetadata{}
 	e := m.Entity("package", "p")
-	e.Field("status", []string{"draft"}, Required(), Equals("complete"))
+	e.Field("status", []string{"draft"}, MetaRequired(), MetaEquals("complete"))
 	if len(e.checks) != 2 {
 		t.Fatalf("expected 2 registered checks, got %d", len(e.checks))
 	}
@@ -26,7 +26,7 @@ func TestFieldRegistersChecksWithoutRunning(t *testing.T) {
 }
 
 func TestEntitiesRegisteredInOrder(t *testing.T) {
-	m := &Metadata{}
+	m := &CkanMetadata{}
 	m.Entity("package", "p")
 	m.Entity("resource", "r")
 	if len(m.Entities) != 2 {
@@ -38,10 +38,10 @@ func TestEntitiesRegisteredInOrder(t *testing.T) {
 }
 
 func TestRunChecksReportsFailures(t *testing.T) {
-	m := &Metadata{}
+	m := &CkanMetadata{}
 	e := m.Entity("package", "p")
-	e.Field("status", []string{"draft"}, Equals("complete"))
-	msgs := RunChecks(m)
+	e.Field("status", []string{"draft"}, MetaEquals("complete"))
+	msgs := RunMetadataChecks(m)
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 failure, got %d", len(msgs))
 	}
@@ -54,10 +54,10 @@ func TestRunChecksReportsFailures(t *testing.T) {
 }
 
 func TestRunChecksPassesClean(t *testing.T) {
-	m := &Metadata{}
+	m := &CkanMetadata{}
 	m.Entity("resource", "r").
-		Field("restricted_level", []string{"public"}, Required(), Equals("public"))
-	if msgs := RunChecks(m); len(msgs) != 0 {
+		Field("restricted_level", []string{"public"}, MetaRequired(), MetaEquals("public"))
+	if msgs := RunMetadataChecks(m); len(msgs) != 0 {
 		t.Errorf("expected no failures, got %v", msgs)
 	}
 }

@@ -9,10 +9,9 @@ package analysis
 import (
 	"context"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/utils"
 )
 
@@ -41,7 +40,7 @@ type Result struct {
 // done the scan stops at the next cancellation point (between files, or
 // mid-archive), and the messages are then PARTIAL in an unspecified way - no
 // error, no marker, so ctx.Err() is the caller's only signal. It does not bound
-// the metadata checks - metadata.RunChecks takes no ctx. The CLI passes a
+// the metadata checks - checks.RunMetadataChecks takes no ctx. The CLI passes a
 // context that SIGINT or SIGTERM cancels.
 //
 // progress may be nil (server, non-TUI CLI); it is handed to
@@ -56,8 +55,8 @@ type Result struct {
 // reassemble nothing. Runs with loggers of their own share no diagnostics and
 // may run concurrently; the PDF worker pool, and its once-per-process startup
 // note, stay process-wide.
-func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *checks.Plan, files []model.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
-	messages := metadata.RunChecks(md)
+func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *checks.Plan, files []model.File, md *checks.CkanMetadata, progress utils.ProgressCallback) Result {
+	messages := checks.RunMetadataChecks(md)
 	fileMessages, diagnostics, pdfs := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)
 	// Diagnostics are GROUPED, not chronological: the collectors' first, then

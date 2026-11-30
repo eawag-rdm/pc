@@ -17,8 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files instead of comparing against them")
@@ -97,10 +97,10 @@ func skip(src model.Source, check, reason string, transient bool) model.Message 
 // Messages are in a fixed order, so the one order-dependent value today (the
 // path a merged subject keeps) is fixed.
 func Build() Fixture {
-	md := &metadata.Metadata{}
-	md.Entity("package", "pkg-one").Field("author", nil, metadata.Required())
-	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, metadata.Required(), metadata.Equals("public"))
-	msgs := metadata.RunChecks(md)
+	md := &checks.CkanMetadata{}
+	md.Entity("package", "pkg-one").Field("author", nil, checks.MetaRequired())
+	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, checks.MetaRequired(), checks.MetaEquals("public"))
+	msgs := checks.RunMetadataChecks(md)
 
 	repo := model.Repository{}
 	readmeA := model.NewMember(zipA, "readme.txt", 10)

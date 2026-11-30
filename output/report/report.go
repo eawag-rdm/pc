@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 )
 
 // Report is one run's result. Every slice in the model is nil when empty;
@@ -202,7 +202,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 	r := &Report{Timestamp: now}
 	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files))}
-	var entities map[*metadata.Entity]int
+	var entities map[*checks.MetaEntity]int
 
 	for i := range msgs {
 		m := &msgs[i]
@@ -218,7 +218,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 			// The repository's own skips, and any skip without a file.
 			r.Repository.Skipped = append(r.Repository.Skipped, Skip{Check: checkName(m), Reason: m.Content})
 		default:
-			ent, ok := m.Source.(*metadata.Entity)
+			ent, ok := m.Source.(*checks.MetaEntity)
 			if !ok {
 				// model.Repository, or a source no check produces today: as
 				// in the old JSON, it is the repository's.
@@ -226,7 +226,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 				continue
 			}
 			if entities == nil {
-				entities = make(map[*metadata.Entity]int)
+				entities = make(map[*checks.MetaEntity]int)
 			}
 			idx, seen := entities[ent]
 			if !seen {

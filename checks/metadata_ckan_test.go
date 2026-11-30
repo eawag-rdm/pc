@@ -1,4 +1,4 @@
-package metadata
+package checks
 
 import (
 	"encoding/json"
@@ -36,11 +36,11 @@ func countByTest(msgs []model.Message) map[string]int {
 
 // package_show.json - a "complete" publication package; all resources public.
 func TestCkanComplete(t *testing.T) {
-	m := CkanMetadata(loadResult(t, "package_show.json"))
+	m := NewCkanMetadata(loadResult(t, "package_show.json"))
 	if len(m.Entities) != 21 { // 1 package + 20 resources
 		t.Fatalf("expected 21 entities, got %d", len(m.Entities))
 	}
-	by := countByTest(RunChecks(m))
+	by := countByTest(RunMetadataChecks(m))
 	// First author "Contzen, Nadja" has no email.
 	if by["AuthorFormat"] != 1 {
 		t.Errorf("expected 1 AuthorFormat failure, got %d", by["AuthorFormat"])
@@ -60,11 +60,11 @@ func TestCkanComplete(t *testing.T) {
 
 // package_show_incomplete.json - an "incomplete" package with restricted resources.
 func TestCkanIncomplete(t *testing.T) {
-	m := CkanMetadata(loadResult(t, "package_show_incomplete.json"))
+	m := NewCkanMetadata(loadResult(t, "package_show_incomplete.json"))
 	if len(m.Entities) != 8 { // 1 package + 7 resources
 		t.Fatalf("expected 8 entities, got %d", len(m.Entities))
 	}
-	by := countByTest(RunChecks(m))
+	by := countByTest(RunMetadataChecks(m))
 	// Title does not start with "Data for: ".
 	if by["TitleFormat"] != 1 {
 		t.Errorf("expected 1 TitleFormat failure, got %d", by["TitleFormat"])

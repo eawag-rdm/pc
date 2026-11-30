@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/rivo/tview"
 )
 
@@ -358,7 +358,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	msgs := []model.Message{
 		found(member, "IsValidName", taggedName, taggedName),
 		skipped(member, "IsValidName", taggedName),
-		{Content: taggedName, Source: &metadata.Entity{Kind: taggedName, Name: taggedName}, TestName: "IsValidName"},
+		{Content: taggedName, Source: &checks.MetaEntity{Kind: taggedName, Name: taggedName}, TestName: "IsValidName"},
 	}
 	diags := []model.Diagnostic{
 		{Level: model.DiagError, Message: taggedName, Timestamp: testStamp},

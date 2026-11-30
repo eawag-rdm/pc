@@ -1,4 +1,4 @@
-package metadata
+package checks
 
 import (
 	"fmt"
@@ -6,10 +6,10 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// RunChecks executes every check registered on every entity of m and returns
+// RunMetadataChecks executes every check registered on every entity of m and returns
 // one Message per failure. It is the deferred counterpart to the registration
 // a collector performs while mapping its source document.
-func RunChecks(m *Metadata) []model.Message {
+func RunMetadataChecks(m *CkanMetadata) []model.Message {
 	if m == nil {
 		return nil
 	}
