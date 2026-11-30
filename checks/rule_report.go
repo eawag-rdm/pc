@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"fmt"
@@ -6,14 +6,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 )
 
 // ruleMarks records, for ONE scope, which rules the selection pass admitted and
 // which rules of one check co-occurred on a file. A rule is identified by its
 // (entry, rule) position in that scope of the Plan - the pair the selection
-// loops already hold - so nothing has to be added to checks.BoundRule.
+// loops already hold - so nothing has to be added to BoundRule.
 //
 // One of these is worker-local: the archive-file-list walk runs in a bare
 // worker goroutine, where a shared slice would be a data race and an atomic per
@@ -30,7 +29,7 @@ type ruleMarks struct {
 // newRuleMarks builds the mark shape of one scope. It returns nil for a scope
 // with no entries, which is the same "nothing to report" answer a report that
 // is switched off gives - so every caller has one nil check, not two.
-func newRuleMarks(entries []checks.PlanEntry) *ruleMarks {
+func newRuleMarks(entries []PlanEntry) *ruleMarks {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -125,16 +124,16 @@ func (m *ruleMarks) markAllAlive() {
 // joined.
 type ruleReport struct {
 	mu     sync.Mutex
-	plan   *checks.Plan
-	scopes [checks.NumScopes]*ruleMarks // folded totals; nil when the scope has no entries
-	ran    [checks.NumScopes]bool       // the scope's phase actually iterated candidates
+	plan   *Plan
+	scopes [NumScopes]*ruleMarks // folded totals; nil when the scope has no entries
+	ran    [NumScopes]bool       // the scope's phase actually iterated candidates
 }
 
 // newRuleReport derives the per-scope shapes from the plan the run dispatches.
 // A nil report - a nil plan here, or a sink built without one, which is what
 // the tests and benchmarks use - switches reporting off through the nil
 // receiver of every method below.
-func newRuleReport(plan *checks.Plan) *ruleReport {
+func newRuleReport(plan *Plan) *ruleReport {
 	if plan == nil {
 		return nil
 	}
@@ -151,17 +150,17 @@ func newRuleReport(plan *checks.Plan) *ruleReport {
 	// archive, and would pair two
 	// rules with disjoint member patterns that never meet on a single member. The
 	// report that would be honest here belongs where the member gate is actually
-	// consulted - inside the archive acquisition in checks - which has no
+	// consulted - inside the checks' archive acquisition - which has no
 	// diagnostic sink yet.
 	//
 	// ScopeRepository is out for the opposite reason: nothing there is a dispatch
 	// decision at all. A repository rule always runs, and its selector only
-	// NARROWS the file set it is handed (checks.BoundRule narrow), so a rule that
+	// NARROWS the file set it is handed (BoundRule narrow), so a rule that
 	// admits no file still reports - HasReadme over an empty set tells the user
 	// the repository has no ReadMe. "Matched no file" would then warn about a rule
 	// that did exactly its job.
-	r.scopes[checks.ScopeFile] = newRuleMarks(plan.Scope(checks.ScopeFile))
-	r.scopes[checks.ScopeArchiveFileList] = newRuleMarks(plan.Scope(checks.ScopeArchiveFileList))
+	r.scopes[ScopeFile] = newRuleMarks(plan.Scope(ScopeFile))
+	r.scopes[ScopeArchiveFileList] = newRuleMarks(plan.Scope(ScopeArchiveFileList))
 	return r
 }
 
@@ -186,7 +185,7 @@ func newRuleReport(plan *checks.Plan) *ruleReport {
 // under safeRun, which would turn the panic into a subject-tagged diagnostic
 // and thus into a depositor-facing "this archive could not be fully scanned" -
 // a bug in here must never become a message to the end user.
-func (r *ruleReport) local(scope checks.Scope, entries []checks.PlanEntry) *ruleMarks {
+func (r *ruleReport) local(scope Scope, entries []PlanEntry) *ruleMarks {
 	if r == nil || r.scopes[scope] == nil {
 		return nil
 	}
@@ -199,7 +198,7 @@ func (r *ruleReport) local(scope checks.Scope, entries []checks.PlanEntry) *rule
 
 // samePlanEntries reports whether entries are planned or a copy of them: the
 // same check and the same bound rules (by pointer), in the same order.
-func samePlanEntries(entries, planned []checks.PlanEntry) bool {
+func samePlanEntries(entries, planned []PlanEntry) bool {
 	if len(entries) != len(planned) {
 		return false
 	}
@@ -226,7 +225,7 @@ func samePlanEntries(entries, planned []checks.PlanEntry) bool {
 // The missing total is guarded with the buffer: local never hands one out for an
 // unreported scope, but fold takes any ruleMarks a caller built by hand - the
 // benchmarks do - and a nil-deref is the wrong way to say "not reported".
-func (r *ruleReport) fold(scope checks.Scope, m *ruleMarks, exercised bool) {
+func (r *ruleReport) fold(scope Scope, m *ruleMarks, exercised bool) {
 	if r == nil || m == nil || r.scopes[scope] == nil {
 		return
 	}
@@ -283,7 +282,7 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 	// One stamp for the whole batch: these are verdicts about the run, all
 	// reached at the same instant - the moment its last phase joined.
 	stamp := time.Now().Format(time.RFC3339)
-	for scope := checks.Scope(0); scope < checks.NumScopes; scope++ {
+	for scope := Scope(0); scope < NumScopes; scope++ {
 		marks := r.scopes[scope]
 		if marks == nil {
 			continue

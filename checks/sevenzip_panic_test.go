@@ -1,4 +1,4 @@
-package analysis
+package checks
 
 import (
 	"context"

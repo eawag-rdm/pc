@@ -1018,7 +1018,7 @@ func TestHandler_Analyze_ProbeFailure_FallsThrough(t *testing.T) {
 	}
 
 	// The warning the failed probe wrote to the process-global buffer is drained
-	// by analysis.Run into THIS request's diagnostics unless the per-request
+	// by checks.Run into THIS request's diagnostics unless the per-request
 	// reset wipes it first: a CKAN blip must not be reported as something the
 	// package's own scan found.
 	if strings.Contains(logged(), "scan_diagnostic") {

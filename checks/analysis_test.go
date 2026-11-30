@@ -1,30 +1,16 @@
-package analysis
+package checks
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
-
-// TestMain hands over to the PDF worker loop when this binary was re-executed
-// as one: the check pipeline extracts in a subprocess started from the running
-// executable, which under `go test` is this test binary. Precautionary - no
-// fixture here is a PDF today, but without the handover the pool refuses to
-// start workers at all, so the first PDF fixture added would be acked as an
-// unavailable engine while the suite stayed green: a silent scanning gap.
-func TestMain(m *testing.M) {
-	parsers.HandlePDFWorkerSentinel()
-	os.Exit(m.Run())
-}
 
 // buildFiles writes a tiny PDF-free file set that makes the file pipeline emit
 // messages: a whitespace + keyword hit and a non-ASCII name. PDF-free on
@@ -47,10 +33,10 @@ func buildFiles(t *testing.T) []model.File {
 
 // buildMetadata returns metadata whose checks all fail, so RunChecks yields a
 // known, non-empty message set.
-func buildMetadata() *checks.CkanMetadata {
-	md := &checks.CkanMetadata{}
-	md.Entity("package", "pkg-one").Field("author", nil, checks.MetaRequired())
-	md.Entity("resource", "res-one").Field("description", nil, checks.MetaRequired())
+func buildMetadata() *CkanMetadata {
+	md := &CkanMetadata{}
+	md.Entity("package", "pkg-one").Field("author", nil, MetaRequired())
+	md.Entity("resource", "res-one").Field("description", nil, MetaRequired())
 	return md
 }
 
@@ -58,7 +44,7 @@ func buildMetadata() *checks.CkanMetadata {
 // settings from it.
 func testConfig(t *testing.T) config.Config {
 	t.Helper()
-	cfg, err := config.ParseConfig("../../testdata/test_config.toml")
+	cfg, err := config.ParseConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("parse test config: %v", err)
 	}
@@ -66,9 +52,9 @@ func testConfig(t *testing.T) config.Config {
 }
 
 // planFor compiles the rules the way each frontend does at startup.
-func planFor(t *testing.T, cfg config.Config) *checks.Plan {
+func planFor(t *testing.T, cfg config.Config) *Plan {
 	t.Helper()
-	plan, err := checks.Compile(&cfg, checks.NewRegistry())
+	plan, err := Compile(&cfg, NewRegistry())
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
 	}
@@ -76,7 +62,7 @@ func planFor(t *testing.T, cfg config.Config) *checks.Plan {
 }
 
 func isMetadataMessage(m model.Message) bool {
-	_, ok := m.Source.(*checks.MetaEntity)
+	_, ok := m.Source.(*MetaEntity)
 	return ok
 }
 
@@ -115,7 +101,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 	files := buildFiles(t)
 	md := buildMetadata()
 
-	want := checks.RunMetadataChecks(md)
+	want := RunMetadataChecks(md)
 	if len(want) == 0 {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}
@@ -142,7 +128,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 }
 
 // TestRun_ProgressReachesEngine pins the routing: a non-nil progress must reach
-// utils.ApplyAllChecks. Only the engine reports progress, so an invocation is
+// ApplyAllChecks. Only the engine reports progress, so an invocation is
 // proof of the route; the final current == total pins that the
 // whole engine ran, not just its opening callback.
 func TestRun_ProgressReachesEngine(t *testing.T) {
@@ -257,7 +243,7 @@ func TestRun_ConcurrentRunsKeepTheirDiagnostics(t *testing.T) {
 // row each report only their own PDFs, with no reset in between. The plan runs
 // no check, so no PDF is ever opened - the list is taken by name.
 func TestRun_PDFFilesPerRun(t *testing.T) {
-	plan := checks.NewPlan(nil)
+	plan := NewPlan(nil)
 	for _, name := range []string{"first.pdf", "second.pdf"} {
 		files := []model.File{
 			{Name: name, Path: "/nowhere/" + name, Suffix: ".pdf"},
@@ -274,17 +260,17 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 // run is Transient - the flag the server's cache gate reads.
 func TestRun_Transient(t *testing.T) {
 	for _, transient := range []bool{false, true} {
-		def := checks.CheckDef{
+		def := CheckDef{
 			Name:   "skipRepo",
-			Scopes: checks.ScopesOf(checks.ScopeRepository),
-			RunRepository: func(_ context.Context, repo model.Repository, _ *checks.Batch, _ []*checks.BoundRule) []model.Message {
+			Scopes: ScopesOf(ScopeRepository),
+			RunRepository: func(_ context.Context, repo model.Repository, _ *Batch, _ []*BoundRule) []model.Message {
 				return []model.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: transient}}
 			},
 		}
-		plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
+		plan := NewPlan(map[Scope][]PlanEntry{ScopeRepository: {{
 			Def:   &def,
-			Batch: &checks.Batch{},
-			Rules: []*checks.BoundRule{{Rule: "skipRepo"}},
+			Batch: &Batch{},
+			Rules: []*BoundRule{{Rule: "skipRepo"}},
 		}}})
 		files := []model.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
 		res := Run(context.Background(), &model.Logger{}, config.Config{}, plan, files, buildMetadata(), nil)

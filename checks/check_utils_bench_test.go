@@ -1,10 +1,9 @@
-package utils
+package checks
 
 import (
 	"fmt"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
@@ -58,14 +57,14 @@ func benchFilterFiles(n int) []model.File {
 
 // benchFileScope compiles cfg and returns its file-scope plan entries, as
 // startup does once.
-func benchFileScope(b *testing.B, cfg config.Config) []checks.PlanEntry {
+func benchFileScope(b *testing.B, cfg config.Config) []PlanEntry {
 	b.Helper()
 	cfg = withRequiredAnchors(cfg)
-	plan, err := checks.Compile(&cfg, checks.NewRegistry())
+	plan, err := Compile(&cfg, NewRegistry())
 	if err != nil {
 		b.Fatalf("compile rules: %v", err)
 	}
-	return plan.Scope(checks.ScopeFile)
+	return plan.Scope(ScopeFile)
 }
 
 // BenchmarkFilterChecksForFiles measures the selection pass over 5000 files x the
@@ -95,12 +94,12 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 	folded := benchFileScope(b, benchFoldedFilterConfig())
 	noFilter := benchFileScope(b, benchUnfilteredConfig())
 
-	decide := func(b *testing.B, entries []checks.PlanEntry, wantSkips bool) {
+	decide := func(b *testing.B, entries []PlanEntry, wantSkips bool) {
 		b.ReportAllocs()
 		skipped := 0
 		// One file's subjects, set once for every gate that reads them - the
 		// selection pass's own shape.
-		var subjects checks.Subjects
+		var subjects Subjects
 		for b.Loop() {
 			for i := range files {
 				subjects.Set(files[i])
@@ -124,7 +123,7 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 	// the include gates do admit. Dropping IgnoreCase from benchFoldedFilterConfig
 	// - from either gate - fails here.
 	foldsCase := func(name string, want bool) {
-		var subjects checks.Subjects
+		var subjects Subjects
 		subjects.Set(model.File{Name: name, Path: "/data/" + name, RelPath: name})
 		got := true
 		for _, entry := range folded {
@@ -146,7 +145,7 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 	b.Run("workitems", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			if items := filterChecksForFiles(entries, checks.ScopeFile, files, nil); len(items) == 0 {
+			if items := filterChecksForFiles(entries, ScopeFile, files, nil); len(items) == 0 {
 				b.Fatal("no work items built")
 			}
 		}
@@ -159,7 +158,7 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 	b.Run("workitems-unfiltered", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			items := filterChecksForFiles(noFilter, checks.ScopeFile, files, nil)
+			items := filterChecksForFiles(noFilter, ScopeFile, files, nil)
 			if len(items) != fileCount || &items[0].Checks[0] != &noFilter[0] {
 				b.Fatal("the unfiltered pass must share the plan's entries")
 			}
@@ -170,7 +169,7 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			marks := newRuleMarks(entries)
-			if items := filterChecksForFiles(entries, checks.ScopeFile, files, marks); len(items) == 0 {
+			if items := filterChecksForFiles(entries, ScopeFile, files, marks); len(items) == 0 {
 				b.Fatal("no work items built")
 			}
 		}
@@ -180,7 +179,7 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			marks := newRuleMarks(noFilter)
-			items := filterChecksForFiles(noFilter, checks.ScopeFile, files, marks)
+			items := filterChecksForFiles(noFilter, ScopeFile, files, marks)
 			if len(items) != fileCount || &items[0].Checks[0] != &noFilter[0] {
 				b.Fatal("the unfiltered pass must share the plan's entries")
 			}

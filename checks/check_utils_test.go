@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -8,23 +8,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
-
-// TestMain hands over to the PDF worker loop when this binary was re-executed
-// as one: the check pipeline extracts in a subprocess started from the running
-// executable, which under `go test` is this test binary. Without the handover
-// the pool refuses to start workers at all, so a PDF fixture - today only the
-// secrets benchmark's - would be acked as an unavailable engine while the
-// suite stayed green: a silent scanning gap.
-func TestMain(m *testing.M) {
-	parsers.HandlePDFWorkerSentinel()
-	os.Exit(m.Run())
-}
 
 // TestApplyAllChecks_NoFilesNotice verifies the engine, with and without a
 // progress callback, appends a single skip-style "no files to analyse" notice when the file set is empty, so
@@ -36,7 +23,7 @@ func TestMain(m *testing.M) {
 func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	plan := compilePlan(t, config.Config{})
 	repositoryChecks := map[string]bool{}
-	for _, entry := range plan.Scope(checks.ScopeRepository) {
+	for _, entry := range plan.Scope(ScopeRepository) {
 		repositoryChecks[entry.Def.Name] = true
 	}
 	cases := map[string]ProgressCallback{
@@ -93,14 +80,14 @@ func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
 	}
 }
 
-// admits compiles cfg and reports whether the file-scope rule of check admits
+// ruleAdmits compiles cfg and reports whether the file-scope rule of check admits
 // the file. Selectors are never compiled at match time, so every filter test
 // goes through the startup compile.
-func admits(t *testing.T, cfg config.Config, check string, file model.File) bool {
+func ruleAdmits(t *testing.T, cfg config.Config, check string, file model.File) bool {
 	t.Helper()
-	var subjects checks.Subjects
+	var subjects Subjects
 	subjects.Set(file)
-	return planRule(t, compilePlan(t, cfg), check, checks.ScopeFile).Match(&subjects)
+	return planRule(t, compilePlan(t, cfg), check, ScopeFile).Match(&subjects)
 }
 
 func TestRuleAdmitsFile(t *testing.T) {
@@ -250,7 +237,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result := !admits(t, test.config, "HasOnlyASCII", test.file)
+			result := !ruleAdmits(t, test.config, "HasOnlyASCII", test.file)
 			if result != test.expectedSkip {
 				t.Errorf("%v: rule skipped file = %v; want %v", test.name, result, test.expectedSkip)
 			}
@@ -344,7 +331,7 @@ func TestMatchPatterns(t *testing.T) {
 			cfg := config.Config{Rules: []config.RuleSpec{
 				{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: test.list},
 			}}
-			result := admits(t, cfg, "HasOnlyASCII", model.File{Name: test.str})
+			result := ruleAdmits(t, cfg, "HasOnlyASCII", model.File{Name: test.str})
 			if result != test.expectedMatch {
 				t.Errorf("%v: selector match of %v against %q = %v; want %v", test.name, test.list, test.str, result, test.expectedMatch)
 			}
@@ -355,13 +342,13 @@ func TestMatchPatterns(t *testing.T) {
 // mockEntry wraps a plain per-file function as a one-rule plan entry - the shape
 // every dispatch function takes - so a dispatch test can exercise the dispatch
 // rather than a real check.
-func mockEntry(name string, run func(model.File) []model.Message) checks.PlanEntry {
-	def := checks.CheckDef{
+func mockEntry(name string, run func(model.File) []model.Message) PlanEntry {
+	def := CheckDef{
 		Name: name,
 		// The dispatch asserts the scope it hands RunFile against these, so a
 		// mock has to declare the phases the dispatch tests drive it through.
-		Scopes: checks.ScopesOf(checks.ScopeFile, checks.ScopeArchiveFileList, checks.ScopeArchiveMember),
-		RunFile: func(_ context.Context, file model.File, _ checks.Scope, _ *checks.Batch, rules []*checks.BoundRule) []model.Message {
+		Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList, ScopeArchiveMember),
+		RunFile: func(_ context.Context, file model.File, _ Scope, _ *Batch, rules []*BoundRule) []model.Message {
 			var messages []model.Message
 			for range rules {
 				messages = append(messages, run(file)...)
@@ -369,10 +356,10 @@ func mockEntry(name string, run func(model.File) []model.Message) checks.PlanEnt
 			return messages
 		},
 	}
-	return checks.PlanEntry{
+	return PlanEntry{
 		Def:   &def,
-		Batch: &checks.Batch{},
-		Rules: []*checks.BoundRule{{Rule: name}},
+		Batch: &Batch{},
+		Rules: []*BoundRule{{Rule: name}},
 	}
 }
 
@@ -387,13 +374,13 @@ func mockCheckFail(file model.File) []model.Message {
 func TestApplyChecksFilteredByFile(t *testing.T) {
 	// A real file-scope check, on a name it would otherwise flag: an empty
 	// result proves the filter, not a silent check.
-	asciiEntries := func(t *testing.T, rule config.RuleSpec) []checks.PlanEntry {
+	asciiEntries := func(t *testing.T, rule config.RuleSpec) []PlanEntry {
 		t.Helper()
 		cfg := config.Config{Rules: []config.RuleSpec{rule}}
 		plan := compilePlan(t, cfg)
-		for _, entry := range plan.Scope(checks.ScopeFile) {
+		for _, entry := range plan.Scope(ScopeFile) {
 			if entry.Def.Name == "HasOnlyASCII" {
-				return []checks.PlanEntry{entry}
+				return []PlanEntry{entry}
 			}
 		}
 		t.Fatal("HasOnlyASCII has no file-scope rule")
@@ -402,25 +389,25 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		entries  []checks.PlanEntry
+		entries  []PlanEntry
 		files    []model.File
 		expected []model.Message
 	}{
 		{
 			name:     "Single file, single check pass",
-			entries:  []checks.PlanEntry{mockEntry("mockCheckPass", mockCheckPass)},
+			entries:  []PlanEntry{mockEntry("mockCheckPass", mockCheckPass)},
 			files:    []model.File{{Name: "test.txt"}},
 			expected: []model.Message{{Content: "Check passed", TestName: "mockCheckPass"}},
 		},
 		{
 			name:     "Single file, single check fail",
-			entries:  []checks.PlanEntry{mockEntry("mockCheckFail", mockCheckFail)},
+			entries:  []PlanEntry{mockEntry("mockCheckFail", mockCheckFail)},
 			files:    []model.File{{Name: "test.txt"}},
 			expected: []model.Message{{Content: "Check failed", TestName: "mockCheckFail"}},
 		},
 		{
 			name: "Multiple files, multiple checks",
-			entries: []checks.PlanEntry{
+			entries: []PlanEntry{
 				mockEntry("mockCheckPass", mockCheckPass),
 				mockEntry("mockCheckFail", mockCheckFail),
 			},
@@ -479,8 +466,8 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	path := buildNamedZip(t, []string{"a file.txt", "b file.txt", "c file.txt"})
 	archive := model.File{Path: path, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
 	plan := compilePlan(t, config.Config{})
-	var nameChecks []checks.PlanEntry
-	for _, entry := range plan.Scope(checks.ScopeArchiveFileList) {
+	var nameChecks []PlanEntry
+	for _, entry := range plan.Scope(ScopeArchiveFileList) {
 		if entry.Def.Name == "HasNoWhiteSpace" {
 			nameChecks = append(nameChecks, entry)
 		}
@@ -518,7 +505,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 // carries the FULL member path in both Name and RelPath: a "name" subject gate
 // is therefore matched against the BASE of that path and a "path" subject
 // against the whole of it. The selection pass is the only place that extraction
-// happens, and nothing else in this package observes it - a gate handed the
+// happens, and nothing else in the dispatch observes it - a gate handed the
 // wrong one of the two selects no member here and the archive comes back clean.
 func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 	archivePath := buildNamedZip(t, []string{"data/report file.csv", "docs/notes file.csv"})
@@ -540,8 +527,8 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 				Scope: []string{"archive-file-list"}, Subject: tc.subject, Include: []string{tc.include},
 			}})
 			// Only the gated check runs, so every message below is its rule's.
-			var nameChecks []checks.PlanEntry
-			for _, entry := range compilePlan(t, cfg).Scope(checks.ScopeArchiveFileList) {
+			var nameChecks []PlanEntry
+			for _, entry := range compilePlan(t, cfg).Scope(ScopeArchiveFileList) {
 				if entry.Def.Name == "HasNoWhiteSpace" {
 					nameChecks = append(nameChecks, entry)
 				}
@@ -568,8 +555,8 @@ func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := model.File{Path: path, Name: "field data.zip", DisplayName: "field data.zip", IsArchive: true}
-	var nameChecks []checks.PlanEntry
-	for _, entry := range compilePlan(t, config.Config{}).Scope(checks.ScopeArchiveFileList) {
+	var nameChecks []PlanEntry
+	for _, entry := range compilePlan(t, config.Config{}).Scope(ScopeArchiveFileList) {
 		if entry.Def.Name == "HasNoWhiteSpace" {
 			nameChecks = append(nameChecks, entry)
 		}

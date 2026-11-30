@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -17,13 +16,13 @@ import (
 const baseTOML = "[general]\nmaxContentScanFileSize = 1048576\n\n"
 
 // anchors declares the checks Compile requires a rule for (derived from
-// checks.AnchoredChecks, so fixtures cannot drift from the code), minus the
+// AnchoredChecks, so fixtures cannot drift from the code), minus the
 // ones the fixture declares itself, so a success-path fixture stays a complete
 // config. The keyword anchor is scoped to "file" so a fixture probing the
 // archive-member scope keeps that scope to itself.
 func anchors(except ...string) string {
 	var doc strings.Builder
-	for _, check := range checks.AnchoredChecks() {
+	for _, check := range AnchoredChecks() {
 		if slices.Contains(except, check) {
 			continue
 		}
@@ -38,7 +37,7 @@ func anchors(except ...string) string {
 
 // loadAndCompile drives doc through the REAL pipeline both frontends use:
 // LoadConfig, then Compile against the real registry.
-func loadAndCompile(t *testing.T, doc string) (*checks.Plan, error) {
+func loadAndCompile(t *testing.T, doc string) (*Plan, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pc.toml")
 	testkit.WriteFile(t, path, []byte(baseTOML+doc))
@@ -46,7 +45,7 @@ func loadAndCompile(t *testing.T, doc string) (*checks.Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return checks.Compile(cfg, checks.NewRegistry())
+	return Compile(cfg, NewRegistry())
 }
 
 // mustFail asserts the pipeline refuses doc with an error naming every want.
@@ -140,7 +139,7 @@ enabled = false
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	for _, entry := range plan.Scope(checks.ScopeRepository) {
+	for _, entry := range plan.Scope(ScopeRepository) {
 		if entry.Def.Name == "HasReadme" {
 			t.Fatal("a disabled rule's check must not be dispatched")
 		}
@@ -283,7 +282,7 @@ enabled = false
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}
 	toc := 0
-	for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.Scope(checks.ScopeRepository), files) {
+	for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.Scope(ScopeRepository), files) {
 		if m.TestName == "ReadMeContainsTOC" && strings.Contains(m.Content, "data.csv") {
 			toc++
 		}
@@ -305,9 +304,9 @@ check = "HasOnlyASCII"
 	if err != nil {
 		t.Fatalf("a rule named after another check must not collide with its default rule: %v", err)
 	}
-	planRule(t, plan, "HasOnlyASCII", checks.ScopeFile)
+	planRule(t, plan, "HasOnlyASCII", ScopeFile)
 	// The shadowed check's default rule is still synthesized and dispatched.
-	planRule(t, plan, "HasNoWhiteSpace", checks.ScopeArchiveFileList)
+	planRule(t, plan, "HasNoWhiteSpace", ScopeArchiveFileList)
 }
 
 // TestRuleMemberSubjectDefaultsToPath pins the member scope's subject default:
@@ -328,7 +327,7 @@ include = ["^data/"]
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	rule := planRule(t, plan, "IsFreeOfKeywords", checks.ScopeArchiveMember)
+	rule := planRule(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
 	if rule.Member == nil || rule.Member.Subject() != config.SubjectPath {
 		t.Fatal("an undeclared subject must default to \"path\" at archive-member scope")
 	}
@@ -353,7 +352,7 @@ include = ["\\.csv$"]
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	named := planRule(t, declared, "IsFreeOfKeywords", checks.ScopeArchiveMember)
+	named := planRule(t, declared, "IsFreeOfKeywords", ScopeArchiveMember)
 	if named.Member == nil || named.Member.Subject() != config.SubjectName {
 		t.Fatal("a declared subject must stay respected at archive-member scope")
 	}
@@ -373,8 +372,8 @@ include = ["^data"]
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	rule := planRule(t, plan, "HasReadme", checks.ScopeRepository)
-	var subjects checks.Subjects
+	rule := planRule(t, plan, "HasReadme", ScopeRepository)
+	var subjects Subjects
 	subjects.Set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
 	if !rule.Match(&subjects) {
 		t.Error("an undeclared subject must match the collection-relative path at repository scope")
@@ -394,7 +393,7 @@ include = ["^data"]
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	named := planRule(t, declared, "HasReadme", checks.ScopeRepository)
+	named := planRule(t, declared, "HasReadme", ScopeRepository)
 	subjects.Set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
 	byName := named.Match(&subjects)
 	subjects.Set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})

@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -82,7 +81,7 @@ func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T
 
 	done := make(chan struct{})
 	go func() {
-		applyFileChecks(ctx, &diagSink{}, []checks.PlanEntry{slow}, files, nil)
+		applyFileChecks(ctx, &diagSink{}, []PlanEntry{slow}, files, nil)
 		close(done)
 	}()
 
@@ -114,7 +113,7 @@ func TestApplyChecksFilteredByFile_PanickingCheck_Parallel(t *testing.T) {
 		return []model.Message{{Content: "healthy ran", Source: file}}
 	})
 
-	messages := applyFileChecks(context.Background(), &diagSink{}, []checks.PlanEntry{panicking, healthy}, files, nil)
+	messages := applyFileChecks(context.Background(), &diagSink{}, []PlanEntry{panicking, healthy}, files, nil)
 
 	healthyCount := 0
 	for _, m := range messages {

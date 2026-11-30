@@ -295,7 +295,7 @@ type BoundRule struct {
 	Rules []string
 
 	// bit is this rule's place in its entry's merge node: rule i of
-	// PlanEntry.Rules is 1<<i, the same i pkg/utils' rule report indexes its
+	// PlanEntry.Rules is 1<<i, the same i the rule report indexes its
 	// marks by. Compile assigns it to the rules of the merged scopes, the
 	// archive-member ones included; every other rule - a repository one, or one
 	// bound outside a plan - keeps 0.

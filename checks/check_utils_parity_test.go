@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -165,7 +164,7 @@ func assertProgressAccounting(t *testing.T, calls []progressCall) {
 // (counting, the file phase's tick, the phase reports), so assert both runs
 // produce the same message multiset over the same file set.
 func TestApplyAllChecks_ProgressParity(t *testing.T) {
-	cfg, err := config.LoadConfig("../../testdata/test_config.toml")
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("parse test config: %v", err)
 	}
@@ -226,9 +225,9 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	// would dispatch it again. Asked of the compiled gates, not of the config:
 	// one check may carry several rules, and only the gates say what each admits.
 	naive := model.File{Name: excluded, RelPath: excluded}
-	var subjects checks.Subjects
+	var subjects Subjects
 	subjects.Set(naive)
-	for _, entry := range plan.Scope(checks.ScopeFile) {
+	for _, entry := range plan.Scope(ScopeFile) {
 		for _, rule := range entry.Rules {
 			if rule.Match(&subjects) {
 				t.Fatalf("rule %q of check %q admits %q - it would still be dispatched", rule.Rule, entry.Def.Name, excluded)

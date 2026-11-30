@@ -1,10 +1,9 @@
-package utils
+package checks
 
 import (
 	"context"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
@@ -38,7 +37,7 @@ func TestArchiveParallelProcessing(t *testing.T) {
 	})
 
 	// Test the function that specifically handles archives
-	messages := applyChecksFilteredByFileOnArchive(context.Background(), &diagSink{}, config.Config{}, nil, []checks.PlanEntry{mockArchiveCheck}, files)
+	messages := applyChecksFilteredByFileOnArchive(context.Background(), &diagSink{}, config.Config{}, nil, []PlanEntry{mockArchiveCheck}, files)
 
 	// Verify that all archive files were processed
 	expectedArchiveCount := 6 // 6 archive files

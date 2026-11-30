@@ -1032,7 +1032,7 @@ func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
 // the archive-member pass is dispatched on the same IsArchive flag and hits the
 // same gate, which acknowledges it there - one message, not two. That the two
 // passes together leave exactly one acknowledgement is pinned end to end in
-// pkg/utils, where the dispatch lives.
+// dispatch_test.go, where the dispatch is tested.
 func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.zip")
 	testkit.WriteFile(t, path, []byte("password is hunter2"))

@@ -104,7 +104,7 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 // nothing passes it and is merged like any other repeat, so what it costs is
 // the redundant name and not a second scan. Nothing reports it at run time
 // either: the rule-overlap notice fires only on rules that scan for DIFFERENT
-// things (pkg/utils/rule_report.go).
+// things (rule_report.go).
 //
 // It runs on the DECLARED specs, before shareReadmeNames rewrites params,
 // provenance and (for a synthesized TOC) selectors - a comparison after that

@@ -19,7 +19,7 @@ const DefaultRulePrefix = "default:"
 
 // RuleSpec is the declarative form of one rule: a named instance of a check
 // with its own parameters and its own file selector. It holds strings and raw
-// TOML values only and knows nothing about the check it names - pkg/utils
+// TOML values only and knows nothing about the check it names - checks
 // compiles it against the check registry. [[rule]] sections decode into these.
 type RuleSpec struct {
 	Name       string   // unique, operator-chosen

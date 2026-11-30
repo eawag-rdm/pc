@@ -18,7 +18,7 @@ import (
 // makeBrokenArchiveCKAN is makePDFCKAN's sibling: it serves one uploaded
 // resource whose FileStore bytes are NOT the archive their name claims, so the
 // archive-file-list phase fails to read it and the check engine emits a run
-// diagnostic by value (utils.diagSink -> analysis.Result.Diagnostics). It
+// diagnostic by value (checks.diagSink -> checks.Result.Diagnostics). It
 // returns the storage root so a caller can assert that path never reaches the
 // response - t.TempDir() hands out a NEW directory per call and asserting on a
 // second one can never fire.

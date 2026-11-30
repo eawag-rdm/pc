@@ -12,11 +12,10 @@ import (
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/utils"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The shared-extraction tests run whole analyses through utils.ApplyAllChecks
+// The shared-extraction tests run whole analyses through checks.ApplyAllChecks
 // with the in-process fake scanner, which reports one finding per regular file
 // it is handed, and compare what the keyword and secrets checks report with
 // the secrets scan sharing the keyword check's extraction and without.
@@ -123,7 +122,7 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	var res sharedResult
 	var sess *checks.Session
 	checks.OnBeginForTest(plan, func(s *checks.Session) { sess = s })
-	messages, _, _ := utils.ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+	messages, _, _ := checks.ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 	if sess == nil {
 		t.Fatal("the run began no session")
 	}
@@ -334,7 +333,7 @@ func TestSharedCleanupManyWorkers(t *testing.T) {
 					tc.tick(cancel)
 				}
 			}
-			messages, _, _ := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
+			messages, _, _ := checks.ApplyAllChecks(ctx, cfg, plan, files, progress)
 			if tc.tick != nil && !ticked {
 				t.Fatal("the file phase never ticked")
 			}
@@ -361,8 +360,8 @@ func TestSharedCleanupManyWorkers(t *testing.T) {
 }
 
 // TestSharedBenchWorkload pins the sharing on the container shape of
-// BenchmarkApplyAllChecks/secrets, which cannot read a run's counters from
-// pkg/utils: ten docx files, ten two-page PDFs and a zip of three docx
+// BenchmarkApplyAllChecks/secrets, which does not read a run's counters
+// itself: ten docx files, ten two-page PDFs and a zip of three docx
 // members, with both content checks on and unfiltered, are extracted twenty
 // times and walked once - not forty and twice.
 func TestSharedBenchWorkload(t *testing.T) {

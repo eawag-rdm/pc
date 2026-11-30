@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"archive/zip"
@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -74,9 +73,9 @@ func benchPipelineNoListConfig() config.Config {
 }
 
 // benchPipelinePlan compiles cfg against the real registry, as startup does once.
-func benchPipelinePlan(b *testing.B, cfg config.Config) *checks.Plan {
+func benchPipelinePlan(b *testing.B, cfg config.Config) *Plan {
 	b.Helper()
-	plan, err := checks.Compile(&cfg, checks.NewRegistry())
+	plan, err := Compile(&cfg, NewRegistry())
 	if err != nil {
 		b.Fatalf("compile rules: %v", err)
 	}
@@ -141,7 +140,7 @@ func benchPipelineTree(b *testing.B, n int) []model.File {
 //     over the tree plus the containers both content checks extract (top-level
 //     docx and pdf files, a zip of docx members). Both checks are unfiltered,
 //     so the secrets scan takes every container from the keyword check's
-//     extraction and walks (checks.TestSharedBenchWorkload pins the counts on
+//     extraction and walks (TestSharedBenchWorkload pins the counts on
 //     this shape: 20 extractions and 1 walk, half what the two checks made
 //     apart).
 func BenchmarkApplyAllChecks(b *testing.B) {
@@ -226,7 +225,7 @@ func benchPipelineSecretsConfig(b *testing.B) config.Config {
 func benchContainerTree(b *testing.B) []model.File {
 	b.Helper()
 	dir := b.TempDir()
-	docx, err := os.ReadFile(filepath.Join("..", "..", "testdata", "test.docx"))
+	docx, err := os.ReadFile(filepath.Join("..", "testdata", "test.docx"))
 	if err != nil {
 		b.Fatalf("read docx fixture: %v", err)
 	}

@@ -1,11 +1,10 @@
-package utils
+package checks
 
 import (
 	"fmt"
 	"sync"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -32,7 +31,7 @@ type diagSink struct {
 	mu     sync.Mutex
 	items  []model.Diagnostic
 	rules  *ruleReport
-	pdfs   checks.FileTracker
+	pdfs   FileTracker
 	logger model.Logger
 }
 

@@ -497,7 +497,7 @@ func TestCompileValidatesDisabledRules(t *testing.T) {
 // TestMergeBitMatchesReportIndex pins what the merge may not disturb: a plan
 // entry's rule list stays the one Compile planned - every rule, in declared
 // order - and the merge node references those rules by exactly the index
-// pkg/utils' rule report keys its per-rule marks and its triangular pair table
+// the rule report keys its per-rule marks and its triangular pair table
 // by, rule i being bit 1<<i. Reorder, filter or renumber that list and the
 // dead-rule and overlap diagnostics name the wrong rules, silently.
 func TestMergeBitMatchesReportIndex(t *testing.T) {
@@ -669,7 +669,7 @@ func TestMergeKeepsKeylessUnitsApart(t *testing.T) {
 }
 
 // TestRepositoryRuleRejectsBadPattern is the other half of the repository
-// rule's contract (the file set it narrows is pinned in pkg/utils, where the
+// rule's contract (the file set it narrows is pinned in dispatch_test.go, where the
 // dispatch runs): now that the lists are live, an uncompilable one refuses the
 // boot instead of sitting inert.
 func TestRepositoryRuleRejectsBadPattern(t *testing.T) {

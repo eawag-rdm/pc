@@ -10,7 +10,7 @@ import (
 
 // FileTracker lists the files named like PDFs, in the order they were added.
 // Its zero value is ready to use. Each run owns one (the engine's run state in
-// pkg/utils); it is safe for concurrent use.
+// diagSink); it is safe for concurrent use.
 type FileTracker struct {
 	// files is unexported on purpose: it is mutated under mu, so an exported
 	// field would be a racy bypass of SnapshotFiles.

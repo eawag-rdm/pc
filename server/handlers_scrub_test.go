@@ -12,7 +12,7 @@ import (
 // TestConvertScanDiagnostics asserts the server-mode split of raw scan
 // diagnostics: one soft skip acknowledgement per distinct affected file
 // (Subject, for diagnostics that carry no File), and subject-less diagnostics log-only. It covers both
-// sources, since analysis.Run hands the handler one merged set: diagnostics the
+// sources, since checks.Run hands the handler one merged set: diagnostics the
 // engine returned by value, and diagnostics it drained from the run's logger.
 func TestConvertScanDiagnostics(t *testing.T) {
 	var logger model.Logger
@@ -24,7 +24,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	logger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
 	logger.Warning("CKAN request failed with status code 500")
 
-	// analysis.Run hands the handler the run's WHOLE diagnostic set: what it
+	// checks.Run hands the handler the run's WHOLE diagnostic set: what it
 	// drained from the run's logger (the three above) plus what the check engine
 	// returned by value (the two name-only ones below). Both classes must be
 	// split the same way.

@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
@@ -48,7 +47,7 @@ func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
 				ran.Add(1)
 				return nil
 			})
-			workItems := filterChecksForFiles([]checks.PlanEntry{entry}, checks.ScopeFile, files, nil)
+			workItems := filterChecksForFiles([]PlanEntry{entry}, ScopeFile, files, nil)
 			if len(workItems) != items {
 				t.Fatalf("work list holds %d items, want %d", len(workItems), items)
 			}
@@ -106,7 +105,7 @@ func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
 // a send on a closed channel, in a goroutine no recover reaches. With the guard
 // the call returns the same messages a well-behaved callback gets.
 func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
-	cfg, err := config.LoadConfig("../../testdata/test_config.toml")
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("parse test config: %v", err)
 	}
@@ -144,8 +143,8 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 // counters can be asserted exactly.
 func TestApplyAllChecks_ReportsPhasesAndFileCounts(t *testing.T) {
 	files := progressFiles(6)
-	plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{
-		checks.ScopeFile: {mockEntry("counted", func(model.File) []model.Message { return nil })},
+	plan := NewPlan(map[Scope][]PlanEntry{
+		ScopeFile: {mockEntry("counted", func(model.File) []model.Message { return nil })},
 	})
 
 	// Reports arrive on the collect loop's goroutine, which is this one, so an

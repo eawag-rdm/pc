@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"runtime/debug"
 	"sync"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -29,13 +28,11 @@ type workerPool struct {
 }
 
 // workItem represents a unit of work to be processed: one file with the checks
-// that matched it, each carrying its own matched rules. It lives here rather
-// than in checks because it holds bound rules, and checks already
-// imports that package.
+// that matched it, each carrying its own matched rules.
 type workItem struct {
 	File   model.File
-	Scope  checks.Scope
-	Checks []checks.PlanEntry
+	Scope  Scope
+	Checks []PlanEntry
 
 	// Run, when non-nil, is the item's whole processing and the fields above
 	// only name its subject: the pool calls it with its own context instead of
@@ -57,7 +54,7 @@ type workResult struct {
 // the diagnostics the workers produce and must not be nil.
 func newWorkerPool(ctx context.Context, sink *diagSink, numWorkers int) *workerPool {
 	if sink == nil {
-		panic("utils: newWorkerPool requires a diagnostics sink")
+		panic("checks: newWorkerPool requires a diagnostics sink")
 	}
 	if numWorkers <= 0 {
 		numWorkers = runtime.GOMAXPROCS(0)
@@ -182,7 +179,7 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 // built inside the recover branch, not handed in: building them up front costs a
 // string and an allocation for every check that did NOT panic - which is every
 // check, on every file.
-func safeRunCheck(ctx context.Context, sink *diagSink, entry checks.PlanEntry, file model.File, scope checks.Scope) (messages []model.Message, panicked bool) {
+func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logPanic(sink, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)

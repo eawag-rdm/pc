@@ -30,7 +30,7 @@ type PlanEntry struct {
 // that bound no unit at all - an empty keyword list binds none - drives no scan,
 // and what runs no scan can double nothing.
 //
-// a and b are positions in Rules, the same ones pkg/utils' rule report indexes
+// a and b are positions in Rules, the same ones the rule report indexes
 // its marks by: rule i contributed the units whose mask carries 1<<i.
 func (e PlanEntry) PairScansDiffer(a, b int) bool {
 	if e.Batch == nil || e.Batch.merged == nil {
@@ -314,7 +314,7 @@ var mergedScopes = [...]Scope{ScopeFile, ScopeArchiveFileList, ScopeArchiveMembe
 // buildMergeNodes records, on every entry of the merged scopes, the entry's
 // rules folded into one pass over deduplicated units.
 //
-// Rule i of the entry becomes bit 1<<i - the same i pkg/utils' rule report
+// Rule i of the entry becomes bit 1<<i - the same i the rule report
 // indexes its per-rule marks by, so the ENTRY'S RULE LIST STAYS AS COMPILED:
 // nothing here reorders it, filters it or renumbers it, and the node is a
 // sibling structure that only references it.

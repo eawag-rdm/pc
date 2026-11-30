@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -66,7 +65,7 @@ func TestWorkerPool_ProcessWork(t *testing.T) {
 
 	// Create test work item
 	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
-	workItem := workItem{File: testFile, Checks: []checks.PlanEntry{testCheck}}
+	workItem := workItem{File: testFile, Checks: []PlanEntry{testCheck}}
 
 	// Submit work
 	success := pool.submit(workItem)
@@ -109,7 +108,7 @@ func TestWorkerPool_MultipleChecks(t *testing.T) {
 	})
 
 	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
-	workItem := workItem{File: testFile, Checks: []checks.PlanEntry{check1, check2, check3}}
+	workItem := workItem{File: testFile, Checks: []PlanEntry{check1, check2, check3}}
 
 	pool.submit(workItem)
 
@@ -142,7 +141,7 @@ func TestWorkerPool_ConcurrentProcessing(t *testing.T) {
 			return []model.Message{{Content: "Message for " + file.Name, Source: file}}
 		})
 		for i := range workers {
-			if !pool.submit(workItem{File: model.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []checks.PlanEntry{barrier}}) {
+			if !pool.submit(workItem{File: model.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []PlanEntry{barrier}}) {
 				t.Fatalf("submit %d refused", i)
 			}
 		}
@@ -164,7 +163,7 @@ func TestWorkerPool_SubmitAfterStop(t *testing.T) {
 		return []model.Message{}
 	})
 
-	workItem := workItem{File: testFile, Checks: []checks.PlanEntry{testCheck}}
+	workItem := workItem{File: testFile, Checks: []PlanEntry{testCheck}}
 
 	// Before stop, submit queues the item in the work channel's buffer.
 	if !pool.submit(workItem) {
@@ -197,7 +196,7 @@ func TestWorkerPool_CancelReleasesBlockedSubmit(t *testing.T) {
 		accepted := make(chan int)
 		go func() {
 			n := 0
-			for i := 0; i < 10 && pool.submit(workItem{File: model.File{Name: "f"}, Checks: []checks.PlanEntry{stuck}}); i++ {
+			for i := 0; i < 10 && pool.submit(workItem{File: model.File{Name: "f"}, Checks: []PlanEntry{stuck}}); i++ {
 				n++
 			}
 			accepted <- n
@@ -233,7 +232,7 @@ func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	defer pool.stop()
 
 	file := model.File{Name: "a.txt", Path: "/tmp/a.txt"}
-	if !pool.submit(workItem{File: file, Checks: []checks.PlanEntry{panicking, healthy}}) {
+	if !pool.submit(workItem{File: file, Checks: []PlanEntry{panicking, healthy}}) {
 		t.Fatal("submit failed")
 	}
 

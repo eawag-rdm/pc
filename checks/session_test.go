@@ -10,11 +10,10 @@ import (
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/utils"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The lifetime tests run whole analyses through utils.ApplyAllChecks with the
+// The lifetime tests run whole analyses through checks.ApplyAllChecks with the
 // in-process fake scanner and $TMPDIR in the test's own directory, and assert
 // that no pc-secrets-* directory is left behind, whatever ended the run.
 
@@ -71,8 +70,8 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 	return lifetimeRun{tmp: tmp, cfg: cfg, plan: plan, files: files}
 }
 
-func (r lifetimeRun) run(ctx context.Context, progress utils.ProgressCallback) []model.Message {
-	messages, _, _ := utils.ApplyAllChecks(ctx, r.cfg, r.plan, r.files, progress)
+func (r lifetimeRun) run(ctx context.Context, progress checks.ProgressCallback) []model.Message {
+	messages, _, _ := checks.ApplyAllChecks(ctx, r.cfg, r.plan, r.files, progress)
 	return messages
 }
 
@@ -211,7 +210,7 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 		checks.RemoveScanTempDirs()
 		assertNoSpool(t, r.tmp)
 	})
-	messages, diagnostics, _ := utils.ApplyAllChecks(context.Background(), r.cfg, r.plan, r.files, nil)
+	messages, diagnostics, _ := checks.ApplyAllChecks(context.Background(), r.cfg, r.plan, r.files, nil)
 	if runs != 1 {
 		t.Errorf("no scanner may run after the removal, got %d runs", runs)
 	}

@@ -1,4 +1,4 @@
-package utils
+package checks
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
@@ -55,7 +54,7 @@ func pathAsciiRule(name string, scope []string, include ...string) config.RuleSp
 
 // keywordRule is one [[rule]] for the parameterised keyword check at file
 // scope, as the config surface produces it. What two rules of the check dedup
-// on is the whole bound set - checks.keywordSet interns the matcher AND the
+// on is the whole bound set - keywordSet interns the matcher AND the
 // info string - so info is fixed here, which leaves the keyword list as the one
 // thing a case varies to make two rules one scan or two.
 func keywordRule(name string, keywords []string, include ...string) config.RuleSpec {
@@ -73,7 +72,7 @@ func keywordRule(name string, keywords []string, include ...string) config.RuleS
 // check's entry met on a file. It is the anti-vacuity half of every silence
 // assertion below: in the diagnostics, an overlap the gate suppressed and a
 // pair that never met look exactly the same.
-func pairSeenIn(t *testing.T, marks *ruleMarks, entries []checks.PlanEntry, check string, a, b int) bool {
+func pairSeenIn(t *testing.T, marks *ruleMarks, entries []PlanEntry, check string, a, b int) bool {
 	t.Helper()
 	for i, entry := range entries {
 		if entry.Def.Name == check {
@@ -244,7 +243,7 @@ func TestRuleReportOverlapOnFilteredPath(t *testing.T) {
 		foldedAsciiRule("alpha-rule", []string{"file"}, `^alpha`),
 	}
 	plan := compilePlan(t, cfg)
-	entries := plan.Scope(checks.ScopeFile)
+	entries := plan.Scope(ScopeFile)
 
 	// Anti-vacuity: two files carry BOTH rules, so a per-file notice would show
 	// up as two.
@@ -254,7 +253,7 @@ func TestRuleReportOverlapOnFilteredPath(t *testing.T) {
 	// The other half: the pair really is recorded here, so the silence below is
 	// the gate's rather than a selection pass that never saw the two meet.
 	marks := newRuleMarks(entries)
-	filterChecksForFiles(entries, checks.ScopeFile, files, marks)
+	filterChecksForFiles(entries, ScopeFile, files, marks)
 	if !pairSeenIn(t, marks, entries, "HasOnlyASCII", 0, 1) {
 		t.Fatal("the filtered pass must record two rules that admitted the same file")
 	}
@@ -293,12 +292,12 @@ func TestRuleReportOverlapFollowsTheUnits(t *testing.T) {
 		keywordRule("alpha-tokens", []string{"token"}, `^alpha`),
 	}
 	plan := compilePlan(t, cfg)
-	entries := plan.Scope(checks.ScopeFile)
+	entries := plan.Scope(ScopeFile)
 
 	// Anti-vacuity: the two same-keyword rules did meet on a file, so their
 	// silence is the gate's.
 	marks := newRuleMarks(entries)
-	filterChecksForFiles(entries, checks.ScopeFile, files, marks)
+	filterChecksForFiles(entries, ScopeFile, files, marks)
 	if !pairSeenIn(t, marks, entries, "IsFreeOfKeywords", 0, 1) {
 		t.Fatal("the fixture must make the two rules of one keyword list meet on a file")
 	}
@@ -338,7 +337,7 @@ func TestRuleReportOverlapNeedsASharedFile(t *testing.T) {
 
 	// Anti-vacuity: on the units this pair is exactly the one due a notice, so
 	// the silence below is the file the two never shared and nothing else.
-	if !planEntry(t, plan, "IsFreeOfKeywords", checks.ScopeFile).PairScansDiffer(0, 1) {
+	if !planEntry(t, plan, "IsFreeOfKeywords", ScopeFile).PairScansDiffer(0, 1) {
 		t.Fatal("the fixture must make the two rules scan for different things")
 	}
 
@@ -371,7 +370,7 @@ func TestRuleReportUnfilteredFastPathMarksEveryRule(t *testing.T) {
 		foldedAsciiRule("wide-two", []string{"file"}),
 	}
 	plan := compilePlan(t, cfg)
-	entries := plan.Scope(checks.ScopeFile)
+	entries := plan.Scope(ScopeFile)
 	if !allUnfiltered(entries) {
 		t.Fatal("the fixture must take the unfiltered fast path")
 	}
@@ -379,7 +378,7 @@ func TestRuleReportUnfilteredFastPathMarksEveryRule(t *testing.T) {
 	// The fast path itself: the work items share the plan's own entries (no
 	// arenas, no Match calls) and every rule is still marked alive.
 	marks := newRuleMarks(entries)
-	items := filterChecksForFiles(entries, checks.ScopeFile, files, marks)
+	items := filterChecksForFiles(entries, ScopeFile, files, marks)
 	if len(items) != len(files) || &items[0].Checks[0] != &entries[0] {
 		t.Fatal("the unfiltered pass must share the plan's entries")
 	}
@@ -420,7 +419,7 @@ func TestRuleReportEmptyPackageStaysSilent(t *testing.T) {
 		foldedAsciiRule("wide-two", []string{"file"}),
 	}
 	plan := compilePlan(t, cfg)
-	entries := plan.Scope(checks.ScopeFile)
+	entries := plan.Scope(ScopeFile)
 	// The pair would be recorded wholesale if the guard let the empty pass mark:
 	// the entry has to be on the fast path for this case to reach it.
 	if !allUnfiltered(entries) {
@@ -431,7 +430,7 @@ func TestRuleReportEmptyPackageStaysSilent(t *testing.T) {
 	// marked would record the pair wholesale, and the marks say so directly -
 	// the diagnostics below only report what became of it.
 	marks := newRuleMarks(entries)
-	filterChecksForFiles(entries, checks.ScopeFile, nil, marks)
+	filterChecksForFiles(entries, ScopeFile, nil, marks)
 	if pairSeenIn(t, marks, entries, "HasOnlyASCII", 0, 1) {
 		t.Error("a pass over no file must not record a pair: the two rules met on nothing")
 	}
@@ -565,16 +564,16 @@ func TestRuleReportArchiveMemberScopeStaysSilent(t *testing.T) {
 
 	// The mutation pin: the scope is out of the report's allow-list, and the plan
 	// really does carry rules here, or the nil shape would prove nothing.
-	if len(plan.Scope(checks.ScopeArchiveMember)) == 0 {
+	if len(plan.Scope(ScopeArchiveMember)) == 0 {
 		t.Fatal("the fixture must carry archive-member rules, or the missing mark shape proves nothing")
 	}
-	if newRuleReport(plan).scopes[checks.ScopeArchiveMember] != nil {
+	if newRuleReport(plan).scopes[ScopeArchiveMember] != nil {
 		t.Error("the archive-member scope must get no mark shape at all")
 	}
 
 	// Anti-vacuity for the contract below: the container gate really is empty, so
 	// a mark taken here would call both rules alive on any archive at all.
-	for _, rule := range planEntry(t, plan, "IsFreeOfKeywords", checks.ScopeArchiveMember).Rules {
+	for _, rule := range planEntry(t, plan, "IsFreeOfKeywords", ScopeArchiveMember).Rules {
 		if !rule.Unfiltered() {
 			t.Fatalf("rule %q: a member rule's dispatch gate must admit every archive", rule.Rule)
 		}
@@ -623,17 +622,17 @@ func TestRuleReportRepositoryScopeStaysSilent(t *testing.T) {
 	// report's allow-list because a repository selector narrows rather than gates,
 	// so a rule admitting nothing still runs and still reports. The plan really
 	// does carry rules here, or the nil shape would mean nothing.
-	if len(plan.Scope(checks.ScopeRepository)) == 0 {
+	if len(plan.Scope(ScopeRepository)) == 0 {
 		t.Fatal("the fixture must carry repository rules, or the missing mark shape proves nothing")
 	}
-	if newRuleReport(plan).scopes[checks.ScopeRepository] != nil {
+	if newRuleReport(plan).scopes[ScopeRepository] != nil {
 		t.Error("the repository scope must get no mark shape at all")
 	}
 
 	// Anti-vacuity: readme-nowhere really admits no file, so the silence below is
 	// the scope's rather than the fixture's.
-	nowhere := planRule(t, plan, "HasReadme", checks.ScopeRepository)
-	var subjects checks.Subjects
+	nowhere := planRule(t, plan, "HasReadme", ScopeRepository)
+	var subjects Subjects
 	for _, file := range files {
 		subjects.Set(file)
 		if nowhere.Match(&subjects) {
@@ -642,7 +641,7 @@ func TestRuleReportRepositoryScopeStaysSilent(t *testing.T) {
 	}
 
 	sink := &diagSink{rules: newRuleReport(plan)}
-	messages := applyChecksFilteredByRepository(context.Background(), sink, plan.Scope(checks.ScopeRepository), files)
+	messages := applyChecksFilteredByRepository(context.Background(), sink, plan.Scope(ScopeRepository), files)
 	diags := append(sink.drain(), sink.rules.diagnostics()...)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "readme-nowhere")
@@ -723,7 +722,7 @@ func TestRuleReportFoldAccumulatesAcrossArchives(t *testing.T) {
 		pathAsciiRule("list-dead", []string{"archive-file-list"}, "zzz-no-such-member"),
 	}
 	plan := compilePlan(t, cfg)
-	entries := plan.Scope(checks.ScopeArchiveFileList)
+	entries := plan.Scope(ScopeArchiveFileList)
 
 	sink := &diagSink{rules: newRuleReport(plan)}
 	// The order is the test: the archive that proves nothing folds LAST.
@@ -740,7 +739,7 @@ func TestRuleReportFoldAccumulatesAcrossArchives(t *testing.T) {
 	// The pair: recorded on alpha.txt, in the first walk's buffer only, and read
 	// off the TOTALS - the two rules bind the parameterless name check and so are
 	// one scan, which keeps the notice they would otherwise earn silent.
-	if !pairSeenIn(t, sink.rules.scopes[checks.ScopeArchiveFileList], entries, "HasOnlyASCII", 0, 1) {
+	if !pairSeenIn(t, sink.rules.scopes[ScopeArchiveFileList], entries, "HasOnlyASCII", 0, 1) {
 		t.Error("the pair the first walk recorded must survive the fold of the second")
 	}
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-alpha", "list-txt")
@@ -761,18 +760,18 @@ func TestRuleReportLocalBuffersArePrivate(t *testing.T) {
 		foldedAsciiRule("list-two", []string{"archive-file-list"}, `\.txt$`),
 	}
 	plan := compilePlan(t, cfg)
-	entries := plan.Scope(checks.ScopeArchiveFileList)
+	entries := plan.Scope(ScopeArchiveFileList)
 	report := newRuleReport(plan)
 
-	first := report.local(checks.ScopeArchiveFileList, entries)
-	second := report.local(checks.ScopeArchiveFileList, entries)
+	first := report.local(ScopeArchiveFileList, entries)
+	second := report.local(ScopeArchiveFileList, entries)
 	if first == nil || second == nil {
 		t.Fatal("the archive file list scope must be reported")
 	}
 	if first == second {
 		t.Fatal("each archive's worker needs its own buffer, not a shared one")
 	}
-	if first == report.scopes[checks.ScopeArchiveFileList] {
+	if first == report.scopes[ScopeArchiveFileList] {
 		t.Fatal("local must not hand back the folded total - the workers would write into it")
 	}
 	pairRows := 0
@@ -798,13 +797,13 @@ func TestRuleReportLocalBuffersArePrivate(t *testing.T) {
 	// panic. One caller runs under safeRun, which would turn the panic into a
 	// subject-tagged diagnostic and so into a depositor-facing "this archive could
 	// not be fully scanned" - a bug in here must never reach the end user.
-	if got := report.local(checks.ScopeArchiveFileList, entries[:len(entries)-1]); got != nil {
+	if got := report.local(ScopeArchiveFileList, entries[:len(entries)-1]); got != nil {
 		t.Error("a shortened entry slice must switch reporting off, not hand out a mis-shaped buffer")
 	}
 	// A faithful copy - what Session.Begin serves a run with a secrets rule on -
 	// is the plan's entries and must be reported.
-	copied := append([]checks.PlanEntry(nil), entries...)
-	if got := report.local(checks.ScopeArchiveFileList, copied); got == nil {
+	copied := append([]PlanEntry(nil), entries...)
+	if got := report.local(ScopeArchiveFileList, copied); got == nil {
 		t.Error("a copy of the plan's entries must be reported")
 	}
 	// Same LENGTH, rules reordered. A length test alone cannot tell this from the
@@ -819,7 +818,7 @@ func TestRuleReportLocalBuffersArePrivate(t *testing.T) {
 		copied[i].Rules = swapped
 		break
 	}
-	if got := report.local(checks.ScopeArchiveFileList, copied); got != nil {
+	if got := report.local(ScopeArchiveFileList, copied); got != nil {
 		t.Error("an entry slice whose rules are reordered must switch reporting off")
 	}
 }
@@ -835,16 +834,16 @@ func TestRuleReportOffStaysInert(t *testing.T) {
 		asciiRule("csv-rule", []string{"file"}, `\.csv$`),
 		foldedAsciiRule("alpha-rule", []string{"file"}, `^alpha`),
 	}
-	entries := compilePlan(t, cfg).Scope(checks.ScopeFile)
+	entries := compilePlan(t, cfg).Scope(ScopeFile)
 
 	// matchRules keeps TWO selection loops - one that records marks and one that
 	// does not - and they must stay semantically identical. Every other
 	// phase-level test in this package takes the unreported one, which is not what
-	// production runs, so the comparison is over the selected *checks.BoundRule
+	// production runs, so the comparison is over the selected *BoundRule
 	// POINTERS: equal counts would pass even if the two loops picked different
 	// rules of the same check.
-	off := filterChecksForFiles(entries, checks.ScopeFile, files, nil)
-	on := filterChecksForFiles(entries, checks.ScopeFile, files, newRuleMarks(entries))
+	off := filterChecksForFiles(entries, ScopeFile, files, nil)
+	on := filterChecksForFiles(entries, ScopeFile, files, newRuleMarks(entries))
 	if len(off) != len(on) || len(off) == 0 {
 		t.Fatalf("selection must not depend on the report: %d work items off, %d on", len(off), len(on))
 	}
@@ -901,7 +900,7 @@ func TestRuleReportOffStaysInert(t *testing.T) {
 // than measuring the recorder.
 // IsFreeOfKeywords is anchored, so declaring it here is also what keeps
 // withRequiredAnchors from adding a rule of its own alongside these.
-func benchCollisionPlan(b *testing.B, ruleCount int, dead bool) *checks.Plan {
+func benchCollisionPlan(b *testing.B, ruleCount int, dead bool) *Plan {
 	b.Helper()
 	cfg := planConfig(nil)
 	for i := 0; i < ruleCount; i++ {
@@ -920,7 +919,7 @@ func benchCollisionPlan(b *testing.B, ruleCount int, dead bool) *checks.Plan {
 		})
 	}
 	plan := benchPipelinePlan(b, withRequiredAnchors(cfg))
-	for _, entry := range plan.Scope(checks.ScopeFile) {
+	for _, entry := range plan.Scope(ScopeFile) {
 		if entry.Def.Name == "IsFreeOfKeywords" && len(entry.Rules) == ruleCount {
 			return plan
 		}
@@ -945,8 +944,8 @@ func BenchmarkRuleCollisionAnalysis(b *testing.B) {
 	const fileCount = 5000
 	files := benchFilterFiles(fileCount)
 
-	run := func(b *testing.B, plan *checks.Plan, reported bool) {
-		entries := plan.Scope(checks.ScopeFile)
+	run := func(b *testing.B, plan *Plan, reported bool) {
+		entries := plan.Scope(ScopeFile)
 		// The report is built once per RUN in production, so it is built here;
 		// local and fold are what a phase pays, so they are inside the loop.
 		var report *ruleReport
@@ -955,9 +954,9 @@ func BenchmarkRuleCollisionAnalysis(b *testing.B) {
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			marks := report.local(checks.ScopeFile, entries)
-			items := filterChecksForFiles(entries, checks.ScopeFile, files, marks)
-			report.fold(checks.ScopeFile, marks, len(files) > 0)
+			marks := report.local(ScopeFile, entries)
+			items := filterChecksForFiles(entries, ScopeFile, files, marks)
+			report.fold(ScopeFile, marks, len(files) > 0)
 			if len(items) == 0 {
 				b.Fatal("no work items built")
 			}
