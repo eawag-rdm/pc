@@ -127,7 +127,7 @@ func allSkipKinds() []parsers.SkipKind {
 // words what it could not read.
 func extractAcks(t *testing.T, file model.File, limits parsers.ArchiveLimits) ackRun {
 	t.Helper()
-	_, skips, ok := extractFileText(context.Background(), nil, file, limits)
+	_, skips, ok := parsers.ExtractText(context.Background(), nil, file, limits)
 	if !ok {
 		t.Fatalf("%s was not taken as a container", file.Name)
 	}
@@ -189,7 +189,7 @@ func secretsAcksUnwritable(t *testing.T, files []model.File) ackRun {
 // the archive iterator's as the checks hand them on. Every producer yields
 // exactly one acknowledgement.
 var checkAckProducers = map[string]func(t *testing.T) ackRun{
-	// Top-level containers (extractFileText, shared by both content checks).
+	// Top-level containers (parsers.ExtractText, shared by both content checks).
 	"file-unreadable": func(t *testing.T) ackRun {
 		return extractAcks(t, model.File{Path: filepath.Join(t.TempDir(), "gone.pdf"), Name: "gone.pdf"}, ackLimits)
 	},

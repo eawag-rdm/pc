@@ -623,17 +623,17 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	// text, BEFORE the text sniff. One that is not really a zip or a PDF falls
 	// through (ok = false), so a text file misnamed .xlsx keeps being scanned as
 	// text below. The run's secrets scan, if any, is handed the same text.
-	text, skips, ok := extractFileText(ctx, batch.logger, file, batch.limits)
+	text, skips, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits)
 	batch.run.offerText(ctx, batch, file, text, skips, ok)
 	if ok {
 		notes := acks(contentScan, file, skips)
-		if len(text.units) == 0 {
+		if len(text) == 0 {
 			return notes
 		}
 		// An xlsx, docx or PDF reports like a text file: its blocks or pages
 		// are one body, joined as an archive member's are, so a rule reports
 		// once per file and not once per block or page.
-		body := [][]byte{bytes.Join(text.units, []byte("\n"))}
+		body := [][]byte{bytes.Join(text, []byte("\n"))}
 		lowered := lowerAll(body)
 		var src model.Source // the file boxed once, shared by every finding
 		return scanUnits(ctx, notes, file, batch, rules, body, lowered, reportJoined, &src)

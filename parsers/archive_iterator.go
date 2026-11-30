@@ -206,6 +206,13 @@ func (w *walker) skipMember(kind SkipKind, name string, size, limit int64) *Skip
 	return &w.skips[len(w.skips)-1]
 }
 
+// addMemberSkip records s, as the extraction shared with top-level files
+// returned it, for one member.
+func (w *walker) addMemberSkip(s Skip, name string, size int64) {
+	s.Level, s.Member, s.Size = SkipMember, name, size
+	w.skips = append(w.skips, s)
+}
+
 // recordUnreadableArchive records an archive that could not be opened, a tar
 // whose first header could not be read, or a tar read failure a retry may
 // clear. A read error a retry may clear is marked Transient so the result is
@@ -571,22 +578,17 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		w.emit(name, data, false)
 		return
 	}
-	if errors.Is(err, ErrOOXMLDeclaredSize) {
-		w.skipMember(SkipOOXMLDeclared, name, declared, limits.MaxMemberSize).Limit2 = limits.MaxTotalMemory
-		return
-	}
 	if err != nil {
-		w.warn("Cannot parse %s member '%s' -> %v", kind, name, err)
-		w.skipMember(SkipOOXMLUnparsable, name, declared, 0)
+		s := ooxmlSkip(err, limits)
+		if s.Kind != SkipOOXMLDeclared {
+			w.warn("Cannot parse %s member '%s' -> %v", kind, name, err)
+		}
+		w.addMemberSkip(s, name, declared)
 		return
 	}
 
 	if incomplete {
-		incomplete := SkipWorkbookIncomplete
-		if kind != "xlsx" {
-			incomplete = SkipDocumentIncomplete
-		}
-		w.skipMember(incomplete, name, declared, 0)
+		w.skipMember(incompleteSkip(kind), name, declared, 0)
 	}
 	text := bytes.Join(content, []byte("\n"))
 	if len(text) == 0 {
@@ -696,37 +698,28 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	pageBlocks, truncated, extractTime, err := readPDF(w.ctx, w.logger, data, limits)
 	w.pdfTime += extractTime
 
-	switch {
-	case errors.Is(err, ErrPDFTimeout):
-		w.skipMember(SkipPDFTimeout, name, declared, 0)
-		return
-	case errors.Is(err, ErrPDFWorkerCrashed):
-		w.skipMember(SkipPDFCrashed, name, declared, 0)
-		return
-	case errors.Is(err, ErrPDFTooLarge):
-		w.skipMember(SkipPDFTooLarge, name, declared, w.lim.MaxPDFFileSize)
-		return
-	case errors.Is(err, ErrPDFTooManyPages):
-		w.skipMember(SkipPDFPages, name, declared, int64(w.lim.MaxPDFPages))
-		return
-	case errors.Is(err, ErrPDFRuntime):
-		// One honest archive-level cause beats one bogus per-member parse
-		// failure for every PDF in the archive.
-		if !w.pdfAck {
-			w.pdfAck = true
-			w.skipArchive(SkipPDFEngine, 0).Transient = true
+	if err != nil {
+		s, ok := pdfSkip(err, limits)
+		switch {
+		case !ok:
+			// The scan was abandoned, not the member: silent, because an ack
+			// would blame a readable document for the caller giving up.
+			return
+		case s.Kind == SkipPDFEngine:
+			// One honest archive-level cause beats one bogus per-member parse
+			// failure for every PDF in the archive.
+			if !w.pdfAck {
+				w.pdfAck = true
+				w.skipArchive(SkipPDFEngine, 0).Transient = true
+			}
+			return
+		case s.Kind == SkipPDFUnparsable:
+			if !byName {
+				return // content-routed non-PDF: silent, like any binary member
+			}
+			w.warn("Cannot parse PDF member '%s' -> %v", name, err)
 		}
-		return
-	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		// The scan was abandoned, not the member: silent, because an ack
-		// would blame a readable document for the caller giving up.
-		return
-	case err != nil:
-		if !byName {
-			return // content-routed non-PDF: silent, like any binary member
-		}
-		w.warn("Cannot parse PDF member '%s' -> %v", name, err)
-		w.skipMember(SkipPDFUnparsable, name, declared, 0)
+		w.addMemberSkip(s, name, declared)
 		return
 	}
 
@@ -746,14 +739,11 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		text = text[:limits.MaxTextBytes]
 		truncated = true
 	}
-	if len(text) == 0 {
-		// Scanned/image-only PDF: the highest-risk shape (secrets live in the
-		// image), so it must not read as "scanned and clean".
-		w.skipMember(SkipPDFNoText, name, declared, 0)
-		return
-	}
-	if truncated {
-		w.skipMember(SkipPDFTruncated, name, declared, int64(limits.MaxPages)).Limit2 = limits.MaxTextBytes
+	if s, ok := pdfTextSkip(len(text), truncated, limits); ok {
+		w.addMemberSkip(s, name, declared)
+		if len(text) == 0 {
+			return
+		}
 	}
 	w.emit(name, text, true)
 }

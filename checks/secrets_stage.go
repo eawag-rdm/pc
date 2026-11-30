@@ -342,7 +342,7 @@ func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stage
 // limits - and some secrets rule reads f. The record counts as finished only
 // when the caller had not cancelled: a cancelled extraction may have stopped
 // short, and the repository phase then extracts the file itself.
-func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []parsers.Skip) {
+func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []parsers.Skip) {
 	s.extractions.Add(1)
 	st := s.stage
 	if batch.limits != st.limits || !st.admits(f) {
@@ -360,14 +360,14 @@ func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, tex
 // copy with the extraction's skips, the skips alone when there is no text,
 // and nothing but the loss when the spool has failed or the write fails - the
 // skips then speak of a scan that never happened.
-func (s *Session) writeText(rec *stagedFile, f model.File, text fileText, skips []parsers.Skip) {
+func (s *Session) writeText(rec *stagedFile, f model.File, text [][]byte, skips []parsers.Skip) {
 	switch {
 	case s.spool.failed():
 		rec.lost = true
-	case len(text.units) == 0:
+	case len(text) == 0:
 		rec.skips = skips
 	default:
-		p, err := s.spool.write(scanFileName(f.Name, true), text.units)
+		p, err := s.spool.write(scanFileName(f.Name, true), text)
 		if err != nil {
 			rec.lost = true
 			return

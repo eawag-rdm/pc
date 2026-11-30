@@ -325,11 +325,11 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits parsers.Archive
 	if !fi.Mode().IsRegular() {
 		return nil
 	}
-	if in.run.spool.failed() && extractsText(f.Name) {
+	if in.run.spool.failed() && parsers.ExtractsText(f.Name) {
 		in.lost++
 		return nil
 	}
-	text, skips, ok := extractFileText(ctx, in.logger, f, limits)
+	text, skips, ok := parsers.ExtractText(ctx, in.logger, f, limits)
 	if !ok {
 		if err := in.addFile(i); err != nil {
 			in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)

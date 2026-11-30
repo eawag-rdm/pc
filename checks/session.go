@@ -98,10 +98,10 @@ func (p *Plan) newSecretStage() *secretStage {
 }
 
 // offerText hands the run the text the keyword check extracted from a
-// top-level file under batch - extractFileText's results - for the secrets
+// top-level file under batch - parsers.ExtractText's results - for the secrets
 // scan to reuse. It is nil-safe: in a run without a secrets scan the receiver
 // is nil, and this nil check is all the keyword check pays.
-func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []parsers.Skip, ok bool) {
+func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []parsers.Skip, ok bool) {
 	if s == nil || !ok {
 		return
 	}
