@@ -88,7 +88,7 @@ func BenchmarkArchiveNameWalk1000(b *testing.B) {
 
 func benchMemberFilter(b *testing.B, include, exclude []string) *config.Selector {
 	b.Helper()
-	sel, err := config.Compile(memberSpec(include, exclude))
+	sel, err := config.CompileSelector(memberSpec(include, exclude))
 	if err != nil {
 		b.Fatalf("compile member filter: %v", err)
 	}
@@ -156,7 +156,7 @@ func BenchmarkArchiveIterationFiltered(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		filter, err := config.Compile(memberSpec(benchMemberLists, nil))
+		filter, err := config.CompileSelector(memberSpec(benchMemberLists, nil))
 		if err != nil {
 			b.Fatalf("compile member filter: %v", err)
 		}

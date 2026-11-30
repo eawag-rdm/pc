@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-func mustCompile(t *testing.T, spec Spec) Selector {
+func mustCompile(t *testing.T, spec SelectorSpec) Selector {
 	t.Helper()
-	sel, err := Compile(spec)
+	sel, err := CompileSelector(spec)
 	if err != nil {
 		t.Fatalf("Compile(%+v) failed: %v", spec, err)
 	}
@@ -25,7 +25,7 @@ func matches(sel *Selector, subject string) bool {
 }
 
 func TestSelectorCompileErrors(t *testing.T) {
-	_, err := Compile(Spec{
+	_, err := CompileSelector(SelectorSpec{
 		Rule:    "credentials",
 		Subject: "basename",
 		// "a\xffb" is the one bad pattern no metacharacter spells.
@@ -36,9 +36,9 @@ func TestSelectorCompileErrors(t *testing.T) {
 		t.Fatal("expected a compile error")
 	}
 
-	var cerr *CompileError
+	var cerr *SelectorError
 	if !errors.As(err, &cerr) {
-		t.Fatalf("expected *CompileError, got %T", err)
+		t.Fatalf("expected *SelectorError, got %T", err)
 	}
 	if cerr.Rule != "credentials" {
 		t.Errorf("rule = %q, want %q", cerr.Rule, "credentials")
@@ -60,10 +60,10 @@ func TestSelectorCompileErrors(t *testing.T) {
 		t.Error("errors.Is(err, ErrUnknownSubject) = false")
 	}
 
-	// A Fault is an error itself, reachable with errors.As.
-	var fault Fault
+	// A SelectorFault is an error itself, reachable with errors.As.
+	var fault SelectorFault
 	if !errors.As(err, &fault) {
-		t.Fatal("errors.As(err, &Fault{}) = false")
+		t.Fatal("errors.As(err, &SelectorFault{}) = false")
 	}
 	if fault.Field != "subject" || fault.Index != -1 || fault.Value != "basename" {
 		t.Errorf("first fault = %+v, want the subject fault", fault)
@@ -73,14 +73,14 @@ func TestSelectorCompileErrors(t *testing.T) {
 	}
 
 	// A single bad pattern still names the rule.
-	_, err = Compile(Spec{Rule: "solo", Exclude: []string{"("}})
+	_, err = CompileSelector(SelectorSpec{Rule: "solo", Exclude: []string{"("}})
 	if err == nil || !strings.Contains(err.Error(), `"solo"`) {
 		t.Errorf("single-fault error = %v, want it to name the rule", err)
 	}
 
 	// A failed Compile returns the zero Selector, which admits everything: the
 	// caller must not ignore the error.
-	sel, err := Compile(Spec{Rule: "bad", Include: []string{"("}})
+	sel, err := CompileSelector(SelectorSpec{Rule: "bad", Include: []string{"("}})
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -90,7 +90,7 @@ func TestSelectorCompileErrors(t *testing.T) {
 }
 
 func TestSelectorEmptyPatternRejected(t *testing.T) {
-	for _, spec := range []Spec{
+	for _, spec := range []SelectorSpec{
 		{Rule: "r", Include: []string{""}},
 		{Rule: "r", Exclude: []string{""}},
 		{Rule: "r", Include: []string{"ok", ""}},
@@ -100,7 +100,7 @@ func TestSelectorEmptyPatternRejected(t *testing.T) {
 		{Rule: "r", Include: []string{"x{0}"}},
 		{Rule: "r", Include: []string{"(?i)"}},
 	} {
-		_, err := Compile(spec)
+		_, err := CompileSelector(spec)
 		if err == nil {
 			t.Fatalf("Compile(%+v) succeeded, want an error", spec)
 		}
@@ -111,7 +111,7 @@ func TestSelectorEmptyPatternRejected(t *testing.T) {
 
 	// Patterns that merely CAN match empty stay legal.
 	for _, p := range []string{"a*", "a?", `.*\.log$`} {
-		if _, err := Compile(Spec{Rule: "r", Include: []string{p}}); err != nil {
+		if _, err := CompileSelector(SelectorSpec{Rule: "r", Include: []string{p}}); err != nil {
 			t.Errorf("Compile(%q) = %v, want it accepted", p, err)
 		}
 	}
@@ -126,7 +126,7 @@ func TestSelectorSubjects(t *testing.T) {
 		{"name", SubjectName},
 		{"path", SubjectPath},
 	} {
-		sel := mustCompile(t, Spec{Rule: "r", Subject: tc.in})
+		sel := mustCompile(t, SelectorSpec{Rule: "r", Subject: tc.in})
 		if got := sel.Subject(); got != tc.want {
 			t.Errorf("Subject(%q) = %v, want %v", tc.in, got, tc.want)
 		}
@@ -142,7 +142,7 @@ func TestSelectorSubjects(t *testing.T) {
 	if _, err := ParseSubject("relpath"); !errors.Is(err, ErrUnknownSubject) {
 		t.Errorf("ParseSubject(%q) error = %v, want ErrUnknownSubject", "relpath", err)
 	}
-	if _, err := Compile(Spec{Rule: "r", Subject: "relpath"}); !errors.Is(err, ErrUnknownSubject) {
+	if _, err := CompileSelector(SelectorSpec{Rule: "r", Subject: "relpath"}); !errors.Is(err, ErrUnknownSubject) {
 		t.Errorf("unknown subject error = %v, want ErrUnknownSubject", err)
 	}
 	if got := Subject(3).String(); got != "subject(3)" {
@@ -157,8 +157,8 @@ func TestSelectorSubjects(t *testing.T) {
 		}
 		return file.name
 	}
-	byPath := mustCompile(t, Spec{Rule: "docs", Subject: "path", Include: []string{"^docs/"}})
-	byName := mustCompile(t, Spec{Rule: "docs", Subject: "name", Include: []string{"^docs/"}})
+	byPath := mustCompile(t, SelectorSpec{Rule: "docs", Subject: "path", Include: []string{"^docs/"}})
+	byName := mustCompile(t, SelectorSpec{Rule: "docs", Subject: "name", Include: []string{"^docs/"}})
 	if !matches(&byPath, subjectOf(&byPath)) {
 		t.Error(`subject "path": ^docs/ should match docs/readme.md`)
 	}
@@ -170,18 +170,18 @@ func TestSelectorSubjects(t *testing.T) {
 func TestSelectorExcludeWins(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		spec    Spec
+		spec    SelectorSpec
 		subject string
 		want    bool
 	}{
-		{"both match, exclude wins", Spec{Include: []string{`\.csv$`}, Exclude: []string{"^raw_"}}, "raw_data.csv", false},
-		{"include only", Spec{Include: []string{`\.csv$`}, Exclude: []string{"^raw_"}}, "clean_data.csv", true},
-		{"neither", Spec{Include: []string{`\.csv$`}, Exclude: []string{"^raw_"}}, "notes.txt", false},
-		{"empty include admits", Spec{Exclude: []string{"^raw_"}}, "notes.txt", true},
-		{"exclude alone rejects", Spec{Exclude: []string{"^raw_"}}, "raw_data.csv", false},
-		{"empty selector admits", Spec{}, "anything", true},
-		{"literal exclude wins over literal include", Spec{Include: []string{"data"}, Exclude: []string{"raw"}}, "raw_data.csv", false},
-		{"folded exclude wins", Spec{IgnoreCase: true, Include: []string{"data"}, Exclude: []string{"RAW"}}, "Raw_Data.csv", false},
+		{"both match, exclude wins", SelectorSpec{Include: []string{`\.csv$`}, Exclude: []string{"^raw_"}}, "raw_data.csv", false},
+		{"include only", SelectorSpec{Include: []string{`\.csv$`}, Exclude: []string{"^raw_"}}, "clean_data.csv", true},
+		{"neither", SelectorSpec{Include: []string{`\.csv$`}, Exclude: []string{"^raw_"}}, "notes.txt", false},
+		{"empty include admits", SelectorSpec{Exclude: []string{"^raw_"}}, "notes.txt", true},
+		{"exclude alone rejects", SelectorSpec{Exclude: []string{"^raw_"}}, "raw_data.csv", false},
+		{"empty selector admits", SelectorSpec{}, "anything", true},
+		{"literal exclude wins over literal include", SelectorSpec{Include: []string{"data"}, Exclude: []string{"raw"}}, "raw_data.csv", false},
+		{"folded exclude wins", SelectorSpec{IgnoreCase: true, Include: []string{"data"}, Exclude: []string{"RAW"}}, "Raw_Data.csv", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.spec.Rule = "r"
@@ -203,7 +203,7 @@ func TestSelectorExcludeWins(t *testing.T) {
 
 // equivalenceSpecs covers pure literals, literals with a metachar tail, anchored
 // patterns, inline case flags and case variants.
-var equivalenceSpecs = []Spec{
+var equivalenceSpecs = []SelectorSpec{
 	{Include: []string{"temp", `\.log`}},
 	{Include: []string{"temp", `\.log`}, IgnoreCase: true},
 	{Include: []string{`.*\.log$`, "temp.*"}},
@@ -238,13 +238,13 @@ var equivalenceSubjects = []string{
 	"az.txt", "AZ.TXT",
 }
 
-// refSelector is the pure regex-engine reading of a Spec: no literal fast path,
+// refSelector is the pure regex-engine reading of a SelectorSpec: no literal fast path,
 // no scratch. It defines the semantics the fast path must reproduce exactly.
 type refSelector struct {
 	include, exclude []*regexp.Regexp
 }
 
-func newRefSelector(t *testing.T, spec Spec) refSelector {
+func newRefSelector(t *testing.T, spec SelectorSpec) refSelector {
 	t.Helper()
 	compile := func(list []string) []*regexp.Regexp {
 		out := make([]*regexp.Regexp, 0, len(list))
@@ -321,7 +321,7 @@ func TestFoldFormEquivalence(t *testing.T) {
 	if _, err := regexp.Compile(`(?i:\Qfoo)`); err == nil {
 		t.Error(`(?i:\Qfoo) compiles - the group form no longer needs avoiding`)
 	}
-	sel := mustCompile(t, Spec{Rule: "r", IgnoreCase: true, Include: []string{`\Qa(b`}})
+	sel := mustCompile(t, SelectorSpec{Rule: "r", IgnoreCase: true, Include: []string{`\Qa(b`}})
 	if !matches(&sel, "XA(BY") {
 		t.Error(`\Q pattern should compile and match case-insensitively`)
 	}
@@ -352,7 +352,7 @@ func TestSelectorFastPathEngaged(t *testing.T) {
 		{`\Qa(b`, true, modeRegex},      // group form fails to parse, stay safe
 		{"temp", true, modeLiteralFold}, //
 	} {
-		sel := mustCompile(t, Spec{Rule: "r", IgnoreCase: tc.ignoreCase, Include: []string{tc.pattern}})
+		sel := mustCompile(t, SelectorSpec{Rule: "r", IgnoreCase: tc.ignoreCase, Include: []string{tc.pattern}})
 		if got := sel.include[0].mode; got != tc.want {
 			t.Errorf("pattern %q (ignoreCase=%v): mode = %d, want %d", tc.pattern, tc.ignoreCase, got, tc.want)
 		}
@@ -381,7 +381,7 @@ func TestSelectorFastPathEngaged(t *testing.T) {
 }
 
 func TestSelectorScratchContract(t *testing.T) {
-	spec := Spec{Rule: "r", IgnoreCase: true, Include: []string{"temp", `\.log`}}
+	spec := SelectorSpec{Rule: "r", IgnoreCase: true, Include: []string{"temp", `\.log`}}
 	sel := mustCompile(t, spec)
 	ref := newRefSelector(t, spec)
 
@@ -411,7 +411,7 @@ func TestSelectorScratchContract(t *testing.T) {
 }
 
 func TestSelectorUnionLiterals(t *testing.T) {
-	sel := mustCompile(t, Spec{Rule: "r", Include: []string{"temp", `\.log`}, Exclude: []string{"raw"}})
+	sel := mustCompile(t, SelectorSpec{Rule: "r", Include: []string{"temp", `\.log`}, Exclude: []string{"raw"}})
 	lits, ok := sel.UnionLiterals()
 	if !ok {
 		t.Fatal("UnionLiterals() ok = false for an all-literal include list")
@@ -439,14 +439,14 @@ func TestSelectorUnionLiterals(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		spec Spec
+		spec SelectorSpec
 	}{
-		{"ignoreCase", Spec{IgnoreCase: true, Include: []string{"temp"}}},
-		{"regex include", Spec{Include: []string{"temp", `.*\.log$`}}},
-		{"anchored include", Spec{Include: []string{"^temp"}}},
-		{"empty include", Spec{Exclude: []string{"temp"}}},
-		{"no patterns", Spec{}},
-		{"non-ASCII literal under ignoreCase", Spec{IgnoreCase: true, Include: []string{"日本"}}},
+		{"ignoreCase", SelectorSpec{IgnoreCase: true, Include: []string{"temp"}}},
+		{"regex include", SelectorSpec{Include: []string{"temp", `.*\.log$`}}},
+		{"anchored include", SelectorSpec{Include: []string{"^temp"}}},
+		{"empty include", SelectorSpec{Exclude: []string{"temp"}}},
+		{"no patterns", SelectorSpec{}},
+		{"non-ASCII literal under ignoreCase", SelectorSpec{IgnoreCase: true, Include: []string{"日本"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.spec.Rule = "r"
@@ -459,7 +459,7 @@ func TestSelectorUnionLiterals(t *testing.T) {
 }
 
 func TestSelectorStatelessConcurrent(t *testing.T) {
-	spec := Spec{
+	spec := SelectorSpec{
 		Rule:       "shared",
 		IgnoreCase: true,
 		Include:    []string{"temp", `\.log`, `.*\.csv$`},

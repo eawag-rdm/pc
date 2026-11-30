@@ -510,7 +510,7 @@ type ruleSelectors struct {
 // make a member pattern like include = ["data/"] silently match nothing, and
 // would silently stop a repository exclude like ["^raw/"] from matching.
 func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors, error) {
-	sel, err := config.Compile(ruleSelectorSpec(spec, spec.Subject))
+	sel, err := config.CompileSelector(ruleSelectorSpec(spec, spec.Subject))
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +518,7 @@ func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors
 	if subject := resolvedSubject(spec, scopes); subject != sel.Subject().String() {
 		// The scope set resolves an undeclared subject to one sel was not
 		// compiled for, so the scopes that address the path get their own.
-		pathSel, err = config.Compile(ruleSelectorSpec(spec, subject))
+		pathSel, err = config.CompileSelector(ruleSelectorSpec(spec, subject))
 		if err != nil {
 			return nil, err // unreachable: same patterns as above, valid subject
 		}
@@ -541,9 +541,9 @@ func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors
 	return compiled, nil
 }
 
-// ruleSelectorSpec is a rule's selector Spec under the given subject.
-func ruleSelectorSpec(spec config.RuleSpec, subject string) config.Spec {
-	return config.Spec{
+// ruleSelectorSpec is a rule's SelectorSpec under the given subject.
+func ruleSelectorSpec(spec config.RuleSpec, subject string) config.SelectorSpec {
+	return config.SelectorSpec{
 		Rule:       spec.Name,
 		Subject:    subject,
 		IgnoreCase: spec.IgnoreCase,
@@ -591,7 +591,7 @@ func unionMemberAdmission(rules []*BoundRule) *config.Selector {
 			include = append(include, regexp.QuoteMeta(literal))
 		}
 	}
-	union, err := config.Compile(config.Spec{Rule: "archive members", Subject: "path", Include: include})
+	union, err := config.CompileSelector(config.SelectorSpec{Rule: "archive members", Subject: "path", Include: include})
 	if err != nil {
 		return nil
 	}

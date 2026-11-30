@@ -117,7 +117,7 @@ func main() {
 	// envelopes too, whatever the output flags say) and the tests read the
 	// streams merged - so a startup notice here would break that contract. The
 	// server, which has a logging channel of its own, reports its budget at boot.
-	config.Apply(generalConfig.General.EffectiveMaxCores())
+	config.ApplyMaxCores(generalConfig.General.EffectiveMaxCores())
 
 	// The one boot gate for the rules (like the server's at boot): bind every
 	// check's parameters and compile every include/exclude pattern once, here,

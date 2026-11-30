@@ -201,24 +201,24 @@ func TestIteratorEdgeCases(t *testing.T) {
 //
 // Three benchmarks in archive_iterator_bench_test.go compile through it too, so
 // editing the frame to suit a table row moves their numbers.
-func memberSpec(include, exclude []string) config.Spec {
-	return config.Spec{Rule: "test", Subject: "path", IgnoreCase: true, Include: include, Exclude: exclude}
+func memberSpec(include, exclude []string) config.SelectorSpec {
+	return config.SelectorSpec{Rule: "test", Subject: "path", IgnoreCase: true, Include: include, Exclude: exclude}
 }
 
 // mustMemberFilter compiles one member selector through the only constructor
 // production has, so a row's verdict is the production matcher's and not a
 // test-only reading of it. A compile failure aborts the row - degrading to an
 // unfiltered iterator would assert nothing.
-func mustMemberFilter(t *testing.T, spec config.Spec) *config.Selector {
+func mustMemberFilter(t *testing.T, spec config.SelectorSpec) *config.Selector {
 	t.Helper()
-	sel, err := config.Compile(spec)
+	sel, err := config.CompileSelector(spec)
 	require.NoError(t, err)
 	return &sel
 }
 
 func TestFiltersDuringArchiveIteration(t *testing.T) {
-	// The archive member filter: each row's config.Spec, compiled by
-	// config.Compile and read by admitMember as production does, over every
+	// The archive member filter: each row's config.SelectorSpec, compiled by
+	// config.CompileSelector and read by admitMember as production does, over every
 	// archive format. The rows pin that a member is admitted when it fits the
 	// size limit and matches an include pattern AND no exclude pattern; that a
 	// quoted pattern matches as a literal substring, case-insensitively; and
@@ -246,7 +246,7 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 		name          string
 		baseFile      string
 		maxLen        int
-		filter        config.Spec
+		filter        config.SelectorSpec
 		unpackedFiles []string
 	}{
 		{"Archive with maxSize filter", "one_of_each", 2 * 1024 * 1024, memberSpec(nil, nil), []string{"large_valid.txt", "very_large_but_valid.txt", "black/to_be_blacklisted.blst", "white/to_be_whitelisted.wlst"}},
@@ -282,7 +282,7 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 		name          string
 		filepath      string
 		maxLen        int
-		filter        config.Spec
+		filter        config.SelectorSpec
 		unpackedFiles []string
 	}
 
@@ -319,7 +319,7 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 				name          string
 				filepath      string
 				maxLen        int
-				filter        config.Spec
+				filter        config.SelectorSpec
 				unpackedFiles []string
 			}{
 				name:          fmt.Sprintf("%s (%s)", base.name, ext),
@@ -343,13 +343,13 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 
 // TestArchiveFilterRejectsInvalidPatterns pins the boundary the frozen table
 // stops at: the iterator's filter is constructible only through
-// config.Compile, which refuses what the old literal matcher swallowed - an
+// config.CompileSelector, which refuses what the old literal matcher swallowed - an
 // empty entry (inert then) and an uncompilable regex (a plain literal then).
 // The transitional translation dropped an empty entry before compiling, and the
 // frozen table held rows for the inputs that reached it that way; the
 // translation is gone, so this rejection is the whole story for them.
 func TestArchiveFilterRejectsInvalidPatterns(t *testing.T) {
-	for _, spec := range []config.Spec{
+	for _, spec := range []config.SelectorSpec{
 		{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{""}},
 		{Rule: "member", Subject: "path", IgnoreCase: true, Exclude: []string{""}},
 		{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"temp", ""}},
@@ -358,12 +358,12 @@ func TestArchiveFilterRejectsInvalidPatterns(t *testing.T) {
 		// row's own input.
 		{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"", `temp\.\*`}},
 	} {
-		_, err := config.Compile(spec)
+		_, err := config.CompileSelector(spec)
 		assert.ErrorIs(t, err, config.ErrEmptyPattern, "%+v must not compile into a member filter", spec)
 	}
 
 	// The uncompilable regex is refused by a different error.
-	_, err := config.Compile(config.Spec{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"("}})
+	_, err := config.CompileSelector(config.SelectorSpec{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"("}})
 	assert.Error(t, err, "an uncompilable regex must not compile into a member filter")
 }
 
@@ -372,9 +372,9 @@ func TestArchiveFilterRejectsInvalidPatterns(t *testing.T) {
 // "matches", so a blacklist rejected it and a whitelist admitted it. Patterns
 // now match it like any other subject, inverting both verdicts.
 func TestAdmitMemberEmptyName(t *testing.T) {
-	include, err := config.Compile(config.Spec{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"temp"}})
+	include, err := config.CompileSelector(config.SelectorSpec{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"temp"}})
 	require.NoError(t, err)
-	exclude, err := config.Compile(config.Spec{Rule: "member", Subject: "path", IgnoreCase: true, Exclude: []string{"temp"}})
+	exclude, err := config.CompileSelector(config.SelectorSpec{Rule: "member", Subject: "path", IgnoreCase: true, Exclude: []string{"temp"}})
 	require.NoError(t, err)
 
 	limits := ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 1024, MaxMemberCount: 10}
@@ -393,9 +393,9 @@ func TestArchiveMemberFilterSubject(t *testing.T) {
 		{"sub/notes.txt", "member text\n"},
 		{"sub/data.csv", "a,b\n"},
 	}...)
-	members := func(t *testing.T, spec config.Spec) []string {
+	members := func(t *testing.T, spec config.SelectorSpec) []string {
 		t.Helper()
-		sel, err := config.Compile(spec)
+		sel, err := config.CompileSelector(spec)
 		assert.NoError(t, err)
 		got, _ := walkAll(context.Background(), archiveAt(archive, "members.zip"),
 			ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 10}, &sel)
@@ -405,12 +405,12 @@ func TestArchiveMemberFilterSubject(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{"sub/data.csv", "sub/notes.txt"},
-		members(t, config.Spec{Rule: "member", Subject: "path", Include: []string{"sub/"}}),
+		members(t, config.SelectorSpec{Rule: "member", Subject: "path", Include: []string{"sub/"}}),
 		"subject path sees the directory component")
-	assert.Empty(t, members(t, config.Spec{Rule: "member", Subject: "name", Include: []string{"sub/"}}),
+	assert.Empty(t, members(t, config.SelectorSpec{Rule: "member", Subject: "name", Include: []string{"sub/"}}),
 		"subject name never sees the directory component")
 	assert.Equal(t, []string{"sub/notes.txt"},
-		members(t, config.Spec{Rule: "member", Subject: "name", Include: []string{"notes"}}),
+		members(t, config.SelectorSpec{Rule: "member", Subject: "name", Include: []string{"notes"}}),
 		"subject name matches the base name")
 }
 

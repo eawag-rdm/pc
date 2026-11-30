@@ -130,7 +130,7 @@ func (p *Plan) Scope(s Scope) []PlanEntry {
 // the plan. Every load error is aggregated and named with its rule, so a config
 // author is told all of them at once rather than one per run.
 //
-// A bad include/exclude pattern is reported as a *config.CompileError, which
+// A bad include/exclude pattern is reported as a *config.SelectorError, which
 // errors.As pulls out of the aggregate - callers that want the faulty patterns
 // rather than the message can match on it.
 func Compile(cfg *config.Config, reg Registry) (*Plan, error) {

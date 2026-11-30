@@ -332,16 +332,16 @@ func TestCompileRejectsNilConfig(t *testing.T) {
 
 // TestCompileErrorExposesSelectorFault pins that a pattern fault stays
 // MATCHABLE through the aggregate: callers that want the faulty patterns rather
-// than the message text match *config.CompileError with errors.As.
+// than the message text match *config.SelectorError with errors.As.
 func TestCompileErrorExposesSelectorFault(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: []string{"("}}})
 	_, err := Compile(&cfg, NewRegistry())
 	if err == nil {
 		t.Fatal("an uncompilable pattern must fail the compile")
 	}
-	var compileErr *config.CompileError
+	var compileErr *config.SelectorError
 	if !errors.As(err, &compileErr) {
-		t.Fatalf("the aggregate must stay matchable as *config.CompileError: %v", err)
+		t.Fatalf("the aggregate must stay matchable as *config.SelectorError: %v", err)
 	}
 	if compileErr.Rule != "HasOnlyASCII" || len(compileErr.Faults) == 0 {
 		t.Errorf("the fault must name its rule and its patterns: %+v", compileErr)

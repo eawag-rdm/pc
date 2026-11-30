@@ -53,7 +53,7 @@ func main() {
 		log.Fatalf("Failed to load config: %v", err)
 	}
 	maxCores := pcConfig.General.EffectiveMaxCores()
-	budget := config.Apply(maxCores)
+	budget := config.ApplyMaxCores(maxCores)
 	noun := "cores"
 	if budget == 1 {
 		noun = "core"

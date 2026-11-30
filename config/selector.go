@@ -90,9 +90,9 @@ func ParseSubject(s string) (Subject, error) {
 	}
 }
 
-// Spec is the declarative form of a selector, as it arrives from TOML: strings
+// SelectorSpec is the declarative form of a selector, as it arrives from TOML: strings
 // only, validated by Compile.
-type Spec struct {
+type SelectorSpec struct {
 	Rule       string // rule name, used for error attribution only
 	Subject    string // "name" (default) or "path"
 	IgnoreCase bool
@@ -100,32 +100,32 @@ type Spec struct {
 	Exclude    []string
 }
 
-// Fault is one rejected field of a Spec. It is itself an error, so errors.As
-// pulls it out of a CompileError and errors.Is reaches the sentinel below it.
-type Fault struct {
+// SelectorFault is one rejected field of a SelectorSpec. It is itself an error, so errors.As
+// pulls it out of a SelectorError and errors.Is reaches the sentinel below it.
+type SelectorFault struct {
 	Field string // "include", "exclude" or "subject"
 	Index int    // position in the list, -1 for "subject"
 	Value string
 	Err   error
 }
 
-func (f Fault) Error() string {
+func (f SelectorFault) Error() string {
 	if f.Index < 0 {
 		return fmt.Sprintf("%s %q: %v", f.Field, f.Value, f.Err)
 	}
 	return fmt.Sprintf("%s[%d] %q: %v", f.Field, f.Index, f.Value, f.Err)
 }
 
-func (f Fault) Unwrap() error { return f.Err }
+func (f SelectorFault) Unwrap() error { return f.Err }
 
-// CompileError reports every fault of one rule at once, so a config author sees
+// SelectorError reports every fault of one rule at once, so a config author sees
 // all bad patterns from one run instead of one per run.
-type CompileError struct {
+type SelectorError struct {
 	Rule   string
-	Faults []Fault
+	Faults []SelectorFault
 }
 
-func (e *CompileError) Error() string {
+func (e *SelectorError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "selector for rule %q: ", e.Rule)
 	for i, f := range e.Faults {
@@ -138,7 +138,7 @@ func (e *CompileError) Error() string {
 }
 
 // Unwrap exposes the individual faults to errors.Is and errors.As.
-func (e *CompileError) Unwrap() []error {
+func (e *SelectorError) Unwrap() []error {
 	errs := make([]error, len(e.Faults))
 	for i, f := range e.Faults {
 		errs[i] = f
@@ -188,27 +188,27 @@ type Selector struct {
 	unionOK    bool
 }
 
-// Compile validates and compiles a Spec once, at load. Every pattern is
+// CompileSelector validates and compiles a SelectorSpec once, at load. Every pattern is
 // compiled on its own; all faults of the rule are aggregated into one
-// *CompileError.
+// *SelectorError.
 //
-// Compile is the only legitimate constructor. On error the returned Selector is
+// CompileSelector is the only legitimate constructor. On error the returned Selector is
 // the zero value, which admits EVERYTHING: a caller that ignores the error
 // filters nothing, so the error must reach the operator and stop the load.
-func Compile(spec Spec) (Selector, error) {
+func CompileSelector(spec SelectorSpec) (Selector, error) {
 	var sel Selector
-	var faults []Fault
+	var faults []SelectorFault
 
 	subject, err := ParseSubject(spec.Subject)
 	if err != nil {
-		faults = append(faults, Fault{Field: "subject", Index: -1, Value: spec.Subject, Err: err})
+		faults = append(faults, SelectorFault{Field: "subject", Index: -1, Value: spec.Subject, Err: err})
 	}
 	sel.subject = subject
 	sel.ignoreCase = spec.IgnoreCase
 	sel.include, faults = compileList("include", spec.Include, spec.IgnoreCase, faults)
 	sel.exclude, faults = compileList("exclude", spec.Exclude, spec.IgnoreCase, faults)
 	if len(faults) > 0 {
-		return Selector{}, &CompileError{Rule: spec.Rule, Faults: faults}
+		return Selector{}, &SelectorError{Rule: spec.Rule, Faults: faults}
 	}
 	sel.buildUnion()
 	return sel, nil
@@ -230,7 +230,7 @@ func (s *Selector) buildUnion() {
 	s.unionLits, s.unionOK = lits, true
 }
 
-func compileList(field string, patterns []string, ignoreCase bool, faults []Fault) ([]pattern, []Fault) {
+func compileList(field string, patterns []string, ignoreCase bool, faults []SelectorFault) ([]pattern, []SelectorFault) {
 	if len(patterns) == 0 {
 		return nil, faults
 	}
@@ -238,7 +238,7 @@ func compileList(field string, patterns []string, ignoreCase bool, faults []Faul
 	for i, src := range patterns {
 		p, err := compilePattern(src, ignoreCase)
 		if err != nil {
-			faults = append(faults, Fault{Field: field, Index: i, Value: src, Err: err})
+			faults = append(faults, SelectorFault{Field: field, Index: i, Value: src, Err: err})
 			continue
 		}
 		compiled = append(compiled, p)

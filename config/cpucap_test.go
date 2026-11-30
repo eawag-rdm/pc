@@ -18,17 +18,17 @@ func TestApply(t *testing.T) {
 	start := runtime.GOMAXPROCS(0)
 	defer runtime.GOMAXPROCS(start)
 
-	if got := Apply(1); got != 1 || runtime.GOMAXPROCS(0) != 1 {
-		t.Errorf("Apply(1) settled on %d (GOMAXPROCS %d), want 1", got, runtime.GOMAXPROCS(0))
+	if got := ApplyMaxCores(1); got != 1 || runtime.GOMAXPROCS(0) != 1 {
+		t.Errorf("ApplyMaxCores(1) settled on %d (GOMAXPROCS %d), want 1", got, runtime.GOMAXPROCS(0))
 	}
 	// Above the current budget: ignored, never raised.
-	if got := Apply(1024); got != 1 || runtime.GOMAXPROCS(0) != 1 {
-		t.Errorf("Apply(1024) raised the budget to %d (GOMAXPROCS %d); the cap is a ceiling only", got, runtime.GOMAXPROCS(0))
+	if got := ApplyMaxCores(1024); got != 1 || runtime.GOMAXPROCS(0) != 1 {
+		t.Errorf("ApplyMaxCores(1024) raised the budget to %d (GOMAXPROCS %d); the cap is a ceiling only", got, runtime.GOMAXPROCS(0))
 	}
 	// Nothing to lower (the config defaults before this, so <= 0 is defensive
 	// only): report the budget, leave it where it is - still pinned.
-	if got := Apply(0); got != 1 || runtime.GOMAXPROCS(0) != 1 {
-		t.Errorf("Apply(0) settled on %d (GOMAXPROCS %d), want the unchanged budget 1", got, runtime.GOMAXPROCS(0))
+	if got := ApplyMaxCores(0); got != 1 || runtime.GOMAXPROCS(0) != 1 {
+		t.Errorf("ApplyMaxCores(0) settled on %d (GOMAXPROCS %d), want the unchanged budget 1", got, runtime.GOMAXPROCS(0))
 	}
 }
 
