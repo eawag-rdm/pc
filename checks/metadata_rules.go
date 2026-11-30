@@ -53,8 +53,8 @@ func matchRule(name string, re *regexp.Regexp) MetaRule {
 // titleRe: a publication data package title must read "Data for: ...".
 var titleRe = regexp.MustCompile(`^Data for: \S`)
 
-// TitleFormat checks the title follows "Data for: [title of paper]".
-func TitleFormat() MetaRule { return matchRule("TitleFormat", titleRe) }
+// MetaTitleFormat checks the title follows "Data for: [title of paper]".
+func MetaTitleFormat() MetaRule { return matchRule("TitleFormat", titleRe) }
 
 // Author-format patterns, ported from the CKAN-side validator
 // eaw_schema_validate_author_format.
@@ -64,13 +64,13 @@ var (
 	authorWithoutEmail = regexp.MustCompile(`^[^,]+,\s*.+$`)
 )
 
-// AuthorFormat checks the Eawag position-aware author rules:
+// MetaAuthorFormat checks the Eawag position-aware author rules:
 //   - the first author must be "Lastname, Firstname <email@domain>" or an
 //     institution "Abbrev: Full Name";
 //   - subsequent authors may omit the email ("Lastname, Firstname").
 //
 // It reports the first offending author.
-func AuthorFormat() MetaRule {
+func MetaAuthorFormat() MetaRule {
 	return MetaRule{Name: "AuthorFormat", Fn: func(values []string) string {
 		for i, author := range values {
 			author = strings.TrimSpace(author)
@@ -147,12 +147,12 @@ func parseDate(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// DateExpired checks that a date field, if set, is a valid date in the past -
+// MetaDateExpired checks that a date field, if set, is a valid date in the past -
 // e.g. an embargo that must already have ended. Absent fields pass: the rule
 // is conditional on the field being set. Unparseable values and dates still in
 // the future are reported as distinct problems so the user knows whether to
 // fix the value or wait out the embargo.
-func DateExpired() MetaRule {
+func MetaDateExpired() MetaRule {
 	return MetaRule{Name: "DateExpired", Fn: func(values []string) string {
 		var invalid, future []string
 		for _, v := range values {
