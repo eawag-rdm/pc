@@ -16,6 +16,7 @@ import (
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
+	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	"github.com/eawag-rdm/pc/pkg/output/report"
@@ -459,12 +460,13 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		}
 	}
 
-	var collected collectors.Collected
+	var files []structs.File
 	if err == nil {
-		// File mapping + local path resolution and the metadata mapping work from
-		// the fetched document (no further CKAN calls); the Malformed/Unreadable
-		// failures share the same catalogue mapping as fetch failures.
-		collected, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN)
+		// File mapping + local path resolution work from the fetched document
+		// (no further CKAN calls), as does the metadata mapping below; the
+		// Malformed/Unreadable failures share the same catalogue mapping as
+		// fetch failures.
+		files, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
@@ -482,8 +484,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// whole-analysis deadline: the checks loop stops between files once it
 	// fires, so the spec's hard upper bound holds over the checks phase too -
 	// the handler then maps the expired context to analysis_timeout (504).
-	files := collected.Files
-	res := analysis.Run(ctx, scanLog, *h.pcConfig, h.plan, files, collected.Metadata, nil)
+	res := analysis.Run(ctx, scanLog, *h.pcConfig, h.plan, files, metadata.CkanMetadata(pkg), nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {

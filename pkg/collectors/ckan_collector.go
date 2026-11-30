@@ -11,7 +11,6 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -266,39 +265,34 @@ func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
 	return ckan.New(cc.URL, cc.Verify), nil
 }
 
-// Collected is a fetched CKAN package ready for the checks.
-type Collected struct {
-	Files    []structs.File     // upload resources, resolved to their FileStore paths
-	Metadata *metadata.Metadata // the package's metadata checks
-}
-
 // CollectCkan maps an already-fetched package to its upload files, resolved to
-// their local FileStore paths, and to its metadata. It performs no network IO.
+// their local FileStore paths. It performs no network IO. The caller builds
+// the package's metadata checks itself (metadata.CkanMetadata).
 // Path containment and the missing-on-disk check (spec §5) live in
 // resolveLocalResource; a failure there, a resource URL it cannot map
 // included, carries ErrResourceUnreadable.
-func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig) (Collected, error) {
+func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig) ([]structs.File, error) {
 	if cc == nil {
-		return Collected{}, errCkanSectionMissing
+		return nil, errCkanSectionMissing
 	}
 	if slices.Contains(cc.Missing, "ckan_storage_path") {
-		return Collected{}, fmt.Errorf("ckan_storage_path attribute not found or not a string")
+		return nil, fmt.Errorf("ckan_storage_path attribute not found or not a string")
 	}
 	// Refused up front, even for a package without uploads.
 	if err := checkStorageRoot(cc.StoragePath); err != nil {
-		return Collected{}, err
+		return nil, err
 	}
 
 	files, ids, err := ckanResources(pkg)
 	if err != nil {
-		return Collected{}, err
+		return nil, err
 	}
 	for i, file := range files {
 		localPath, err := resolveLocalResource(file.Path, file.GetDisplayName(), ids[i], cc.StoragePath)
 		if err != nil {
-			return Collected{}, err
+			return nil, err
 		}
 		files[i].Path = localPath
 	}
-	return Collected{Files: files, Metadata: metadata.CkanMetadata(pkg)}, nil
+	return files, nil
 }

@@ -185,12 +185,12 @@ func main() {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		collected, err := collectors.CollectCkan(pkg, generalConfig.CKAN)
+		files, err = collectors.CollectCkan(pkg, generalConfig.CKAN)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		files, metadataResult = collected.Files, collected.Metadata
+		metadataResult = metadata.CkanMetadata(pkg)
 
 	} else {
 		outputError("collector_error", "Unknown collector")

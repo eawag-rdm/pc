@@ -100,8 +100,7 @@ func TestCkanCollectorRelPath(t *testing.T) {
 		{"url_type": "upload", "name": "data file.csv", "url": resURL(namedID, "data%20file.csv"), "size": float64(5)},
 		{"url_type": "upload", "name": "", "url": resURL(unnamedID, "blob.csv"), "size": float64(5)},
 	})
-	collected, err := CollectCkan(pkg, &config.CKANConfig{StoragePath: root})
-	files := collected.Files
+	files, err := CollectCkan(pkg, &config.CKANConfig{StoragePath: root})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
