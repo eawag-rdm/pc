@@ -66,9 +66,9 @@ func TestFormatter_FormatResults_WithIssues(t *testing.T) {
 		"Location: test/path\n",
 		"Files scanned: 10\n",
 		"❌ Found 3 issues:\n",
-		"📄 test1.txt (2 issues):\n  • TestCheck1 (2 occurrences):\n    - Test issue 1\n    - Test issue 2\n",
-		"📄 sub/test2.txt (1 issue):\n  • Different issue\n",
-		"=== Summary ===\nTotal issues: 3\nFiles with issues: 2/10\nFile issues: 3\nRepository issues: 0\nMetadata issues: 0\n",
+		"📄 test1.txt (2 issues):\n  • TestCheck1 (2 occurrences):\n    - [Should fix] Test issue 1\n    - [Should fix] Test issue 2\n",
+		"📄 sub/test2.txt (1 issue):\n  • [Should fix] Different issue\n",
+		"=== Summary ===\nTotal issues: 3\nBy priority: Must fix 0, Should fix 3, Recommended to fix 0\nFiles with issues: 2/10\nFile issues: 3\nRepository issues: 0\nMetadata issues: 0\n",
 		"  • TestCheck1: 2\n  • TestCheck2: 1\n",
 	} {
 		if !strings.Contains(result, want) {
@@ -103,11 +103,11 @@ func TestFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
 
 	at := -1
 	for _, want := range []string{
-		"📄 a/data.zip (1 issue):\n  • a zip\n",
-		"📄 a/data.zip > readme.txt (1 issue):\n  • a readme\n",
-		"📄 a/notes.txt (1 issue):\n  • a notes\n",
-		"📄 b/data.zip > readme.txt (1 issue):\n  • b readme\n",
-		"📄 b/notes.txt (1 issue):\n  • b notes\n",
+		"📄 a/data.zip (1 issue):\n  • [Should fix] a zip\n",
+		"📄 a/data.zip > readme.txt (1 issue):\n  • [Should fix] a readme\n",
+		"📄 a/notes.txt (1 issue):\n  • [Should fix] a notes\n",
+		"📄 b/data.zip > readme.txt (1 issue):\n  • [Should fix] b readme\n",
+		"📄 b/notes.txt (1 issue):\n  • [Should fix] b notes\n",
 	} {
 		i := strings.Index(result, want)
 		if i < 0 {
@@ -148,10 +148,10 @@ func TestFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 	}
 
 	// Two rules of the same check are counted separately.
-	if !strings.Contains(result, "• zeta-rule: 2") {
+	if !strings.Contains(result, "• zeta-rule (Should fix): 2") {
 		t.Errorf("Expected zeta-rule count of 2, got: %s", result)
 	}
-	if !strings.Contains(result, "• alpha-rule: 1") {
+	if !strings.Contains(result, "• alpha-rule (Should fix): 1") {
 		t.Errorf("Expected alpha-rule count of 1, got: %s", result)
 	}
 
@@ -163,7 +163,7 @@ func TestFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 	if strings.Contains(result, "• : 1") {
 		t.Errorf("A rule-less message must not produce a rule line, got: %s", result)
 	}
-	if got := strings.Count(result, "-rule: "); got != 2 {
+	if got := strings.Count(result, "-rule (Should fix): "); got != 2 {
 		t.Errorf("Expected exactly 2 rule lines, got %d: %s", got, result)
 	}
 
@@ -196,9 +196,9 @@ func TestFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 
 	for _, want := range []string{
 		"❌ Found 3 issues:\n",
-		"📄 repository (1 issue):\n  • File issue\n",
-		"📁 Repository Issues:\n  • Repository issue\n",
-		"🏷  Metadata Issues:\n  • Metadata issue\n",
+		"📄 repository (1 issue):\n  • [Should fix] File issue\n",
+		"📁 Repository Issues:\n  • [Should fix] Repository issue\n",
+		"🏷  Metadata Issues:\n  • [Must fix] Metadata issue\n",
 		"Files with issues: 1/5\nFile issues: 1\nRepository issues: 1\nMetadata issues: 1\n",
 	} {
 		if !strings.Contains(result, want) {
@@ -411,8 +411,8 @@ func TestFormatter_FormatResults_LongMessagesInFull(t *testing.T) {
 	result := render("test/path", messages, nil, []model.File{file})
 
 	for _, want := range []string{
-		"  • Multi (2 occurrences):\n    - " + long + "\n    - " + long + "c\n",
-		"  • " + long + "\n",
+		"  • Multi (2 occurrences):\n    - [Should fix] " + long + "\n    - [Should fix] " + long + "c\n",
+		"  • [Should fix] " + long + "\n",
 	} {
 		if !strings.Contains(result, want) {
 			t.Errorf("Expected %q, got: %s", want, result)

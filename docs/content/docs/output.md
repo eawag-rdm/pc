@@ -165,10 +165,10 @@ If pc cannot produce a result, it prints a small JSON object with `error` and `t
 The blocks, from top to bottom:
 
 1. **Header.** The location and the number of files.
-2. **Findings per file.** Archive members are written as `archive > member`. Several findings of one check in one file are grouped.
+2. **Findings per file.** Each finding starts with its priority in square brackets, e.g. `[Must fix]`. Archive members are written as `archive > member`. Several findings of one check in one file are grouped.
 3. **Repository Issues.** Findings for the package as a whole.
 4. **What the rules mean.** The `message` of each rule that has findings and a message.
-5. **Summary.** The counts of `summary`, then findings per check ("Issue types") and per rule.
+5. **Summary.** The counts of `summary` with the findings per priority, then findings per check ("Issue types") and per rule with the rule's priority.
 6. **Skipped.** Each skip with its check in square brackets and the reason.
 7. **Diagnostics.** Only when there are warnings or errors.
 

@@ -5,46 +5,46 @@ Files scanned: 12
 ❌ Found 15 issues:
 
 📄 a/data.zip (1 issue):
-  • File name 'data.zip' is too generic
+  • [Recommended to fix] File name 'data.zip' is too generic
 
 📄 a/data.zip > readme.txt (1 issue):
-  • Found keyword 'password' in line 1
+  • [Should fix] Found keyword 'password' in line 1
 
 📄 a/notes.txt (2 issues):
-  • Found keyword 'password' in line 3
-  • File name 'notes.txt' does not follow the naming convention
+  • [Should fix] Found keyword 'password' in line 3
+  • [Recommended to fix] File name 'notes.txt' does not follow the naming convention
 
 📄 b/data.zip (1 issue):
-  • File name 'data.zip' is too generic
+  • [Recommended to fix] File name 'data.zip' is too generic
 
 📄 b/data.zip > config/.env (1 issue):
-  • Possible secret detected: generic-api-key (line 1)
+  • [Must fix] Possible secret detected: generic-api-key (line 1)
 
 📄 b/data.zip > readme.txt (1 issue):
-  • Found keyword 'token' in line 2
+  • [Must fix] Found keyword 'token' in line 2
 
 📄 b/notes.txt (1 issue):
-  • Found keyword 'secret' in line 7
+  • [Should fix] Found keyword 'secret' in line 7
 
 📄 readme.txt (1 issue):
-  • Found keyword 'todo' in line 5
+  • [Should fix] Found keyword 'todo' in line 5
 
 📄 repository (1 issue):
-  • File name 'repository' has no extension
+  • [Recommended to fix] File name 'repository' has no extension
 
 >>> KNOWN FLAW: two CKAN resources named results.csv have the same label; only the order tells them apart.
 📄 results.csv (1 issue):
-  • Found keyword 'confidential' in line 4
+  • [Should fix] Found keyword 'confidential' in line 4
 
 📄 results.csv (1 issue):
-  • Found keyword 'internal' in line 9
+  • [Should fix] Found keyword 'internal' in line 9
 
 📁 Repository Issues:
-  • No ReadMe file found in the package.
+  • [Must fix] No ReadMe file found in the package.
 
 🏷  Metadata Issues:
-  • package "pkg-one", field "author": required, but not set
-  • resource "results.csv", field "restricted_level": must be "public", got: private
+  • [Must fix] package "pkg-one", field "author": required, but not set
+  • [Must fix] resource "results.csv", field "restricted_level": must be "public", got: private
 
 What the rules mean:
   • keywords: Sensitive words were found. Remove or anonymise them before you publish.
@@ -54,6 +54,7 @@ What the rules mean:
 
 === Summary ===
 Total issues: 15
+By priority: Must fix 5, Should fix 6, Recommended to fix 4
 Files with issues: 8/12
 File issues: 12
 Repository issues: 1
@@ -67,11 +68,11 @@ Issue types:
   • IsValidName: 4
 
 Rules:
-  • keywords: 7
-  • keywords-strict: 1
-  • names: 4
-  • readme: 1
-  • secrets: 1
+  • keywords (Should fix): 7
+  • keywords-strict (Must fix): 1
+  • names (Recommended to fix): 4
+  • readme (Must fix): 1
+  • secrets (Must fix): 1
 
 ⏭️  Skipped:
   • a/data.zip > secret.txt [IsFreeOfKeywords]: Skipped content scan of archive member: member could not be read.

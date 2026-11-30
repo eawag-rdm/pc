@@ -299,8 +299,8 @@ func TestScanFindsResults(t *testing.T) {
 		{"json", []string{"-json"}, checkJSON},
 		{"plain", []string{"-plain"}, func(t *testing.T, stdout []byte) {
 			for _, want := range []string{
-				"📄 test.go (1 issue):\n  • " + keywordHit + "\n",
-				"📁 Repository Issues:\n  • " + noReadme + "\n",
+				"📄 test.go (1 issue):\n  • [Should fix] " + keywordHit + "\n",
+				"📁 Repository Issues:\n  • [Should fix] " + noReadme + "\n",
 				"Total issues: 2\n",
 			} {
 				if !strings.Contains(string(stdout), want) {

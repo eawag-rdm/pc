@@ -58,12 +58,12 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 			group := file.Findings[i:j]
 			i = j
 			if len(group) == 1 {
-				output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(group[0].Message)))
+				output.WriteString(fmt.Sprintf("  • %s\n", line(group[0])))
 				continue
 			}
 			output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", pcoutput.TermSafe(group[0].Check), len(group)))
 			for _, finding := range group {
-				output.WriteString(fmt.Sprintf("    - %s\n", pcoutput.TermSafe(finding.Message)))
+				output.WriteString(fmt.Sprintf("    - %s\n", line(finding)))
 			}
 		}
 		output.WriteString("\n")
@@ -72,7 +72,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	if len(r.Repository.Findings) > 0 {
 		output.WriteString("📁 Repository Issues:\n")
 		for _, finding := range r.Repository.Findings {
-			output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(finding.Message)))
+			output.WriteString(fmt.Sprintf("  • %s\n", line(finding)))
 		}
 		output.WriteString("\n")
 	}
@@ -81,7 +81,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 		output.WriteString("🏷  Metadata Issues:\n")
 		for _, entity := range r.Metadata {
 			for _, finding := range entity.Findings {
-				output.WriteString(fmt.Sprintf("  • %s\n", pcoutput.TermSafe(finding.Message)))
+				output.WriteString(fmt.Sprintf("  • %s\n", line(finding)))
 			}
 		}
 		output.WriteString("\n")
@@ -107,6 +107,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	// Summary footer
 	output.WriteString("=== Summary ===\n")
 	output.WriteString(fmt.Sprintf("Total issues: %d\n", totalIssues))
+	output.WriteString(fmt.Sprintf("By priority: %s\n", pcoutput.PriorityCounts(s.ByPriority, nil)))
 	output.WriteString(fmt.Sprintf("Files with issues: %d/%d\n", s.FilesWithFindings, s.Files))
 	output.WriteString(fmt.Sprintf("File issues: %d\n", s.FileFindings))
 	output.WriteString(fmt.Sprintf("Repository issues: %d\n", s.RepositoryFindings))
@@ -127,7 +128,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	if len(r.Rules) > 0 {
 		output.WriteString("\nRules:\n")
 		for _, rc := range r.Rules {
-			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(rc.Rule), rc.Findings))
+			output.WriteString(fmt.Sprintf("  • %s (%s): %d\n", pcoutput.TermSafe(rc.Rule), rc.Priority.Label(), rc.Findings))
 		}
 	}
 
@@ -183,6 +184,11 @@ func writeDiagnosticsSection(output *strings.Builder, r *report.Report) {
 			fmt.Fprintf(output, "%s%s\n", level.prefix, pcoutput.TermSafe(n.Message))
 		}
 	}
+}
+
+// line is a finding as one line: its priority, then its message.
+func line(f report.Finding) string {
+	return "[" + f.Priority.Label() + "] " + pcoutput.TermSafe(f.Message)
 }
 
 // plural is "<n> <noun>", with an s unless n is 1.
