@@ -9,7 +9,7 @@
  
 :root{
   --bg:#e9edf1; --sheet:#ffffff; --ink:#0f1a24; --dim:#4d5b68; --hair:#0f1a2426;
-  --mark:#ffd21f; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0;
+  --mark:#ffd21f; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0; --warn:#9a5b00;
   --disp:"Red Hat Display","Avenir Next","Segoe UI",system-ui,sans-serif;
   --body:"Red Hat Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
@@ -18,12 +18,12 @@
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
-  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5;
+  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --warn:#f2b84b;
   color-scheme:dark;
 }}
 :root[data-theme=dark]{
   --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
-  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5;
+  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --warn:#f2b84b;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
@@ -51,6 +51,10 @@ h2{font:900 clamp(1.4rem,2.4vw,1.9rem)/1.1 var(--disp);letter-spacing:-.02em;mar
 .sum b{display:block;font:900 1.9rem/1.1 var(--disp);letter-spacing:-.02em}
 .sum span{display:block;font:700 .7rem/1.3 var(--body);letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
 .sum .f b{color:var(--find)}.sum .s b{color:var(--skip)}.sum .z b{color:var(--dim)}
+ 
+.sum.pri{margin-top:calc(-1 * clamp(20px,3vw,32px));border-top:0}
+.sum .p0 b,.pr.p0{color:var(--find)}.sum .p1 b,.pr.p1{color:var(--warn)}
+.pr{font:600 .68rem var(--body);letter-spacing:.05em;text-transform:uppercase;font-style:normal;padding:1px 6px;margin-left:.6em;border:1.5px solid currentColor;color:var(--dim);white-space:nowrap}
 
  
 .bed{border:2px solid var(--ink);background:var(--sheet);min-width:0}
@@ -155,7 +159,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <header>
   <span class="logo">pc<small>Package Checker</small></span>
   <div class="hd">
-    <div class="stamp">Generated on 2026-11-27 13:52:52</div>
+    <div class="stamp">Generated on 2026-11-30 20:18:54</div>
     <button type="button" class="sbtn" id="theme">Theme: auto</button>
   </div>
 </header>
@@ -163,6 +167,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <main>
 <h1>Package Checker Scanner Report</h1>
 <ul class="sum" id="sum" aria-label="Summary"></ul>
+<ul class="sum pri" id="pri" aria-label="Findings by priority"></ul>
 
 <div class="bed" id="bed" aria-label="The files of this report, with what pc found in each">
   <div class="bedhead">
@@ -205,14 +210,28 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <script>
 
 const scanData = {
-  "timestamp": "2026-11-27T13:52:52Z",
+  "timestamp": "2026-11-30T20:18:54Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
     "file_findings": 7,
     "repository_findings": 1,
     "metadata_findings": 0,
-    "files_skipped": 1
+    "files_skipped": 1,
+    "by_priority": [
+      {
+        "priority": "must",
+        "findings": 2
+      },
+      {
+        "priority": "should",
+        "findings": 5
+      },
+      {
+        "priority": "recommended",
+        "findings": 1
+      }
+    ]
   },
   "files": [
     {
@@ -224,6 +243,7 @@ const scanData = {
           "rules": [
             "no-special-chars"
           ],
+          "priority": "should",
           "message": "File name contains invalid character: '('"
         }
       ],
@@ -247,6 +267,7 @@ const scanData = {
           "rules": [
             "ascii-names"
           ],
+          "priority": "should",
           "message": "File name contains non-ASCII character: ü"
         }
       ],
@@ -262,6 +283,7 @@ const scanData = {
           "rules": [
             "no-whitespace"
           ],
+          "priority": "should",
           "message": "File name contains spaces."
         }
       ],
@@ -277,6 +299,7 @@ const scanData = {
           "rules": [
             "sensitive-content"
           ],
+          "priority": "should",
           "message": "Hardcoded file paths detected 'C:\\Users\\'"
         },
         {
@@ -284,6 +307,7 @@ const scanData = {
           "rules": [
             "sensitive-content"
           ],
+          "priority": "should",
           "message": "Administrative accounts detected 'admin'"
         }
       ],
@@ -298,6 +322,7 @@ const scanData = {
           "rules": [
             "no-junk-files"
           ],
+          "priority": "recommended",
           "message": "File or Folder has an invalid name: .Rhistory"
         }
       ],
@@ -312,6 +337,7 @@ const scanData = {
           "rules": [
             "secret-scan"
           ],
+          "priority": "must",
           "message": "Possible secret detected: github-pat (line 5)"
         }
       ],
@@ -325,6 +351,7 @@ const scanData = {
         "rules": [
           "readme-present"
         ],
+        "priority": "must",
         "message": "No ReadMe file at the top level of the repository."
       }
     ],
@@ -365,40 +392,47 @@ const scanData = {
     {
       "rule": "ascii-names",
       "check": "HasOnlyASCII",
+      "priority": "should",
       "findings": 1,
       "message": "Use only ASCII letters, digits, dashes and underscores in names."
     },
     {
       "rule": "no-junk-files",
       "check": "IsValidName",
+      "priority": "recommended",
       "findings": 1,
       "message": "Delete tool and editor files before you publish the package."
     },
     {
       "rule": "no-special-chars",
       "check": "HasFileNameSpecialChars",
+      "priority": "should",
       "findings": 1
     },
     {
       "rule": "no-whitespace",
       "check": "HasNoWhiteSpace",
+      "priority": "should",
       "findings": 1
     },
     {
       "rule": "readme-present",
       "check": "HasReadme",
+      "priority": "must",
       "findings": 1,
       "message": "Every package needs a readme at the top level that explains its files."
     },
     {
       "rule": "secret-scan",
       "check": "IsFreeOfSecrets",
+      "priority": "must",
       "findings": 1,
       "message": "Remove the credential from the file and revoke it with its issuer."
     },
     {
       "rule": "sensitive-content",
       "check": "IsFreeOfKeywords",
+      "priority": "should",
       "findings": 2
     }
   ],
@@ -426,6 +460,17 @@ const repository = scanData.repository || {};
 const summary = scanData.summary || {};
 const checks = list(scanData.checks);
 const rules = list(scanData.rules);
+
+
+const priorities = list([{"priority":"must","label":"Must fix"},{"priority":"should","label":"Should fix"},{"priority":"recommended","label":"Recommended to fix"}]);
+const priorityRank = new Map(priorities.map((level, i) => [level.priority, i]));
+
+
+function priorityHtml(name) {
+  const i = priorityRank.get(name);
+  if (i === undefined) return '';
+  return '<em class="pr p' + i + '">' + escapeHtml(priorities[i].label) + '</em>';
+}
 
 
 const ruleMessages = new Map();
@@ -552,7 +597,7 @@ function allRows() {
 
 function findingHtml(finding, head) {
   const names = list(finding.rules);
-  let html = '<li class="f"><i>finding</i><div>' + head + '<span>' + escapeHtml(finding.message) + '</span>';
+  let html = '<li class="f"><i>finding</i><div>' + head + priorityHtml(finding.priority) + '<span>' + escapeHtml(finding.message) + '</span>';
   if (names.length) html += '<span class="rl">' + escapeHtml('Rules: ' + names.join(', ')) + '</span>';
   names.forEach(name => {
     if (ruleMessages.has(name)) {
@@ -764,7 +809,7 @@ function sectionHtml(name) {
       return html || '<p class="none">No checks reported a finding.</p>';
     case 'rules':
       rules.forEach((rule, n) => {
-        html += lazyGroup('rule', n, '<span><b>' + escapeHtml(rule.rule) + '</b><code>' + escapeHtml(rule.check) + '</code></span>' +
+        html += lazyGroup('rule', n, '<span><b>' + escapeHtml(rule.rule) + '</b><code>' + escapeHtml(rule.check) + '</code>' + priorityHtml(rule.priority) + '</span>' +
           countTag(rule.findings) + (rule.message ? '<span class="rmsg">' + escapeHtml(rule.message) + '</span>' : ''));
       });
       return html || '<p class="none">No rule findings.</p>';
@@ -817,6 +862,11 @@ function drawSummary() {
   $('sum').innerHTML = stats.map(stat =>
     '<li class="' + (stat[1] ? stat[2] : 'z') + '"><b>' + stat[1] + '</b><span>' + stat[0] + '</span></li>'
   ).join('');
+  $('pri').innerHTML = list(summary.by_priority).filter(count => priorityRank.has(count.priority)).map(count => {
+    const i = priorityRank.get(count.priority);
+    return '<li class="' + (count.findings ? 'p' + i : 'z') + '"><b>' + Number(count.findings) + '</b><span>' +
+      escapeHtml(priorities[i].label) + '</span></li>';
+  }).join('');
   $('n-checks').textContent = checks.length;
   $('n-rules').textContent = rules.length;
   $('n-metadata').textContent = list(scanData.metadata).length;

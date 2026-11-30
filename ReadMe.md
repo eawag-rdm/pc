@@ -54,7 +54,9 @@ Both binaries share one `pc.toml` (template: `pc.toml.example`):
 
 - `[general]` - scan/memory limits (both)
 - `[[rule]]` - one named instance of a check: `name`, `check`, and
-  `include`/`exclude` **regex** patterns selecting the files it runs on (both).
+  `include`/`exclude` **regex** patterns selecting the files it runs on (both);
+  optional `priority` (`must` / `should` / `recommended`, default `should`), `message`,
+  `scope`, `subject`, `ignoreCase`, `enabled` and `[[rule.params]]`. See docs: [Rules](docs/content/docs/rules.md).
   A rule for `IsFreeOfKeywords`, `IsValidName` and `HasReadme` is required; one
   for `IsFreeOfSecrets` is optional and turns on the betterleaks secret scan
   (the CLI needs the scanner on PATH or a path given in `binary`; the Docker

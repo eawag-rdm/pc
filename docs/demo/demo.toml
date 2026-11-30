@@ -29,6 +29,7 @@
 #   ignoreCase true = case-insensitive patterns (default false)
 #   enabled    false = the rule does not run (default true)
 #   message    text shown with the rule's findings in every output (default none)
+#   priority   level of the rule's findings: must | should | recommended (default should)
 #
 # Patterns are RE2 regexes, matched unanchored and case-sensitively unless
 # ignoreCase is set. keywords/disallowed_names/readme_names are literal
@@ -126,21 +127,24 @@ collector = "LocalCollector"
 
 [[rule]]
 # Non-ASCII characters in folder and file names
-name    = "ascii-names"
-check   = "HasOnlyASCII"
-message = "Use only ASCII letters, digits, dashes and underscores in names."
+name     = "ascii-names"
+check    = "HasOnlyASCII"
+priority = "should"
+message  = "Use only ASCII letters, digits, dashes and underscores in names."
 
 [[rule]]
 # White spaces in archive member names
-name  = "no-whitespace"
-check = "HasNoWhiteSpace"
+name     = "no-whitespace"
+check    = "HasNoWhiteSpace"
+priority = "should"
 
 [[rule]]
 # Sensitive keywords in file contents (keywords = literal strings, case-insensitive);
 # secrets (credentials, keys, tokens) are found by the IsFreeOfSecrets rule instead.
 # One rule, several [[rule.params]] groups: each group reports with its own info.
-name  = "sensitive-content"
-check = "IsFreeOfKeywords"
+name     = "sensitive-content"
+check    = "IsFreeOfKeywords"
+priority = "should"
   [[rule.params]]
   keywords = ["/home/", "/Users/", "C:\\Users\\", "Q:"]
   info     = "Hardcoded file paths detected"
@@ -151,9 +155,10 @@ check = "IsFreeOfKeywords"
 [[rule]]
 # Secret scan of file contents via the bundled betterleaks binary.
 # Runs unless enabled = false, as set here; without this rule the scan is off.
-name    = "secret-scan"
-check   = "IsFreeOfSecrets"
-message = "Remove the credential from the file and revoke it with its issuer."
+name     = "secret-scan"
+check    = "IsFreeOfSecrets"
+priority = "must"
+message  = "Remove the credential from the file and revoke it with its issuer."
   [rule.params]
   # scanner executable (name in PATH or absolute path)
   binary = "betterleaks"
@@ -166,13 +171,15 @@ message = "Remove the credential from the file and revoke it with its issuer."
 
 [[rule]]
 # Invalid/special characters in file names
-name  = "no-special-chars"
-check = "HasFileNameSpecialChars"
+name     = "no-special-chars"
+check    = "HasFileNameSpecialChars"
+priority = "should"
 
 [[rule]]
 # File names too long
-name  = "name-length"
-check = "IsFileNameTooLong"
+name     = "name-length"
+check    = "IsFileNameTooLong"
+priority = "recommended"
   [rule.params]
   # max bytes of the last path component (default 64)
   maxLength = 64
@@ -180,15 +187,17 @@ check = "IsFileNameTooLong"
 [[rule]]
 # A top-level readme must be present; which filenames count is the check's
 # built-in default list (readme_names overrides it). ReadMeContainsTOC reads this rule.
-name    = "readme-present"
-check   = "HasReadme"
-message = "Every package needs a readme at the top level that explains its files."
+name     = "readme-present"
+check    = "HasReadme"
+priority = "must"
+message  = "Every package needs a readme at the top level that explains its files."
 
 [[rule]]
 # Disallowed file/folder names (literal strings, exact or suffix match)
-name    = "no-junk-files"
-check   = "IsValidName"
-message = "Delete tool and editor files before you publish the package."
+name     = "no-junk-files"
+check    = "IsValidName"
+priority = "recommended"
+message  = "Delete tool and editor files before you publish the package."
   [rule.params]
   disallowed_names = [
       ".Rhistory", ".RData",

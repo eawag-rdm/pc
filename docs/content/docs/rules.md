@@ -48,6 +48,7 @@ This rule runs the keyword check on every file and every archive member. It has 
 | `ignoreCase` | bool | `false` | Match the patterns without regard to case. |
 | `enabled` | bool | `true` | `false` stops the rule from running. It is still validated. |
 | `message` | string | none | Text for the depositor, shown with the rule's findings in every output. |
+| `priority` | string | `"should"` | How urgent the rule's findings are: `"must"`, `"should"` or `"recommended"`. See [The priority](#the-priority). |
 | `[[rule.params]]` | table | none | The check's own parameters. Repeat the table for several groups. `[rule.params]` with single brackets is the same for one group. |
 
 Which parameters a check takes is listed with each check under [Checks](../checks/).
@@ -109,12 +110,13 @@ To limit a rule to one folder, match on the path. This rule is a second rule of 
 
 ```toml {title="pc.toml"}
 [[rule]]
-name    = "script-paths"
-check   = "IsFreeOfKeywords"
-scope   = ["file"]
-subject = "path"
-include = ["^scripts/"]
-message = "Use paths relative to the package in scripts."
+name     = "script-paths"
+check    = "IsFreeOfKeywords"
+priority = "recommended"
+scope    = ["file"]
+subject  = "path"
+include  = ["^scripts/"]
+message  = "Use paths relative to the package in scripts."
   [[rule.params]]
   keywords = ["data/raw/"]
   info     = "Path outside the package"
@@ -132,6 +134,7 @@ Added to the demo configuration, it reports one more finding:
       "rules": [
         "script-paths"
       ],
+      "priority": "recommended",
       "message": "Path outside the package 'data/raw/'"
     }
   ],
@@ -204,9 +207,28 @@ In the JSON the message is part of the rule's entry in `rules`. The demo configu
 
 `message` is fixed text for the whole rule. The text of each single finding comes from the check and cannot be changed, except for the `info` of a keyword group.
 
-{{< note kind="plan" title="Planned: priority" >}}
-A `priority` per rule is planned, so that a depositor can tell what blocks publication from what is advice. It is not available yet: pc refuses a rule with a `priority` key as an unknown key. The level names are not decided.
-{{< /note >}}
+## The priority
+
+`priority` tells the depositor how urgent the rule's findings are, so that they can tell what blocks publication from what is advice. There are three levels, most urgent first:
+
+| Value | Shown as |
+|---|---|
+| `"must"` | Must fix |
+| `"should"` | Should fix |
+| `"recommended"` | Recommended to fix |
+
+```toml
+[[rule]]
+name     = "secret-scan"
+check    = "IsFreeOfSecrets"
+priority = "must"
+```
+
+- A rule without `priority` is `"should"`, and so are the built-in `default:` rules.
+- The priority belongs to the rule, not to the check. Two rules of one check can have different priorities.
+- A finding that several rules produced has the most urgent of their priorities.
+- Every output shows the priority with each finding and counts the findings per priority. The order of the findings does not change. See [Output format](../output/#priority).
+- Two rules that differ only in their `priority` are still the same rule, and pc refuses them.
 
 ## Switching a rule off
 
@@ -219,6 +241,7 @@ If a check has another rule that is enabled, the check still runs with that rule
 pc compiles all rules before it scans a file. It stops with an error that names each faulty rule if it finds:
 
 - an unknown key, or a value of the wrong type;
+- a `priority` other than `"must"`, `"should"` or `"recommended"`, an empty one included;
 - an unknown check, an unknown scope, or a scope the check does not serve;
 - a pattern that does not compile;
 - a parameter the check does not know;

@@ -5,27 +5,27 @@ Files scanned: 9
 ❌ Found 8 issues:
 
 📄 docs/report final (2).pdf (1 issue):
-  • File name contains invalid character: '('
+  • [Should fix] File name contains invalid character: '('
 
 📄 Messdaten_Zürichsee.csv (1 issue):
-  • File name contains non-ASCII character: ü
+  • [Should fix] File name contains non-ASCII character: ü
 
 📄 raw.zip > ctd/cast 02 copy.csv (1 issue):
-  • File name contains spaces.
+  • [Should fix] File name contains spaces.
 
 📄 raw.zip > ctd/export_log.txt (2 issues):
   • IsFreeOfKeywords (2 occurrences):
-    - Hardcoded file paths detected 'C:\Users\'
-    - Administrative accounts detected 'admin'
+    - [Should fix] Hardcoded file paths detected 'C:\Users\'
+    - [Should fix] Administrative accounts detected 'admin'
 
 📄 scripts/.Rhistory (1 issue):
-  • File or Folder has an invalid name: .Rhistory
+  • [Recommended to fix] File or Folder has an invalid name: .Rhistory
 
 📄 scripts/upload.py (1 issue):
-  • Possible secret detected: github-pat (line 5)
+  • [Must fix] Possible secret detected: github-pat (line 5)
 
 📁 Repository Issues:
-  • No ReadMe file at the top level of the repository.
+  • [Must fix] No ReadMe file at the top level of the repository.
 
 What the rules mean:
   • ascii-names: Use only ASCII letters, digits, dashes and underscores in names.
@@ -35,6 +35,7 @@ What the rules mean:
 
 === Summary ===
 Total issues: 8
+By priority: Must fix 2, Should fix 5, Recommended to fix 1
 Files with issues: 5/9
 File issues: 7
 Repository issues: 1
@@ -51,13 +52,13 @@ Issue types:
   • IsValidName: 1
 
 Rules:
-  • ascii-names: 1
-  • no-junk-files: 1
-  • no-special-chars: 1
-  • no-whitespace: 1
-  • readme-present: 1
-  • secret-scan: 1
-  • sensitive-content: 2
+  • ascii-names (Should fix): 1
+  • no-junk-files (Recommended to fix): 1
+  • no-special-chars (Should fix): 1
+  • no-whitespace (Should fix): 1
+  • readme-present (Must fix): 1
+  • secret-scan (Must fix): 1
+  • sensitive-content (Should fix): 2
 
 ⏭️  Skipped:
   • docs/report final (2).pdf [IsFreeOfKeywords]: Skipped content scan of file: PDF contains no extractable text.

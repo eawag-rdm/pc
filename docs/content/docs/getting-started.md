@@ -75,6 +75,7 @@ This is the output:
 - A **finding** is something a check reports, for example a space in a file name. Each finding belongs to a file, to an archive member (written `raw.zip > ctd/export_log.txt`) or to the package as a whole.
 - A **skipped** entry means that a check could not read a file, for example a PDF without text. pc lists the file with the reason. A skipped file is not counted as clean.
 - **Rules** are the names from `pc.toml`. Each finding names the rule that produced it. If a rule has a `message`, pc prints it under "What the rules mean".
+- The **priority** in square brackets, such as `[Must fix]`, says how urgent a finding is. Each rule sets it in `pc.toml`.
 
 pc exits with status 0 when the scan completed, also when it found problems. See [exit codes](../cli/#exit-codes).
 

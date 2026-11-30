@@ -1,12 +1,26 @@
 {
-  "timestamp": "2026-11-27T13:52:52Z",
+  "timestamp": "2026-11-30T20:18:54Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
     "file_findings": 7,
     "repository_findings": 1,
     "metadata_findings": 0,
-    "files_skipped": 1
+    "files_skipped": 1,
+    "by_priority": [
+      {
+        "priority": "must",
+        "findings": 2
+      },
+      {
+        "priority": "should",
+        "findings": 5
+      },
+      {
+        "priority": "recommended",
+        "findings": 1
+      }
+    ]
   },
   "files": [
     {
@@ -18,6 +32,7 @@
           "rules": [
             "no-special-chars"
           ],
+          "priority": "should",
           "message": "File name contains invalid character: '('"
         }
       ],
@@ -41,6 +56,7 @@
           "rules": [
             "ascii-names"
           ],
+          "priority": "should",
           "message": "File name contains non-ASCII character: ü"
         }
       ],
@@ -56,6 +72,7 @@
           "rules": [
             "no-whitespace"
           ],
+          "priority": "should",
           "message": "File name contains spaces."
         }
       ],
@@ -71,6 +88,7 @@
           "rules": [
             "sensitive-content"
           ],
+          "priority": "should",
           "message": "Hardcoded file paths detected 'C:\\Users\\'"
         },
         {
@@ -78,6 +96,7 @@
           "rules": [
             "sensitive-content"
           ],
+          "priority": "should",
           "message": "Administrative accounts detected 'admin'"
         }
       ],
@@ -92,6 +111,7 @@
           "rules": [
             "no-junk-files"
           ],
+          "priority": "recommended",
           "message": "File or Folder has an invalid name: .Rhistory"
         }
       ],
@@ -106,6 +126,7 @@
           "rules": [
             "secret-scan"
           ],
+          "priority": "must",
           "message": "Possible secret detected: github-pat (line 5)"
         }
       ],
@@ -119,6 +140,7 @@
         "rules": [
           "readme-present"
         ],
+        "priority": "must",
         "message": "No ReadMe file at the top level of the repository."
       }
     ],
@@ -159,40 +181,47 @@
     {
       "rule": "ascii-names",
       "check": "HasOnlyASCII",
+      "priority": "should",
       "findings": 1,
       "message": "Use only ASCII letters, digits, dashes and underscores in names."
     },
     {
       "rule": "no-junk-files",
       "check": "IsValidName",
+      "priority": "recommended",
       "findings": 1,
       "message": "Delete tool and editor files before you publish the package."
     },
     {
       "rule": "no-special-chars",
       "check": "HasFileNameSpecialChars",
+      "priority": "should",
       "findings": 1
     },
     {
       "rule": "no-whitespace",
       "check": "HasNoWhiteSpace",
+      "priority": "should",
       "findings": 1
     },
     {
       "rule": "readme-present",
       "check": "HasReadme",
+      "priority": "must",
       "findings": 1,
       "message": "Every package needs a readme at the top level that explains its files."
     },
     {
       "rule": "secret-scan",
       "check": "IsFreeOfSecrets",
+      "priority": "must",
       "findings": 1,
       "message": "Remove the credential from the file and revoke it with its issuer."
     },
     {
       "rule": "sensitive-content",
       "check": "IsFreeOfKeywords",
+      "priority": "should",
       "findings": 2
     }
   ],

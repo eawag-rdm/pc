@@ -1,6 +1,7 @@
 [[rule]]
-name  = "sensitive-content"
-check = "IsFreeOfKeywords"
+name     = "sensitive-content"
+check    = "IsFreeOfKeywords"
+priority = "should"
   [[rule.params]]
   keywords = ["/home/", "/Users/", "C:\\Users\\", "Q:"]
   info     = "Hardcoded file paths detected"
@@ -10,12 +11,13 @@ check = "IsFreeOfKeywords"
 
 [[rule]]
 # the same check again, for one folder only
-name    = "script-paths"
-check   = "IsFreeOfKeywords"
-scope   = ["file"]
-subject = "path"
-include = ["^scripts/"]
-message = "Use paths relative to the package in scripts."
+name     = "script-paths"
+check    = "IsFreeOfKeywords"
+priority = "recommended"
+scope    = ["file"]
+subject  = "path"
+include  = ["^scripts/"]
+message  = "Use paths relative to the package in scripts."
   [[rule.params]]
   keywords = ["data/raw/"]
   info     = "Path outside the package"

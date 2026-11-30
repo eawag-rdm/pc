@@ -142,7 +142,7 @@
       <h2>Rules are set in pc.toml</h2>
       <p>A rule is one named use of a check. It says which files the check runs on, with which parameters, and what the depositor is told when it finds something.</p>
       <p>A check that takes parameters can have several rules. In the example both rules run on the files in <code>scripts</code>, so pc adds a warning that these files can be reported by both. Here that is intended.</p>
-      <p>A <code>priority</code> per rule is planned; it is not available yet.</p>
+      <p>Each rule has a <code>priority</code>: must, should or recommended. pc shows it with every finding.</p>
       <p><a href="{{ "docs/rules/" | relURL }}">Rules reference</a></p>
     </div>
     <div class="rv">

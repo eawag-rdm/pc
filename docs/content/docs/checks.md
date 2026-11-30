@@ -290,4 +290,4 @@ The finding lists up to 10 files and then the number of further ones.
 
 When pc scans a CKAN package, it also checks the package's metadata as used at Eawag: the format of title and author, the status, the review fields, the embargo and the restriction of resources. These checks are not configured in `pc.toml`.
 
-Their findings are in the `metadata` block of the JSON, one entry for the package and one per resource. A local folder has no metadata, so the block is empty there.
+Their findings are in the `metadata` block of the JSON, one entry for the package and one per resource. A local folder has no metadata, so the block is empty there. Their priority is always `must`.
