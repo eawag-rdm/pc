@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	jsonformatter "github.com/eawag-rdm/pc/output/json"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // HTMLFormatter handles generation of static HTML reports

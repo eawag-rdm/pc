@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/rivo/tview"
 )
 

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // The tests build the TUI's input the way main.go does: report.Build over

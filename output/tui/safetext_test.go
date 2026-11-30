@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/eawag-rdm/pc/pkg/output"
+	"github.com/eawag-rdm/pc/output"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )

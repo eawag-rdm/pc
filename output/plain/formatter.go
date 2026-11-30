@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	pcoutput "github.com/eawag-rdm/pc/pkg/output"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	pcoutput "github.com/eawag-rdm/pc/output"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // PlainFormatter provides plain text formatting for scan results

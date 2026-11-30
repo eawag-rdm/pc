@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/eawag-rdm/pc/pkg/output"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/output"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // SummaryGenerator creates plain-text summaries grouped by check type

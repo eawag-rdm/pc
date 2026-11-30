@@ -322,7 +322,7 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 						// configuration and the operator is the one who can act
 						// on it: DiagWarning is the level the CLI renders - its
 						// JSON formatter keeps error and warning and drops the
-						// rest (pkg/output/json/formatter.go), and every other
+						// rest (output/json/formatter.go), and every other
 						// CLI renderer is built from that JSON.
 						items = append(items, newDiagnosticAt(model.DiagWarning, "",
 							fmt.Sprintf("rules %q and %q of check %s (scope %s) select overlapping files and %s, so a file both admit can be reported twice", entry.Rules[a].Rule, entry.Rules[b].Rule, entry.Def.Name, scope, differentScans), stamp))

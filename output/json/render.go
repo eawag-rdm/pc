@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // The JSON document: a 1:1 copy of report.Report. Every list is written as

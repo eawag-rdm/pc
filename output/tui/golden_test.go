@@ -6,14 +6,14 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // ruleInfo is a fixture rule's data from its message.
 func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: message} }
 
 // The TUI's texts for the shared fixture. Rewrite the goldens with
-// `go test ./pkg/output/tui -run 'TestTUIGolden|TestSummaryGolden' -update`.
+// `go test ./output/tui -run 'TestTUIGolden|TestSummaryGolden' -update`.
 
 // tuiNotes name today's known flaws where the screen golden shows them.
 var tuiNotes = []outputtest.Note{

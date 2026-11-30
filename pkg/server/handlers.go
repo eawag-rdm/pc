@@ -14,12 +14,12 @@ import (
 	"github.com/eawag-rdm/pc/internal/analysis"
 	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/model"
+	jsonformatter "github.com/eawag-rdm/pc/output/json"
+	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
-	"github.com/eawag-rdm/pc/pkg/output/report"
 )
 
 // maxAnalyzeBodyBytes caps the request body. The body is a tiny JSON object

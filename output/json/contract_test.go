@@ -11,15 +11,15 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
 	"github.com/eawag-rdm/pc/model"
-	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	jsonformatter "github.com/eawag-rdm/pc/output/json"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // ruleInfo is a fixture rule's data from its message.
 func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: message} }
 
 // The JSON contract: the goldens pin the report document for the fixture.
-// Rewrite the golden with `go test ./pkg/output/json -run TestJSONGolden -update`.
+// Rewrite the golden with `go test ./output/json -run TestJSONGolden -update`.
 
 // jsonNotes name the known flaws where the golden shows them.
 var jsonNotes = []outputtest.Note{

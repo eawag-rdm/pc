@@ -5,14 +5,14 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // ruleInfo is a fixture rule's data from its message.
 func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: message} }
 
 // The plain output for the shared fixture. Rewrite the golden with
-// `go test ./pkg/output/plain -run TestPlainGolden -update`.
+// `go test ./output/plain -run TestPlainGolden -update`.
 
 // plainNotes name today's known flaws where the golden shows them.
 var plainNotes = []outputtest.Note{

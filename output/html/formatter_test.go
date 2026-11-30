@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/output/report"
 )
 
 // ruleInfo is a fixture rule's data from its message.

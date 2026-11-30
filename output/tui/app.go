@@ -11,8 +11,8 @@ import (
 
 	"github.com/atotto/clipboard"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/pkg/output"
-	"github.com/eawag-rdm/pc/pkg/output/report"
+	"github.com/eawag-rdm/pc/output"
+	"github.com/eawag-rdm/pc/output/report"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )

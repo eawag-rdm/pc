@@ -17,16 +17,16 @@ import (
 	"github.com/eawag-rdm/pc/internal/analysis"
 	"github.com/eawag-rdm/pc/internal/cpucap"
 	"github.com/eawag-rdm/pc/model"
+	htmlformatter "github.com/eawag-rdm/pc/output/html"
+	jsonformatter "github.com/eawag-rdm/pc/output/json"
+	plainformatter "github.com/eawag-rdm/pc/output/plain"
+	"github.com/eawag-rdm/pc/output/report"
+	"github.com/eawag-rdm/pc/output/tui"
 	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	htmlformatter "github.com/eawag-rdm/pc/pkg/output/html"
-	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
-	plainformatter "github.com/eawag-rdm/pc/pkg/output/plain"
-	"github.com/eawag-rdm/pc/pkg/output/report"
-	"github.com/eawag-rdm/pc/pkg/output/tui"
 )
 
 func main() {
