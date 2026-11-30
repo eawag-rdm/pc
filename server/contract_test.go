@@ -15,7 +15,7 @@ import (
 )
 
 // The server's response body: the report document, compact. Rewrite the
-// golden with `go test ./pkg/server -run TestServerBodyGolden -update`.
+// golden with `go test ./server -run TestServerBodyGolden -update`.
 //
 // The fixture's files are not the package's (its file list is report.pdf
 // alone), so its archive members name their archive by display name: the

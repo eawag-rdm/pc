@@ -145,7 +145,7 @@ type Batch struct {
 // discards) outside a Session. The checks of this package read the field. It
 // is exported only for a check defined outside the package, which has no other
 // way to reach the run's logger: today that is the fixture check of
-// pkg/server's contract test, which reports the fixture's diagnostics.
+// server's contract test, which reports the fixture's diagnostics.
 func (b *Batch) Logger() *model.Logger { return b.logger }
 
 // newBatch resolves the scan bounds every rule of one plan entry shares.

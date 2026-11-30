@@ -641,7 +641,7 @@ func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 	// Load the real default config so every check (IsValidName, IsFreeOfKeywords,
 	// ...) has its populated Tests/General entries, then point the CkanCollector
 	// at this fixture's URL and temp storage root.
-	cfg, err := config.ParseConfig("../../testdata/test_config.toml")
+	cfg, err := config.ParseConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("load test config: %v", err)
 	}

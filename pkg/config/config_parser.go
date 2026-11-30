@@ -309,7 +309,7 @@ func ParseConfig(filename string) (*Config, error) {
 		add(tomlCount(s, generalData, "summaryMinGroupSizeForTruncation", &c.General.SummaryMinGroupSizeForTruncation))
 	}
 
-	// [server] ranges are checked by the server itself (pkg/server), which the
+	// [server] ranges are checked by the server itself (package server), which the
 	// CLI does not run; only the types are checked here.
 	if serverData, err := section(raw, "server", "[server]"); err != nil {
 		add(err)
