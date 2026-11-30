@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/gob"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -636,16 +637,16 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	assert.Len(t, pages, 1)
 }
 
-// outsizedPDF is a valid document just past pdfRecycleInputBytes, built from
-// pages of the near-gate benchmark's shape. The recycle gate reads the
-// document's own length, so the fixture has to carry the bytes.
+// outsizedPDF is a valid one-page document just past pdfRecycleInputBytes. The
+// recycle gate reads the document's own length, so the fixture has to carry
+// the bytes; they are a comment between the objects and the xref table, which
+// PDFium jumps over, so extracting the document stays cheap.
 func outsizedPDF() []byte {
-	const pageText = 24 * 1024
-	pages := make([]string, 0, pdfRecycleInputBytes/pageText+1)
-	for size := 0; size < pdfRecycleInputBytes; size += pageText {
-		pages = append(pages, strings.Repeat("outsized filler words ", pageText/22))
-	}
-	return testkit.PDF(pages...)
+	doc := testkit.PDF("outsized page")
+	xref := bytes.LastIndex(doc, []byte("\nxref\n")) + 1
+	tail := bytes.LastIndex(doc, []byte("startxref\n"))
+	pad := "%" + strings.Repeat("x", pdfRecycleInputBytes) + "\n"
+	return fmt.Appendf(nil, "%s%s%sstartxref\n%d\n%%%%EOF\n", doc[:xref], pad, doc[xref:tail], xref+len(pad))
 }
 
 func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
@@ -668,7 +669,8 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 	require.Greater(t, len(big), pdfRecycleInputBytes, "the fixture must cross the recycle gate")
 	pages, _, err = ReadPDF(context.Background(), nil, big, limits)
 	require.NoError(t, err, "an outsized document is still extracted in full; only the worker is replaced")
-	require.NotEmpty(t, pages)
+	require.Len(t, pages, 1)
+	require.Contains(t, string(pages[0]), "outsized page")
 
 	select {
 	case <-w.exited:
