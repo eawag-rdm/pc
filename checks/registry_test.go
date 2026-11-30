@@ -162,6 +162,7 @@ func TestRegistryScopesCoverDispatch(t *testing.T) {
 		"HasReadme":               {ScopeRepository},
 		"ReadMeContainsTOC":       {ScopeRepository},
 		"IsFreeOfSecrets":         {ScopeRepository},
+		"IsNotPublisherPDF":       {ScopeFile},
 	}
 	registry := NewRegistry()
 	if registry.len() != len(want) {
@@ -212,7 +213,7 @@ func TestRegistryDeclaredOrder(t *testing.T) {
 	want := []string{
 		"HasOnlyASCII", "HasNoWhiteSpace", "IsFreeOfKeywords", "IsValidName",
 		"HasFileNameSpecialChars", "IsFileNameTooLong",
-		"IsFreeOfSecrets", "HasReadme", "ReadMeContainsTOC",
+		"IsFreeOfSecrets", "HasReadme", "ReadMeContainsTOC", "IsNotPublisherPDF",
 	}
 	defs := NewRegistry().checkDefs()
 	if len(defs) != len(want) {

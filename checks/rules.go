@@ -483,10 +483,10 @@ func electReadme(specs []config.RuleSpec) *config.RuleSpec {
 // defaultRuleSpec synthesizes the default rule of a check no config names: an
 // empty selector, the parameters its Bind produces for the zero spec, and a
 // name OUTSIDE the operator's namespace - the prefix is reserved at decode, so
-// a [[rule]] can never collide with it. The secret scan stays opt-in: its
-// default rule is disabled.
+// a [[rule]] can never collide with it. The secret scan and the publisher-PDF
+// check stay opt-in: their default rules are disabled.
 func defaultRuleSpec(name string) config.RuleSpec {
-	return config.RuleSpec{Name: config.DefaultRulePrefix + name, Check: name, Enabled: name != "IsFreeOfSecrets"}
+	return config.RuleSpec{Name: config.DefaultRulePrefix + name, Check: name, Enabled: name != "IsFreeOfSecrets" && name != "IsNotPublisherPDF"}
 }
 
 // ruleSelectors is one rule's compiled filters for ONE scope: the dispatch

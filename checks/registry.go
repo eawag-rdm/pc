@@ -454,9 +454,10 @@ func tag(names []string, messages []model.Message) []model.Message {
 // of them.
 //
 // It serves the acquisitions that hold a whole body at once - the small-file,
-// OOXML and PDF reads. The other three walk the units themselves, each for a
-// reason of its own: the archive-member walk gates per member, the streamed one
-// deduplicates per message, and the name checks cannot spare this call's frame.
+// OOXML and PDF reads, and the two ends IsNotPublisherPDF reads. The other
+// three walk the units themselves, each for a reason of its own: the
+// archive-member walk gates per member, the streamed one deduplicates per
+// message, and the name checks cannot spare this call's frame.
 //
 // src, when non-nil, stamps the file the acquisition read onto every finding,
 // boxing it once for the whole acquisition. The checks that read a file's NAME
@@ -527,6 +528,8 @@ func NewRegistry() Registry {
 		{Name: "IsFreeOfSecrets", Scopes: ScopesOf(ScopeRepository), Bind: bindSecrets, RunRepository: runRepositoryRules},
 		{Name: "HasReadme", Scopes: ScopesOf(ScopeRepository), Bind: bindHasReadme, RunRepository: runRepositoryRules},
 		{Name: "ReadMeContainsTOC", Scopes: ScopesOf(ScopeRepository), Bind: bindReadMeContainsTOC, RunRepository: runRepositoryRules},
+		// Not in the old tables: appended, so its finding comes last per file.
+		{Name: "IsNotPublisherPDF", Scopes: ScopesOf(ScopeFile), Bind: bindPublisherPDF, RunFile: runPublisherPDF},
 	}
 	index := make(map[string]int, len(defs))
 	for i, def := range defs {
