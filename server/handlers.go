@@ -513,7 +513,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	}
 
 	// Store the successful result for future identical-freshness requests.
-	// Only when the context still lives: a fired one may mean ApplyAllChecks
+	// Only when the context still lives: a fired one may mean applyAllChecks
 	// stopped between files and messages are partial; the handler renders 504/503
 	// instead of this body either way, so it must never become the cached one.
 	// Nor when a message is transient: the scan could not read what it should have.

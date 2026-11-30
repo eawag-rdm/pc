@@ -25,7 +25,7 @@ import (
 // sources it, since the scan itself leaves Source unset. It lives here, not
 // beside the production code, because nothing but these tests calls it.
 func isFreeOfKeywordsCoreList(file model.File, keywordList []string, info string, body [][]byte) []model.Message {
-	set := keywordSet{matcher: NewMatcher(keywordList), info: info}
+	set := keywordSet{matcher: newMatcher(keywordList), info: info}
 	var src model.Source
 	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body), reportJoined))
 }
@@ -598,11 +598,11 @@ func TestValidNameEmptyListIsNotTheEmptyString(t *testing.T) {
 				file := model.File{Name: tc.name, RelPath: tc.name}
 				// The selection the dispatch runs per (file, rule) before it
 				// invokes the check: one rule admits each of these files.
-				var subjects Subjects
-				subjects.Set(file)
+				var subjects gateSubjects
+				subjects.set(file)
 				var matched []*BoundRule
 				for _, rule := range rules {
-					if rule.Match(&subjects) {
+					if rule.match(&subjects) {
 						matched = append(matched, rule)
 					}
 				}
@@ -1578,11 +1578,11 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 		t.Run(tc.file.Name, func(t *testing.T) {
 			// The selection the dispatch runs per (file, rule) before it
 			// invokes the check.
-			var subjects Subjects
-			subjects.Set(tc.file)
+			var subjects gateSubjects
+			subjects.set(tc.file)
 			var matched []*BoundRule
 			for _, rule := range rules {
-				if rule.Match(&subjects) {
+				if rule.match(&subjects) {
 					matched = append(matched, rule)
 				}
 			}

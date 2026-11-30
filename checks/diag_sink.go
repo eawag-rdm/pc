@@ -5,7 +5,7 @@ import (
 )
 
 // diagSink is the run-scoped diagnostic state of ONE scan. It is created by
-// the entry point (ApplyAllChecks), threaded to every frame that can emit, and
+// the entry point (applyAllChecks), threaded to every frame that can emit, and
 // read once the scan is over - it is never package-level: what the engine
 // reports about a run travels back to the caller instead of through a process
 // global that only one frontend drains.
@@ -25,5 +25,5 @@ import (
 type diagSink struct {
 	logger *model.Logger
 	rules  *ruleReport
-	pdfs   FileTracker
+	pdfs   fileTracker
 }

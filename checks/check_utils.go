@@ -21,16 +21,16 @@ import (
 // decided: entryIdx is the entry's position in the scope, which together with
 // the rule index is the rule's identity. The unreported path is a separate loop
 // because this is the selection inner loop - it must not carry a per-rule branch
-// for the marks. ApplyAllChecks always builds a report, so that path is not the
+// for the marks. applyAllChecks always builds a report, so that path is not the
 // common case: it is what the tests and benchmarks (no report at all) and the
 // archive-member scope take - see newRuleReport. The other unreported scope,
 // repository, never reaches here at all: it dispatches per entry through
 // RunRepository, with no per-file selection.
-func matchRules(entry PlanEntry, subjects *Subjects, backing []*BoundRule, marks *ruleMarks, entryIdx int) ([]*BoundRule, []*BoundRule) {
+func matchRules(entry PlanEntry, subjects *gateSubjects, backing []*BoundRule, marks *ruleMarks, entryIdx int) ([]*BoundRule, []*BoundRule) {
 	start := len(backing)
 	if marks == nil {
 		for _, rule := range entry.Rules {
-			if rule.Match(subjects) {
+			if rule.match(subjects) {
 				backing = append(backing, rule)
 			}
 		}
@@ -39,7 +39,7 @@ func matchRules(entry PlanEntry, subjects *Subjects, backing []*BoundRule, marks
 	hit := marks.hit[entryIdx]
 	marks.idx = marks.idx[:0]
 	for j, rule := range entry.Rules {
-		if rule.Match(subjects) {
+		if rule.match(subjects) {
 			backing = append(backing, rule)
 			hit[j] = true
 			marks.idx = append(marks.idx, j)
@@ -62,7 +62,7 @@ type matchScratch struct {
 	// subjects carries the file the walk is on, set once for every rule of every
 	// check: an ignoreCase literal gate reads its subject folded, and the fold
 	// happens at most once per file per subject.
-	subjects Subjects
+	subjects gateSubjects
 }
 
 // newMatchScratch sizes the scratch to the worst case of one file: every rule
@@ -80,7 +80,7 @@ func newMatchScratch(entries []PlanEntry, marks *ruleMarks) matchScratch {
 // next call - the caller must run the checks before matching the next file.
 func (s *matchScratch) match(entries []PlanEntry, file model.File) []PlanEntry {
 	s.backing, s.matched = s.backing[:0], s.matched[:0]
-	s.subjects.Set(file)
+	s.subjects.set(file)
 	for i, entry := range entries {
 		var rules []*BoundRule
 		rules, s.backing = matchRules(entry, &s.subjects, s.backing, s.marks, i)
@@ -107,7 +107,7 @@ func ruleCount(entries []PlanEntry) int {
 func allUnfiltered(entries []PlanEntry) bool {
 	for _, entry := range entries {
 		for _, rule := range entry.Rules {
-			if !rule.Unfiltered() {
+			if !rule.unfiltered {
 				return false
 			}
 		}
@@ -149,9 +149,9 @@ func filterChecksForFiles(entries []PlanEntry, scope Scope, files []model.File, 
 	total := ruleCount(entries)
 	ruleArena := make([]*BoundRule, 0, len(files)*total)
 	checkArena := make([]PlanEntry, 0, len(files)*len(entries))
-	var subjects Subjects
+	var subjects gateSubjects
 	for _, file := range files {
-		subjects.Set(file)
+		subjects.set(file)
 		start := len(checkArena)
 		for i, entry := range entries {
 			var rules []*BoundRule
@@ -170,7 +170,7 @@ func filterChecksForFiles(entries []PlanEntry, scope Scope, files []model.File, 
 	return workItems
 }
 
-// applyFileChecks is the whole file phase of ApplyAllChecks: the PDF pre-pass,
+// applyFileChecks is the whole file phase of applyAllChecks: the PDF pre-pass,
 // selection, then execution of the work list. begin, when non-nil, is handed
 // the work-item count once that list exists and before any check runs - the
 // progress path needs it for its total up front - and returns the tick (or nil,
@@ -183,7 +183,7 @@ func filterChecksForFiles(entries []PlanEntry, scope Scope, files []model.File, 
 // workers for the same reason.
 func applyFileChecks(ctx context.Context, sink *diagSink, entries []PlanEntry, files []model.File, begin func(int) func(int)) []model.Message {
 	for _, file := range files {
-		sink.pdfs.AddFileIfPDF(file)
+		sink.pdfs.addFileIfPDF(file)
 	}
 	marks := sink.rules.local(ScopeFile, entries)
 	workItems := filterChecksForFiles(entries, ScopeFile, files, marks)
@@ -368,7 +368,7 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 		if ctx.Err() != nil {
 			break
 		}
-		sink.pdfs.AddFileIfPDF(archivedFile)
+		sink.pdfs.addFileIfPDF(archivedFile)
 
 		for _, entry := range scratch.match(entries, archivedFile) {
 			ret, failed := safeRunCheck(ctx, sink, entry, archivedFile, ScopeArchiveFileList)
@@ -567,7 +567,7 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 // panic in a phase's opening report is not and takes the process down.
 type ProgressCallback func(model.Progress)
 
-// ApplyAllChecks runs every scope of the plan over the collected files. ctx
+// applyAllChecks runs every scope of the plan over the collected files. ctx
 // bounds the work coarsely: once its deadline fires (the server's whole-analysis
 // timeout) or it is cancelled, the scan stops at the next cancellation point -
 // between files, but also mid-archive, so the file in progress does NOT
@@ -604,9 +604,9 @@ type ProgressCallback func(model.Progress)
 // The third return value is the run's PDF list: top-level files named like a
 // PDF in input order, then archive members (as the walk built their File) in
 // the order the archive walks reached them, which varies with the pool.
-func ApplyAllChecks(ctx context.Context, logger *model.Logger, config config.Config, plan *Plan, files []model.File, progress ProgressCallback) ([]model.Message, []model.Diagnostic, []model.File) {
+func applyAllChecks(ctx context.Context, logger *model.Logger, config config.Config, plan *Plan, files []model.File, progress ProgressCallback) ([]model.Message, []model.Diagnostic, []model.File) {
 	if plan == nil {
-		panic("checks: ApplyAllChecks requires a compiled *Plan")
+		panic("checks: applyAllChecks requires a compiled *Plan")
 	}
 	var messages []model.Message
 	sink := &diagSink{logger: logger, rules: newRuleReport(plan)}
@@ -617,10 +617,10 @@ func ApplyAllChecks(ctx context.Context, logger *model.Logger, config config.Con
 	// a panic escaping.
 	sess := plan.Begin(logger)
 	defer sess.End()
-	fileChecks := sess.Scope(ScopeFile)
-	listChecks := sess.Scope(ScopeArchiveFileList)
-	memberChecks := sess.Scope(ScopeArchiveMember)
-	repositoryChecks := sess.Scope(ScopeRepository)
+	fileChecks := sess.scope(ScopeFile)
+	listChecks := sess.scope(ScopeArchiveFileList)
+	memberChecks := sess.scope(ScopeArchiveMember)
+	repositoryChecks := sess.scope(ScopeRepository)
 
 	// The archives the two archive passes may not open, taken away from them
 	// once: both have to refuse the same ones, and one message stands for both.
@@ -703,5 +703,5 @@ func ApplyAllChecks(ctx context.Context, logger *model.Logger, config config.Con
 	if ctx.Err() == nil {
 		diagnostics = append(diagnostics, sink.rules.diagnostics()...)
 	}
-	return messages, diagnostics, sink.pdfs.SnapshotFiles()
+	return messages, diagnostics, sink.pdfs.snapshotFiles()
 }

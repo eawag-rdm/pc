@@ -10,7 +10,7 @@ import (
 
 // find runs a fresh matcher for patterns over text.
 func find(patterns []string, text string) []string {
-	return NewMatcher(patterns).Find([]byte(text), bytes.ToLower([]byte(text)))
+	return newMatcher(patterns).find([]byte(text), bytes.ToLower([]byte(text)))
 }
 
 func TestFind(t *testing.T) {
@@ -49,13 +49,13 @@ func TestFind(t *testing.T) {
 }
 
 func TestFind_Concurrent(t *testing.T) {
-	fm := NewMatcher([]string{"password", "secret", "api_key"})
+	fm := newMatcher([]string{"password", "secret", "api_key"})
 	text := []byte("This contains PASSWORD and secret")
 	lower := bytes.ToLower(text)
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			if got := fm.Find(text, lower); len(got) != 2 {
+			if got := fm.find(text, lower); len(got) != 2 {
 				t.Errorf("got %q, want 2 matches", got)
 			}
 		})

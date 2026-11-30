@@ -94,12 +94,12 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []model.File) {
 
 	plan := compilePlan(t, cfg)
 
-	plain, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	plain, _, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 
 	// Ticks are emitted from the pool's collect loop, which is this goroutine,
 	// so an unguarded slice is safe here. Ticking from a worker breaks it.
 	var calls []progressCall
-	withProgress, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(p model.Progress) {
+	withProgress, _, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
@@ -225,11 +225,11 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	// would dispatch it again. Asked of the compiled gates, not of the config:
 	// one check may carry several rules, and only the gates say what each admits.
 	naive := model.File{Name: excluded, RelPath: excluded}
-	var subjects Subjects
-	subjects.Set(naive)
-	for _, entry := range plan.Scope(ScopeFile) {
+	var subjects gateSubjects
+	subjects.set(naive)
+	for _, entry := range plan.scope(ScopeFile) {
 		for _, rule := range entry.Rules {
-			if rule.Match(&subjects) {
+			if rule.match(&subjects) {
 				t.Fatalf("rule %q of check %q admits %q - it would still be dispatched", rule.Rule, entry.Def.Name, excluded)
 			}
 		}
@@ -249,7 +249,7 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 
 	// Ticks come from the collect loop, this goroutine - see assertEngineParity.
 	var calls []progressCall
-	ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(p model.Progress) {
+	applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 

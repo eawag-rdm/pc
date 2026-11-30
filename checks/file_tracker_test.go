@@ -18,8 +18,8 @@ func names(files []model.File) []string {
 }
 
 func TestFileTracker_ZeroValueEmpty(t *testing.T) {
-	var tracker FileTracker
-	if got := tracker.SnapshotFiles(); len(got) != 0 {
+	var tracker fileTracker
+	if got := tracker.snapshotFiles(); len(got) != 0 {
 		t.Errorf("Expected no files, got %v", got)
 	}
 }
@@ -28,7 +28,7 @@ func TestFileTracker_ZeroValueEmpty(t *testing.T) {
 // suffix ending in ".pdf", in any case, and nothing else. The tracker keeps
 // them as added, in order.
 func TestFileTracker_AddFileIfPDF(t *testing.T) {
-	var tracker FileTracker
+	var tracker fileTracker
 	for _, file := range []model.File{
 		{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"},
 		{Name: "named.pdf", Path: "/path/named.pdf"}, // no Suffix field
@@ -41,10 +41,10 @@ func TestFileTracker_AddFileIfPDF(t *testing.T) {
 		{Name: "mypdf"},                              // "pdf" without the dot
 		{Name: "file.pdf.backup", Suffix: ".backup"}, // ".pdf" not at the end
 	} {
-		tracker.AddFileIfPDF(file)
+		tracker.addFileIfPDF(file)
 	}
 
-	got := tracker.SnapshotFiles()
+	got := tracker.snapshotFiles()
 	if want := []string{"document.pdf", "named.pdf", "document.PDF", "scan.Pdf", "docs/report.PDF", ""}; !slices.Equal(names(got), want) {
 		t.Errorf("tracked %q, want %q", names(got), want)
 	}
@@ -54,20 +54,20 @@ func TestFileTracker_AddFileIfPDF(t *testing.T) {
 }
 
 func TestFileTracker_AddFileIfPDF_Member(t *testing.T) {
-	var tracker FileTracker
+	var tracker fileTracker
 	archive := model.File{Name: "data.zip", Path: "/path/data.zip", DisplayName: "data.zip"}
 	member := model.NewMember(archive, "docs/guide.pdf", 100)
 
-	tracker.AddFileIfPDF(member)
+	tracker.addFileIfPDF(member)
 
-	got := tracker.SnapshotFiles()
+	got := tracker.snapshotFiles()
 	if len(got) != 1 || got[0] != member {
 		t.Errorf("Expected the member as built, got %+v", got)
 	}
 }
 
 func TestFileTracker_ConcurrentAccess(t *testing.T) {
-	var tracker FileTracker
+	var tracker fileTracker
 	var wg sync.WaitGroup
 	numGoroutines := 100
 
@@ -75,13 +75,13 @@ func TestFileTracker_ConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			tracker.AddFileIfPDF(model.File{Name: fmt.Sprintf("doc%d.pdf", id), Suffix: ".pdf"})
+			tracker.addFileIfPDF(model.File{Name: fmt.Sprintf("doc%d.pdf", id), Suffix: ".pdf"})
 		}(i)
 	}
 
 	wg.Wait()
 
-	if got := tracker.SnapshotFiles(); len(got) != numGoroutines {
+	if got := tracker.snapshotFiles(); len(got) != numGoroutines {
 		t.Errorf("Expected %d files, got %d", numGoroutines, len(got))
 	}
 }

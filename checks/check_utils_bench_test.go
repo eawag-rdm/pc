@@ -64,7 +64,7 @@ func benchFileScope(b *testing.B, cfg config.Config) []PlanEntry {
 	if err != nil {
 		b.Fatalf("compile rules: %v", err)
 	}
-	return plan.Scope(ScopeFile)
+	return plan.scope(ScopeFile)
 }
 
 // BenchmarkFilterChecksForFiles measures the selection pass over 5000 files x the
@@ -99,13 +99,13 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 		skipped := 0
 		// One file's subjects, set once for every gate that reads them - the
 		// selection pass's own shape.
-		var subjects Subjects
+		var subjects gateSubjects
 		for b.Loop() {
 			for i := range files {
-				subjects.Set(files[i])
+				subjects.set(files[i])
 				for _, entry := range entries {
 					for _, rule := range entry.Rules {
-						if !rule.Match(&subjects) {
+						if !rule.match(&subjects) {
 							skipped++
 						}
 					}
@@ -123,12 +123,12 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 	// the include gates do admit. Dropping IgnoreCase from benchFoldedFilterConfig
 	// - from either gate - fails here.
 	foldsCase := func(name string, want bool) {
-		var subjects Subjects
-		subjects.Set(model.File{Name: name, Path: "/data/" + name, RelPath: name})
+		var subjects gateSubjects
+		subjects.set(model.File{Name: name, Path: "/data/" + name, RelPath: name})
 		got := true
 		for _, entry := range folded {
 			for _, rule := range entry.Rules {
-				got = got && rule.Match(&subjects)
+				got = got && rule.match(&subjects)
 			}
 		}
 		if got != want {

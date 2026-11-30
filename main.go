@@ -194,7 +194,7 @@ func main() {
 	}
 
 	// Zero files is NOT an error: the analysis proceeds and the result carries a
-	// clear "no files to analyse" notice (added by ApplyAllChecks), surfaced the
+	// clear "no files to analyse" notice (added by applyAllChecks), surfaced the
 	// same way a skipped file is. This matches the server, which returns a normal
 	// result for a package with no analyzable resources.
 

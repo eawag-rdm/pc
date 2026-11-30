@@ -647,7 +647,7 @@ func TestAccessLog_RecordsPackageID(t *testing.T) {
 // makePDFCKAN returns a fakeCKAN whose package_show serves a single url_type=
 // "upload" PDF resource that resolves to a real file on disk under a temp
 // storage root, plus a PC config pointing at that storage root. This exercises
-// the run's PDF list, from AddFileIfPDF in the engine to res.PDFFiles in the
+// the run's PDF list, from addFileIfPDF in the engine to res.PDFFiles in the
 // handler.
 func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
 	t.Helper()

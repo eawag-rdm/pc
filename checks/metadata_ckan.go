@@ -13,18 +13,18 @@ func NewCKANMetadata(p *sources.Package) *CKANMetadata {
 	m := &CKANMetadata{}
 
 	pkg := m.Entity("package", p.Name.Text())
-	pkg.Field("title", one(p.Title.Text()), MetaRequired(), MetaTitleFormat())
-	pkg.Field("author", p.Author, MetaRequired(), MetaAuthorFormat())
+	pkg.Field("title", one(p.Title.Text()), MetaRequired(), metaTitleFormat())
+	pkg.Field("author", p.Author, MetaRequired(), metaAuthorFormat())
 	pkg.Field("private", one(p.Private.Text()), MetaRequired(), MetaEquals("false"))
 	pkg.Field("status", one(p.Status.Text()), MetaRequired(), MetaEquals("complete"))
 	pkg.Field("review_level", one(p.ReviewLevel.Text()), MetaRequired())
 	pkg.Field("reviewed_by", one(p.ReviewedBy.Text()), MetaRequired())
 	pkg.Field("usage_contact", one(p.UsageContact.Text()), MetaRequired())
 
-	// embargo: when set, the date must already have passed. MetaDateExpired passes
+	// embargo: when set, the date must already have passed. metaDateExpired passes
 	// when the field is absent (nothing to check). The exact CKAN key is
 	// assumed to be "embargo" - confirm against a real embargoed package.
-	pkg.Field("embargo", one(p.Embargo.Text()), MetaDateExpired())
+	pkg.Field("embargo", one(p.Embargo.Text()), metaDateExpired())
 
 	for _, r := range p.Resources {
 		if r == nil {

@@ -65,7 +65,7 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	})
 
 	plan := NewPlan(map[Scope][]PlanEntry{ScopeFile: {panicking}})
-	_, diags, _ := ApplyAllChecks(ctx, &model.Logger{}, config.Config{}, plan, files, nil)
+	_, diags, _ := applyAllChecks(ctx, &model.Logger{}, config.Config{}, plan, files, nil)
 
 	if len(diags) == 0 {
 		t.Fatal("a cancelled run dropped the diagnostics its workers had already produced")
@@ -159,7 +159,7 @@ func panickingPlan(scope Scope) *Plan {
 // on the nil-progress path pinned above.
 func TestProgressReturnsDiagnostics(t *testing.T) {
 	files := writeTempFiles(t, 3)
-	_, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{},
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{},
 		panickingPlan(ScopeFile), files, func(model.Progress) {})
 
 	assertPanicDiagnostic(t, diags)
@@ -183,7 +183,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	}}})
 
 	files := writeTempFiles(t, 1)
-	messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, files, nil)
+	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, files, nil)
 	assertPanicDiagnostic(t, diags)
 	skips := panicSkips(messages)
 	if len(skips) != 1 {
@@ -201,7 +201,7 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	testkit.WriteFile(t, path, []byte("not a zip"))
 	files := []model.File{{Path: path, Name: "member.zip", IsArchive: true}}
 
-	messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{},
+	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{},
 		panickingPlan(ScopeArchiveMember), files, nil)
 	assertPanicDiagnostic(t, diags)
 	var skips []model.Message

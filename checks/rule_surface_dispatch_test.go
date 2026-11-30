@@ -139,7 +139,7 @@ enabled = false
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	for _, entry := range plan.Scope(ScopeRepository) {
+	for _, entry := range plan.scope(ScopeRepository) {
 		if entry.Def.Name == "HasReadme" {
 			t.Fatal("a disabled rule's check must not be dispatched")
 		}
@@ -282,7 +282,7 @@ enabled = false
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}
 	toc := 0
-	for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.Scope(ScopeRepository), files) {
+	for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.scope(ScopeRepository), files) {
 		if m.TestName == "ReadMeContainsTOC" && strings.Contains(m.Content, "data.csv") {
 			toc++
 		}
@@ -373,13 +373,13 @@ include = ["^data"]
 		t.Fatalf("compile: %v", err)
 	}
 	rule := planRule(t, plan, "HasReadme", ScopeRepository)
-	var subjects Subjects
-	subjects.Set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
-	if !rule.Match(&subjects) {
+	var subjects gateSubjects
+	subjects.set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
+	if !rule.match(&subjects) {
 		t.Error("an undeclared subject must match the collection-relative path at repository scope")
 	}
-	subjects.Set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
-	if rule.Match(&subjects) {
+	subjects.set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
+	if rule.match(&subjects) {
 		t.Error("the path default must not fall back to matching the file name")
 	}
 
@@ -394,10 +394,10 @@ include = ["^data"]
 		t.Fatalf("compile: %v", err)
 	}
 	named := planRule(t, declared, "HasReadme", ScopeRepository)
-	subjects.Set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
-	byName := named.Match(&subjects)
-	subjects.Set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
-	if !byName || named.Match(&subjects) {
+	subjects.set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
+	byName := named.match(&subjects)
+	subjects.set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
+	if !byName || named.match(&subjects) {
 		t.Error("a declared \"name\" subject must stay respected at repository scope")
 	}
 }

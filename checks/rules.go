@@ -46,16 +46,16 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 	var errs []error
 	byCheck := make(map[string][]config.RuleSpec, len(cfg.Rules))
 	for _, rule := range cfg.Rules {
-		if _, known := reg.Lookup(rule.Check); !known {
+		if _, known := reg.lookup(rule.Check); !known {
 			errs = append(errs, fmt.Errorf("rule %q: unknown check %q", rule.Name, rule.Check))
 			continue
 		}
 		byCheck[rule.Check] = append(byCheck[rule.Check], rule)
 	}
 
-	specs := make([]config.RuleSpec, 0, reg.Len()+len(cfg.Rules))
+	specs := make([]config.RuleSpec, 0, reg.len()+len(cfg.Rules))
 	tocSynthesized := false
-	for _, def := range reg.Defs() {
+	for _, def := range reg.checkDefs() {
 		rules, present := byCheck[def.Name]
 		switch {
 		case present:
@@ -240,8 +240,8 @@ func ruleIdentityOf(spec config.RuleSpec, scopes []Scope) ruleIdentity {
 // come to disagree about what an undeclared scope means.
 func defaultScopes(def CheckDef) []Scope {
 	var scopes []Scope
-	for scope := Scope(0); scope < NumScopes; scope++ {
-		if def.Scopes.Has(scope) {
+	for scope := Scope(0); scope < numScopes; scope++ {
+		if def.Scopes.has(scope) {
 			scopes = append(scopes, scope)
 		}
 	}

@@ -207,7 +207,7 @@ func archiveSizeSkipMessage(archiveFile model.File, size, limit int64, skipped s
 }
 
 // noFilesNotice returns a skip-style acknowledgement that no files were found to
-// analyse. ApplyAllChecks appends it whenever the collected file set is empty,
+// analyse. applyAllChecks appends it whenever the collected file set is empty,
 // so every output (CLI plain/TUI/JSON and the server) surfaces the same clear,
 // non-issue message - rather than the CLI erroring or the server returning a
 // silent empty result. It is modelled on a per-file skip but is

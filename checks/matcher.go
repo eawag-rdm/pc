@@ -6,16 +6,16 @@ import (
 	"unicode/utf8"
 )
 
-// FastMatcher finds a fixed set of keywords in text, ignoring case.
-type FastMatcher struct {
+// fastMatcher finds a fixed set of keywords in text, ignoring case.
+type fastMatcher struct {
 	// patterns are lowered by bytes.ToLower, the function that lowers the
 	// text, so both sides agree; no duplicates, no empty ones.
 	patterns [][]byte
 }
 
-// NewMatcher builds the matcher for patterns.
-func NewMatcher(patterns []string) *FastMatcher {
-	fm := &FastMatcher{}
+// newMatcher builds the matcher for patterns.
+func newMatcher(patterns []string) *fastMatcher {
+	fm := &fastMatcher{}
 	for _, p := range patterns {
 		lp := bytes.ToLower([]byte(p))
 		if len(lp) > 0 && !slices.ContainsFunc(fm.patterns, func(q []byte) bool { return bytes.Equal(q, lp) }) {
@@ -25,11 +25,11 @@ func NewMatcher(patterns []string) *FastMatcher {
 	return fm
 }
 
-// Find returns, sorted, one quote for each pattern found: a match as it
+// find returns, sorted, one quote for each pattern found: a match as it
 // appears in text, the first unless a character before it changes width when
 // lowered (see quote). lowerText MUST be bytes.ToLower(text); callers lower the
 // text once and share it between matchers.
-func (fm *FastMatcher) Find(text, lowerText []byte) []string {
+func (fm *fastMatcher) find(text, lowerText []byte) []string {
 	var quotes []string
 	for _, lp := range fm.patterns {
 		if i := bytes.Index(lowerText, lp); i >= 0 {

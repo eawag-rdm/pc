@@ -50,7 +50,7 @@ type workItem struct {
 // report is exact; a cancelled pass completes fewer items, so that tick never
 // fires and the last report undercounts - partial by design, like the messages.
 // tick must not panic: a panic would leave the workers blocked on the result
-// channel, so callers guard their callback - ApplyAllChecks does.
+// channel, so callers guard their callback - applyAllChecks does.
 //
 // sink must not be nil: a recovered panic reports to it from a deferred
 // recover, where a nil dereference is a second panic that no recover catches.
@@ -187,7 +187,7 @@ func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file mod
 			panicked = true
 		}
 	}()
-	if !entry.Def.Scopes.Has(scope) {
+	if !entry.Def.Scopes.has(scope) {
 		// Wrong-phase dispatch would silently swap the acquisition (a file's own
 		// content for an archive's members). The guard is one bit test; safeRun's
 		// recover turns it into a logged internal error rather than bad results.

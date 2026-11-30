@@ -312,7 +312,7 @@ func isTextFile(filePath, name string) (bool, error) {
 // never merged into one automaton - each match must stay attributable to its
 // own info string - so there is one matcher per set, not per rule.
 type keywordSet struct {
-	matcher *FastMatcher
+	matcher *fastMatcher
 	info    string
 }
 
@@ -342,7 +342,7 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 		if len(keywords) == 0 {
 			continue // an empty list matched nothing before and matches nothing now
 		}
-		bound := keywordSet{matcher: NewMatcher(keywords), info: info}
+		bound := keywordSet{matcher: newMatcher(keywords), info: info}
 		units = append(units, unit{
 			scan: func(ctx context.Context, _ model.File, body, lowered [][]byte, report reporting) []model.Message {
 				return scanKeywords(ctx, bound, body, lowered, report)
@@ -374,7 +374,7 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, r
 		if len(entry) == 0 {
 			continue
 		}
-		matches := set.matcher.Find(entry, lowered[idx])
+		matches := set.matcher.find(entry, lowered[idx])
 		if len(matches) == 0 {
 			continue
 		}

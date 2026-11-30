@@ -41,7 +41,7 @@ func compileAnchored(t *testing.T, cfg config.Config) *Plan {
 // planEntry returns the plan entry of one check in one scope.
 func planEntry(t *testing.T, plan *Plan, name string, scope Scope) PlanEntry {
 	t.Helper()
-	for _, entry := range plan.Scope(scope) {
+	for _, entry := range plan.scope(scope) {
 		if entry.Def.Name == name {
 			return entry
 		}
@@ -151,7 +151,7 @@ func TestCompileRejectsBadParamType(t *testing.T) {
 }
 
 func TestCompileRejectsUnsupportedScope(t *testing.T) {
-	keywords, _ := NewRegistry().Lookup("IsFreeOfKeywords")
+	keywords, _ := NewRegistry().lookup("IsFreeOfKeywords")
 
 	// A scope the check does not serve.
 	if _, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"repository"}}, keywords); err == nil || !strings.Contains(err.Error(), "does not support scope") {
@@ -272,7 +272,7 @@ func TestCompileSkipsDisabledSecretScan(t *testing.T) {
 			t.Fatalf("compile rules: %v", err)
 		}
 		found := false
-		for _, entry := range plan.Scope(ScopeRepository) {
+		for _, entry := range plan.scope(ScopeRepository) {
 			found = found || entry.Def.Name == "IsFreeOfSecrets"
 		}
 		if found != enabled {
@@ -393,11 +393,11 @@ func TestBuildMemberAdmissionTwoRules(t *testing.T) {
 	}
 	// A member rule's dispatch gate admits every ARCHIVE: the selector
 	// addresses members, so the container is never gated on it.
-	if !entry.Rules[0].Unfiltered() {
+	if !entry.Rules[0].unfiltered {
 		t.Error("a member rule's dispatch gate must admit every archive")
 	}
 
-	// An ignoreCase selector may never gate a union skip: FastMatcher-style
+	// An ignoreCase selector may never gate a union skip: fastMatcher-style
 	// folding is narrower than RE2 (?i), so the pass is disabled entirely.
 	plan = compileAnchored(t, anchoredConfig([]config.RuleSpec{
 		testkit.MemberRule("data-members", []string{"data/"}, false),
@@ -427,7 +427,7 @@ func TestRuleMemberScopeGatesMembers(t *testing.T) {
 		t.Fatalf("expected 1 member rule, got %d", len(entry.Rules))
 	}
 	rule := entry.Rules[0]
-	if !rule.Unfiltered() {
+	if !rule.unfiltered {
 		t.Error("a member rule's dispatch gate must admit every archive")
 	}
 	if rule.Member == nil {
@@ -577,8 +577,8 @@ func TestPairScansDiffer(t *testing.T) {
 		{"no batch", PlanEntry{}, 0, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.entry.PairScansDiffer(tc.a, tc.b); got != tc.want {
-				t.Errorf("rules %d and %d: PairScansDiffer is %v, want %v", tc.a, tc.b, got, tc.want)
+			if got := tc.entry.pairScansDiffer(tc.a, tc.b); got != tc.want {
+				t.Errorf("rules %d and %d: pairScansDiffer is %v, want %v", tc.a, tc.b, got, tc.want)
 			}
 		})
 	}
@@ -603,7 +603,7 @@ func TestKeywordSetKey(t *testing.T) {
 	if got := len(entry.Batch.merged.units); got != 4 {
 		t.Errorf("want 4 units, got %d", got)
 	}
-	if !entry.PairScansDiffer(0, 1) {
+	if !entry.pairScansDiffer(0, 1) {
 		t.Error(`["a|b"] and ["a", "b"] were merged into one scan`)
 	}
 }

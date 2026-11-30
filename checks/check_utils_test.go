@@ -23,7 +23,7 @@ import (
 func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	plan := compilePlan(t, config.Config{})
 	repositoryChecks := map[string]bool{}
-	for _, entry := range plan.Scope(ScopeRepository) {
+	for _, entry := range plan.scope(ScopeRepository) {
 		repositoryChecks[entry.Def.Name] = true
 	}
 	cases := map[string]ProgressCallback{
@@ -32,7 +32,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	}
 	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
-			messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, nil, progress)
+			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, nil, progress)
 			var notices []model.Message
 			for _, m := range messages {
 				if m.TestName == "FilesPresent" {
@@ -75,7 +75,7 @@ func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
 					t.Fatal("must panic on a nil plan")
 				}
 			}()
-			ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{}, nil, nil, progress)
+			applyAllChecks(context.Background(), &model.Logger{}, config.Config{}, nil, nil, progress)
 		})
 	}
 }
@@ -85,9 +85,9 @@ func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
 // goes through the startup compile.
 func ruleAdmits(t *testing.T, cfg config.Config, check string, file model.File) bool {
 	t.Helper()
-	var subjects Subjects
-	subjects.Set(file)
-	return planRule(t, compilePlan(t, cfg), check, ScopeFile).Match(&subjects)
+	var subjects gateSubjects
+	subjects.set(file)
+	return planRule(t, compilePlan(t, cfg), check, ScopeFile).match(&subjects)
 }
 
 func TestRuleAdmitsFile(t *testing.T) {
@@ -378,7 +378,7 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 		t.Helper()
 		cfg := config.Config{Rules: []config.RuleSpec{rule}}
 		plan := compilePlan(t, cfg)
-		for _, entry := range plan.Scope(ScopeFile) {
+		for _, entry := range plan.scope(ScopeFile) {
 			if entry.Def.Name == "HasOnlyASCII" {
 				return []PlanEntry{entry}
 			}
@@ -467,7 +467,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	archive := model.File{Path: path, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
 	plan := compilePlan(t, config.Config{})
 	var nameChecks []PlanEntry
-	for _, entry := range plan.Scope(ScopeArchiveFileList) {
+	for _, entry := range plan.scope(ScopeArchiveFileList) {
 		if entry.Def.Name == "HasNoWhiteSpace" {
 			nameChecks = append(nameChecks, entry)
 		}
@@ -528,7 +528,7 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 			}})
 			// Only the gated check runs, so every message below is its rule's.
 			var nameChecks []PlanEntry
-			for _, entry := range compilePlan(t, cfg).Scope(ScopeArchiveFileList) {
+			for _, entry := range compilePlan(t, cfg).scope(ScopeArchiveFileList) {
 				if entry.Def.Name == "HasNoWhiteSpace" {
 					nameChecks = append(nameChecks, entry)
 				}
@@ -556,7 +556,7 @@ func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 	}
 	archive := model.File{Path: path, Name: "field data.zip", DisplayName: "field data.zip", IsArchive: true}
 	var nameChecks []PlanEntry
-	for _, entry := range compilePlan(t, config.Config{}).Scope(ScopeArchiveFileList) {
+	for _, entry := range compilePlan(t, config.Config{}).scope(ScopeArchiveFileList) {
 		if entry.Def.Name == "HasNoWhiteSpace" {
 			nameChecks = append(nameChecks, entry)
 		}

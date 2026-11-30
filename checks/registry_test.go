@@ -60,7 +60,7 @@ func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Con
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
 	}
-	for _, entry := range plan.Scope(scope) {
+	for _, entry := range plan.scope(scope) {
 		if entry.Def.Name == name {
 			return *entry.Def, entry.Rules, entry.Batch
 		}
@@ -87,7 +87,7 @@ func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Con
 	case live == 0:
 		t.Fatalf("every rule of check %q is disabled, so none is planned", name)
 	default:
-		def, _ := registry.Lookup(name)
+		def, _ := registry.lookup(name)
 		t.Fatalf("no rule of check %q resolves to scope %s; the check serves %v", name, scope, defaultScopes(def))
 	}
 	return CheckDef{}, nil, nil
@@ -138,7 +138,7 @@ func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name st
 	}
 	sess := plan.Begin(logger)
 	defer sess.End()
-	for _, entry := range sess.Scope(ScopeRepository) {
+	for _, entry := range sess.scope(ScopeRepository) {
 		if entry.Def.Name == name {
 			return entry.Def.RunRepository(ctx, repository, entry.Batch, entry.Rules)
 		}
@@ -164,33 +164,33 @@ func TestRegistryScopesCoverDispatch(t *testing.T) {
 		"IsFreeOfSecrets":         {ScopeRepository},
 	}
 	registry := NewRegistry()
-	if registry.Len() != len(want) {
-		t.Fatalf("registry holds %d checks, want %d", registry.Len(), len(want))
+	if registry.len() != len(want) {
+		t.Fatalf("registry holds %d checks, want %d", registry.len(), len(want))
 	}
 	for name, scopes := range want {
-		def, known := registry.Lookup(name)
+		def, known := registry.lookup(name)
 		if !known {
 			t.Fatalf("check %q is not registered", name)
 		}
-		for scope := Scope(0); scope < NumScopes; scope++ {
+		for scope := Scope(0); scope < numScopes; scope++ {
 			expected := false
 			for _, s := range scopes {
 				expected = expected || s == scope
 			}
-			if def.Scopes.Has(scope) != expected {
-				t.Errorf("%s: scope %s = %v, want %v", name, scope, def.Scopes.Has(scope), expected)
+			if def.Scopes.has(scope) != expected {
+				t.Errorf("%s: scope %s = %v, want %v", name, scope, def.Scopes.has(scope), expected)
 			}
 		}
 	}
-	for _, def := range registry.Defs() {
+	for _, def := range registry.checkDefs() {
 		if def.Scopes == 0 {
 			t.Errorf("%s: no scopes", def.Name)
 		}
-		fileScoped := def.Scopes.Has(ScopeFile) || def.Scopes.Has(ScopeArchiveFileList) || def.Scopes.Has(ScopeArchiveMember)
+		fileScoped := def.Scopes.has(ScopeFile) || def.Scopes.has(ScopeArchiveFileList) || def.Scopes.has(ScopeArchiveMember)
 		if fileScoped && (def.RunFile == nil || def.RunRepository != nil) {
 			t.Errorf("%s: a file-scoped check must set RunFile and only that", def.Name)
 		}
-		if def.Scopes.Has(ScopeRepository) && (def.RunRepository == nil || def.RunFile != nil) {
+		if def.Scopes.has(ScopeRepository) && (def.RunRepository == nil || def.RunFile != nil) {
 			t.Errorf("%s: a repository check must set RunRepository and only that", def.Name)
 		}
 		if (def.RunFile == nil) == (def.RunRepository == nil) {
@@ -214,7 +214,7 @@ func TestRegistryDeclaredOrder(t *testing.T) {
 		"HasFileNameSpecialChars", "IsFileNameTooLong",
 		"IsFreeOfSecrets", "HasReadme", "ReadMeContainsTOC",
 	}
-	defs := NewRegistry().Defs()
+	defs := NewRegistry().checkDefs()
 	if len(defs) != len(want) {
 		t.Fatalf("registry holds %d checks, want %d", len(defs), len(want))
 	}
@@ -285,12 +285,12 @@ func TestMatchMemberGate(t *testing.T) {
 	}
 }
 
-// TestRegistryDefsReturnsCopy pins Defs' copy semantics: reordering the
+// TestRegistryDefsReturnsCopy pins checkDefs' copy semantics: reordering the
 // returned slice must not disturb the registry's own declared order, which is
 // load-bearing (see TestRegistryDeclaredOrder).
 func TestRegistryDefsReturnsCopy(t *testing.T) {
 	registry := NewRegistry()
-	leaked := registry.Defs()
+	leaked := registry.checkDefs()
 	declared := make([]string, len(leaked))
 	for i, def := range leaked {
 		declared[i] = def.Name
@@ -298,9 +298,9 @@ func TestRegistryDefsReturnsCopy(t *testing.T) {
 	for i, j := 0, len(leaked)-1; i < j; i, j = i+1, j-1 {
 		leaked[i], leaked[j] = leaked[j], leaked[i]
 	}
-	for i, def := range registry.Defs() {
+	for i, def := range registry.checkDefs() {
 		if def.Name != declared[i] {
-			t.Fatalf("check %d is %q after reordering Defs' result, want %q - Defs must return a copy", i, def.Name, declared[i])
+			t.Fatalf("check %d is %q after reordering checkDefs' result, want %q - checkDefs must return a copy", i, def.Name, declared[i])
 		}
 	}
 }
@@ -308,13 +308,13 @@ func TestRegistryDefsReturnsCopy(t *testing.T) {
 // TestParseScopeRoundTrip pins the declared scope names, which the [[rule]]
 // surface will spell out.
 func TestParseScopeRoundTrip(t *testing.T) {
-	for scope := Scope(0); scope < NumScopes; scope++ {
-		parsed, err := ParseScope(scope.String())
+	for scope := Scope(0); scope < numScopes; scope++ {
+		parsed, err := parseScope(scope.String())
 		if err != nil || parsed != scope {
-			t.Errorf("ParseScope(%q) = (%v, %v), want %v", scope.String(), parsed, err, scope)
+			t.Errorf("parseScope(%q) = (%v, %v), want %v", scope.String(), parsed, err, scope)
 		}
 	}
-	if _, err := ParseScope("nonsense"); err == nil {
+	if _, err := parseScope("nonsense"); err == nil {
 		t.Error("an unknown scope name must be an error")
 	}
 }
@@ -340,25 +340,25 @@ func TestArchiveFileListBaseNames(t *testing.T) {
 		return rule
 	}
 
-	// One Subjects per file, as the selection pass holds one per walk: every gate
+	// One gateSubjects per file, as the selection pass holds one per walk: every gate
 	// below reads the subject it declares out of it.
-	var memberSubjects, plainSubjects Subjects
-	memberSubjects.Set(member)
-	plainSubjects.Set(plain)
+	var memberSubjects, plainSubjects gateSubjects
+	memberSubjects.set(member)
+	plainSubjects.set(plain)
 
-	if !bind(t, "", []string{`^report`}, ScopeArchiveFileList).Match(&memberSubjects) {
+	if !bind(t, "", []string{`^report`}, ScopeArchiveFileList).match(&memberSubjects) {
 		t.Error("a basename pattern must match the member's BASE name at archive-file-list scope")
 	}
-	if !bind(t, "", []string{`^report`}, ScopeFile).Match(&plainSubjects) {
+	if !bind(t, "", []string{`^report`}, ScopeFile).match(&plainSubjects) {
 		t.Error("a basename pattern must match the file's name at file scope")
 	}
-	if bind(t, "", []string{`^data/`}, ScopeArchiveFileList).Match(&memberSubjects) {
+	if bind(t, "", []string{`^data/`}, ScopeArchiveFileList).match(&memberSubjects) {
 		t.Error("a path-prefix pattern must not match a member's base name")
 	}
-	if bind(t, "", []string{`^data/`}, ScopeFile).Match(&plainSubjects) {
+	if bind(t, "", []string{`^data/`}, ScopeFile).match(&plainSubjects) {
 		t.Error("a path-prefix pattern must not match a file's name")
 	}
-	if !bind(t, "path", []string{`^data/`}, ScopeArchiveFileList).Match(&memberSubjects) {
+	if !bind(t, "path", []string{`^data/`}, ScopeArchiveFileList).match(&memberSubjects) {
 		t.Error("a declared \"path\" subject must match the full member path")
 	}
 }
@@ -455,11 +455,11 @@ func TestMergedAttributionExcludesNonMatchingRules(t *testing.T) {
 		file := model.File{Name: tc.name, RelPath: tc.name}
 		// The selection the dispatch runs per (file, rule) before it invokes
 		// the check.
-		var subjects Subjects
-		subjects.Set(file)
+		var subjects gateSubjects
+		subjects.set(file)
 		var matched []*BoundRule
 		for _, rule := range rules {
-			if rule.Match(&subjects) {
+			if rule.match(&subjects) {
 				matched = append(matched, rule)
 			}
 		}
@@ -488,9 +488,9 @@ func TestEntryWithNoMatchedRuleRunsNoUnit(t *testing.T) {
 	def, rules, batch := bindTestRule(t, "HasOnlyASCII", cfg, ScopeFile)
 
 	file := model.File{Name: "grösse.log", RelPath: "grösse.log"}
-	var subjects Subjects
-	subjects.Set(file)
-	if rules[0].Match(&subjects) {
+	var subjects gateSubjects
+	subjects.set(file)
+	if rules[0].match(&subjects) {
 		t.Fatal("the fixture's rule must refuse the file, or the dispatch would hand it over")
 	}
 	if msgs := def.RunFile(context.Background(), file, ScopeFile, batch, nil); len(msgs) != 0 {
@@ -505,7 +505,7 @@ func TestBindKeywordsMultipleParamSets(t *testing.T) {
 	path := tempFile(t, []byte("the password sits next to Q:\\share\n"))
 	defer os.Remove(path)
 	general := &config.GeneralConfig{MaxContentScanFileSize: 1024 * 1024}
-	def, _ := NewRegistry().Lookup("IsFreeOfKeywords")
+	def, _ := NewRegistry().lookup("IsFreeOfKeywords")
 	rule, err := def.Bind(config.RuleSpec{
 		Name: "multi", Check: "IsFreeOfKeywords", Enabled: true,
 		Params: []map[string]interface{}{
@@ -533,7 +533,7 @@ func TestBindKeywordsMultipleParamSets(t *testing.T) {
 // instead of two.
 func TestBindValidNameMultipleParamSets(t *testing.T) {
 	general := &config.GeneralConfig{}
-	def, _ := NewRegistry().Lookup("IsValidName")
+	def, _ := NewRegistry().lookup("IsValidName")
 	rule, err := def.Bind(config.RuleSpec{
 		Name: "multi", Check: "IsValidName", Enabled: true,
 		Params: []map[string]interface{}{
@@ -570,7 +570,7 @@ func TestBindFileNameTooLongMaxLength(t *testing.T) {
 		{"custom over the limit", []map[string]interface{}{{"maxLength": int64(10)}}, strings.Repeat("a", 11), 1},
 	}
 	general := &config.GeneralConfig{}
-	def, _ := NewRegistry().Lookup("IsFileNameTooLong")
+	def, _ := NewRegistry().lookup("IsFileNameTooLong")
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rule, err := def.Bind(config.RuleSpec{Name: "name-length", Check: "IsFileNameTooLong", Enabled: true, Params: tc.params}, general)
@@ -591,7 +591,7 @@ func TestBindFileNameTooLongMaxLength(t *testing.T) {
 // once and a name over both is reported by each rule.
 func TestBindFileNameTooLongDistinctLimits(t *testing.T) {
 	general := &config.GeneralConfig{}
-	def, _ := NewRegistry().Lookup("IsFileNameTooLong")
+	def, _ := NewRegistry().lookup("IsFileNameTooLong")
 	var rules []*BoundRule
 	for _, r := range []struct {
 		name  string

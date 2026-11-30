@@ -130,10 +130,10 @@ func benchPipelineTree(b *testing.B, n int) []model.File {
 // allocation budget. The tree is written once outside the timed loop - fixture
 // I/O is setup, not workload.
 //
-//   - plain: ApplyAllChecks with a nil progress (no progress display).
+//   - plain: applyAllChecks with a nil progress (no progress display).
 //   - plain-nolist: plain over the same tree with an empty archive-file-list
 //     scope, where dispatch skips the cheap-list archive's listing outright.
-//   - progress: ApplyAllChecks with a no-op callback, same pool plus the
+//   - progress: applyAllChecks with a no-op callback, same pool plus the
 //     rate-limited progress path - the sub-benchmark exists for the A/B against
 //     plain.
 //   - secrets: plain with the secrets check on, through a stand-in scanner,
@@ -165,7 +165,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 
 	b.Run("plain", func(b *testing.B) {
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -175,7 +175,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		noList := benchPipelineNoListConfig()
 		noListPlan := benchPipelinePlan(b, noList)
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, noList, noListPlan, files, nil)
+			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, noList, noListPlan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -183,7 +183,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 
 	b.Run("progress", func(b *testing.B) {
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(model.Progress) {})
+			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(model.Progress) {})
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -194,7 +194,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		secretsPlan := benchPipelinePlan(b, withSecrets)
 		secretsFiles := append(slices.Clone(files), benchContainerTree(b)...)
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, withSecrets, secretsPlan, secretsFiles, nil)
+			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, withSecrets, secretsPlan, secretsFiles, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})

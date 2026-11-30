@@ -31,16 +31,16 @@ func TestEquals(t *testing.T) {
 }
 
 func TestMetaTitleFormat(t *testing.T) {
-	if msg := MetaTitleFormat().Fn([]string{"Data for: Explaining Crop Residue Management"}); msg != "" {
+	if msg := metaTitleFormat().Fn([]string{"Data for: Explaining Crop Residue Management"}); msg != "" {
 		t.Errorf("expected pass, got %q", msg)
 	}
-	if MetaTitleFormat().Fn([]string{"Public perception of microplastics pollution"}) == "" {
+	if metaTitleFormat().Fn([]string{"Public perception of microplastics pollution"}) == "" {
 		t.Error("expected fail for a title without the 'Data for:' prefix")
 	}
 }
 
 func TestMetaAuthorFormat(t *testing.T) {
-	r := MetaAuthorFormat()
+	r := metaAuthorFormat()
 
 	pass := [][]string{
 		{"Kollmann, Josianne <josianne.kollmann@eawag.ch>"},
@@ -69,23 +69,23 @@ func TestMetaAuthorFormat(t *testing.T) {
 }
 
 func TestMetaDateExpired(t *testing.T) {
-	if msg := MetaDateExpired().Fn([]string{"2000-01-01"}); msg != "" {
+	if msg := metaDateExpired().Fn([]string{"2000-01-01"}); msg != "" {
 		t.Errorf("a past date should pass, got %q", msg)
 	}
-	if msg := MetaDateExpired().Fn(nil); msg != "" {
+	if msg := metaDateExpired().Fn(nil); msg != "" {
 		t.Errorf("an absent embargo should pass, got %q", msg)
 	}
 
 	// Future and unparseable values are distinct problems with distinct messages.
-	future := MetaDateExpired().Fn([]string{"2999-01-01"})
+	future := metaDateExpired().Fn([]string{"2999-01-01"})
 	if !strings.Contains(future, "not yet expired") {
 		t.Errorf("a future date should report 'not yet expired', got %q", future)
 	}
-	invalid := MetaDateExpired().Fn([]string{"not-a-date"})
+	invalid := metaDateExpired().Fn([]string{"not-a-date"})
 	if !strings.Contains(invalid, "not a recognized date") {
 		t.Errorf("an unparseable date should report 'not a recognized date', got %q", invalid)
 	}
-	both := MetaDateExpired().Fn([]string{"not-a-date", "2999-01-01"})
+	both := metaDateExpired().Fn([]string{"not-a-date", "2999-01-01"})
 	if !strings.Contains(both, "not a recognized date") || !strings.Contains(both, "not yet expired") {
 		t.Errorf("mixed values should report both problems, got %q", both)
 	}

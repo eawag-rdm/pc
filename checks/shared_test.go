@@ -15,7 +15,7 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The shared-extraction tests run whole analyses through checks.ApplyAllChecks
+// The shared-extraction tests run whole analyses through checks.Run
 // with the in-process fake scanner, which reports one finding per regular file
 // it is handed, and compare what the keyword and secrets checks report with
 // the secrets scan sharing the keyword check's extraction and without.
@@ -122,7 +122,7 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	var res sharedResult
 	var sess *checks.Session
 	checks.OnBeginForTest(plan, func(s *checks.Session) { sess = s })
-	messages, _, _ := checks.ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	messages := checks.Run(context.Background(), &model.Logger{}, cfg, plan, files, nil, nil).Messages
 	if sess == nil {
 		t.Fatal("the run began no session")
 	}
@@ -296,7 +296,7 @@ func manyFiles(t *testing.T) []model.File {
 }
 
 // TestSharedCleanupManyWorkers pins the run's temp directory with copies
-// written by many workers at once: it is gone when ApplyAllChecks returns
+// written by many workers at once: it is gone when applyAllChecks returns
 // from a normal run, from a run cancelled in the file phase, and from one
 // whose directory RemoveScanTempDirs took in the file phase - after which no
 // scanner runs and nothing is reported about it.
@@ -333,7 +333,7 @@ func TestSharedCleanupManyWorkers(t *testing.T) {
 					tc.tick(cancel)
 				}
 			}
-			messages, _, _ := checks.ApplyAllChecks(ctx, &model.Logger{}, cfg, plan, files, progress)
+			messages := checks.Run(ctx, &model.Logger{}, cfg, plan, files, nil, progress).Messages
 			if tc.tick != nil && !ticked {
 				t.Fatal("the file phase never ticked")
 			}

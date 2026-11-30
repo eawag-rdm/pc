@@ -8,11 +8,7 @@
 
 package checks
 
-import (
-	"strings"
-
-	"github.com/eawag-rdm/pc/model"
-)
+import "strings"
 
 // MetaRule is a named, deferred validator. Fn receives a field's value(s) and
 // returns "" on success or a human-readable problem on failure.
@@ -36,10 +32,6 @@ type boundCheck struct {
 	field string
 	rule  MetaRule
 }
-
-// GetValue satisfies model.Source so metadata findings flow through the
-// existing Message pipeline. A MetaEntity contributes no files.
-func (e *MetaEntity) GetValue() []model.File { return nil }
 
 // Field records a field's values and registers zero or more checks against it
 // in one atomic call. Blank/whitespace-only values are dropped; "false" and

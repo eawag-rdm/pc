@@ -18,7 +18,7 @@ type Result struct {
 	// operator channel; model.Diagnostic documents which of them may also be
 	// acknowledged to a depositor.
 	Diagnostics []model.Diagnostic
-	// PDFFiles is the run's PDF list (ApplyAllChecks says in which
+	// PDFFiles is the run's PDF list (applyAllChecks says in which
 	// order). It belongs to this run alone: nothing carries it across runs.
 	PDFFiles []model.File
 	// Transient reports whether any of Messages records something the scan
@@ -40,7 +40,7 @@ type Result struct {
 // context that SIGINT or SIGTERM cancels.
 //
 // progress may be nil (server, non-TUI CLI); it is handed to
-// ApplyAllChecks, which reports progress only when it is non-nil.
+// applyAllChecks, which reports progress only when it is non-nil.
 //
 // plan carries the bound rules of every check, compiled once at startup by each
 // frontend (Compile) so a bad pattern or parameter fails the boot rather
@@ -54,7 +54,7 @@ type Result struct {
 // stay process-wide.
 func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *Plan, files []model.File, md *CKANMetadata, progress ProgressCallback) Result {
 	messages := RunMetadataChecks(md)
-	fileMessages, diagnostics, pdfs := ApplyAllChecks(ctx, logger, cfg, plan, files, progress)
+	fileMessages, diagnostics, pdfs := applyAllChecks(ctx, logger, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)
 	return Result{
 		Messages:    messages,

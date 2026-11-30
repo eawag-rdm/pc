@@ -1000,7 +1000,7 @@ func TestSecretParamsRefuseEnabled(t *testing.T) {
 	}
 	spec.Params[0]["enabled"] = true
 
-	def, known := NewRegistry().Lookup("IsFreeOfSecrets")
+	def, known := NewRegistry().lookup("IsFreeOfSecrets")
 	if !known {
 		t.Fatal("check \"IsFreeOfSecrets\" is not registered")
 	}
@@ -1902,7 +1902,7 @@ func beginRun(t *testing.T, cfg config.Config, fake *goScanner) *Session {
 // runEntry is the run's entry of check at scope.
 func runEntry(t *testing.T, sess *Session, scope Scope, check string) PlanEntry {
 	t.Helper()
-	for _, entry := range sess.Scope(scope) {
+	for _, entry := range sess.scope(scope) {
 		if entry.Def.Name == check {
 			return entry
 		}

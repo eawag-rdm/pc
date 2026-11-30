@@ -128,7 +128,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 }
 
 // TestRun_ProgressReachesEngine pins the routing: a non-nil progress must reach
-// ApplyAllChecks. Only the engine reports progress, so an invocation is
+// applyAllChecks. Only the engine reports progress, so an invocation is
 // proof of the route; the final current == total pins that the
 // whole engine ran, not just its opening callback.
 func TestRun_ProgressReachesEngine(t *testing.T) {
@@ -144,7 +144,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	}).Messages
 
 	if len(calls) == 0 {
-		t.Fatal("progress callback never fired - Run did not hand it to ApplyAllChecks")
+		t.Fatal("progress callback never fired - Run did not hand it to applyAllChecks")
 	}
 	last := calls[len(calls)-1]
 	if last.Total == 0 || last.Current != last.Total {

@@ -22,7 +22,7 @@ type PlanEntry struct {
 	Rules []*BoundRule
 }
 
-// PairScansDiffer reports whether rules a and b of this entry drive at least one
+// pairScansDiffer reports whether rules a and b of this entry drive at least one
 // scan the other does not. Rules that bound the same parameter set share every
 // unit, so a file both admit yields ONE finding naming both - there is nothing
 // for an overlap notice to warn about. Rules whose parameters differ each keep a
@@ -32,7 +32,7 @@ type PlanEntry struct {
 //
 // a and b are positions in Rules, the same ones the rule report indexes
 // its marks by: rule i contributed the units whose mask carries 1<<i.
-func (e PlanEntry) PairScansDiffer(a, b int) bool {
+func (e PlanEntry) pairScansDiffer(a, b int) bool {
 	if e.Batch == nil || e.Batch.merged == nil {
 		// In a Compile-built plan that is the unmerged scope - repository -
 		// which hands every rule its own pass, so any two of them scan
@@ -60,7 +60,7 @@ func (e PlanEntry) PairScansDiffer(a, b int) bool {
 // so every worker reads it without locking. It is carried explicitly - it never
 // lives in config.Config, which the server copies per request.
 type Plan struct {
-	scopes [NumScopes][]PlanEntry
+	scopes [numScopes][]PlanEntry
 
 	// messages is each enabled declared rule's message, by rule name; rules
 	// without one are absent.
@@ -113,10 +113,10 @@ func (p *Plan) RuleMessages() map[string]string {
 	return maps.Clone(p.messages)
 }
 
-// Scope returns the bound rules of one dispatch scope, grouped by check. It is
-// for inspection - the rule report, tests; a run dispatches Session.Scope,
+// scope returns the bound rules of one dispatch scope, grouped by check. It is
+// for inspection - the rule report, tests; a run dispatches Session.scope,
 // whose batches carry the run.
-func (p *Plan) Scope(s Scope) []PlanEntry {
+func (p *Plan) scope(s Scope) []PlanEntry {
 	return p.scopes[s]
 }
 
@@ -142,7 +142,7 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 	// A zero-value Registry{} is constructible anywhere and would compile to a
 	// plan with no entries: every package scans clean and the server caches
 	// that as authoritative. An empty registry is a load error, not a plan.
-	if reg.Len() == 0 {
+	if reg.len() == 0 {
 		return nil, errors.New("check registry has no definitions (an empty plan would report every package clean)")
 	}
 	// [general] carries the scan bounds every acquisition reads. A fabricated
@@ -167,7 +167,7 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 			continue
 		}
 		named[spec.Name] = struct{}{}
-		def, known := reg.Lookup(spec.Check)
+		def, known := reg.lookup(spec.Check)
 		if !known {
 			// ruleSpecs filtered unknown checks already; hand-built spec lists
 			// get the same verdict.
@@ -246,11 +246,11 @@ func ruleScopes(spec config.RuleSpec, def CheckDef) ([]Scope, error) {
 	}
 	scopes := make([]Scope, 0, len(spec.Scope))
 	for _, name := range spec.Scope {
-		scope, err := ParseScope(name)
+		scope, err := parseScope(name)
 		if err != nil {
 			return nil, err
 		}
-		if !def.Scopes.Has(scope) {
+		if !def.Scopes.has(scope) {
 			return nil, fmt.Errorf("check %q does not support scope %q", spec.Check, name)
 		}
 		if slices.Contains(scopes, scope) {

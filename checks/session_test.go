@@ -13,7 +13,7 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The lifetime tests run whole analyses through checks.ApplyAllChecks with the
+// The lifetime tests run whole analyses through checks.Run with the
 // in-process fake scanner and $TMPDIR in the test's own directory, and assert
 // that no pc-secrets-* directory is left behind, whatever ended the run.
 
@@ -71,8 +71,7 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 }
 
 func (r lifetimeRun) run(ctx context.Context, progress checks.ProgressCallback) []model.Message {
-	messages, _, _ := checks.ApplyAllChecks(ctx, &model.Logger{}, r.cfg, r.plan, r.files, progress)
-	return messages
+	return checks.Run(ctx, &model.Logger{}, r.cfg, r.plan, r.files, nil, progress).Messages
 }
 
 // spoolDirs returns the pc-secrets-* directories under tmp.
@@ -121,7 +120,7 @@ func secretFindings(messages []model.Message) int {
 
 // TestSessionLifetimeNormalRun pins the normal end: the scanner sees the
 // member's copy in the run's one directory, and the directory is gone when
-// ApplyAllChecks returns. Two secrets rules share that one directory, and the
+// applyAllChecks returns. Two secrets rules share that one directory, and the
 // one copy the keyword check's walk wrote.
 func TestSessionLifetimeNormalRun(t *testing.T) {
 	var copies []int
@@ -158,7 +157,7 @@ func TestSessionLifetimeCancelled(t *testing.T) {
 }
 
 // TestSessionLifetimeProgressPanic pins a progress callback whose panic
-// escapes ApplyAllChecks - a phase's opening report is not guarded - after the
+// escapes applyAllChecks - a phase's opening report is not guarded - after the
 // secrets scan has written its copies.
 func TestSessionLifetimeProgressPanic(t *testing.T) {
 	scanned := false
@@ -166,7 +165,7 @@ func TestSessionLifetimeProgressPanic(t *testing.T) {
 	func() {
 		defer func() {
 			if recover() == nil {
-				t.Error("the progress panic must escape ApplyAllChecks")
+				t.Error("the progress panic must escape applyAllChecks")
 			}
 		}()
 		r.run(context.Background(), func(p model.Progress) {
@@ -210,7 +209,8 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 		checks.RemoveScanTempDirs()
 		assertNoSpool(t, r.tmp)
 	})
-	messages, diagnostics, _ := checks.ApplyAllChecks(context.Background(), &model.Logger{}, r.cfg, r.plan, r.files, nil)
+	res := checks.Run(context.Background(), &model.Logger{}, r.cfg, r.plan, r.files, nil, nil)
+	messages, diagnostics := res.Messages, res.Diagnostics
 	if runs != 1 {
 		t.Errorf("no scanner may run after the removal, got %d runs", runs)
 	}

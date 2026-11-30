@@ -125,8 +125,8 @@ func (m *ruleMarks) markAllAlive() {
 type ruleReport struct {
 	mu     sync.Mutex
 	plan   *Plan
-	scopes [NumScopes]*ruleMarks // folded totals; nil when the scope has no entries
-	ran    [NumScopes]bool       // the scope's phase actually iterated candidates
+	scopes [numScopes]*ruleMarks // folded totals; nil when the scope has no entries
+	ran    [numScopes]bool       // the scope's phase actually iterated candidates
 }
 
 // newRuleReport derives the per-scope shapes from the plan the run dispatches.
@@ -159,8 +159,8 @@ func newRuleReport(plan *Plan) *ruleReport {
 	// admits no file still reports - HasReadme over an empty set tells the user
 	// the repository has no ReadMe. "Matched no file" would then warn about a rule
 	// that did exactly its job.
-	r.scopes[ScopeFile] = newRuleMarks(plan.Scope(ScopeFile))
-	r.scopes[ScopeArchiveFileList] = newRuleMarks(plan.Scope(ScopeArchiveFileList))
+	r.scopes[ScopeFile] = newRuleMarks(plan.scope(ScopeFile))
+	r.scopes[ScopeArchiveFileList] = newRuleMarks(plan.scope(ScopeArchiveFileList))
 	return r
 }
 
@@ -189,7 +189,7 @@ func (r *ruleReport) local(scope Scope, entries []PlanEntry) *ruleMarks {
 	if r == nil || r.scopes[scope] == nil {
 		return nil
 	}
-	planned := r.plan.Scope(scope)
+	planned := r.plan.scope(scope)
 	if !samePlanEntries(entries, planned) {
 		return nil
 	}
@@ -256,7 +256,7 @@ func (r *ruleReport) fold(scope Scope, m *ruleMarks, exercised bool) {
 const deadRuleReason = "matched no file this run"
 
 // differentScans is the verdict half of the overlap notice - what
-// PairScansDiffer decided about the pair - kept beside deadRuleReason so the
+// pairScansDiffer decided about the pair - kept beside deadRuleReason so the
 // two verdicts this report can reach are worded in one place rather than inside
 // the format strings that carry them.
 const differentScans = "scan for different things"
@@ -264,7 +264,7 @@ const differentScans = "scan for different things"
 // diagnostics returns the run's rule diagnostics. They are RETURNED rather
 // than pushed into the run's logger: the report hangs off the sink, and a child
 // writing back into its parent hides where the run's diagnostics come from -
-// ApplyAllChecks appends these to what it drained from the logger. A nil
+// applyAllChecks appends these to what it drained from the logger. A nil
 // report has none.
 //
 // Both kinds carry an EMPTY subject: they describe the configuration, not a
@@ -282,12 +282,12 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 	// One stamp for the whole batch: these are verdicts about the run, all
 	// reached at the same instant - the moment its last phase joined.
 	stamp := time.Now().Format(time.RFC3339)
-	for scope := Scope(0); scope < NumScopes; scope++ {
+	for scope := Scope(0); scope < numScopes; scope++ {
 		marks := r.scopes[scope]
 		if marks == nil {
 			continue
 		}
-		for i, entry := range r.plan.Scope(scope) {
+		for i, entry := range r.plan.scope(scope) {
 			if r.ran[scope] {
 				for j, hit := range marks.hit[i] {
 					if !hit {
@@ -307,7 +307,7 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 			for a := 0; a < k-1; a++ {
 				base := pairBase(a, k)
 				for b := a + 1; b < k; b++ {
-					if seen[base+b] && entry.PairScansDiffer(a, b) {
+					if seen[base+b] && entry.pairScansDiffer(a, b) {
 						// A legitimate configuration (two keyword rules with
 						// different keyword lists overlap by design), so the
 						// wording informs rather than accuses. What doubles is
@@ -315,7 +315,7 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 						// different things: the file is read once per (file,
 						// check), and rules that bound the same parameters share
 						// one scan and report one finding naming all of them -
-						// PairScansDiffer keeps those pairs out.
+						// pairScansDiffer keeps those pairs out.
 						//
 						// A WARNING because it is a verdict on the
 						// configuration and the operator is the one who can act

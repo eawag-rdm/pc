@@ -25,20 +25,20 @@ const (
 	ScopeArchiveFileList              // one entry of an archive's member-name list
 	ScopeArchiveMember                // the content of an archive's members
 	ScopeRepository                   // the whole collected file set
-	NumScopes
+	numScopes
 )
 
-var scopeNames = [NumScopes]string{"file", "archive-file-list", "archive-member", "repository"}
+var scopeNames = [numScopes]string{"file", "archive-file-list", "archive-member", "repository"}
 
 func (s Scope) String() string {
-	if s < NumScopes {
+	if s < numScopes {
 		return scopeNames[s]
 	}
 	return fmt.Sprintf("scope(%d)", uint8(s))
 }
 
-// ParseScope maps a declared scope name onto its Scope.
-func ParseScope(name string) (Scope, error) {
+// parseScope maps a declared scope name onto its Scope.
+func parseScope(name string) (Scope, error) {
 	for i, known := range scopeNames {
 		if known == name {
 			return Scope(i), nil
@@ -62,8 +62,8 @@ func ScopesOf(list ...Scope) ScopeSet {
 	return set
 }
 
-// Has reports whether the set contains scope.
-func (s ScopeSet) Has(scope Scope) bool { return s&(1<<scope) != 0 }
+// has reports whether the set contains scope.
+func (s ScopeSet) has(scope Scope) bool { return s&(1<<scope) != 0 }
 
 // CheckDef is one registered check: its identity, the scopes it may serve, the
 // loader that turns a rule's declared parameters into a bound runner, and the
@@ -346,37 +346,31 @@ func (r *BoundRule) setSelectors(s ruleSelectors) {
 	r.unfiltered = s.Gate.Unfiltered()
 }
 
-// Unfiltered reports whether the dispatch selector admits every file - the
-// shipped configs' case. The dispatcher's fast path reads it once per pass:
-// when every rule of a scope is unfiltered, selection is the identity and the
-// per-file work items can share the plan's own entries.
-func (r *BoundRule) Unfiltered() bool { return r.unfiltered }
-
-// Subjects carries one file's three candidate gate subjects for a whole
+// gateSubjects carries one file's three candidate gate subjects for a whole
 // selection pass over it: whatever the rules of every check declare, each is
 // read from here. It is the ONE place a file is taken apart for a gate, and a
 // dispatch site holds one and re-Sets it per file - a Scratch belongs to one
-// goroutine, so no two passes may share a Subjects.
-type Subjects struct {
+// goroutine, so no two passes may share a gateSubjects.
+type gateSubjects struct {
 	path, name, base config.Scratch
 }
 
-// Set points the three scratches at the next file. Folding is the Scratch's own
+// set points the three scratches at the next file. Folding is the Scratch's own
 // lazy business, so a subject no gate reads costs nothing beyond this call -
 // base, read only by the archive-file-list scope's gates, costs the path.Base
 // scan everywhere else and no more.
-func (s *Subjects) Set(file model.File) {
+func (s *gateSubjects) set(file model.File) {
 	s.path.Set(file.RelPath)
 	s.name.Set(file.Name)
 	s.base.Set(path.Base(file.Name))
 }
 
-// Match reports whether this rule's dispatch gate admits the file the Subjects
+// match reports whether this rule's dispatch gate admits the file the Subjects
 // carries. It is the selection pass's inner loop, run once per (file, rule), so
 // the "admits everything" case - every shipped config's - is a cached bool and
 // the body stays small enough to inline; the real matching lives in
 // matchSubject, which the empty case never calls.
-func (r *BoundRule) Match(s *Subjects) bool {
+func (r *BoundRule) match(s *gateSubjects) bool {
 	if r.unfiltered {
 		return true
 	}
@@ -388,7 +382,7 @@ func (r *BoundRule) Match(s *Subjects) bool {
 // reads base names. The caller Sets the Subjects once per file - so an
 // ignoreCase LITERAL gate scans a subject folded once for the whole rule loop
 // instead of running the regex engine per rule.
-func (r *BoundRule) matchSubject(s *Subjects) bool {
+func (r *BoundRule) matchSubject(s *gateSubjects) bool {
 	if r.sel.Subject() == config.SubjectPath {
 		return r.sel.MatchScratch(&s.path)
 	}
@@ -422,10 +416,10 @@ func (r *BoundRule) narrow(repository model.Repository) model.Repository {
 		return repository
 	}
 	files := make([]model.File, 0, len(repository.Files))
-	var subjects Subjects
+	var subjects gateSubjects
 	for _, file := range repository.Files {
-		subjects.Set(file)
-		if r.Match(&subjects) {
+		subjects.set(file)
+		if r.match(&subjects) {
 			files = append(files, file)
 		}
 	}
@@ -492,14 +486,14 @@ func scanUnits(ctx context.Context, messages []model.Message, file model.File, b
 // Registry holds every registered check. Its DECLARED ORDER is load-bearing:
 // Compile adds the rules to the plan in it, so it is the order the dispatch
 // runs the checks of one file in, and therefore the order findings are rendered
-// in. Lookup is by name; Defs preserves the order.
+// in. lookup is by name; checkDefs preserves the order.
 type Registry struct {
 	defs  []CheckDef
 	index map[string]int
 }
 
-// Lookup returns one check's definition.
-func (r Registry) Lookup(name string) (CheckDef, bool) {
+// lookup returns one check's definition.
+func (r Registry) lookup(name string) (CheckDef, bool) {
 	i, known := r.index[name]
 	if !known {
 		return CheckDef{}, false
@@ -507,15 +501,15 @@ func (r Registry) Lookup(name string) (CheckDef, bool) {
 	return r.defs[i], true
 }
 
-// Defs returns the definitions in declared order, as a copy: the order is
+// checkDefs returns the definitions in declared order, as a copy: the order is
 // load-bearing, so a caller must not be able to reorder the registry's own
 // slice through it.
-func (r Registry) Defs() []CheckDef {
+func (r Registry) checkDefs() []CheckDef {
 	return append([]CheckDef(nil), r.defs...)
 }
 
-// Len returns the number of registered checks.
-func (r Registry) Len() int { return len(r.defs) }
+// len returns the number of registered checks.
+func (r Registry) len() int { return len(r.defs) }
 
 // NewRegistry returns the check registry: a constructed value, never an
 // init()-populated global, so a caller always knows where it came from.

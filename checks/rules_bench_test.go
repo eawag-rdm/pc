@@ -543,7 +543,7 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	general := benchGeneral()
 	general.MaxArchiveFileSize = 1024
 
-	def, _ := NewRegistry().Lookup("IsFreeOfKeywords")
+	def, _ := NewRegistry().lookup("IsFreeOfKeywords")
 	count := func(ruleCount int) (skips, findings int) {
 		rules := make([]*BoundRule, 0, ruleCount)
 		for i := 0; i < ruleCount; i++ {

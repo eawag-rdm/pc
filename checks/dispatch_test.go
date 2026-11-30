@@ -55,7 +55,7 @@ func compilePlan(t *testing.T, cfg config.Config) *Plan {
 // planRule returns the single bound rule of one check in one scope.
 func planRule(t *testing.T, plan *Plan, name string, scope Scope) *BoundRule {
 	t.Helper()
-	for _, entry := range plan.Scope(scope) {
+	for _, entry := range plan.scope(scope) {
 		if entry.Def.Name == name {
 			if len(entry.Rules) != 1 {
 				t.Fatalf("%s@%s: %d rules, want 1", name, scope, len(entry.Rules))
@@ -86,11 +86,11 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 
 	// The parameterless check is synthesized into both of its scopes and runs.
 	naive := model.File{Name: "naïve.csv", RelPath: "naïve.csv"}
-	var subjects Subjects
-	subjects.Set(naive)
+	var subjects gateSubjects
+	subjects.set(naive)
 	for _, scope := range []Scope{ScopeFile, ScopeArchiveFileList} {
 		rule := planRule(t, plan, "HasOnlyASCII", scope)
-		if !rule.Match(&subjects) {
+		if !rule.match(&subjects) {
 			t.Errorf("a synthesized rule must carry an empty selector that admits everything (%s)", scope)
 		}
 	}
@@ -102,7 +102,7 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 		{Path: readme, Name: "myreadme.md", RelPath: "myreadme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}}
-	msgs := applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.Scope(ScopeRepository), repo.Files)
+	msgs := applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.scope(ScopeRepository), repo.Files)
 	toc := 0
 	for _, m := range msgs {
 		if m.TestName == "ReadMeContainsTOC" {
@@ -150,7 +150,7 @@ func TestMemberRulesUnionScansEachMemberOnce(t *testing.T) {
 	plan := compilePlan(t, cfg)
 
 	archive := model.ToFile(zipPath, "bundle.zip", -1, "")
-	messages := applyChecksFilteredByFileOnArchive(context.Background(), &diagSink{}, cfg, nil, plan.Scope(ScopeArchiveMember), []model.File{archive})
+	messages := applyChecksFilteredByFileOnArchive(context.Background(), &diagSink{}, cfg, nil, plan.scope(ScopeArchiveMember), []model.File{archive})
 
 	found := map[string][][]string{} // member -> the rules each of its findings names
 	for _, m := range messages {
@@ -203,7 +203,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	}))
 	report := func(plan *Plan) map[string]string {
 		out := map[string]string{}
-		for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.Scope(ScopeRepository), files) {
+		for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.scope(ScopeRepository), files) {
 			out[m.TestName] = m.Content
 		}
 		return out
@@ -264,7 +264,7 @@ func multisetFixture(t *testing.T) []model.File {
 	}
 }
 
-// countInvocations wraps every runner in the plan, so a real ApplyAllChecks run
+// countInvocations wraps every runner in the plan, so a real applyAllChecks run
 // records the (check, scope) multiset the dispatch actually produced - rather
 // than a second implementation of the selection rules inside the test.
 func countInvocations(plan *Plan) map[string]int {
@@ -275,8 +275,8 @@ func countInvocations(plan *Plan) map[string]int {
 		counts[key]++
 		mu.Unlock()
 	}
-	for scope := Scope(0); scope < NumScopes; scope++ {
-		entries := plan.Scope(scope)
+	for scope := Scope(0); scope < numScopes; scope++ {
+		entries := plan.scope(scope)
 		for i := range entries {
 			entry := &entries[i]
 			key := entry.Def.Name + "@" + scope.String()
@@ -363,7 +363,7 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 			plan := compilePlan(t, *cfg)
 			counts := countInvocations(plan)
 
-			ApplyAllChecks(context.Background(), &model.Logger{}, *cfg, plan, multisetFixture(t), nil)
+			applyAllChecks(context.Background(), &model.Logger{}, *cfg, plan, multisetFixture(t), nil)
 
 			var diffs []string
 			for key, n := range want {
@@ -415,7 +415,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	cfg.General.MaxContentScanFileSize = 1
 	plan := compilePlan(t, cfg)
 
-	messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 
 	// The unreadable archives draw unrelated findings and diagnostics; only the
 	// skip acknowledgements are this test's business - all three wordings of
@@ -525,7 +525,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 			cfg.General.MaxContentScanFileSize = 1
 			plan := compilePlan(t, cfg)
 
-			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
+			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 			var got, opened []model.Message
 			for _, m := range messages {
@@ -606,7 +606,7 @@ func runPipeline(t *testing.T, cfg config.Config, files []model.File) ([]model.M
 	plan := compilePlan(t, cfg)
 
 	before := parsers.TarGzStreamOpens()
-	messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
+	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 	opens := parsers.TarGzStreamOpens() - before
 	return messages, opens
 }
@@ -808,7 +808,7 @@ func TestFusedWalkWithoutFileListRulesIsNeverListed(t *testing.T) {
 		{Name: "name-length", Check: "IsFileNameTooLong", Enabled: false},
 	})
 	cfg.General.MaxArchiveMemberCount = 4
-	if entries := compilePlan(t, cfg).Scope(ScopeArchiveFileList); len(entries) != 0 {
+	if entries := compilePlan(t, cfg).scope(ScopeArchiveFileList); len(entries) != 0 {
 		t.Fatalf("the fixture must leave the file-list scope empty, got %d entries", len(entries))
 	}
 
@@ -878,7 +878,7 @@ func TestFusedWalkDropsTheNameCollector(t *testing.T) {
 	cfg := planConfig(nil)
 	plan := compilePlan(t, cfg)
 	messages := streamListArchiveChecks(context.Background(), &diagSink{}, cfg,
-		plan.Scope(ScopeArchiveFileList), []PlanEntry{echo}, tarGzFixture(t))
+		plan.scope(ScopeArchiveFileList), []PlanEntry{echo}, tarGzFixture(t))
 
 	echoed := 0
 	for _, m := range messages {
@@ -911,7 +911,7 @@ func TestFusedWalkSecondMemberCheckListsSeparately(t *testing.T) {
 
 	before := parsers.TarGzStreamOpens()
 	messages := streamListArchiveChecks(context.Background(), &diagSink{}, cfg,
-		plan.Scope(ScopeArchiveFileList), []PlanEntry{keywords, echo}, tarGzFixture(t))
+		plan.scope(ScopeArchiveFileList), []PlanEntry{keywords, echo}, tarGzFixture(t))
 	opens := parsers.TarGzStreamOpens() - before
 
 	found := map[string]int{}
@@ -943,7 +943,7 @@ func TestFusedWalkUnopenedArchiveStillGetsListed(t *testing.T) {
 
 	cfg := fusedWalkConfig()
 	plan := compilePlan(t, cfg)
-	messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
+	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 	for _, m := range messages {
 		src, ok := m.Source.(model.File)
@@ -1006,7 +1006,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 
 			cfg := fusedWalkConfig()
 			plan := compilePlan(t, cfg)
-			messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
+			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 			reason := "archive could not be read."
 			if tt.corrupt {
@@ -1077,7 +1077,7 @@ func TestBareGzipIsNoArchiveForTheArchivePasses(t *testing.T) {
 	cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "member-names", Check: "HasOnlyASCII", Scope: []string{"archive-file-list"}, Enabled: true})
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
+	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
 
 	for _, d := range diags {
 		if strings.Contains(d.Message, "archive") {
@@ -1146,7 +1146,7 @@ func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 	plan := compilePlan(t, cfg)
 
 	run := func(file model.File) []model.Diagnostic {
-		_, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{file}, nil)
+		_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{file}, nil)
 		return diags
 	}
 
@@ -1187,11 +1187,11 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 				cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: check, Check: check, Enabled: check == enabled})
 			}
 			plan := compilePlan(t, cfg)
-			if got := len(plan.Scope(ScopeArchiveFileList)); got != wantEntries {
+			if got := len(plan.scope(ScopeArchiveFileList)); got != wantEntries {
 				t.Fatalf("the fixture must leave %d file-list entries, got %d", wantEntries, got)
 			}
 
-			_, _, tracked := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
+			_, _, tracked := applyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 			got := slices.ContainsFunc(tracked, func(f model.File) bool {
 				return f.ArchiveName == archive.Name && f.Name == member

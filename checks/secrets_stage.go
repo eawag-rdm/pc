@@ -313,10 +313,10 @@ func (st *secretStage) admits(f model.File) bool {
 		return false
 	}
 	size := model.GetFileSize(f.Path)
-	var subjects Subjects
-	subjects.Set(f)
+	var subjects gateSubjects
+	subjects.set(f)
 	for i := range st.gates {
-		if size <= st.gates[i].limit && st.gates[i].rule.Match(&subjects) {
+		if size <= st.gates[i].limit && st.gates[i].rule.match(&subjects) {
 			return true
 		}
 	}

@@ -15,7 +15,7 @@ import (
 // diagnostics. The Plan stays immutable and shared; a Session is the run's
 // own.
 type Session struct {
-	scopes [NumScopes][]PlanEntry
+	scopes [numScopes][]PlanEntry
 	spool  *spool       // nil when no enabled rule writes temp copies
 	stage  *secretStage // likewise
 
@@ -137,10 +137,10 @@ func (s *Session) endArchive(ctx context.Context, a *archiveStage, skips []parse
 	a.end(ctx, skips)
 }
 
-// Scope returns the bound rules of one dispatch scope for this run, grouped
-// by check: Plan.Scope, with the run's diagnostics on every batch, and the run
+// scope returns the bound rules of one dispatch scope for this run, grouped
+// by check: Plan.scope, with the run's diagnostics on every batch, and the run
 // itself when it writes temp copies.
-func (s *Session) Scope(sc Scope) []PlanEntry {
+func (s *Session) scope(sc Scope) []PlanEntry {
 	return s.scopes[sc]
 }
 
