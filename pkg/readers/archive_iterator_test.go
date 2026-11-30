@@ -288,8 +288,33 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 
 	formats := []string{".zip", ".7z", ".tar"}
 
+	// one_of_each.7z is one solid LZMA block that every row would decode
+	// anew. The 7z rows read its members stored instead, copied from the zip:
+	// the same input to the filter at a fraction of the cost. Other tests walk
+	// the solid fixture.
+	zr, err := zip.OpenReader("../../testdata/archives/one_of_each.zip")
+	require.NoError(t, err)
+	var stored []namedText
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		rc, err := f.Open()
+		require.NoError(t, err)
+		data, err := io.ReadAll(rc)
+		require.NoError(t, err)
+		rc.Close()
+		stored = append(stored, namedText{f.Name, string(data)})
+	}
+	require.NoError(t, zr.Close())
+	oneOfEach7z := sevenZipStored(t, stored)
+
 	for _, base := range baseTests {
 		for _, ext := range formats {
+			path := fmt.Sprintf("../../testdata/archives/%s%s", base.baseFile, ext)
+			if base.baseFile == "one_of_each" && ext == ".7z" {
+				path = oneOfEach7z
+			}
 			tests = append(tests, struct {
 				name          string
 				filepath      string
@@ -298,7 +323,7 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 				unpackedFiles []string
 			}{
 				name:          fmt.Sprintf("%s (%s)", base.name, ext),
-				filepath:      fmt.Sprintf("../../testdata/archives/%s%s", base.baseFile, ext),
+				filepath:      path,
 				maxLen:        base.maxLen,
 				filter:        base.filter,
 				unpackedFiles: base.unpackedFiles,
