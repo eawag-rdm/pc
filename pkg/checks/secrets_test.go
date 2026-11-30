@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1233,15 +1232,11 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 }
 
 // TestIsFreeOfSecretsRealBinary exercises the full path against a real
-// betterleaks binary when one is on PATH; skipped otherwise (CI-safe). A planted
+// betterleaks binary on PATH (see testkit.Tool). A planted
 // GitHub token must be found by its own rule - in a text file and, through the extracted text,
 // in a top-level docx - and its value must never reach a message.
 func TestIsFreeOfSecretsRealBinary(t *testing.T) {
-	if _, err := os.Stat("/usr/local/bin/betterleaks"); err != nil {
-		if _, err := exec.LookPath("betterleaks"); err != nil {
-			t.Skip("betterleaks binary not available")
-		}
-	}
+	testkit.Tool(t, "betterleaks")
 	// Built at run time, so the token literal never appears in the source.
 	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
 	token := "gh" + "p_" + tail
@@ -1320,9 +1315,7 @@ func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 // TestIsFreeOfSecretsRealBinaryRelativePath is the relative-path case with
 // the real scanner: it runs, and finds the token in the file named relatively.
 func TestIsFreeOfSecretsRealBinaryRelativePath(t *testing.T) {
-	if _, err := exec.LookPath("betterleaks"); err != nil {
-		t.Skip("betterleaks binary not available")
-	}
+	testkit.Tool(t, "betterleaks")
 	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
 	token := "gh" + "p_" + tail
 	t.Chdir(t.TempDir())
@@ -1379,9 +1372,7 @@ func TestIsFreeOfSecretsSymlinks(t *testing.T) {
 // scanner: the token sits only in the target, outside the package, and the
 // finding is reported on the link's File.
 func TestIsFreeOfSecretsRealBinarySymlink(t *testing.T) {
-	if _, err := exec.LookPath("betterleaks"); err != nil {
-		t.Skip("betterleaks binary not available")
-	}
+	testkit.Tool(t, "betterleaks")
 	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
 	token := "gh" + "p_" + tail
 	outside := filepath.Join(t.TempDir(), "real-config.txt")

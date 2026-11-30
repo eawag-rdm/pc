@@ -85,11 +85,7 @@ func pageScript(t *testing.T, dir, page string) string {
 
 func node(t *testing.T) string {
 	t.Helper()
-	bin, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not on PATH")
-	}
-	return bin
+	return testkit.Tool(t, "node")
 }
 
 // TestHTMLScriptParses runs `node --check` on the page's script.

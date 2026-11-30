@@ -247,6 +247,24 @@ func RunInChild(t *testing.T) bool {
 	return false
 }
 
+// requireToolsEnv set to 1 turns a missing external tool into a failure
+// instead of a skip. CI sets it in the job that installs the tools.
+const requireToolsEnv = "PC_REQUIRE_TOOLS"
+
+// Tool returns the path of the program name on PATH. Without it the test is
+// skipped, or fails when PC_REQUIRE_TOOLS is 1.
+func Tool(t testing.TB, name string) string {
+	t.Helper()
+	path, err := exec.LookPath(name)
+	if err != nil {
+		if os.Getenv(requireToolsEnv) == "1" {
+			t.Fatalf("%s is not on PATH, and %s=1 requires it", name, requireToolsEnv)
+		}
+		t.Skipf("%s is not on PATH", name)
+	}
+	return path
+}
+
 // Upload is one uploaded resource of a fake CKAN package.
 type Upload struct {
 	ID   string // at least 7 characters: the FileStore shards by its prefix
