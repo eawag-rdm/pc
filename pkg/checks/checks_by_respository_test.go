@@ -66,70 +66,34 @@ func TestHasReadme_ConfiguredNames(t *testing.T) {
 		t.Errorf("expected no message with configured readme.rst, got %d", len(msgs))
 	}
 }
+
+// TestReadMeContainsTOC pins which files a readme's table of contents covers:
+// a file counts as listed by its name with or without its suffix.
 func TestReadMeContainsTOC(t *testing.T) {
+	const missing = "ReadMe file is missing a complete table of contents for this repository. Missing files are: "
 	tests := []struct {
-		name          string
-		repository    structs.Repository
-		expected      []structs.Message
-		readmeContent string
+		name   string
+		readme string // "" for a repository without a readme
+		want   []string
 	}{
-		{
-			"Test with complete TOC",
-			structs.Repository{
-				Files: []structs.File{
-					{Name: "readme.md", Path: "testdata/readme_with_toc.md"},
-					{Name: "file1.txt"},
-					{Name: "file2.txt"},
-				},
-			},
-			nil,
-			"# Table of Contents\n\n- file1.txt\n- file2.txt\n",
-		},
-		{
-			"Test incomplete missing TOC",
-			structs.Repository{
-				Files: []structs.File{
-					{Name: "readme.md", Path: "testdata/readme_without_toc.md"},
-					{Name: "file1.txt"},
-					{Name: "file2.txt"},
-				},
-			},
-			[]structs.Message{{Content: "ReadMe file is missing a complete table of contents for this repository. Missing files are: 'file2.txt'", Source: structs.Repository{Files: []structs.File{{Name: "readme.md", Path: "testdata/readme_without_toc.md"}, {Name: "file1.txt"}, {Name: "file2.txt"}}}}},
-			"# Table of Contents\n\n- file1.txt\n",
-		},
-		{
-			"Test with no readme file",
-			structs.Repository{
-				Files: []structs.File{
-					{Name: "file1.txt"},
-					{Name: "file2.txt"},
-				},
-			},
-			nil,
-			"",
-		},
-		{
-			"Test TOC with files without suffix",
-			structs.Repository{
-				Files: []structs.File{
-					{Name: "readme.md", Path: "testdata/readme_without_toc.md"},
-					{Name: "file1.txt"},
-					{Name: "file2.txt"},
-				},
-			},
-			[]structs.Message{{Content: "ReadMe file is missing a complete table of contents for this repository. Missing files are: 'file2'", Source: structs.Repository{Files: []structs.File{{Name: "readme.md", Path: "testdata/readme_without_toc.md"}, {Name: "file1.txt"}, {Name: "file2.txt"}}}}},
-			"# Table of Contents\n\n- file1\n",
-		},
+		{"Test with complete TOC", "# Table of Contents\n\n- file1.txt\n- file2.txt\n", nil},
+		{"Test incomplete missing TOC", "# Table of Contents\n\n- file1.txt\n", []string{missing + "'file2.txt'"}},
+		{"Test with no readme file", "", nil},
+		{"Test TOC with files without suffix", "# Table of Contents\n\n- file1\n", []string{missing + "'file2.txt'"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.readmeContent != "" {
-				tt.repository.Files[0].Path = tempFile(t, []byte(tt.readmeContent))
+			files := []structs.File{{Name: "file1.txt"}, {Name: "file2.txt"}}
+			if tt.readme != "" {
+				files = append([]structs.File{{Name: "readme.md", Path: tempFile(t, []byte(tt.readme))}}, files...)
 			}
 
-			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), tt.repository)
-			assert.Len(t, result, len(tt.expected))
+			var got []string
+			for _, m := range runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), structs.Repository{Files: files}) {
+				got = append(got, m.Content)
+			}
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
