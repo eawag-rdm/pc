@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/helpers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // diagSink collects the run-scoped diagnostics of ONE scan. It is created by
@@ -30,26 +30,26 @@ import (
 // is what the run's checks and readers report to, through its Session.
 type diagSink struct {
 	mu     sync.Mutex
-	items  []structs.Diagnostic
+	items  []model.Diagnostic
 	rules  *ruleReport
 	pdfs   helpers.FileTracker
-	logger structs.Logger
+	logger model.Logger
 }
 
-// newDiagnostic is the single construction site of a structs.Diagnostic in this
+// newDiagnostic is the single construction site of a model.Diagnostic in this
 // package: the type is the wire shape of the JSON response, so a field added to
 // it ships to the caller from wherever the value is built - one site is one
 // place to fill it in, two are one that gets forgotten. It stamps the emission
 // time itself.
-func newDiagnostic(level structs.DiagLevel, subject, message string) structs.Diagnostic {
+func newDiagnostic(level model.DiagLevel, subject, message string) model.Diagnostic {
 	return newDiagnosticAt(level, subject, message, time.Now().Format(time.RFC3339))
 }
 
 // newDiagnosticAt is newDiagnostic with the RFC3339 stamp supplied by the
 // caller, for a batch of verdicts that are all reached at one instant and must
 // carry one time (ruleReport.diagnostics).
-func newDiagnosticAt(level structs.DiagLevel, subject, message, stamp string) structs.Diagnostic {
-	return structs.Diagnostic{
+func newDiagnosticAt(level model.DiagLevel, subject, message, stamp string) model.Diagnostic {
+	return model.Diagnostic{
 		Level:     level,
 		Message:   message,
 		Timestamp: stamp,
@@ -60,9 +60,9 @@ func newDiagnosticAt(level structs.DiagLevel, subject, message, stamp string) st
 // add records one diagnostic. file is the file it is about, nil for run-wide
 // diagnostics: the subject is its display name (never a path), and the
 // diagnostic carries a copy of it without MemberNames, which would pin the
-// member-name collector until the report is built; see structs.Diagnostic for
+// member-name collector until the report is built; see model.Diagnostic for
 // the audience protocol.
-func (d *diagSink) add(level structs.DiagLevel, file *structs.File, format string, args ...interface{}) {
+func (d *diagSink) add(level model.DiagLevel, file *model.File, format string, args ...interface{}) {
 	var subject string
 	if file != nil {
 		subject = file.GetDisplayName()
@@ -81,7 +81,7 @@ func (d *diagSink) add(level structs.DiagLevel, file *structs.File, format strin
 // drain returns the collected diagnostics and hands ownership of the slice to
 // the caller: items is nilled under the lock, so a late add cannot append into
 // the backing array the caller now holds.
-func (d *diagSink) drain() []structs.Diagnostic {
+func (d *diagSink) drain() []model.Diagnostic {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	items := d.items

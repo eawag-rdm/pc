@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // baseTOML is the [general] section every [[rule]] fixture below shares.
@@ -279,7 +279,7 @@ enabled = false
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	files := []structs.File{
+	files := []model.File{
 		{Path: readme, Name: "readme.md", RelPath: "readme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}
@@ -376,11 +376,11 @@ include = ["^data"]
 	}
 	rule := planRule(t, plan, "HasReadme", checks.ScopeRepository)
 	var subjects checks.Subjects
-	subjects.Set(structs.File{Name: "notes.txt", RelPath: "data/notes.txt"})
+	subjects.Set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
 	if !rule.Match(&subjects) {
 		t.Error("an undeclared subject must match the collection-relative path at repository scope")
 	}
-	subjects.Set(structs.File{Name: "data.csv", RelPath: "docs/data.csv"})
+	subjects.Set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
 	if rule.Match(&subjects) {
 		t.Error("the path default must not fall back to matching the file name")
 	}
@@ -396,9 +396,9 @@ include = ["^data"]
 		t.Fatalf("compile: %v", err)
 	}
 	named := planRule(t, declared, "HasReadme", checks.ScopeRepository)
-	subjects.Set(structs.File{Name: "data.csv", RelPath: "docs/data.csv"})
+	subjects.Set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
 	byName := named.Match(&subjects)
-	subjects.Set(structs.File{Name: "notes.txt", RelPath: "data/notes.txt"})
+	subjects.Set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
 	if !byName || named.Match(&subjects) {
 		t.Error("a declared \"name\" subject must stay respected at repository scope")
 	}

@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 var benchMemberSink int
@@ -74,7 +74,7 @@ func benchWalkZip(b *testing.B, names []string) string {
 func BenchmarkArchiveNameWalk1000(b *testing.B) {
 	names := benchMemberNames(1000)
 	path := benchWalkZip(b, names)
-	archive := structs.ToFile(path, "walk1000.zip", -1, "")
+	archive := model.ToFile(path, "walk1000.zip", -1, "")
 
 	b.ReportAllocs()
 	for b.Loop() {

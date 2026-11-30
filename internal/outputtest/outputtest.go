@@ -17,21 +17,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files instead of comparing against them")
 
 // Fixture is one run's output as the frontends receive it.
 type Fixture struct {
-	Messages    []structs.Message
-	Diagnostics []structs.Diagnostic
+	Messages    []model.Message
+	Diagnostics []model.Diagnostic
 	// Files is the collected file list the messages refer to, with the
 	// directory entries the local collector lists beside the files.
-	Files []structs.File
+	Files []model.File
 	// PDFs is the run's PDF list: a top-level file and an archive member.
-	PDFs []structs.File
+	PDFs []model.File
 	// RuleMessages is the rules' messages by rule name, as the compiled plan
 	// gives them: every rule of the fixture but "secrets" has one.
 	RuleMessages map[string]string
@@ -54,15 +54,15 @@ var (
 	cleanCSV   = local("tables/clean.csv")
 )
 
-func dir(rel string) structs.File {
+func dir(rel string) model.File {
 	f := local(rel)
 	f.IsDir = true
 	return f
 }
 
-func local(rel string) structs.File {
+func local(rel string) model.File {
 	name := filepath.Base(rel)
-	return structs.File{
+	return model.File{
 		Path:        "/scan/" + rel,
 		Name:        name,
 		RelPath:     rel,
@@ -72,16 +72,16 @@ func local(rel string) structs.File {
 	}
 }
 
-func ckan(path, name string) structs.File {
-	return structs.File{Path: path, Name: name, RelPath: name, DisplayName: name, Suffix: filepath.Ext(name)}
+func ckan(path, name string) model.File {
+	return model.File{Path: path, Name: name, RelPath: name, DisplayName: name, Suffix: filepath.Ext(name)}
 }
 
-func finding(src structs.Source, check, content string, rules ...string) structs.Message {
-	return structs.Message{Content: content, Source: src, TestName: check, Rules: rules}
+func finding(src model.Source, check, content string, rules ...string) model.Message {
+	return model.Message{Content: content, Source: src, TestName: check, Rules: rules}
 }
 
-func skip(src structs.Source, check, reason string, transient bool) structs.Message {
-	m := structs.Skip(src, reason)
+func skip(src model.Source, check, reason string, transient bool) model.Message {
+	m := model.Skip(src, reason)
 	m.TestName = check
 	m.Transient = transient
 	return m
@@ -102,11 +102,11 @@ func Build() Fixture {
 	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, metadata.Required(), metadata.Equals("public"))
 	msgs := metadata.RunChecks(md)
 
-	repo := structs.Repository{}
-	readmeA := structs.NewMember(zipA, "readme.txt", 10)
-	readmeB := structs.NewMember(zipB, "readme.txt", 12)
-	envB := structs.NewMember(zipB, "config/.env", 40)
-	secretA := structs.NewMember(zipA, "secret.txt", 8)
+	repo := model.Repository{}
+	readmeA := model.NewMember(zipA, "readme.txt", 10)
+	readmeB := model.NewMember(zipB, "readme.txt", 12)
+	envB := model.NewMember(zipB, "config/.env", 40)
+	secretA := model.NewMember(zipA, "secret.txt", 8)
 
 	msgs = append(msgs,
 		finding(notesA, "IsFreeOfKeywords", "Found keyword 'password' in line 3", "keywords"),
@@ -133,19 +133,19 @@ func Build() Fixture {
 
 	return Fixture{
 		Messages: msgs,
-		Diagnostics: []structs.Diagnostic{
-			{Level: structs.DiagError, Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Subject: "results.csv", File: &resultsOne},
-			{Level: structs.DiagError, Message: "Secrets scan could not start the scanner", Timestamp: "2026-11-26T10:00:00Z"},
-			{Level: structs.DiagWarning, Message: "a/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:01Z", Subject: "notes.txt", File: &notesA},
-			{Level: structs.DiagWarning, Message: "b/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:02Z", Subject: "notes.txt", File: &notesB},
-			{Level: structs.DiagWarning, Message: "CKAN answered slowly", Timestamp: "2026-11-26T10:00:03Z"},
-			{Level: structs.DiagInfo, Message: "PDF pool started", Timestamp: "2026-11-26T10:00:04Z"},
+		Diagnostics: []model.Diagnostic{
+			{Level: model.DiagError, Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Subject: "results.csv", File: &resultsOne},
+			{Level: model.DiagError, Message: "Secrets scan could not start the scanner", Timestamp: "2026-11-26T10:00:00Z"},
+			{Level: model.DiagWarning, Message: "a/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:01Z", Subject: "notes.txt", File: &notesA},
+			{Level: model.DiagWarning, Message: "b/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:02Z", Subject: "notes.txt", File: &notesB},
+			{Level: model.DiagWarning, Message: "CKAN answered slowly", Timestamp: "2026-11-26T10:00:03Z"},
+			{Level: model.DiagInfo, Message: "PDF pool started", Timestamp: "2026-11-26T10:00:04Z"},
 		},
-		Files: []structs.File{
+		Files: []model.File{
 			dir("a"), notesA, zipA, dir("b"), notesB, zipB, repoFile, readmeTop,
 			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,
 		},
-		PDFs: []structs.File{manualPDF, structs.NewMember(zipA, "docs/guide.pdf", 100)},
+		PDFs: []model.File{manualPDF, model.NewMember(zipA, "docs/guide.pdf", 100)},
 		RuleMessages: map[string]string{
 			"keywords":        "Sensitive words were found. Remove or anonymise them before you publish.",
 			"keywords-strict": "These words must never appear in a published file.",

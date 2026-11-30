@@ -16,6 +16,7 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/analysis"
 	"github.com/eawag-rdm/pc/internal/cpucap"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
@@ -26,7 +27,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/output/tui"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 func main() {
@@ -134,12 +134,12 @@ func main() {
 	}
 
 	var (
-		files          []structs.File
+		files          []model.File
 		filesErr       error
 		metadataResult *metadata.Metadata
 		// scanLog holds the run's diagnostics, from the collectors on;
 		// analysis.Run drains it into the result.
-		scanLog = &structs.Logger{}
+		scanLog = &model.Logger{}
 	)
 
 	// A missing [operation.main] section leaves a nil *OperationConfig in the

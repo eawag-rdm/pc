@@ -13,17 +13,17 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // Sink: the engines' result must not be elided.
-var benchPipelineMessages []structs.Message
+var benchPipelineMessages []model.Message
 
 // benchPipelineDiagnostics keeps the second return live, so the benchmark
 // exercises the diagnostics path the way a caller does.
-var benchPipelineDiagnostics []structs.Diagnostic
+var benchPipelineDiagnostics []model.Diagnostic
 
 // benchContentScanCap is the workload's content-scan gate. It sits far above
 // every fixture body and below the one .tar.gz the tree writes over it, so the
@@ -89,20 +89,20 @@ func benchPipelinePlan(b *testing.B, cfg config.Config) *checks.Plan {
 // finding paths (keyword content + whitespace name, non-ASCII name, disallowed
 // name), the zip pulls in the archive phases, and the two .tar.gz files cover
 // both sides of the stream-list refusal.
-func benchPipelineTree(b *testing.B, n int) []structs.File {
+func benchPipelineTree(b *testing.B, n int) []model.File {
 	b.Helper()
 	dir := b.TempDir()
 
-	files := make([]structs.File, 0, n)
+	files := make([]model.File, 0, n)
 	write := func(name, content string) {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(b, path, []byte(content))
-		files = append(files, structs.ToFile(path, "", -1, ""))
+		files = append(files, model.ToFile(path, "", -1, ""))
 	}
 	writeTarGz := func(name string, body []byte) {
 		path := filepath.Join(dir, name)
 		testkit.WriteTarGz(b, path, testkit.Member{"member one.txt", string(body)})
-		files = append(files, structs.ToFile(path, "", -1, ""))
+		files = append(files, model.ToFile(path, "", -1, ""))
 	}
 
 	body := strings.Repeat("lorem ipsum dolor sit amet ", 12) // ~324 B
@@ -110,8 +110,8 @@ func benchPipelineTree(b *testing.B, n int) []structs.File {
 	write("naïve_data.csv", "a,b\n1,2\n"+body)
 	write(".Rhistory", body)
 
-	files = append(files, structs.ToFile(writeZipFixture(b, dir), "", -1, "")) // member-name walk + content scan
-	writeTarGz("notes.tar.gz", []byte(body))                                   // under the cap: one fused walk serves both archive scopes
+	files = append(files, model.ToFile(writeZipFixture(b, dir), "", -1, "")) // member-name walk + content scan
+	writeTarGz("notes.tar.gz", []byte(body))                                 // under the cap: one fused walk serves both archive scopes
 	// Over the cap, so dispatch hands it to neither pass. Incompressible bytes:
 	// the gate reads the archive's size ON DISK, which gzip must not shrink.
 	incompressible := make([]byte, 2*benchContentScanCap)
@@ -150,7 +150,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 	cfg := benchPipelineConfig()
 	plan := benchPipelinePlan(b, cfg)
 
-	run := func(b *testing.B, engine func() []structs.Message) {
+	run := func(b *testing.B, engine func() []model.Message) {
 		b.ReportAllocs()
 		for b.Loop() {
 			// Untimed: the sinks must not grow across iterations, but the clear
@@ -165,7 +165,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 	}
 
 	b.Run("plain", func(b *testing.B) {
-		run(b, func() []structs.Message {
+		run(b, func() []model.Message {
 			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
@@ -175,7 +175,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 	b.Run("plain-nolist", func(b *testing.B) {
 		noList := benchPipelineNoListConfig()
 		noListPlan := benchPipelinePlan(b, noList)
-		run(b, func() []structs.Message {
+		run(b, func() []model.Message {
 			messages, diags, _ := ApplyAllChecks(context.Background(), noList, noListPlan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
@@ -183,8 +183,8 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 	})
 
 	b.Run("progress", func(b *testing.B) {
-		run(b, func() []structs.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(structs.Progress) {})
+		run(b, func() []model.Message {
+			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(model.Progress) {})
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -194,7 +194,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		withSecrets := benchPipelineSecretsConfig(b)
 		secretsPlan := benchPipelinePlan(b, withSecrets)
 		secretsFiles := append(slices.Clone(files), benchContainerTree(b)...)
-		run(b, func() []structs.Message {
+		run(b, func() []model.Message {
 			messages, diags, _ := ApplyAllChecks(context.Background(), withSecrets, secretsPlan, secretsFiles, nil)
 			benchPipelineDiagnostics = diags
 			return messages
@@ -223,18 +223,18 @@ func benchPipelineSecretsConfig(b *testing.B) config.Config {
 // benchContainerTree writes the containers both content checks extract: ten
 // copies of testdata/test.docx, ten two-page PDFs and a zip of three small
 // docx members, all under benchContentScanCap.
-func benchContainerTree(b *testing.B) []structs.File {
+func benchContainerTree(b *testing.B) []model.File {
 	b.Helper()
 	dir := b.TempDir()
 	docx, err := os.ReadFile(filepath.Join("..", "..", "testdata", "test.docx"))
 	if err != nil {
 		b.Fatalf("read docx fixture: %v", err)
 	}
-	var files []structs.File
+	var files []model.File
 	write := func(name string, data []byte) {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(b, path, data)
-		files = append(files, structs.ToFile(path, "", -1, ""))
+		files = append(files, model.ToFile(path, "", -1, ""))
 	}
 	for i := range 10 {
 		write(fmt.Sprintf("report_%02d.docx", i), docx)

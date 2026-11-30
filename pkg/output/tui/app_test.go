@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output/report"
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/rivo/tview"
 )
 
@@ -30,7 +30,7 @@ func newTestApp(data *report.Report) *App {
 // screen.
 func TestRulesPanelRendersRuleAttribution(t *testing.T) {
 	archive := localFile("archive.zip")
-	data := buildReport([]structs.Message{
+	data := buildReport([]model.Message{
 		found(memberOf(archive, "inner.txt"), "IsFreeOfKeywords", "Found 'PASSWORD'", "sensitive-content"),
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'SECRET'", "sensitive-content"),
 	}, archive)
@@ -88,7 +88,7 @@ func TestRulesPanelEmptyState(t *testing.T) {
 // last section before Rules, so one step right must land on Rules (7) and a
 // further step must not move past it.
 func TestRulesSectionIsReachable(t *testing.T) {
-	app := newTestApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]model.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", "sensitive-content"),
 	}))
 
@@ -119,7 +119,7 @@ func TestRulesSectionIsReachable(t *testing.T) {
 func TestSummaryOmitsRuleNames(t *testing.T) {
 	const ruleName = "internal-only-rule-name"
 
-	data := buildReport([]structs.Message{
+	data := buildReport([]model.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", ruleName),
 	})
 
@@ -148,17 +148,17 @@ func TestSummaryOmitsRuleNames(t *testing.T) {
 func TestProgressLabelWordsEveryPhase(t *testing.T) {
 	tests := []struct {
 		name     string
-		progress structs.Progress
+		progress model.Progress
 		want     string
 	}{
-		{"file phase opens", structs.Progress{Phase: structs.PhaseFileChecks, Current: 0, Total: 12, Start: true}, "Running file checks..."},
-		{"file phase counts", structs.Progress{Phase: structs.PhaseFileChecks, Current: 3, Total: 12}, "Running file tests... (3/12)"},
-		{"archive file list", structs.Progress{Phase: structs.PhaseArchiveFileList, Current: 12, Total: 12, Start: true}, "Running archive file list tests..."},
-		{"archive content", structs.Progress{Phase: structs.PhaseArchiveContent, Current: 12, Total: 12, Start: true}, "Running archive content tests..."},
-		{"repository", structs.Progress{Phase: structs.PhaseRepository, Current: 12, Total: 12, Start: true}, "Running repository tests..."},
-		{"finalizing", structs.Progress{Phase: structs.PhaseFinalizing, Current: 14, Total: 14, Start: true}, "Finalizing results..."},
-		{"unset report", structs.Progress{}, "Scanning..."},
-		{"unknown phase", structs.Progress{Phase: structs.PhaseFinalizing + 1, Start: true}, "Scanning..."},
+		{"file phase opens", model.Progress{Phase: model.PhaseFileChecks, Current: 0, Total: 12, Start: true}, "Running file checks..."},
+		{"file phase counts", model.Progress{Phase: model.PhaseFileChecks, Current: 3, Total: 12}, "Running file tests... (3/12)"},
+		{"archive file list", model.Progress{Phase: model.PhaseArchiveFileList, Current: 12, Total: 12, Start: true}, "Running archive file list tests..."},
+		{"archive content", model.Progress{Phase: model.PhaseArchiveContent, Current: 12, Total: 12, Start: true}, "Running archive content tests..."},
+		{"repository", model.Progress{Phase: model.PhaseRepository, Current: 12, Total: 12, Start: true}, "Running repository tests..."},
+		{"finalizing", model.Progress{Phase: model.PhaseFinalizing, Current: 14, Total: 14, Start: true}, "Finalizing results..."},
+		{"unset report", model.Progress{}, "Scanning..."},
+		{"unknown phase", model.Progress{Phase: model.PhaseFinalizing + 1, Start: true}, "Scanning..."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -175,11 +175,11 @@ func TestProgressLabelWordsEveryPhase(t *testing.T) {
 	// is bounded because ProgressPhase is a uint8 and the fallback's wording is
 	// another package's to change: unbounded, a reworded fallback would wrap the
 	// counter and hang CI instead of failing here.
-	for p := structs.ProgressPhase(1); p < 64; p++ {
+	for p := model.ProgressPhase(1); p < 64; p++ {
 		if strings.HasPrefix(p.String(), "phase(") {
 			break
 		}
-		if label := progressLabel(structs.Progress{Phase: p, Start: true}); label == "Scanning..." {
+		if label := progressLabel(model.Progress{Phase: p, Start: true}); label == "Scanning..." {
 			t.Errorf("phase %s has no wording of its own, got the fallback %q", p, label)
 		}
 	}
@@ -213,10 +213,10 @@ func TestScanningAppStartsEmpty(t *testing.T) {
 // a rule without one.
 func TestSubjectDetailsRuleMessage(t *testing.T) {
 	file := localFile("notes.txt")
-	app := newTestApp(report.Build([]structs.Message{
+	app := newTestApp(report.Build([]model.Message{
 		found(file, "IsFreeOfKeywords", "hit 1", "words"),
 		found(file, "IsFreeOfKeywords", "hit 2", "words", "plain"),
-	}, nil, []structs.File{file}, nil, map[string]report.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
+	}, nil, []model.File{file}, nil, map[string]report.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
 	app.current = 0
 	app.showSubjectDetails()
 	got := app.detailsContent.GetText(false)
@@ -228,10 +228,10 @@ func TestSubjectDetailsRuleMessage(t *testing.T) {
 
 func TestGetSkippedContent_NamesCheck(t *testing.T) {
 	app := NewScanningApp()
-	app.data = buildReport([]structs.Message{
+	app.data = buildReport([]model.Message{
 		skipped(localFile("data.pdf"), "IsFreeOfKeywords", "too big"),
 		skipped(localFile("data.pdf"), "IsFreeOfSecrets", "too big"),
-		skipped(structs.Repository{}, "IsFreeOfSecrets", "unnamed"),
+		skipped(model.Repository{}, "IsFreeOfSecrets", "unnamed"),
 	})
 
 	// The text as drawn, without its colour tags.
@@ -252,18 +252,18 @@ func TestGetSkippedContent_NamesCheck(t *testing.T) {
 // TestAppDataCounting pins that the header shows the report's own counts.
 func TestAppDataCounting(t *testing.T) {
 	file1, file2 := localFile("file1.go"), localFile("file2.py")
-	data := report.Build([]structs.Message{
+	data := report.Build([]model.Message{
 		found(file1, "Check1", "Issue 1"),
 		found(file1, "Check1", "Issue 2"),
 		found(file2, "Check2", "Issue 3"),
-		found(structs.Repository{}, "HasReadme", "No README"),
+		found(model.Repository{}, "HasReadme", "No README"),
 		skipped(localFile("binary1.bin"), "IsFreeOfKeywords", "Binary file detected"),
 		skipped(localFile("binary2.exe"), "IsFreeOfKeywords", "Binary file detected"),
-	}, []structs.Diagnostic{
-		{Level: structs.DiagError, Message: "Error 1", Timestamp: testStamp},
-		{Level: structs.DiagError, Message: "Error 2", Timestamp: testStamp},
-		{Level: structs.DiagWarning, Message: "Warning 1", Timestamp: testStamp},
-	}, []structs.File{file1, file2, localFile("binary1.bin"), localFile("binary2.exe"), localFile("clean.txt")}, nil, nil, testTime)
+	}, []model.Diagnostic{
+		{Level: model.DiagError, Message: "Error 1", Timestamp: testStamp},
+		{Level: model.DiagError, Message: "Error 2", Timestamp: testStamp},
+		{Level: model.DiagWarning, Message: "Warning 1", Timestamp: testStamp},
+	}, []model.File{file1, file2, localFile("binary1.bin"), localFile("binary2.exe"), localFile("clean.txt")}, nil, nil, testTime)
 
 	app := newTestApp(data)
 
@@ -288,7 +288,7 @@ func TestAppDataCounting(t *testing.T) {
 // its own findings.
 func TestSameNamedMembersStaySeparate(t *testing.T) {
 	zipA, zipB := localFile("a/data.zip"), localFile("b/data.zip")
-	app := newTestApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]model.Message{
 		found(memberOf(zipA, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'password' in line 1"),
 		found(memberOf(zipB, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'token' in line 2"),
 	}, zipA, zipB))
@@ -317,9 +317,9 @@ func TestSameNamedMembersStaySeparate(t *testing.T) {
 // TestRepositoryApartFromFileNamedRepository pins that a file named
 // repository and the repository are two entries with their own findings.
 func TestRepositoryApartFromFileNamedRepository(t *testing.T) {
-	app := newTestApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]model.Message{
 		found(localFile("repository"), "IsValidName", "File name 'repository' has no extension"),
-		found(structs.Repository{}, "HasReadme", "No ReadMe file found in the package."),
+		found(model.Repository{}, "HasReadme", "No ReadMe file found in the package."),
 	}))
 	app.focusSubjects()
 	for i, w := range []struct{ label, has, hasNot string }{
@@ -355,16 +355,16 @@ func unbreak(s string) string { return strings.ReplaceAll(s, tagBreak, "") }
 func TestUntrustedTextShownLiterally(t *testing.T) {
 	archive := localFile(taggedName)
 	member := memberOf(archive, taggedName)
-	msgs := []structs.Message{
+	msgs := []model.Message{
 		found(member, "IsValidName", taggedName, taggedName),
 		skipped(member, "IsValidName", taggedName),
 		{Content: taggedName, Source: &metadata.Entity{Kind: taggedName, Name: taggedName}, TestName: "IsValidName"},
 	}
-	diags := []structs.Diagnostic{
-		{Level: structs.DiagError, Message: taggedName, Timestamp: testStamp},
-		{Level: structs.DiagWarning, Message: taggedName, Timestamp: testStamp},
+	diags := []model.Diagnostic{
+		{Level: model.DiagError, Message: taggedName, Timestamp: testStamp},
+		{Level: model.DiagWarning, Message: taggedName, Timestamp: testStamp},
 	}
-	app := newTestApp(report.Build(msgs, diags, []structs.File{archive}, []structs.File{member}, nil, testTime))
+	app := newTestApp(report.Build(msgs, diags, []model.File{archive}, []model.File{member}, nil, testTime))
 
 	tests := []struct {
 		name   string
@@ -405,7 +405,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 // TestTaggedSubjectNameResolves pins that only the displayed list text is
 // escaped: selecting the entry must still open the subject's details.
 func TestTaggedSubjectNameResolves(t *testing.T) {
-	app := newTestApp(buildReport([]structs.Message{
+	app := newTestApp(buildReport([]model.Message{
 		found(localFile("0first.txt"), "IsValidName", "first"),
 		found(localFile(taggedName), "IsValidName", "bad name"),
 	}))
@@ -424,7 +424,7 @@ func TestTaggedSubjectNameResolves(t *testing.T) {
 // TestTaggedCheckNameListed pins that the checks list shows a tag-like check
 // name literally.
 func TestTaggedCheckNameListed(t *testing.T) {
-	app := newTestApp(buildReport([]structs.Message{found(localFile("x.txt"), taggedName, "m")}))
+	app := newTestApp(buildReport([]model.Message{found(localFile("x.txt"), taggedName, "m")}))
 	if main, _ := app.checksList.GetItemText(0); shown(main) != taggedName+" (1)" {
 		t.Errorf("checks list entry shown as %q, want %q", shown(main), taggedName+" (1)")
 	}

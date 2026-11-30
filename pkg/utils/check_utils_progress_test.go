@@ -10,18 +10,18 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // progressFiles builds n files in memory. Nothing is written to disk: the mock
 // check never opens them and dispatch selects on the name alone.
-func progressFiles(n int) []structs.File {
-	files := make([]structs.File, 0, n)
+func progressFiles(n int) []model.File {
+	files := make([]model.File, 0, n)
 	for i := 0; i < n; i++ {
 		name := fmt.Sprintf("file%04d.txt", i)
-		files = append(files, structs.File{Name: name, Path: filepath.Join("testdata-none", name)})
+		files = append(files, model.File{Name: name, Path: filepath.Join("testdata-none", name)})
 	}
 	return files
 }
@@ -44,7 +44,7 @@ func TestRunChecksPool_ProgressTickRegimes(t *testing.T) {
 		t.Run(fmt.Sprintf("items=%d", items), func(t *testing.T) {
 			files := progressFiles(items)
 			var ran atomic.Int32
-			entry := mockEntry("progress", func(structs.File) []structs.Message {
+			entry := mockEntry("progress", func(model.File) []model.Message {
 				ran.Add(1)
 				return nil
 			})
@@ -113,15 +113,15 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 	files := buildParityFixture(t) // >= 2 files: the file phase takes the pool
 	plan := compilePlan(t, *cfg)
 
-	want, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(structs.Progress) {})
+	want, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(model.Progress) {})
 
 	// Only the tick is guarded - the phase announcements run unguarded on this
 	// goroutine - so panic on the tick alone: the file phase's reports with work
 	// behind them, not the one that opens it. It ticks on this goroutine too, so
 	// the counter needs no synchronisation.
 	panics := 0
-	got, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(p structs.Progress) {
-		if p.Phase == structs.PhaseFileChecks && !p.Start {
+	got, _, _ := ApplyAllChecks(context.Background(), *cfg, plan, files, func(p model.Progress) {
+		if p.Phase == model.PhaseFileChecks && !p.Start {
 			panics++
 			panic("boom: simulated progress callback bug")
 		}
@@ -145,21 +145,21 @@ func TestApplyAllChecks_PanickingTick_KeepsScanning(t *testing.T) {
 func TestApplyAllChecks_ReportsPhasesAndFileCounts(t *testing.T) {
 	files := progressFiles(6)
 	plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{
-		checks.ScopeFile: {mockEntry("counted", func(structs.File) []structs.Message { return nil })},
+		checks.ScopeFile: {mockEntry("counted", func(model.File) []model.Message { return nil })},
 	})
 
 	// Reports arrive on the collect loop's goroutine, which is this one, so an
 	// unguarded slice is safe here.
-	var reports []structs.Progress
-	ApplyAllChecks(context.Background(), config.Config{}, plan, files, func(p structs.Progress) {
+	var reports []model.Progress
+	ApplyAllChecks(context.Background(), config.Config{}, plan, files, func(p model.Progress) {
 		reports = append(reports, p)
 	})
 
 	opened := 0
 	var ticks []int
-	var tail []structs.ProgressPhase
+	var tail []model.ProgressPhase
 	for _, p := range reports {
-		if p.Phase != structs.PhaseFileChecks {
+		if p.Phase != model.PhaseFileChecks {
 			tail = append(tail, p.Phase)
 			continue
 		}
@@ -194,7 +194,7 @@ func TestApplyAllChecks_ReportsPhasesAndFileCounts(t *testing.T) {
 	}
 
 	// The phases behind the file phase report once each, in dispatch order.
-	want := []structs.ProgressPhase{structs.PhaseArchiveFileList, structs.PhaseArchiveContent, structs.PhaseRepository, structs.PhaseFinalizing}
+	want := []model.ProgressPhase{model.PhaseArchiveFileList, model.PhaseArchiveContent, model.PhaseRepository, model.PhaseFinalizing}
 	if !slices.Equal(tail, want) {
 		t.Fatalf("phases reported after the file phase: got %v, want %v", tail, want)
 	}

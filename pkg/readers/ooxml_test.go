@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -165,7 +165,7 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 }
 
 func TestWrapperMatchesCore(t *testing.T) {
-	file := structs.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}
+	file := model.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}
 	viaWrapper, truncatedW, _, err := ReadXLSXFile(file, testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.False(t, truncatedW)
@@ -196,6 +196,6 @@ func TestOOXMLGateBombFixtureOnDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bomb.docx")
 	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
-	_, _, _, err = ReadDOCXFile(structs.File{Path: path, Name: "bomb.docx"}, ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
+	_, _, _, err = ReadDOCXFile(model.File{Path: path, Name: "bomb.docx"}, ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
 	assert.True(t, errors.Is(err, ErrOOXMLDeclaredSize))
 }

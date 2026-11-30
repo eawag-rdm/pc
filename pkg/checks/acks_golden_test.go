@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // ackGoldenPath is the one table of expected acknowledgement sentences, shared
@@ -30,13 +30,13 @@ const (
 // ackRun is what one producer hands back: the acknowledgements, and the file
 // the check or extractor was handed.
 type ackRun struct {
-	msgs []structs.Message
-	file structs.File
+	msgs []model.Message
+	file model.File
 }
 
 // skipsOnly keeps the acknowledgements of a check's output.
-func skipsOnly(msgs []structs.Message) []structs.Message {
-	var out []structs.Message
+func skipsOnly(msgs []model.Message) []model.Message {
+	var out []model.Message
 	for _, m := range msgs {
 		if m.Skipped {
 			out = append(out, m)
@@ -68,11 +68,11 @@ func ackGeneral() *config.GeneralConfig {
 	}
 }
 
-func writeAckFile(t *testing.T, name string, data []byte) structs.File {
+func writeAckFile(t *testing.T, name string, data []byte) model.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
 	testkit.WriteFile(t, path, data)
-	return structs.ToFile(path, name, -1, "")
+	return model.ToFile(path, name, -1, "")
 }
 
 // loadAckSkips reads ackSkipsPath into the skips it holds, by id.
@@ -125,7 +125,7 @@ func allSkipKinds() []readers.SkipKind {
 
 // extractAcks runs the top-level extraction both content checks share and
 // words what it could not read.
-func extractAcks(t *testing.T, file structs.File, limits readers.ArchiveLimits) ackRun {
+func extractAcks(t *testing.T, file model.File, limits readers.ArchiveLimits) ackRun {
 	t.Helper()
 	_, skips, ok := extractFileText(context.Background(), nil, file, limits)
 	if !ok {
@@ -135,7 +135,7 @@ func extractAcks(t *testing.T, file structs.File, limits readers.ArchiveLimits) 
 }
 
 // typedAcks words one skip no fixture here reaches, about file.
-func typedAcks(file structs.File, s readers.Skip) ackRun {
+func typedAcks(file model.File, s readers.Skip) ackRun {
 	return ackRun{msgs: acks(contentScan, file, []readers.Skip{s}), file: file}
 }
 
@@ -167,21 +167,21 @@ func (ctxScanner) Scan(ctx context.Context, _ []string) ([]secretFinding, error)
 
 // secretsAcks runs the secrets check over files. Its scanner fails with
 // scanErr, or finds nothing when scanErr is nil.
-func secretsAcks(t *testing.T, files []structs.File, maxFileSize, maxContentScan int64, scanErr error) ackRun {
+func secretsAcks(t *testing.T, files []model.File, maxFileSize, maxContentScan int64, scanErr error) ackRun {
 	t.Helper()
 	attrs := secretAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: maxFileSize}
 	batch := &Batch{limits: ackLimits, maxContentScan: maxContentScan, run: testRun(t, newSpool())}
-	msgs := isFreeOfSecrets(context.Background(), structs.Repository{Files: files}, failingScanner{scanErr}, attrs, batch, nil)
+	msgs := isFreeOfSecrets(context.Background(), model.Repository{Files: files}, failingScanner{scanErr}, attrs, batch, nil)
 	return ackRun{msgs: msgs}
 }
 
 // secretsAcksUnwritable runs the secrets check over files with a temp dir
 // that exists for the run but takes no write.
-func secretsAcksUnwritable(t *testing.T, files []structs.File) ackRun {
+func secretsAcksUnwritable(t *testing.T, files []model.File) ackRun {
 	t.Helper()
 	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(t.TempDir(), "missing")})}
 	attrs := secretAttrs{timeoutSeconds: 5, maxProcs: 1}
-	msgs := runSecretsScan(context.Background(), &in, structs.Repository{Files: files}, failingScanner{}, attrs, ackLimits, 1<<30, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, failingScanner{}, attrs, ackLimits, 1<<30, nil)
 	return ackRun{msgs: msgs}
 }
 
@@ -191,7 +191,7 @@ func secretsAcksUnwritable(t *testing.T, files []structs.File) ackRun {
 var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	// Top-level containers (extractFileText, shared by both content checks).
 	"file-unreadable": func(t *testing.T) ackRun {
-		return extractAcks(t, structs.File{Path: filepath.Join(t.TempDir(), "gone.pdf"), Name: "gone.pdf"}, ackLimits)
+		return extractAcks(t, model.File{Path: filepath.Join(t.TempDir(), "gone.pdf"), Name: "gone.pdf"}, ackLimits)
 	},
 	"file-unreadable-cached": func(t *testing.T) ackRun {
 		// A directory fails the read the same way on every retry.
@@ -199,7 +199,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		if err := os.Mkdir(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		return extractAcks(t, structs.File{Path: path, Name: "dir.pdf"}, ackLimits)
+		return extractAcks(t, model.File{Path: path, Name: "dir.pdf"}, ackLimits)
 	},
 	"file-ooxml-declared": func(t *testing.T) ackRun {
 		return extractAcks(t, writeAckFile(t, "bomb.xlsx", testkit.DeclaredZip(t, "xl/worksheets/sheet1.xml", 1<<40)), ackLimits)
@@ -239,13 +239,13 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	// No fixture fails the PDF engine, times out or crashes a worker from
 	// this package: the skips the extraction records for them are worded here.
 	"file-pdf-engine": func(t *testing.T) ackRun {
-		return typedAcks(structs.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFEngine, Transient: true})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFEngine, Transient: true})
 	},
 	"file-pdf-timeout": func(t *testing.T) ackRun {
-		return typedAcks(structs.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFTimeout})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFTimeout})
 	},
 	"file-pdf-crashed": func(t *testing.T) ackRun {
-		return typedAcks(structs.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFCrashed})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, readers.Skip{Kind: readers.SkipPDFCrashed})
 	},
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
@@ -271,12 +271,12 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)), file: file}
 	},
 	"keyword-file-unreadable": func(t *testing.T) ackRun {
-		file := structs.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt"}
+		file := model.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt"}
 		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)), file: file}
 	},
 	"keyword-archive-unreadable": func(t *testing.T) ackRun {
-		file := structs.File{Path: filepath.Join(t.TempDir(), "gone.zip"), Name: "gone.zip", IsArchive: true}
+		file := model.File{Path: filepath.Join(t.TempDir(), "gone.zip"), Name: "gone.zip", IsArchive: true}
 		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
@@ -306,52 +306,52 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	// The secrets check's own acknowledgements.
 	"secrets-oversize": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "big.txt", bytes.Repeat([]byte("x"), 2000))
-		return secretsAcks(t, []structs.File{file}, 0, 1000, nil)
+		return secretsAcks(t, []model.File{file}, 0, 1000, nil)
 	},
 	"secrets-oversize-rule": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "big.txt", bytes.Repeat([]byte("x"), 2000))
-		return secretsAcks(t, []structs.File{file}, 500, 1000, nil)
+		return secretsAcks(t, []model.File{file}, 500, 1000, nil)
 	},
 	"secrets-temp-dir": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"a.txt", "text\n"}))
 		t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
-		return secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
+		return secretsAcks(t, []model.File{file}, 0, 1<<30, nil)
 	},
 	"secrets-temp-write": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "notes.docx", testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("token")}))
-		return secretsAcksUnwritable(t, []structs.File{file})
+		return secretsAcksUnwritable(t, []model.File{file})
 	},
 	"secrets-did-not-run": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.txt", []byte("text\n"))
-		return secretsAcks(t, []structs.File{file}, 0, 1<<30, errors.New("scanner exited with status 2"))
+		return secretsAcks(t, []model.File{file}, 0, 1<<30, errors.New("scanner exited with status 2"))
 	},
 	"secrets-timed-out": func(t *testing.T) ackRun {
 		// timeoutSeconds is whole seconds, at least 1: this row takes a second.
 		file := writeAckFile(t, "a.txt", []byte("text\n"))
 		attrs := secretAttrs{binary: "unused", timeoutSeconds: 1, maxProcs: 1}
 		batch := &Batch{limits: ackLimits, maxContentScan: 1 << 30, run: testRun(t, newSpool())}
-		return ackRun{msgs: isFreeOfSecrets(context.Background(), structs.Repository{Files: []structs.File{file}}, ctxScanner{}, attrs, batch, nil)}
+		return ackRun{msgs: isFreeOfSecrets(context.Background(), model.Repository{Files: []model.File{file}}, ctxScanner{}, attrs, batch, nil)}
 	},
 	// What the readers could not read, as the secrets check words it.
 	"secrets-file-ooxml-unparsable": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"}))
-		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
+		return ackRun{msgs: skipsOnly(secretsAcks(t, []model.File{file}, 0, 1<<30, nil).msgs), file: file}
 	},
 	"secrets-member-size": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
-		return ackRun{msgs: skipsOnly(secretsAcks(t, []structs.File{file}, 0, 1<<30, nil).msgs), file: file}
+		return ackRun{msgs: skipsOnly(secretsAcks(t, []model.File{file}, 0, 1<<30, nil).msgs), file: file}
 	},
 	"secrets-file-unreadable": func(t *testing.T) ackRun {
-		file := structs.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt", Size: 5}
-		run := secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
+		file := model.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt", Size: 5}
+		run := secretsAcks(t, []model.File{file}, 0, 1<<30, nil)
 		run.file = file
 		return run
 	},
 	"secrets-file-unreadable-cached": func(t *testing.T) ackRun {
 		// A path through a regular file fails the same way on every retry.
 		parent := writeAckFile(t, "a.txt", []byte("text\n"))
-		file := structs.File{Path: filepath.Join(parent.Path, "inner.txt"), Name: "inner.txt", Size: 5}
-		run := secretsAcks(t, []structs.File{file}, 0, 1<<30, nil)
+		file := model.File{Path: filepath.Join(parent.Path, "inner.txt"), Name: "inner.txt", Size: 5}
+		run := secretsAcks(t, []model.File{file}, 0, 1<<30, nil)
 		run.file = file
 		return run
 	},
@@ -360,8 +360,8 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		if err := os.Mkdir(readmePath, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		readme := structs.File{Name: "readme.md", Path: readmePath}
-		repository := structs.Repository{Files: []structs.File{readme, {Name: "file1.txt"}}}
+		readme := model.File{Name: "readme.md", Path: readmePath}
+		repository := model.Repository{Files: []model.File{readme, {Name: "file1.txt"}}}
 		return ackRun{msgs: runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repository), file: readme}
 	},
 }
@@ -383,21 +383,21 @@ func assertAckMatches(t *testing.T, want testkit.AckGolden, run ackRun) {
 	}
 	switch {
 	case want.Subject == "repository":
-		if _, ok := m.Source.(structs.Repository); !ok {
+		if _, ok := m.Source.(model.Repository); !ok {
 			t.Errorf("source %#v, want the repository", m.Source)
 		}
 	case want.Subject == "file":
-		if src, ok := m.Source.(structs.File); !ok || src != run.file {
+		if src, ok := m.Source.(model.File); !ok || src != run.file {
 			t.Errorf("source %#v, want the file itself %#v", m.Source, run.file)
 		}
 	case want.Subject == "archive":
-		if src, ok := m.Source.(structs.File); !ok || src != run.file {
+		if src, ok := m.Source.(model.File); !ok || src != run.file {
 			t.Errorf("source %#v, want the archive itself %#v", m.Source, run.file)
 		}
 	case strings.HasPrefix(want.Subject, "member:"):
 		// A member points back to the archive by its display name, as the
 		// member a finding is reported on does.
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		name := strings.TrimPrefix(want.Subject, "member:")
 		if !ok || src.Path != run.file.Path || src.Name != name || src.RelPath != name || src.ArchiveName != run.file.GetDisplayName() {
 			t.Errorf("source %#v, want member %q of %q", m.Source, name, run.file.GetDisplayName())
@@ -418,7 +418,7 @@ func TestCheckAcksMatchGolden(t *testing.T) {
 		iterator[id] = func(t *testing.T) ackRun {
 			s.Transient = golden[id].Transient
 			// A display name apart from the Name, as a CKAN resource has.
-			return typedAcks(structs.File{Path: "/data/a.zip", Name: "a.zip", DisplayName: "Survey archive", Size: 42}, s)
+			return typedAcks(model.File{Path: "/data/a.zip", Name: "a.zip", DisplayName: "Survey archive", Size: 42}, s)
 		}
 	}
 	for id := range golden {
@@ -473,13 +473,13 @@ func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
 	)).Path
 	// As the CKAN collector lists a resource: a display name apart from the
 	// file name, and the size the portal reports.
-	archive := structs.File{Path: path, Name: "a.zip", RelPath: "a.zip", DisplayName: "Survey archive", Size: 4242, IsArchive: true}
+	archive := model.File{Path: path, Name: "a.zip", RelPath: "a.zip", DisplayName: "Survey archive", Size: 4242, IsArchive: true}
 	cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
 
-	var finding, ack structs.File
+	var finding, ack model.File
 	for _, m := range msgs {
-		src, _ := m.Source.(structs.File)
+		src, _ := m.Source.(model.File)
 		if m.Skipped {
 			ack = src
 		} else {
@@ -491,7 +491,7 @@ func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
 	}
 
 	got := acks(contentScan, archive, []readers.Skip{{Kind: readers.SkipCorrupt, Level: readers.SkipArchive}})
-	if len(got) != 1 || got[0].Source != structs.Source(archive) {
+	if len(got) != 1 || got[0].Source != model.Source(archive) {
 		t.Errorf("the archive acknowledgement must be on the archive File itself, got %+v", got)
 	}
 }

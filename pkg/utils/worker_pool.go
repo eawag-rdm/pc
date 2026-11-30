@@ -7,8 +7,8 @@ import (
 	"runtime/debug"
 	"sync"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // workerPool manages concurrent processing of files
@@ -33,7 +33,7 @@ type workerPool struct {
 // than in pkg/optimization because it holds bound rules, and pkg/checks already
 // imports that package.
 type workItem struct {
-	File   structs.File
+	File   model.File
 	Scope  checks.Scope
 	Checks []checks.PlanEntry
 
@@ -43,12 +43,12 @@ type workItem struct {
 	// this way, one routine owning both of its scopes, so the pool's worker cap
 	// governs every extraction the phase runs. It carries its own panic guard,
 	// like every other body that runs on a worker goroutine.
-	Run func(context.Context) []structs.Message
+	Run func(context.Context) []model.Message
 }
 
 // workResult represents the result of processing a work item
 type workResult struct {
-	Messages []structs.Message
+	Messages []model.Message
 }
 
 // newWorkerPool creates a new worker pool with the specified number of workers.
@@ -112,12 +112,12 @@ func (wp *workerPool) worker(id int) {
 // processWorkItem applies all checks to a single file, or runs the item's own
 // routine where it brought one.
 // This ensures all checks for a single file run in the same worker to avoid IO conflicts
-func (wp *workerPool) processWorkItem(work workItem) []structs.Message {
+func (wp *workerPool) processWorkItem(work workItem) []model.Message {
 	if work.Run != nil {
 		return work.Run(wp.ctx)
 	}
 
-	var allMessages []structs.Message
+	var allMessages []model.Message
 
 	// Run all checks for this file sequentially in the same worker
 	// This avoids IO conflicts from multiple goroutines reading the same file
@@ -139,9 +139,9 @@ func (wp *workerPool) processWorkItem(work workItem) []structs.Message {
 // stderr for the operator; the run's sink gets only a short, path-free notice -
 // tagged with file (nil for none) when the failure concerns one file, so the
 // server can acknowledge that file as unscanned.
-func logPanic(sink *diagSink, what string, file *structs.File, recovered interface{}) {
+func logPanic(sink *diagSink, what string, file *model.File, recovered interface{}) {
 	log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-	sink.add(structs.DiagError, file, "%s failed: internal error", what)
+	sink.add(model.DiagError, file, "%s failed: internal error", what)
 }
 
 // safeRun is the canonical panic guard around check execution: it runs fn and
@@ -150,7 +150,7 @@ func logPanic(sink *diagSink, what string, file *structs.File, recovered interfa
 // without this a single buggy check (or unreadable/crafted archive) kills the
 // whole process. On a panic fn's messages are discarded and panicked is set;
 // the caller acknowledges the checks that could not finish.
-func safeRun(sink *diagSink, what string, file *structs.File, fn func() []structs.Message) (messages []structs.Message, panicked bool) {
+func safeRun(sink *diagSink, what string, file *model.File, fn func() []model.Message) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logPanic(sink, what, file, r)
@@ -171,8 +171,8 @@ const (
 // panicSkip acknowledges check name as skipped on source after a panic. A panic
 // is treated as a verdict, not a read failure, so the skip is not Transient and
 // is cached. Call it only from a panic branch.
-func panicSkip(source structs.Source, name, reason string) structs.Message {
-	skip := structs.Skip(source, reason)
+func panicSkip(source model.Source, name, reason string) model.Message {
+	skip := model.Skip(source, reason)
 	skip.TestName = name
 	return skip
 }
@@ -182,11 +182,11 @@ func panicSkip(source structs.Source, name, reason string) structs.Message {
 // built inside the recover branch, not handed in: building them up front costs a
 // string and an allocation for every check that did NOT panic - which is every
 // check, on every file.
-func safeRunCheck(ctx context.Context, sink *diagSink, entry checks.PlanEntry, file structs.File, scope checks.Scope) (messages []structs.Message, panicked bool) {
+func safeRunCheck(ctx context.Context, sink *diagSink, entry checks.PlanEntry, file model.File, scope checks.Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logPanic(sink, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)
-			messages = []structs.Message{panicSkip(file, entry.Def.Name, checkPanicReason)}
+			messages = []model.Message{panicSkip(file, entry.Def.Name, checkPanicReason)}
 			panicked = true
 		}
 	}()

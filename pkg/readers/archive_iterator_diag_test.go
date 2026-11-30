@@ -4,15 +4,15 @@ import (
 	"context"
 	"testing"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 )
 
 // TestIteratorDiagnosticCarriesArchive: the walk's diagnostics carry the
 // archive's File.
 func TestIteratorDiagnosticCarriesArchive(t *testing.T) {
-	archive := structs.File{Path: "/scan/a/x.rar", Name: "x.rar", RelPath: "a/x.rar", DisplayName: "x.rar"}
+	archive := model.File{Path: "/scan/a/x.rar", Name: "x.rar", RelPath: "a/x.rar", DisplayName: "x.rar"}
 
-	var logger structs.Logger
+	var logger model.Logger
 	WalkArchive(context.Background(), &logger, archive, testMemberLimits, nil, nil, func(Member) bool { return true })
 
 	diags := logger.Drain()

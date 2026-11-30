@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // TestConvertScanDiagnostics asserts the server-mode split of raw scan
@@ -15,11 +15,11 @@ import (
 // sources, since analysis.Run hands the handler one merged set: diagnostics the
 // engine returned by value, and diagnostics it drained from the run's logger.
 func TestConvertScanDiagnostics(t *testing.T) {
-	var logger structs.Logger
+	var logger model.Logger
 
 	// Two diagnostics for the SAME file, one for another file, one subject-less.
 	// data.csv's File is named by its name alone, like a name-only diagnostic's.
-	dataCSV := structs.File{Path: "data.csv", Name: "data.csv", RelPath: "data.csv"}
+	dataCSV := model.File{Path: "data.csv", Name: "data.csv", RelPath: "data.csv"}
 	logger.FileWarningOf(dataCSV, "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
 	logger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
 	logger.Warning("CKAN request failed with status code 500")
@@ -28,8 +28,8 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	// drained from the run's logger (the three above) plus what the check engine
 	// returned by value (the two name-only ones below). Both classes must be
 	// split the same way.
-	nameOnly := func(subject, message string) structs.Diagnostic {
-		return structs.Diagnostic{Level: structs.DiagError, Message: message, Subject: subject, Timestamp: "2026-08-13T00:00:00Z"}
+	nameOnly := func(subject, message string) model.Diagnostic {
+		return model.Diagnostic{Level: model.DiagError, Message: message, Subject: subject, Timestamp: "2026-08-13T00:00:00Z"}
 	}
 	diags := append(logger.Drain(),
 		nameOnly("archive.zip", "Processing archive 'archive.zip' failed: internal error"),
@@ -50,7 +50,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 		if m.Content != unscannedReason {
 			t.Errorf("soft acknowledgement must use the soft reason, got %+v", m)
 		}
-		f, ok := m.Source.(structs.File)
+		f, ok := m.Source.(model.File)
 		if !ok {
 			t.Fatalf("soft acknowledgement source must be a File, got %T", m.Source)
 		}
@@ -79,14 +79,14 @@ func TestConvertScanDiagnostics(t *testing.T) {
 // two diagnostics about one file still give one, and a member is not its
 // archive.
 func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
-	notesA := structs.File{Path: "/store/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
-	notesB := structs.File{Path: "/store/b/notes.txt", Name: "notes.txt", RelPath: "b/notes.txt", DisplayName: "notes.txt"}
-	archive := structs.File{Path: "/store/data.zip", Name: "data.zip", RelPath: "data.zip", DisplayName: "data.zip"}
-	member := structs.NewMember(archive, "data.zip", 1)
-	diag := func(f structs.File, msg string) structs.Diagnostic {
-		return structs.Diagnostic{Level: structs.DiagWarning, Message: msg, Subject: f.GetDisplayName(), File: &f}
+	notesA := model.File{Path: "/store/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
+	notesB := model.File{Path: "/store/b/notes.txt", Name: "notes.txt", RelPath: "b/notes.txt", DisplayName: "notes.txt"}
+	archive := model.File{Path: "/store/data.zip", Name: "data.zip", RelPath: "data.zip", DisplayName: "data.zip"}
+	member := model.NewMember(archive, "data.zip", 1)
+	diag := func(f model.File, msg string) model.Diagnostic {
+		return model.Diagnostic{Level: model.DiagWarning, Message: msg, Subject: f.GetDisplayName(), File: &f}
 	}
-	diags := []structs.Diagnostic{
+	diags := []model.Diagnostic{
 		diag(notesA, "first"), diag(notesB, "second"), diag(notesA, "again"),
 		diag(archive, "archive"), diag(member, "member"),
 	}
@@ -96,7 +96,7 @@ func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 
 	var got []string
 	for _, m := range soft {
-		f := m.Source.(structs.File)
+		f := m.Source.(model.File)
 		if m.Content != unscannedReason {
 			t.Errorf("acknowledgement text changed: %q", m.Content)
 		}

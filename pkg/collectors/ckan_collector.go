@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/internal/ckan"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // ErrResourceUnreadable is a sentinel carried (via errors.Is) when a
@@ -61,8 +61,8 @@ func packageLabel(pkg *ckan.Package) string {
 // ckanResources returns the package's upload resources as files, each still
 // carrying its CKAN download URL as Path, and the resource ids in the same
 // order.
-func ckanResources(pkg *ckan.Package) ([]structs.File, []string, error) {
-	files := []structs.File{}
+func ckanResources(pkg *ckan.Package) ([]model.File, []string, error) {
+	files := []model.File{}
 	ids := []string{}
 	pkgName := packageLabel(pkg)
 
@@ -97,7 +97,7 @@ func ckanResources(pkg *ckan.Package) ([]structs.File, []string, error) {
 				)}
 			}
 			// Use ToFileWithDisplay to preserve CKAN resource name as DisplayName
-			file := structs.ToFileWithDisplay(
+			file := model.ToFileWithDisplay(
 				resURL, // path (will be converted to local path later)
 				name,   // name
 				name,   // displayName (CKAN resource name)
@@ -271,7 +271,7 @@ func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
 // Path containment and the missing-on-disk check (spec §5) live in
 // resolveLocalResource; a failure there, a resource URL it cannot map
 // included, carries ErrResourceUnreadable.
-func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig) ([]structs.File, error) {
+func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig) ([]model.File, error) {
 	if cc == nil {
 		return nil, errCkanSectionMissing
 	}

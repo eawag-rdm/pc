@@ -11,13 +11,13 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestReadXLSXFile(t *testing.T) {
-	xlsxFile := structs.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx", Size: 0, Suffix: ".xlsx"}
+	xlsxFile := model.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx", Size: 0, Suffix: ".xlsx"}
 	content, _, _, err := ReadXLSXFile(xlsxFile, testOOXMLLimits)
 	if err != nil {
 		t.Fatalf("Failed to read XLSX file: %v", err)

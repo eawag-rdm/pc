@@ -16,10 +16,10 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // planConfig fills in the [general] section every config needs to compile, so a
@@ -98,7 +98,7 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 	plan := compilePlan(t, cfg)
 
 	// The parameterless check is synthesized into both of its scopes and runs.
-	naive := structs.File{Name: "naïve.csv", RelPath: "naïve.csv"}
+	naive := model.File{Name: "naïve.csv", RelPath: "naïve.csv"}
 	var subjects checks.Subjects
 	subjects.Set(naive)
 	for _, scope := range []checks.Scope{checks.ScopeFile, checks.ScopeArchiveFileList} {
@@ -111,7 +111,7 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 	// The synthesized TOC rule is bound to the CONFIGURED readme name, not to
 	// some default: it must recognise myreadme.md as the readme and report the
 	// file missing from it.
-	repo := structs.Repository{Files: []structs.File{
+	repo := model.Repository{Files: []model.File{
 		{Path: readme, Name: "myreadme.md", RelPath: "myreadme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}}
@@ -162,15 +162,15 @@ func TestMemberRulesUnionScansEachMemberOnce(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	archive := structs.ToFile(zipPath, "bundle.zip", -1, "")
-	messages := applyChecksFilteredByFileOnArchive(context.Background(), &diagSink{}, cfg, nil, plan.Scope(checks.ScopeArchiveMember), []structs.File{archive})
+	archive := model.ToFile(zipPath, "bundle.zip", -1, "")
+	messages := applyChecksFilteredByFileOnArchive(context.Background(), &diagSink{}, cfg, nil, plan.Scope(checks.ScopeArchiveMember), []model.File{archive})
 
 	found := map[string][][]string{} // member -> the rules each of its findings names
 	for _, m := range messages {
 		if m.Skipped {
 			continue
 		}
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok {
 			t.Fatalf("finding without a file source: %+v", m)
 		}
@@ -204,7 +204,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "readme.md")
 	testkit.WriteFile(t, readme, []byte("lists nothing\n"))
-	files := []structs.File{
+	files := []model.File{
 		{Path: readme, Name: "readme.md", RelPath: "readme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "raw/data.csv"},
 	}
@@ -253,23 +253,23 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 // containers) but none of its members passes the member gate - neither
 // "note two.txt" nor "B_MEMBER.txt" holds a lowercase "b". An engine that
 // folded case would scan it at file scope, and this multiset would grow.
-func multisetFixture(t *testing.T) []structs.File {
+func multisetFixture(t *testing.T) []model.File {
 	t.Helper()
 	dir := t.TempDir()
-	write := func(name, content string) structs.File {
+	write := func(name, content string) model.File {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte(content))
-		return structs.ToFile(path, name, -1, "")
+		return model.ToFile(path, name, -1, "")
 	}
-	writeZip := func(name string, members ...string) structs.File {
+	writeZip := func(name string, members ...string) model.File {
 		var harmless []testkit.Member
 		for _, member := range members {
 			harmless = append(harmless, testkit.Member{member, "harmless"})
 		}
-		return structs.ToFile(testkit.WriteZip(t, filepath.Join(dir, name), harmless...), name, -1, "")
+		return model.ToFile(testkit.WriteZip(t, filepath.Join(dir, name), harmless...), name, -1, "")
 	}
 
-	return []structs.File{
+	return []model.File{
 		write("notes b.txt", "harmless"),
 		write("clean.txt", "harmless"),
 		writeZip("bundle b.zip", "member one.txt", "b_member.txt"),
@@ -294,13 +294,13 @@ func countInvocations(plan *checks.Plan) map[string]int {
 			entry := &entries[i]
 			key := entry.Def.Name + "@" + scope.String()
 			if run := entry.Def.RunFile; run != nil {
-				entry.Def.RunFile = func(ctx context.Context, file structs.File, s checks.Scope, batch *checks.Batch, rules []*checks.BoundRule) []structs.Message {
+				entry.Def.RunFile = func(ctx context.Context, file model.File, s checks.Scope, batch *checks.Batch, rules []*checks.BoundRule) []model.Message {
 					record(key)
 					return run(ctx, file, s, batch, rules)
 				}
 			}
 			if run := entry.Def.RunRepository; run != nil {
-				entry.Def.RunRepository = func(ctx context.Context, repo structs.Repository, batch *checks.Batch, rules []*checks.BoundRule) []structs.Message {
+				entry.Def.RunRepository = func(ctx context.Context, repo model.Repository, batch *checks.Batch, rules []*checks.BoundRule) []model.Message {
 					record(key)
 					return run(ctx, repo, batch, rules)
 				}
@@ -408,14 +408,14 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 // the file-list pass's one corrupt-archive ack, cached.
 func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	dir := t.TempDir()
-	var files []structs.File
+	var files []model.File
 	for _, name := range []string{"data.zip", "data.tar", "data.tar.gz", "data.gz", "data.txt"} {
 		path := filepath.Join(dir, name)
 		// Both gates read os.Stat before any reader opens the file, so the
 		// archives reach them without being valid containers. The file-list pass
 		// does open a zip or tar, so those two draw its corrupt-archive ack too.
 		testkit.WriteFile(t, path, []byte("password"))
-		files = append(files, structs.ToFile(path, name, -1, ""))
+		files = append(files, model.ToFile(path, name, -1, ""))
 	}
 
 	cfg := planConfig([]config.RuleSpec{{
@@ -440,7 +440,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		if !strings.HasPrefix(m.Content, "Skipped ") {
 			continue
 		}
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok {
 			t.Fatalf("skip acknowledgement without a file source: %+v", m)
 		}
@@ -488,11 +488,11 @@ const tarGzMember = "notes file.txt"
 // tarGzFixture writes a VALID one-member .tar.gz. Valid on purpose: an archive
 // refused on its SIZE has to be one both archive passes could otherwise walk -
 // corrupt bytes would stop each of them for the wrong reason and prove nothing.
-func tarGzFixture(t *testing.T) structs.File {
+func tarGzFixture(t *testing.T) model.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
 	testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
-	return structs.ToFile(path, "data.tar.gz", -1, "")
+	return model.ToFile(path, "data.tar.gz", -1, "")
 }
 
 // TestOverCapTarGzRefusedByBothArchivePasses pins the refusal end to end: a
@@ -538,11 +538,11 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 			cfg.General.MaxContentScanFileSize = 1
 			plan := compilePlan(t, cfg)
 
-			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
+			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
 
-			var got, opened []structs.Message
+			var got, opened []model.Message
 			for _, m := range messages {
-				src, ok := m.Source.(structs.File)
+				src, ok := m.Source.(model.File)
 				if !ok || src.Path != archive.Path {
 					continue
 				}
@@ -587,7 +587,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 func TestRefuseStreamListArchivesNothingScheduled(t *testing.T) {
 	general := &config.GeneralConfig{MaxContentScanFileSize: 1}
 
-	refusals, remaining := refuseStreamListArchives(context.Background(), general, nil, nil, []structs.File{tarGzFixture(t)})
+	refusals, remaining := refuseStreamListArchives(context.Background(), general, nil, nil, []model.File{tarGzFixture(t)})
 
 	if len(refusals) != 0 {
 		t.Errorf("nothing was scheduled for the archive, so nothing is owed an acknowledgement, got: %v", refusals)
@@ -614,7 +614,7 @@ func keywordConfig() config.Config {
 // process-wide, so the DELTA is what one run is worth - and that delta is the
 // single-walk contract: an under-cap .tar.gz costs one decompression, whichever
 // archive scopes are scheduled over it.
-func runPipeline(t *testing.T, cfg config.Config, files []structs.File) ([]structs.Message, int64) {
+func runPipeline(t *testing.T, cfg config.Config, files []model.File) ([]model.Message, int64) {
 	t.Helper()
 	plan := compilePlan(t, cfg)
 
@@ -641,11 +641,11 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	// pkg/checks/checks_by_file.go (fileInfo.Size() > cap).
 	cfg.General.MaxContentScanFileSize = info.Size()
 
-	messages, opens := runPipeline(t, cfg, []structs.File{archive})
+	messages, opens := runPipeline(t, cfg, []model.File{archive})
 
 	found := map[string]int{}
 	for _, m := range messages {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok {
 			continue
 		}
@@ -678,11 +678,11 @@ func TestUnderCapTarGzWithoutContentScanIsListedOnce(t *testing.T) {
 	cfg := keywordConfig()
 	cfg.Rules[0].Scope = []string{"file"}
 
-	messages, opens := runPipeline(t, cfg, []structs.File{tarGzFixture(t)})
+	messages, opens := runPipeline(t, cfg, []model.File{tarGzFixture(t)})
 
 	names := 0
 	for _, m := range messages {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok || src.Name != tarGzMember {
 			continue
 		}
@@ -707,7 +707,7 @@ func TestUnderCapTarGzWithoutContentScanIsListedOnce(t *testing.T) {
 // passes, the content walk only the members it would unpack - which is what lets
 // a test truncate the member list without stopping the content scan. Every name
 // holds a space, so an unbusted list draws one whitespace finding per entry.
-func tarGzTree(t *testing.T, dirs, members int) structs.File {
+func tarGzTree(t *testing.T, dirs, members int) model.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tree.tar.gz")
 	f, err := os.Create(path)
@@ -737,7 +737,7 @@ func tarGzTree(t *testing.T, dirs, members int) structs.File {
 			t.Fatalf("close tar.gz: %v", err)
 		}
 	}
-	return structs.ToFile(path, "tree.tar.gz", -1, "")
+	return model.ToFile(path, "tree.tar.gz", -1, "")
 }
 
 // TestFusedWalkTruncatedMemberListDropsNameChecks: the fused walk's member list
@@ -753,12 +753,12 @@ func TestFusedWalkTruncatedMemberListDropsNameChecks(t *testing.T) {
 	cfg := keywordConfig()
 	cfg.General.MaxArchiveMemberCount = memberCap
 
-	messages, opens := runPipeline(t, cfg, []structs.File{archive})
+	messages, opens := runPipeline(t, cfg, []model.File{archive})
 
 	content, names := 0, 0
-	var skips []structs.Message
+	var skips []model.Message
 	for _, m := range messages {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok {
 			continue
 		}
@@ -825,14 +825,14 @@ func TestFusedWalkWithoutFileListRulesIsNeverListed(t *testing.T) {
 		t.Fatalf("the fixture must leave the file-list scope empty, got %d entries", len(entries))
 	}
 
-	messages, opens := runPipeline(t, cfg, []structs.File{archive})
+	messages, opens := runPipeline(t, cfg, []model.File{archive})
 
 	content := 0
 	for _, m := range messages {
 		if m.TestName == "ArchiveFileList" {
 			t.Errorf("nothing was scheduled over the member list, so nothing may be reported about it: %q", m.Content)
 		}
-		if src, ok := m.Source.(structs.File); ok && m.TestName == "IsFreeOfKeywords" && src.ArchiveName != "" {
+		if src, ok := m.Source.(model.File); ok && m.TestName == "IsFreeOfKeywords" && src.ArchiveName != "" {
 			content++
 		}
 	}
@@ -852,13 +852,13 @@ func TestFusedWalkKeepsTheArchiveDisplayName(t *testing.T) {
 	const display = "Field notes 2026"
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
 	testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
-	archive := structs.ToFileWithDisplay(path, "data.tar.gz", display, -1, "", "")
+	archive := model.ToFileWithDisplay(path, "data.tar.gz", display, -1, "", "")
 
-	messages, opens := runPipeline(t, keywordConfig(), []structs.File{archive})
+	messages, opens := runPipeline(t, keywordConfig(), []model.File{archive})
 
 	labels := map[string][]string{}
 	for _, m := range messages {
-		if src, ok := m.Source.(structs.File); ok && src.Name == tarGzMember {
+		if src, ok := m.Source.(model.File); ok && src.Name == tarGzMember {
 			labels[m.TestName] = append(labels[m.TestName], src.ArchiveName)
 		}
 	}
@@ -882,8 +882,8 @@ func TestFusedWalkKeepsTheArchiveDisplayName(t *testing.T) {
 // handed - which is how the content gate acknowledges an oversized archive - must
 // not carry dispatch's name collector out on it.
 func TestFusedWalkDropsTheNameCollector(t *testing.T) {
-	echo := mockEntry("echoesItsFile", func(file structs.File) []structs.Message {
-		return []structs.Message{{Content: "sourced at the file it was handed", Source: file}}
+	echo := mockEntry("echoesItsFile", func(file model.File) []model.Message {
+		return []model.Message{{Content: "sourced at the file it was handed", Source: file}}
 	})
 
 	// A file-list entry beside it, or dispatch hands out no collector at all and
@@ -895,7 +895,7 @@ func TestFusedWalkDropsTheNameCollector(t *testing.T) {
 
 	echoed := 0
 	for _, m := range messages {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok || m.TestName != "echoesItsFile" {
 			continue
 		}
@@ -918,8 +918,8 @@ func TestFusedWalkSecondMemberCheckListsSeparately(t *testing.T) {
 	cfg := keywordConfig()
 	plan := compilePlan(t, cfg)
 	keywords := planEntry(t, plan, "IsFreeOfKeywords", checks.ScopeArchiveMember)
-	echo := mockEntry("echoesItsFile", func(structs.File) []structs.Message {
-		return []structs.Message{{Content: "the second member check ran"}}
+	echo := mockEntry("echoesItsFile", func(model.File) []model.Message {
+		return []model.Message{{Content: "the second member check ran"}}
 	})
 
 	before := readers.TarGzStreamOpens()
@@ -952,14 +952,14 @@ func TestFusedWalkSecondMemberCheckListsSeparately(t *testing.T) {
 func TestFusedWalkUnopenedArchiveStillGetsListed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
 	testkit.WriteFile(t, path, []byte("not a gzip stream at all"))
-	archive := structs.ToFile(path, "data.tar.gz", -1, "")
+	archive := model.ToFile(path, "data.tar.gz", -1, "")
 
 	cfg := keywordConfig()
 	plan := compilePlan(t, cfg)
-	messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
+	messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
 
 	for _, m := range messages {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok {
 			continue
 		}
@@ -1015,11 +1015,11 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			archive := structs.ToFile(path, tt.name, -1, "")
+			archive := model.ToFile(path, tt.name, -1, "")
 
 			cfg := keywordConfig()
 			plan := compilePlan(t, cfg)
-			messages, _, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
+			messages, _, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
 
 			reason := "archive could not be read."
 			if tt.corrupt {
@@ -1052,11 +1052,11 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 // TestMissingBareGzipAcknowledgedOnce: a .gz the archive pass does not handle is
 // acknowledged by the file-scope content scan alone, not once per pass.
 func TestMissingBareGzipAcknowledgedOnce(t *testing.T) {
-	archive := structs.ToFile(filepath.Join(t.TempDir(), "data.csv.gz"), "data.csv.gz", -1, "")
+	archive := model.ToFile(filepath.Join(t.TempDir(), "data.csv.gz"), "data.csv.gz", -1, "")
 
-	messages, _ := runPipeline(t, keywordConfig(), []structs.File{archive})
+	messages, _ := runPipeline(t, keywordConfig(), []model.File{archive})
 
-	var acks []structs.Message
+	var acks []model.Message
 	for _, m := range messages {
 		if m.Skipped {
 			acks = append(acks, m)
@@ -1090,7 +1090,7 @@ func TestBareGzipIsNoArchiveForTheArchivePasses(t *testing.T) {
 	cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "member-names", Check: "HasOnlyASCII", Scope: []string{"archive-file-list"}, Enabled: true})
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{structs.ToFile(path, "data.csv.gz", -1, "")}, nil)
+	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
 
 	for _, d := range diags {
 		if strings.Contains(d.Message, "archive") {
@@ -1110,18 +1110,18 @@ func TestFusedWalkRunsSeveralArchivesOnThePool(t *testing.T) {
 	}
 	dir := t.TempDir()
 	names := []string{"one.tar.gz", "two.tar.gz"}
-	var files []structs.File
+	var files []model.File
 	for _, name := range names {
 		path := filepath.Join(dir, name)
 		testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
-		files = append(files, structs.ToFile(path, name, -1, ""))
+		files = append(files, model.ToFile(path, name, -1, ""))
 	}
 
 	messages, opens := runPipeline(t, keywordConfig(), files)
 
 	found := map[string]map[string]int{}
 	for _, m := range messages {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok || src.Name != tarGzMember {
 			continue
 		}
@@ -1158,17 +1158,17 @@ func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 	cfg.General.MaxContentScanFileSize = 1
 	plan := compilePlan(t, cfg)
 
-	run := func(file structs.File) []structs.Diagnostic {
-		_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{file}, nil)
+	run := func(file model.File) []model.Diagnostic {
+		_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{file}, nil)
 		return diags
 	}
 
 	// The refused archive leaves the scope unexercised: no verdict on its rules.
-	assertRuleDiags(t, run(tarGzFixture(t)), structs.DiagWarning, 0, "list-dead")
+	assertRuleDiags(t, run(tarGzFixture(t)), model.DiagWarning, 0, "list-dead")
 	// A zip of the same size is listed without decompressing anything, so it IS
 	// walked past the cap - and the very same rule is then reported dead.
-	zip := structs.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "data.zip", -1, "")
-	assertRuleDiags(t, run(zip), structs.DiagWarning, 1, "list-dead")
+	zip := model.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "data.zip", -1, "")
+	assertRuleDiags(t, run(zip), model.DiagWarning, 1, "list-dead")
 }
 
 // TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries: the cheap listing of
@@ -1179,7 +1179,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 	// The PDF list classifies by name, so the member only has to be NAMED like a
 	// PDF - buildNamedZip's one-byte bodies are what it holds.
 	const member = "inner.pdf"
-	archive := structs.ToFile(buildNamedZip(t, []string{member}), "bundle.zip", -1, "")
+	archive := model.ToFile(buildNamedZip(t, []string{member}), "bundle.zip", -1, "")
 
 	// The checks that read an archive's member NAMES: switching all of them off
 	// is what empties the file-list scope, one of them back on is what fills it.
@@ -1204,9 +1204,9 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 				t.Fatalf("the fixture must leave %d file-list entries, got %d", wantEntries, got)
 			}
 
-			_, _, tracked := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
+			_, _, tracked := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
 
-			got := slices.ContainsFunc(tracked, func(f structs.File) bool {
+			got := slices.ContainsFunc(tracked, func(f model.File) bool {
 				return f.ArchiveName == archive.Name && f.Name == member
 			})
 			if got != wantTracked {

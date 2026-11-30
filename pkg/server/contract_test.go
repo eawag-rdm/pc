@@ -9,9 +9,9 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // The server's response body: the report document, compact. Rewrite the
@@ -51,7 +51,7 @@ func contractCKAN(t *testing.T) (*httptest.Server, string) {
 // Metadata messages are left out: the server makes its own from the package.
 func fixturePlan(f outputtest.Fixture) *checks.Plan {
 	var order []string
-	byCheck := map[string][]structs.Message{}
+	byCheck := map[string][]model.Message{}
 	for _, m := range f.Messages {
 		if _, isMeta := m.Source.(*metadata.Entity); isMeta {
 			continue
@@ -68,7 +68,7 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 		def := &checks.CheckDef{
 			Name:   name,
 			Scopes: checks.ScopesOf(checks.ScopeRepository),
-			RunRepository: func(_ context.Context, _ structs.Repository, batch *checks.Batch, _ []*checks.BoundRule) []structs.Message {
+			RunRepository: func(_ context.Context, _ model.Repository, batch *checks.Batch, _ []*checks.BoundRule) []model.Message {
 				if emitDiags {
 					for _, d := range f.Diagnostics {
 						// The logger carries only warnings; the response
@@ -80,7 +80,7 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 						}
 					}
 				}
-				return append([]structs.Message(nil), msgs...)
+				return append([]model.Message(nil), msgs...)
 			},
 		}
 		entries = append(entries, checks.PlanEntry{Def: def, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{Rule: name}}})
@@ -109,7 +109,7 @@ func contractHandler(t *testing.T, cacheable bool) (h *Handler, storage string) 
 // PDFs, message sources and diagnostic files.
 func fixturePaths(f outputtest.Fixture) []string {
 	var paths []string
-	add := func(file structs.File) { paths = append(paths, file.Path) }
+	add := func(file model.File) { paths = append(paths, file.Path) }
 	for _, file := range f.Files {
 		add(file)
 	}
@@ -117,7 +117,7 @@ func fixturePaths(f outputtest.Fixture) []string {
 		add(file)
 	}
 	for _, m := range f.Messages {
-		if file, ok := m.Source.(structs.File); ok {
+		if file, ok := m.Source.(model.File); ok {
 			add(file)
 		}
 	}

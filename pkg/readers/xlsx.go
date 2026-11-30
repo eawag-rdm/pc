@@ -13,7 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/thedatashed/xlsxreader"
 )
 
@@ -285,7 +285,7 @@ func (r *pooledFlateReader) Close() error {
 
 // ReadXLSXFile is the path-based wrapper around ReadXLSX; the *os.File keeps
 // the container streaming from disk exactly as before.
-func ReadXLSXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
+func ReadXLSXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
 		return nil, false, false, err

@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // errAfter reports itself cancelled from the n-th Err() call on. A scan walks
@@ -55,7 +55,7 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 		members = append(members, testkit.Member{name, "the password of " + name + "\n"})
 	}
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "five.zip"), members...)
-	archive := structs.File{Path: path, Name: "five.zip", DisplayName: "five.zip", IsArchive: true}
+	archive := model.File{Path: path, Name: "five.zip", DisplayName: "five.zip", IsArchive: true}
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember)
 
 	findings := func(ctx context.Context) []string {
@@ -190,7 +190,7 @@ func TestNameChecksIgnoreCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
 	}
-	file := structs.File{Name: "Bad Name!.txt", Path: "Bad Name!.txt", DisplayName: "Bad Name!.txt"}
+	file := model.File{Name: "Bad Name!.txt", Path: "Bad Name!.txt", DisplayName: "Bad Name!.txt"}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

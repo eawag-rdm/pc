@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 )
 
 var (
@@ -266,7 +266,7 @@ func (t *docxText) readExternalTargets(f *zip.File) error {
 // ReadDOCXFile is the path-based wrapper around ReadDOCX; the *os.File keeps
 // the container streaming from disk exactly as before. The truncated flag is
 // forwarded so a caller can report a cut-short read.
-func ReadDOCXFile(file structs.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
+func ReadDOCXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
 		return nil, false, false, err

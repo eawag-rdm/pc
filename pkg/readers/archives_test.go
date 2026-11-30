@@ -14,18 +14,18 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestReadZipFileList(t *testing.T) {
 	tests := []struct {
 		filepath string
-		expected []structs.File
+		expected []model.File
 	}{
 		{
 			filepath: "../../testdata/archives/test.zip",
-			expected: []structs.File{
+			expected: []model.File{
 				{Path: "../../testdata/archives/test.zip", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.zip"},
 				{Path: "../../testdata/archives/test.zip", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.zip"},
 				{Path: "../../testdata/archives/test.zip", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.zip"},
@@ -49,11 +49,11 @@ func TestReadZipFileList(t *testing.T) {
 func TestReadTarFileList(t *testing.T) {
 	tests := []struct {
 		filepath string
-		expected []structs.File
+		expected []model.File
 	}{
 		{
 			filepath: "../../testdata/archives/test.tar",
-			expected: []structs.File{
+			expected: []model.File{
 				{Path: "../../testdata/archives/test.tar", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.tar"},
 				{Path: "../../testdata/archives/test.tar", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.tar"},
 				{Path: "../../testdata/archives/test.tar", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.tar"},
@@ -77,11 +77,11 @@ func TestReadTarFileList(t *testing.T) {
 func TestReadTarGzFileList(t *testing.T) {
 	tests := []struct {
 		filepath string
-		expected []structs.File
+		expected []model.File
 	}{
 		{
 			filepath: "../../testdata/archives/test.tar.gz",
-			expected: []structs.File{
+			expected: []model.File{
 				{Path: "../../testdata/archives/test.tar.gz", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.tar.gz"},
 				{Path: "../../testdata/archives/test.tar.gz", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.tar.gz"},
 				{Path: "../../testdata/archives/test.tar.gz", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.tar.gz"},
@@ -103,36 +103,36 @@ func TestReadTarGzFileList(t *testing.T) {
 }
 func TestReadArchiveFileList(t *testing.T) {
 	tests := []struct {
-		file     structs.File
-		expected []structs.File
+		file     model.File
+		expected []model.File
 	}{
 		{
-			file: structs.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"},
-			expected: []structs.File{
+			file: model.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"},
+			expected: []model.File{
 				{Path: "../../testdata/archives/test.zip", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.zip"},
 				{Path: "../../testdata/archives/test.zip", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.zip"},
 				{Path: "../../testdata/archives/test.zip", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.zip"},
 			},
 		},
 		{
-			file: structs.File{Path: "../../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"},
-			expected: []structs.File{
+			file: model.File{Path: "../../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"},
+			expected: []model.File{
 				{Path: "../../testdata/archives/test.tar", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.tar"},
 				{Path: "../../testdata/archives/test.tar", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.tar"},
 				{Path: "../../testdata/archives/test.tar", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.tar"},
 			},
 		},
 		{
-			file: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"},
-			expected: []structs.File{
+			file: model.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"},
+			expected: []model.File{
 				{Path: "../../testdata/archives/test.tar.gz", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.tar.gz"},
 				{Path: "../../testdata/archives/test.tar.gz", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.tar.gz"},
 				{Path: "../../testdata/archives/test.tar.gz", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.tar.gz"},
 			},
 		},
 		{
-			file:     structs.File{Path: "../../testdata/file.unsupported-suffix", Name: "config.toml.test", DisplayName: "config.toml.test", Suffix: ".test"},
-			expected: []structs.File{},
+			file:     model.File{Path: "../../testdata/file.unsupported-suffix", Name: "config.toml.test", DisplayName: "config.toml.test", Suffix: ".test"},
+			expected: []model.File{},
 		},
 	}
 	for _, test := range tests {
@@ -157,18 +157,18 @@ func TestReadArchiveFileList(t *testing.T) {
 // ReadArchiveFileList's dispatch for exactly the names listed below, no more.
 func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
 	fixtures := []struct {
-		file    structs.File
+		file    model.File
 		members int // what a complete listing returns; 0 where the walk stops or the format is not listed
 	}{
-		{file: structs.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}, members: 3},
-		{file: structs.File{Path: "../../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"}, members: 3},
-		{file: structs.File{Path: "../../testdata/archives/test.7z", Name: "test.7z", DisplayName: "test.7z", Suffix: ".7z"}, members: 3},
-		{file: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}},
+		{file: model.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}, members: 3},
+		{file: model.File{Path: "../../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"}, members: 3},
+		{file: model.File{Path: "../../testdata/archives/test.7z", Name: "test.7z", DisplayName: "test.7z", Suffix: ".7z"}, members: 3},
+		{file: model.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}},
 		// A bare .gz matches no branch of the dispatch, so the path behind the
 		// name is never opened.
-		{file: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.gz", DisplayName: "test.gz", Suffix: ".gz"}},
+		{file: model.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.gz", DisplayName: "test.gz", Suffix: ".gz"}},
 		// .tgz is a tar.gz: both the dispatch and the predicate claim it.
-		{file: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tgz", DisplayName: "test.tgz", Suffix: ".tgz"}},
+		{file: model.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tgz", DisplayName: "test.tgz", Suffix: ".tgz"}},
 	}
 	for _, test := range fixtures {
 		t.Run(test.file.Name, func(t *testing.T) {
@@ -214,11 +214,11 @@ func TestArchiveNameClassification(t *testing.T) {
 func TestRead7ZipFileList(t *testing.T) {
 	tests := []struct {
 		filepath string
-		expected []structs.File
+		expected []model.File
 	}{
 		{
 			filepath: "../../testdata/archives/test.7z",
-			expected: []structs.File{
+			expected: []model.File{
 				{Path: "../../testdata/archives/test.7z", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.7z"},
 				{Path: "../../testdata/archives/test.7z", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.7z"},
 				{Path: "../../testdata/archives/test.7z", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.7z"},
@@ -243,7 +243,7 @@ func TestRead7ZipFileList(t *testing.T) {
 // and reports it, and the fixtures list completely one member above the cap.
 func TestReadArchiveFileListMemberCap(t *testing.T) {
 	// Each fixture holds 3 entries.
-	fixtures := []structs.File{
+	fixtures := []model.File{
 		{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"},
 		{Path: "../../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"},
 		{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"},
@@ -319,7 +319,7 @@ func TestReadArchiveFileListStopsAtMemberCap(t *testing.T) {
 	assert.NoError(t, gw.Close())
 	assert.NoError(t, out.Close())
 
-	fixtures := []structs.File{
+	fixtures := []model.File{
 		{Path: tarPath, Name: "capped.tar", DisplayName: "capped.tar", Suffix: ".tar"},
 		{Path: tarGzPath, Name: "capped.tar.gz", DisplayName: "capped.tar.gz", Suffix: ".gz"},
 	}
@@ -375,7 +375,7 @@ func TestReadZipFileListChecksTheCountFirst(t *testing.T) {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "capped.zip")
 			assert.NoError(t, os.WriteFile(path, poisonedZip(t, n), 0o600))
-			f := structs.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip", Suffix: ".zip"}
+			f := model.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip", Suffix: ".zip"}
 
 			list, truncated, err := ReadArchiveFileList(f, tt.cap, 100*1024*1024)
 			assert.NoError(t, err, "the count must be checked before the directory is read")
@@ -403,7 +403,7 @@ func TestReadZipFileListLyingCountIsCorrupt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lying.zip")
 	assert.NoError(t, os.WriteFile(path, raw, 0o600))
 
-	f := structs.File{Path: path, Name: "lying.zip", DisplayName: "lying.zip", Suffix: ".zip"}
+	f := model.File{Path: path, Name: "lying.zip", DisplayName: "lying.zip", Suffix: ".zip"}
 	_, truncated, err := ReadArchiveFileList(f, 10, 100*1024*1024)
 	assert.Error(t, err)
 	assert.False(t, truncated)
@@ -412,7 +412,7 @@ func TestReadZipFileListLyingCountIsCorrupt(t *testing.T) {
 // TestReadArchiveFileListFailsClosed: a non-positive limit means "nothing
 // qualifies", never "unlimited".
 func TestReadArchiveFileListFailsClosed(t *testing.T) {
-	f := structs.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}
+	f := model.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}
 	_, truncated, err := ReadArchiveFileList(f, 0, 100*1024*1024)
 	assert.NoError(t, err)
 	assert.True(t, truncated)

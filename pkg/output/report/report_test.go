@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // ruleInfo is a fixture rule's data from its message.
@@ -210,13 +210,13 @@ func TestBuildOrderIndependent(t *testing.T) {
 	}
 }
 
-func top(rel string) structs.File {
+func top(rel string) model.File {
 	i := strings.LastIndex(rel, "/")
-	return structs.File{Path: "/root/" + rel, Name: rel[i+1:], RelPath: rel, DisplayName: rel[i+1:]}
+	return model.File{Path: "/root/" + rel, Name: rel[i+1:], RelPath: rel, DisplayName: rel[i+1:]}
 }
 
-func hit(src structs.File, check, msg string) structs.Message {
-	return structs.Message{Source: src, TestName: check, Content: msg}
+func hit(src model.File, check, msg string) model.Message {
+	return model.Message{Source: src, TestName: check, Content: msg}
 }
 
 // TestBuildOrder: case-insensitive first, then exact; members after their
@@ -227,15 +227,15 @@ func TestBuildOrder(t *testing.T) {
 	upper := top("A.txt")
 	zip := top("m.zip") // no finding of its own
 	l, n := top("l.txt"), top("n.txt")
-	files := []structs.File{big, small, lower, upper, zip, l, n}
-	msgs := []structs.Message{
+	files := []model.File{big, small, lower, upper, zip, l, n}
+	msgs := []model.Message{
 		hit(lower, "C", "x"), hit(big, "C", "x"), hit(small, "C", "x"), hit(upper, "C", "x"),
 		hit(n, "C", "x"), hit(l, "C", "x"),
-		hit(structs.NewMember(zip, "b", 1), "C", "x"),
-		hit(structs.NewMember(zip, "A", 1), "C", "x"),
-		hit(structs.NewMember(zip, "a", 1), "C", "second"),
-		hit(structs.NewMember(zip, "a", 1), "B", "x"),
-		hit(structs.NewMember(zip, "a", 1), "C", "first"),
+		hit(model.NewMember(zip, "b", 1), "C", "x"),
+		hit(model.NewMember(zip, "A", 1), "C", "x"),
+		hit(model.NewMember(zip, "a", 1), "C", "second"),
+		hit(model.NewMember(zip, "a", 1), "B", "x"),
+		hit(model.NewMember(zip, "a", 1), "C", "first"),
 	}
 	r := Build(msgs, nil, files, nil, nil, now)
 	var got []string
@@ -263,11 +263,11 @@ func TestBuildOrder(t *testing.T) {
 // each check's findings keep the order the check reported them in.
 func TestBuildFindingOrder(t *testing.T) {
 	file := top("f.txt")
-	var msgs []structs.Message
+	var msgs []model.Message
 	for i := range 40 {
 		msgs = append(msgs, hit(file, []string{"C", "B", "A"}[i%3], fmt.Sprint(i)))
 	}
-	r := Build(msgs, nil, []structs.File{file}, nil, nil, now)
+	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
 	last := map[string]int{}
 	for _, f := range r.Files[0].Findings {
 		var n int
@@ -288,13 +288,13 @@ func TestBuildFindingOrder(t *testing.T) {
 func TestBuildArchivePath(t *testing.T) {
 	zip := top("sub/x.zip") // display name x.zip
 	r1, t1 := top("r.txt"), top("t.txt")
-	msgs := []structs.Message{
+	msgs := []model.Message{
 		hit(t1, "C", "x"),
-		hit(structs.NewMember(zip, "B", 1), "C", "x"),
-		hit(structs.NewMember(zip, "a", 1), "C", "x"),
+		hit(model.NewMember(zip, "B", 1), "C", "x"),
+		hit(model.NewMember(zip, "a", 1), "C", "x"),
 		hit(r1, "C", "x"),
 	}
-	r := Build(msgs, nil, []structs.File{r1, zip, t1}, nil, nil, now)
+	r := Build(msgs, nil, []model.File{r1, zip, t1}, nil, nil, now)
 	var got []string
 	for _, s := range r.Files {
 		got = append(got, s.Archive+">"+s.Path)
@@ -308,9 +308,9 @@ func TestBuildArchivePath(t *testing.T) {
 // takes the archive's display name; the archive still counts once.
 func TestBuildArchiveFallback(t *testing.T) {
 	zip := top("sub/y.zip")
-	msgs := []structs.Message{
+	msgs := []model.Message{
 		hit(zip, "C", "x"),
-		hit(structs.NewMember(zip, "m", 1), "C", "x"),
+		hit(model.NewMember(zip, "m", 1), "C", "x"),
 	}
 	r := Build(msgs, nil, nil, nil, nil, now)
 	var got []string
@@ -328,12 +328,12 @@ func TestBuildArchiveFallback(t *testing.T) {
 // TestBuildSkipOrder: a subject's skips of one check sort by reason.
 func TestBuildSkipOrder(t *testing.T) {
 	file := top("f.txt")
-	msgs := []structs.Message{
+	msgs := []model.Message{
 		{Source: file, TestName: "C", Content: "z", Skipped: true},
 		{Source: file, TestName: "", Content: "b", Skipped: true},
 		{Source: file, TestName: "C", Content: "a", Skipped: true},
 	}
-	r := Build(msgs, nil, []structs.File{file}, nil, nil, now)
+	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
 	want := []Skip{{Check: "C", Reason: "a"}, {Check: "C", Reason: "z"}, {Check: "Unknown", Reason: "b"}}
 	if !slices.Equal(r.Files[0].Skipped, want) {
 		t.Errorf("skips = %+v, want %+v", r.Files[0].Skipped, want)
@@ -352,11 +352,11 @@ func TestBuildEmpty(t *testing.T) {
 func TestBuildRulesCopy(t *testing.T) {
 	rules := []string{"keywords"}
 	a, c := top("a.txt"), top("c.txt")
-	msgs := []structs.Message{
+	msgs := []model.Message{
 		{Source: a, TestName: "C", Content: "x", Rules: rules},
 		{Source: c, TestName: "C", Content: "x", Rules: rules},
 	}
-	r := Build(msgs, nil, []structs.File{a, c}, nil, nil, now)
+	r := Build(msgs, nil, []model.File{a, c}, nil, nil, now)
 	first, second := r.Files[0].Findings[0].Rules, r.Files[1].Findings[0].Rules
 	if &first[0] == &rules[0] {
 		t.Error("Finding.Rules aliases the message's slice")
@@ -370,11 +370,11 @@ func TestBuildRulesCopy(t *testing.T) {
 // apart; an empty TestName is "Unknown" as in the old JSON.
 func TestBuildRepositoryFile(t *testing.T) {
 	file := top("repository")
-	msgs := []structs.Message{
+	msgs := []model.Message{
 		hit(file, "", "file"),
-		{Source: structs.Repository{}, TestName: "HasReadme", Content: "repo"},
+		{Source: model.Repository{}, TestName: "HasReadme", Content: "repo"},
 	}
-	r := Build(msgs, nil, []structs.File{file}, nil, nil, now)
+	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
 	if len(r.Files) != 1 || r.Files[0].Findings[0].Check != "Unknown" || r.Files[0].Findings[0].Message != "file" {
 		t.Errorf("files = %+v", r.Files)
 	}
@@ -389,14 +389,14 @@ func TestBuildRepositoryFile(t *testing.T) {
 // BenchmarkBuild: 10,000 subjects, half top-level files (one in five an
 // archive), half members, two findings each, a skip on every tenth.
 func BenchmarkBuild(b *testing.B) {
-	var files []structs.File
-	var msgs []structs.Message
-	add := func(f structs.File, i int) {
+	var files []model.File
+	var msgs []model.Message
+	add := func(f model.File, i int) {
 		msgs = append(msgs,
-			structs.Message{Source: f, TestName: "IsValidName", Content: "bad name", Rules: []string{"names"}},
-			structs.Message{Source: f, TestName: "IsFreeOfKeywords", Content: "keyword", Rules: []string{"keywords"}})
+			model.Message{Source: f, TestName: "IsValidName", Content: "bad name", Rules: []string{"names"}},
+			model.Message{Source: f, TestName: "IsFreeOfKeywords", Content: "keyword", Rules: []string{"keywords"}})
 		if i%10 == 0 {
-			msgs = append(msgs, structs.Message{Source: f, TestName: "IsFreeOfSecrets", Content: "skipped", Skipped: true})
+			msgs = append(msgs, model.Message{Source: f, TestName: "IsFreeOfSecrets", Content: "skipped", Skipped: true})
 		}
 	}
 	for i := range 5000 {
@@ -409,7 +409,7 @@ func BenchmarkBuild(b *testing.B) {
 		add(f, i)
 		if ext == ".zip" {
 			for j := range 5 {
-				add(structs.NewMember(f, fmt.Sprintf("inner/m%d.txt", j), 1), j)
+				add(model.NewMember(f, fmt.Sprintf("inner/m%d.txt", j), 1), j)
 			}
 		}
 	}
@@ -424,12 +424,12 @@ func BenchmarkBuild(b *testing.B) {
 // with its archive's path; one with only a display name keeps just that.
 func TestBuildNoticeNames(t *testing.T) {
 	archive := top("a/data.zip")
-	member := structs.NewMember(archive, "docs/x.txt", 1)
-	diags := []structs.Diagnostic{
-		{Level: structs.DiagWarning, Message: "m", Subject: member.GetDisplayName(), File: &member},
-		{Level: structs.DiagError, Message: "n", Subject: "only.txt"},
+	member := model.NewMember(archive, "docs/x.txt", 1)
+	diags := []model.Diagnostic{
+		{Level: model.DiagWarning, Message: "m", Subject: member.GetDisplayName(), File: &member},
+		{Level: model.DiagError, Message: "n", Subject: "only.txt"},
 	}
-	r := Build(nil, diags, []structs.File{archive}, nil, nil, now)
+	r := Build(nil, diags, []model.File{archive}, nil, nil, now)
 	if want := []Notice{{Message: "m", Name: "x.txt", Path: "docs/x.txt", Archive: "a/data.zip"}}; !slices.Equal(r.Warnings, want) {
 		t.Errorf("warnings = %+v, want %+v", r.Warnings, want)
 	}
@@ -443,12 +443,12 @@ func TestBuildNoticeNames(t *testing.T) {
 func TestBuildDirectories(t *testing.T) {
 	named, skipped, file := top("ä1"), top("empty"), top("ä1/x.txt")
 	named.IsDir, skipped.IsDir = true, true
-	msgs := []structs.Message{
+	msgs := []model.Message{
 		hit(named, "HasOnlyASCII", "non-ASCII name"),
 		hit(file, "HasOnlyASCII", "non-ASCII name"),
 		{Source: skipped, TestName: "C", Content: "skipped", Skipped: true},
 	}
-	r := Build(msgs, nil, []structs.File{named, file, skipped}, nil, nil, now)
+	r := Build(msgs, nil, []model.File{named, file, skipped}, nil, nil, now)
 	if len(r.Files) != 3 {
 		t.Fatalf("files = %+v, want the two directories and the file", r.Files)
 	}
@@ -462,7 +462,7 @@ func TestBuildDirectories(t *testing.T) {
 // its rules included.
 func TestBuildMetadataFinding(t *testing.T) {
 	ent := &metadata.Entity{Kind: "package", Name: "p"}
-	msgs := []structs.Message{{Source: ent, TestName: "Required", Content: "missing", Rules: []string{"meta"}}}
+	msgs := []model.Message{{Source: ent, TestName: "Required", Content: "missing", Rules: []string{"meta"}}}
 	r := Build(msgs, nil, nil, nil, nil, now)
 	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}}
 	if len(r.Metadata) != 1 || len(r.Metadata[0].Findings) != 1 || !reflect.DeepEqual(r.Metadata[0].Findings[0], want) {
@@ -474,10 +474,10 @@ func TestBuildMetadataFinding(t *testing.T) {
 // CKAN resource name, an archive member path) is shown by its base name in
 // subjects, archives, PDFs and notices.
 func TestBuildNoAbsoluteNames(t *testing.T) {
-	res := structs.File{Path: "/store/resources/abc", Name: "/etc/passwd", RelPath: "/etc/passwd", DisplayName: "/etc/passwd"}
-	member := structs.NewMember(res, "/home/u/secret.txt", 1)
-	diags := []structs.Diagnostic{{Level: structs.DiagWarning, Message: "m", File: &member}}
-	r := Build([]structs.Message{hit(res, "C", "x"), hit(member, "C", "x")}, diags, []structs.File{res}, []structs.File{member}, nil, now)
+	res := model.File{Path: "/store/resources/abc", Name: "/etc/passwd", RelPath: "/etc/passwd", DisplayName: "/etc/passwd"}
+	member := model.NewMember(res, "/home/u/secret.txt", 1)
+	diags := []model.Diagnostic{{Level: model.DiagWarning, Message: "m", File: &member}}
+	r := Build([]model.Message{hit(res, "C", "x"), hit(member, "C", "x")}, diags, []model.File{res}, []model.File{member}, nil, now)
 	want := []Subject{
 		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x"}}},
 		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x"}}},
@@ -493,8 +493,8 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 	}
 	// The fallback archive name (the archive is not among the files) and a
 	// name-only notice too.
-	diags = []structs.Diagnostic{{Level: structs.DiagError, Message: "n", Subject: "/etc/shadow"}}
-	r = Build([]structs.Message{hit(member, "C", "x")}, diags, nil, nil, nil, now)
+	diags = []model.Diagnostic{{Level: model.DiagError, Message: "n", Subject: "/etc/shadow"}}
+	r = Build([]model.Message{hit(member, "C", "x")}, diags, nil, nil, nil, now)
 	if got := r.Files[0].Archive; got != "passwd" {
 		t.Errorf("fallback archive = %q", got)
 	}

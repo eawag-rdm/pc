@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -43,7 +43,7 @@ func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	}
 	defer stop()
 
-	var msgs []structs.Message
+	var msgs []model.Message
 	for i := range 30 {
 		msgs = append(msgs, found(localFile(fmt.Sprintf("file%02d.txt", i)), "HasOnlyASCII", "non-ASCII"))
 	}

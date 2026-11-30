@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // matchRules picks the rules of one check that admit this file, read from the
@@ -82,7 +82,7 @@ func newMatchScratch(entries []checks.PlanEntry, marks *ruleMarks) matchScratch 
 
 // match is matchChecksForFile over the scratch. The result is valid until the
 // next call - the caller must run the checks before matching the next file.
-func (s *matchScratch) match(entries []checks.PlanEntry, file structs.File) []checks.PlanEntry {
+func (s *matchScratch) match(entries []checks.PlanEntry, file model.File) []checks.PlanEntry {
 	s.backing, s.matched = s.backing[:0], s.matched[:0]
 	s.subjects.Set(file)
 	for i, entry := range entries {
@@ -132,7 +132,7 @@ func allUnfiltered(entries []checks.PlanEntry) bool {
 // (every rule of every check matches every file) and therefore never
 // reallocated: sub-slices carved out of them stay valid, and the pass
 // allocates twice rather than twice per file. Workers only read them.
-func filterChecksForFiles(entries []checks.PlanEntry, scope checks.Scope, files []structs.File, marks *ruleMarks) []workItem {
+func filterChecksForFiles(entries []checks.PlanEntry, scope checks.Scope, files []model.File, marks *ruleMarks) []workItem {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -197,7 +197,7 @@ func filterChecksForFiles(entries []checks.PlanEntry, scope checks.Scope, files 
 // a panic here skips the submit/collect handshake and runs the deferred stop
 // while a submit may be parked (see workerPool.stop), so callers guard their
 // callback - ApplyAllChecks does.
-func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, numWorkers int, tick func(int)) []structs.Message {
+func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, numWorkers int, tick func(int)) []model.Message {
 	if len(workItems) == 0 {
 		return nil
 	}
@@ -226,7 +226,7 @@ func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, nu
 		submittedCh <- submitted
 	}()
 
-	var allMessages []structs.Message
+	var allMessages []model.Message
 	collected := 0
 	submitted := -1
 	stride := max(1, len(workItems)/100) // count gate: a running counter, no per-result divide
@@ -293,7 +293,7 @@ func runChecksPool(ctx context.Context, sink *diagSink, workItems []workItem, nu
 // and a blocked goroutine releases its P - so even a one-CPU budget overlaps
 // that waiting, which a sequential walk turns into a sum. At least two workers
 // for the same reason.
-func applyFileChecks(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, files []structs.File, begin func(int) func(int)) []structs.Message {
+func applyFileChecks(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, files []model.File, begin func(int) func(int)) []model.Message {
 	for _, file := range files {
 		sink.pdfs.AddFileIfPDF(file)
 	}
@@ -312,7 +312,7 @@ func applyFileChecks(ctx context.Context, sink *diagSink, entries []checks.PlanE
 	}
 
 	// Sequential processing for small workloads: no pool, no channels.
-	var messages = []structs.Message{}
+	var messages = []model.Message{}
 	for i, item := range workItems {
 		// Stop between files once the analysis deadline fired / the caller
 		// cancelled (coarse-grained: a file in progress finishes).
@@ -352,13 +352,13 @@ func applyFileChecks(ctx context.Context, sink *diagSink, entries []checks.PlanE
 // general is nil only for a config built in code - a loaded one without
 // [general] is a load error (checks.Compile) - and its cap is then unknown, so
 // nothing is refused.
-func refuseStreamListArchives(ctx context.Context, general *config.GeneralConfig, listEntries, memberEntries []checks.PlanEntry, files []structs.File) ([]structs.Message, []structs.File) {
+func refuseStreamListArchives(ctx context.Context, general *config.GeneralConfig, listEntries, memberEntries []checks.PlanEntry, files []model.File) ([]model.Message, []model.File) {
 	if ctx.Err() != nil || general == nil {
 		return nil, files
 	}
 	limit := general.EffectiveMaxContentScanFileSize()
-	var refusals []structs.Message
-	var remaining []structs.File // nil until the first refusal: no refusal, no copy
+	var refusals []model.Message
+	var remaining []model.File // nil until the first refusal: no refusal, no copy
 	var scratch matchScratch
 	for i, file := range files {
 		var size int64
@@ -375,7 +375,7 @@ func refuseStreamListArchives(ctx context.Context, general *config.GeneralConfig
 			continue
 		}
 		if remaining == nil {
-			remaining = append(make([]structs.File, 0, len(files)), files[:i]...)
+			remaining = append(make([]model.File, 0, len(files)), files[:i]...)
 			// The container gate of the member pass: the refusal matches the
 			// container against the member-scope entries with the same rule
 			// matching that pass applies to it, so the two agree on the verdict
@@ -409,18 +409,18 @@ func skippedArchiveWork(names, content bool) string {
 	return ""
 }
 
-func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagSink, config config.Config, entries []checks.PlanEntry, files []structs.File) []structs.Message {
+func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagSink, config config.Config, entries []checks.PlanEntry, files []model.File) []model.Message {
 	// No file-list entries: nothing consumes a listing, so skip it. This drops the
 	// pass's side effects for these archives - pdf_files member rows, the walk-cap
 	// skip message, the reader-error warning - accepted: nothing was scheduled.
 	if len(entries) == 0 {
-		return []structs.Message{}
+		return []model.Message{}
 	}
 
 	// Filter to only archive files the walk can open (a bare .gz is none),
 	// minus the stream-list ones: listing those costs a decompression, and the
 	// member phase owns their listing instead (streamListArchiveChecks).
-	var archiveFiles []structs.File
+	var archiveFiles []model.File
 	for _, file := range files {
 		if file.IsArchive && readers.IsSupportedArchive(file.Name) && !readers.IsStreamListArchive(file.Name) {
 			archiveFiles = append(archiveFiles, file)
@@ -428,7 +428,7 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 	}
 
 	if len(archiveFiles) == 0 {
-		return []structs.Message{}
+		return []model.Message{}
 	}
 
 	// Use parallel processing for multiple archives
@@ -437,7 +437,7 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 	}
 
 	// Sequential processing for single archive or single CPU
-	var messages = []structs.Message{}
+	var messages = []model.Message{}
 	for _, file := range archiveFiles {
 		if ctx.Err() != nil {
 			return messages
@@ -454,8 +454,8 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 // ReadArchiveFileList parses untrusted archive bytes, and on the parallel path
 // this function runs in a bare worker goroutine where an unrecovered panic
 // would kill the process.
-func processArchiveFileList(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFile structs.File) []structs.Message {
-	messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []structs.Message {
+func processArchiveFileList(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFile model.File) []model.Message {
+	messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []model.Message {
 		return archiveFileListChecks(ctx, sink, cfg, entries, archiveFile)
 	})
 	if panicked {
@@ -469,12 +469,12 @@ func processArchiveFileList(ctx context.Context, sink *diagSink, cfg config.Conf
 // of the pass, including one whose rules would not have selected this archive:
 // a deliberate fail-safe over-report, since the guard cannot tell which checks
 // the panic cost.
-func archivePanicSkips(archiveFile structs.File, entryLists ...[]checks.PlanEntry) []structs.Message {
-	var skips []structs.Message
+func archivePanicSkips(archiveFile model.File, entryLists ...[]checks.PlanEntry) []model.Message {
+	var skips []model.Message
 	for _, entries := range entryLists {
 		for _, entry := range entries {
 			name := entry.Def.Name
-			if slices.ContainsFunc(skips, func(m structs.Message) bool { return m.TestName == name }) {
+			if slices.ContainsFunc(skips, func(m model.Message) bool { return m.TestName == name }) {
 				continue
 			}
 			skips = append(skips, panicSkip(archiveFile, name, archivePanicReason))
@@ -499,14 +499,14 @@ func archiveWalkLimits(cfg config.Config) (maxMembers int, maxTotalMemory int64)
 // walk bounds, mirroring the content path's member-count skip. It must be a
 // Message, not a logger warning: warnings collapse into the generic unscanned
 // acknowledgement in server responses, hiding the reason.
-func archiveWalkSkipMessage(archiveFile structs.File, maxMembers int, maxTotalMemory int64) structs.Message {
+func archiveWalkSkipMessage(archiveFile model.File, maxMembers int, maxTotalMemory int64) model.Message {
 	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", maxMembers)
 	// A stream-list walk stops on the member cap OR on its decompressed-byte
 	// budget and reports both as one truncation flag, so both are named.
 	if readers.IsStreamListArchive(archiveFile.Name) {
 		reason = fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", maxMembers, maxTotalMemory)
 	}
-	skip := structs.Skip(archiveFile, reason)
+	skip := model.Skip(archiveFile, reason)
 	skip.TestName = "ArchiveFileList"
 	return skip
 }
@@ -516,13 +516,13 @@ func archiveWalkSkipMessage(archiveFile structs.File, maxMembers int, maxTotalMe
 // never read as checked and clean. A read error a retry may clear is marked
 // Transient (uncached); any other error a retry cannot clear is acknowledged as
 // a corrupt archive.
-func archiveReadSkipMessage(archiveFile structs.File, err error) structs.Message {
+func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
 	transient := readers.IsTransientReadError(err)
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
 	if transient {
 		reason = "Skipped name checks of archive members: archive could not be read."
 	}
-	skip := structs.Skip(archiveFile, reason)
+	skip := model.Skip(archiveFile, reason)
 	skip.TestName = "ArchiveFileList"
 	skip.Transient = transient
 	return skip
@@ -534,20 +534,20 @@ func archiveReadSkipMessage(archiveFile structs.File, err error) structs.Message
 // entry had admitted the container - the check that would otherwise acknowledge
 // that half is never invoked. It shares archiveWalkSkipMessage's TestName: both
 // are dispatch's word about one archive's member list, and renderers group by it.
-func archiveSizeSkipMessage(archiveFile structs.File, size, limit int64, skipped string) structs.Message {
+func archiveSizeSkipMessage(archiveFile model.File, size, limit int64, skipped string) model.Message {
 	reason := fmt.Sprintf("Skipped archive checks (%s): file size (%d bytes) exceeds maximum (%d bytes).", skipped, size, limit)
-	skip := structs.Skip(archiveFile, reason)
+	skip := model.Skip(archiveFile, reason)
 	skip.TestName = "ArchiveFileList"
 	return skip
 }
 
-func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFile structs.File) []structs.Message {
-	var messages []structs.Message
+func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFile model.File) []model.Message {
+	var messages []model.Message
 
 	maxMembers, maxTotalMemory := archiveWalkLimits(cfg)
 	fileList, truncated, err := readers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
 	if err != nil {
-		sink.add(structs.DiagWarning, &archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
+		sink.add(model.DiagWarning, &archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err))
 	}
 	if truncated {
@@ -560,8 +560,8 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Confi
 // archiveFileListMemberChecks runs the file-list scope over one archive's member
 // list, whichever walk produced it: the reader's own listing pass, or the fused
 // content walk that noted the same names on its way through.
-func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, archiveFile structs.File, fileList []structs.File) []structs.Message {
-	var messages []structs.Message
+func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, archiveFile model.File, fileList []model.File) []model.Message {
+	var messages []model.Message
 
 	// One rule-report buffer per ARCHIVE, taken and folded here: on the parallel
 	// path this function is the worker goroutine, so a buffer shared with the
@@ -610,16 +610,16 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 
 // applyArchiveFileListChecksParallel processes archive file list checks in parallel across archives
 // Each archive is processed by a single worker, keeping files within each archive sequential
-func applyArchiveFileListChecksParallel(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFiles []structs.File) []structs.Message {
+func applyArchiveFileListChecksParallel(ctx context.Context, sink *diagSink, cfg config.Config, entries []checks.PlanEntry, archiveFiles []model.File) []model.Message {
 	numWorkers := runtime.GOMAXPROCS(0)
 	if len(archiveFiles) < numWorkers {
 		numWorkers = len(archiveFiles)
 	}
 
 	// Channel for archive files to process
-	archiveChan := make(chan structs.File, len(archiveFiles))
+	archiveChan := make(chan model.File, len(archiveFiles))
 	// Channel for results
-	resultChan := make(chan []structs.Message, len(archiveFiles))
+	resultChan := make(chan []model.Message, len(archiveFiles))
 
 	// Start workers
 	var wg sync.WaitGroup
@@ -630,7 +630,7 @@ func applyArchiveFileListChecksParallel(ctx context.Context, sink *diagSink, cfg
 			for archiveFile := range archiveChan {
 				// After the deadline fires, drain the remaining archives without
 				// processing them so the result count stays consistent.
-				var messages []structs.Message
+				var messages []model.Message
 				if ctx.Err() == nil {
 					messages = processArchiveFileList(ctx, sink, cfg, entries, archiveFile)
 				}
@@ -652,7 +652,7 @@ func applyArchiveFileListChecksParallel(ctx context.Context, sink *diagSink, cfg
 	}()
 
 	// Collect results
-	var allMessages []structs.Message
+	var allMessages []model.Message
 	for messages := range resultChan {
 		allMessages = append(allMessages, messages...)
 	}
@@ -665,13 +665,13 @@ func applyArchiveFileListChecksParallel(ctx context.Context, sink *diagSink, cfg
 // the member rule's own selector, so nothing observable here is reportable
 // (newRuleReport). The stream-list archives it hands over to the fused walk DO
 // fold marks - of the file-list scope, whose checks that walk runs too.
-func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, cfg config.Config, listEntries, memberEntries []checks.PlanEntry, files []structs.File) []structs.Message {
+func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, cfg config.Config, listEntries, memberEntries []checks.PlanEntry, files []model.File) []model.Message {
 	// Filter to only archive files the walk can open (a bare .gz is none). The
 	// stream-list ones skip this phase's
 	// selection - one routine owns both halves of them and matches the container
 	// itself - but they ride the same pool: what they do is extraction like any
 	// other archive's, and the pool's worker count is what bounds it.
-	var archiveFiles, streamList []structs.File
+	var archiveFiles, streamList []model.File
 	for _, file := range files {
 		if !file.IsArchive || !readers.IsSupportedArchive(file.Name) {
 			continue
@@ -696,7 +696,7 @@ func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, cfg
 	}
 
 	// Sequential processing for single archives
-	var messages = []structs.Message{}
+	var messages = []model.Message{}
 	for _, item := range workItems {
 		if ctx.Err() != nil {
 			return messages
@@ -724,18 +724,18 @@ func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, cfg
 // The member-name checks of these archives therefore run from the member phase
 // - a narrow exception to the phase split, because the walk that scans their
 // content is also the only affordable way to list them.
-func streamListWorkItem(sink *diagSink, cfg config.Config, listEntries, memberEntries []checks.PlanEntry, archiveFile structs.File) workItem {
+func streamListWorkItem(sink *diagSink, cfg config.Config, listEntries, memberEntries []checks.PlanEntry, archiveFile model.File) workItem {
 	return workItem{
 		File:  archiveFile,
 		Scope: checks.ScopeArchiveMember,
-		Run: func(ctx context.Context) []structs.Message {
+		Run: func(ctx context.Context) []model.Message {
 			// The whole body runs under ONE guard (not just the check
 			// invocations): it walks untrusted archive bytes on a bare worker
 			// goroutine, where an unrecovered panic would kill the process, and
 			// one guard for both scopes is the intent - a panic in either half
 			// discards this archive's findings as a unit rather than leaving
 			// half of them to stand for the archive.
-			messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []structs.Message {
+			messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []model.Message {
 				return streamListArchiveChecks(ctx, sink, cfg, listEntries, memberEntries, archiveFile)
 			})
 			if panicked {
@@ -756,7 +756,7 @@ func streamListWorkItem(sink *diagSink, cfg config.Config, listEntries, memberEn
 // - the plain file-list walk runs here instead, exactly as it would have in its
 // own pass, and owns whatever findings, acknowledgement or diagnostic that
 // archive has coming.
-func streamListArchiveChecks(ctx context.Context, sink *diagSink, cfg config.Config, listEntries, memberEntries []checks.PlanEntry, archiveFile structs.File) []structs.Message {
+func streamListArchiveChecks(ctx context.Context, sink *diagSink, cfg config.Config, listEntries, memberEntries []checks.PlanEntry, archiveFile model.File) []model.Message {
 	scratch := newMatchScratch(memberEntries, nil)
 	matched := scratch.match(memberEntries, archiveFile)
 	if len(matched) == 0 {
@@ -776,14 +776,14 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, cfg config.Con
 	// count different things, headers against unpack candidates, which is why
 	// either can bust while the other holds.
 	maxMembers, _ := archiveWalkLimits(cfg)
-	var collector *structs.ArchiveNameCollector
+	var collector *model.ArchiveNameCollector
 	handed := archiveFile
 	if len(matched) == 1 && len(listEntries) > 0 {
-		collector = structs.NewArchiveNameCollector(maxMembers)
+		collector = model.NewArchiveNameCollector(maxMembers)
 		handed.MemberNames = collector
 	}
 
-	var messages []structs.Message
+	var messages []model.Message
 	for _, entry := range matched {
 		ret, _ := safeRunCheck(ctx, sink, entry, handed, checks.ScopeArchiveMember)
 		if ret != nil {
@@ -799,7 +799,7 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, cfg config.Con
 		// was handed: strip it before any of these travel on, or one finding pins
 		// a whole member list in the result set.
 		for i := range messages {
-			if src, ok := messages[i].Source.(structs.File); ok && src.MemberNames != nil {
+			if src, ok := messages[i].Source.(model.File); ok && src.MemberNames != nil {
 				src.MemberNames = nil
 				messages[i].Source = src
 			}
@@ -842,24 +842,24 @@ func archiveWorkers(procs int) int {
 // parallel. Archive extraction is memory-intensive, so it uses a fraction of the
 // CPU budget - and every archive of the phase rides this one pool, so that
 // fraction is the whole phase's concurrent-extraction bound.
-func applyArchiveChecksParallel(ctx context.Context, sink *diagSink, workItems []workItem) []structs.Message {
+func applyArchiveChecksParallel(ctx context.Context, sink *diagSink, workItems []workItem) []model.Message {
 	numWorkers := archiveWorkers(runtime.GOMAXPROCS(0))
 	return runChecksPool(ctx, sink, workItems, numWorkers, nil)
 }
 
-func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, files []structs.File) []structs.Message {
-	var messages = []structs.Message{}
-	repo := structs.Repository{Files: files}
+func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entries []checks.PlanEntry, files []model.File) []model.Message {
+	var messages = []model.Message{}
+	repo := model.Repository{Files: files}
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return messages
 		}
 		testName := entry.Def.Name
-		ret, panicked := safeRun(sink, "Check "+testName, nil, func() []structs.Message {
+		ret, panicked := safeRun(sink, "Check "+testName, nil, func() []model.Message {
 			return entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules)
 		})
 		if panicked {
-			ret = []structs.Message{panicSkip(structs.Repository{}, testName, checkPanicReason)}
+			ret = []model.Message{panicSkip(model.Repository{}, testName, checkPanicReason)}
 		}
 		if ret != nil {
 			// Add test name to each message
@@ -880,7 +880,7 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 // The panic guard is ASYMMETRIC: a panic in a tick is recovered and logged
 // (letting it escape the collect loop would break the pool's handshake), a
 // panic in a phase's opening report is not and takes the process down.
-type ProgressCallback func(structs.Progress)
+type ProgressCallback func(model.Progress)
 
 // noFilesNotice returns a skip-style acknowledgement that no files were found to
 // analyse. ApplyAllChecks appends it whenever the collected file set is empty,
@@ -888,8 +888,8 @@ type ProgressCallback func(structs.Progress)
 // non-issue message - rather than the CLI erroring or the server returning a
 // silent empty result. It is modelled on a per-file skip but is
 // repository-scoped.
-func noFilesNotice() structs.Message {
-	skip := structs.Skip(structs.Repository{}, "No files were found to analyse.")
+func noFilesNotice() model.Message {
+	skip := model.Skip(model.Repository{}, "No files were found to analyse.")
 	skip.TestName = "FilesPresent"
 	return skip
 }
@@ -925,16 +925,16 @@ func noFilesNotice() structs.Message {
 // applied to one file. Only two of the four scopes are reported that way;
 // newRuleReport says why the other two cannot be. What the collectors reported
 // before the scan is not among them: internal/analysis.Run adds it. See
-// structs.Diagnostic for who may see which.
+// model.Diagnostic for who may see which.
 //
 // The third return value is the run's PDF list: top-level files named like a
 // PDF in input order, then archive members (as the walk built their File) in
 // the order the archive walks reached them, which varies with the pool.
-func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []structs.File, progress ProgressCallback) ([]structs.Message, []structs.Diagnostic, []structs.File) {
+func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan, files []model.File, progress ProgressCallback) ([]model.Message, []model.Diagnostic, []model.File) {
 	if plan == nil {
 		panic("utils: ApplyAllChecks requires a compiled *checks.Plan")
 	}
-	var messages []structs.Message
+	var messages []model.Message
 	sink := &diagSink{rules: newRuleReport(plan)}
 
 	// The run's own state - its diagnostics, the secrets scan's temp
@@ -971,7 +971,7 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 		totalTests = archives*(len(listChecks)+len(memberChecks)) + len(repositoryChecks)
 		begin = func(items int) func(int) {
 			totalTests += items
-			progress(structs.Progress{Phase: structs.PhaseFileChecks, Current: testsRun, Total: totalTests, Start: true})
+			progress(model.Progress{Phase: model.PhaseFileChecks, Current: testsRun, Total: totalTests, Start: true})
 			return func(current int) {
 				// The tick runs caller code inside the pool's collect loop: a
 				// panic there would skip the submit/collect handshake and run
@@ -984,33 +984,33 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *checks.Plan
 					}
 				}()
 				testsRun = current
-				progress(structs.Progress{Phase: structs.PhaseFileChecks, Current: testsRun, Total: totalTests})
+				progress(model.Progress{Phase: model.PhaseFileChecks, Current: testsRun, Total: totalTests})
 			}
 		}
 	}
 	messages = append(messages, applyFileChecks(ctx, sink, fileChecks, files, begin)...)
 
 	if progress != nil {
-		progress(structs.Progress{Phase: structs.PhaseArchiveFileList, Current: testsRun, Total: totalTests, Start: true})
+		progress(model.Progress{Phase: model.PhaseArchiveFileList, Current: testsRun, Total: totalTests, Start: true})
 	}
 	messages = append(messages, refusals...)
 	messages = append(messages, applyChecksFilteredByFileOnArchiveFileList(ctx, sink, config, listChecks, remaining)...)
 	testsRun += archives * len(listChecks)
 
 	if progress != nil {
-		progress(structs.Progress{Phase: structs.PhaseArchiveContent, Current: testsRun, Total: totalTests, Start: true})
+		progress(model.Progress{Phase: model.PhaseArchiveContent, Current: testsRun, Total: totalTests, Start: true})
 	}
 	messages = append(messages, applyChecksFilteredByFileOnArchive(ctx, sink, config, listChecks, memberChecks, remaining)...)
 	testsRun += archives * len(memberChecks)
 
 	if progress != nil {
-		progress(structs.Progress{Phase: structs.PhaseRepository, Current: testsRun, Total: totalTests, Start: true})
+		progress(model.Progress{Phase: model.PhaseRepository, Current: testsRun, Total: totalTests, Start: true})
 	}
 	messages = append(messages, applyChecksFilteredByRepository(ctx, sink, repositoryChecks, files)...)
 	testsRun += len(repositoryChecks)
 
 	if progress != nil {
-		progress(structs.Progress{Phase: structs.PhaseFinalizing, Current: testsRun, Total: totalTests, Start: true})
+		progress(model.Progress{Phase: model.PhaseFinalizing, Current: testsRun, Total: totalTests, Start: true})
 	}
 	// Surface a clear, non-issue notice when there was nothing to analyse.
 	if len(files) == 0 {

@@ -8,20 +8,20 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	"github.com/eawag-rdm/pc/pkg/output/report"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // local is a collected top-level file at rel.
-func local(rel string) structs.File {
+func local(rel string) model.File {
 	name := path.Base(rel)
-	return structs.File{Path: "/path/" + rel, Name: name, RelPath: rel, DisplayName: name}
+	return model.File{Path: "/path/" + rel, Name: name, RelPath: rel, DisplayName: name}
 }
 
 // others returns n collected files no message refers to.
-func others(n int) []structs.File {
-	fs := make([]structs.File, n)
+func others(n int) []model.File {
+	fs := make([]model.File, n)
 	for i := range fs {
 		fs[i] = local(fmt.Sprintf("other%d.txt", i))
 	}
@@ -30,7 +30,7 @@ func others(n int) []structs.File {
 
 // render builds the report from msgs, diags and the collected files and
 // formats it.
-func render(location string, msgs []structs.Message, diags []structs.Diagnostic, files []structs.File) string {
+func render(location string, msgs []model.Message, diags []model.Diagnostic, files []model.File) string {
 	return NewPlainFormatter().FormatResults(location, report.Build(msgs, diags, files, nil, nil, time.Time{}))
 }
 
@@ -53,7 +53,7 @@ func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
 	file1 := local("test1.txt")
 	file2 := local("sub/test2.txt")
 
-	messages := []structs.Message{
+	messages := []model.Message{
 		{Content: "Different issue", Source: file2, TestName: "TestCheck2"},
 		{Content: "Test issue 1", Source: file1, TestName: "TestCheck1"},
 		{Content: "Test issue 2", Source: file1, TestName: "TestCheck1"},
@@ -89,9 +89,9 @@ func TestPlainFormatter_FormatResults_WithIssues(t *testing.T) {
 func TestPlainFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
 	zipA, zipB := local("a/data.zip"), local("b/data.zip")
 	notesA, notesB := local("a/notes.txt"), local("b/notes.txt")
-	readmeA, readmeB := structs.NewMember(zipA, "readme.txt", 1), structs.NewMember(zipB, "readme.txt", 1)
+	readmeA, readmeB := model.NewMember(zipA, "readme.txt", 1), model.NewMember(zipB, "readme.txt", 1)
 
-	messages := []structs.Message{
+	messages := []model.Message{
 		{Content: "b notes", Source: notesB, TestName: "IsFreeOfKeywords"},
 		{Content: "a notes", Source: notesA, TestName: "IsFreeOfKeywords"},
 		{Content: "b readme", Source: readmeB, TestName: "IsFreeOfKeywords"},
@@ -99,7 +99,7 @@ func TestPlainFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
 		{Content: "a zip", Source: zipA, TestName: "IsValidName"},
 	}
 
-	result := render("test/path", messages, nil, []structs.File{zipA, notesA, zipB, notesB})
+	result := render("test/path", messages, nil, []model.File{zipA, notesA, zipB, notesB})
 
 	at := -1
 	for _, want := range []string{
@@ -131,10 +131,10 @@ func TestPlainFormatter_FormatResults_SameNameFilesStaySeparate(t *testing.T) {
 func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 	file1 := local("test1.txt")
 	file2 := local("test2.txt")
-	files := []structs.File{file1, file2}
+	files := []model.File{file1, file2}
 
 	// Same check, different rules, fed in reverse-alphabetical order.
-	messages := []structs.Message{
+	messages := []model.Message{
 		{Content: "zeta issue 1", Source: file1, TestName: "IsFreeOfKeywords", Rules: []string{"zeta-rule"}},
 		{Content: "zeta issue 2", Source: file1, TestName: "IsFreeOfKeywords", Rules: []string{"zeta-rule"}},
 		{Content: "alpha issue", Source: file2, TestName: "IsFreeOfKeywords", Rules: []string{"alpha-rule"}},
@@ -173,7 +173,7 @@ func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 	}
 
 	// No rule-carrying message means no heading.
-	withoutRules := render("test/path", []structs.Message{
+	withoutRules := render("test/path", []model.Message{
 		{Content: "no rule issue", Source: file1, TestName: "IsFreeOfKeywords"},
 	}, nil, files)
 	if strings.Contains(withoutRules, "Rules:") {
@@ -186,8 +186,8 @@ func TestPlainFormatter_FormatResults_RuleBreakdown(t *testing.T) {
 // lines, and are not counted as files.
 func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 	repoFile := local("repository")
-	messages := []structs.Message{
-		{Content: "Repository issue", Source: structs.Repository{}, TestName: "RepoCheck"},
+	messages := []model.Message{
+		{Content: "Repository issue", Source: model.Repository{}, TestName: "RepoCheck"},
 		{Content: "Metadata issue", Source: &metadata.Entity{Kind: "package", Name: "p"}, TestName: "Required"},
 		{Content: "File issue", Source: repoFile, TestName: "IsValidName"},
 	}
@@ -219,11 +219,11 @@ func TestPlainFormatter_FormatResults_RepositoryAndMetadata(t *testing.T) {
 func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
 	huge := local("huge.bin")
 	reason := "Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes)."
-	messages := []structs.Message{
+	messages := []model.Message{
 		{Content: reason, Source: huge, TestName: "IsFreeOfKeywords", Skipped: true},
 	}
 
-	result := render("test/path", messages, nil, []structs.File{huge})
+	result := render("test/path", messages, nil, []model.File{huge})
 
 	// Skip-only input must not be reported as issues.
 	if !strings.Contains(result, "✅ No issues found!") {
@@ -257,12 +257,12 @@ func TestPlainFormatter_FormatResults_SkippedOnly(t *testing.T) {
 func TestPlainFormatter_FormatResults_SkipDoesNotInflateIssues(t *testing.T) {
 	huge := local("huge.bin")
 	ok := local("ok.txt")
-	messages := []structs.Message{
+	messages := []model.Message{
 		{Content: "skip reason", Source: huge, TestName: "IsFreeOfKeywords", Skipped: true},
 		{Content: "Found keyword 'secret'", Source: ok, TestName: "IsFreeOfKeywords"},
 	}
 
-	result := render("test/path", messages, nil, []structs.File{huge, ok})
+	result := render("test/path", messages, nil, []model.File{huge, ok})
 
 	if !strings.Contains(result, "❌ Found 1 issue:") {
 		t.Errorf("Expected exactly 1 counted issue, got: %s", result)
@@ -286,16 +286,16 @@ func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 	file := local("docs/data.pdf")
 	zip := local("a.zip")
 	repoFile := local("repository")
-	messages := []structs.Message{
+	messages := []model.Message{
 		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
 		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Skipped: true},
-		{Content: "no files", Source: structs.Repository{}, TestName: "HasReadme", Skipped: true},
+		{Content: "no files", Source: model.Repository{}, TestName: "HasReadme", Skipped: true},
 		{Content: "binary", Source: repoFile, TestName: "IsFreeOfKeywords", Skipped: true},
 		{Content: "unnamed", Source: file, Skipped: true},
-		{Content: "too big", Source: structs.NewMember(zip, "x.csv", 1), TestName: "IsFreeOfKeywords", Skipped: true},
+		{Content: "too big", Source: model.NewMember(zip, "x.csv", 1), TestName: "IsFreeOfKeywords", Skipped: true},
 	}
 
-	result := render("test/path", messages, nil, []structs.File{file, zip, repoFile})
+	result := render("test/path", messages, nil, []model.File{file, zip, repoFile})
 
 	want := "\n⏭️  Skipped:\n" +
 		"  • a.zip > x.csv [IsFreeOfKeywords]: too big\n" +
@@ -313,9 +313,9 @@ func TestPlainFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 // only at the repository level; the list shows the skip, and no file counts
 // as skipped.
 func TestPlainFormatter_FormatResults_RepositorySkipsOnly(t *testing.T) {
-	messages := []structs.Message{
-		{Content: "No ReadMe file found in the package.", Source: structs.Repository{}, TestName: "HasReadme"},
-		{Content: "no files", Source: structs.Repository{}, TestName: "IsFreeOfSecrets", Skipped: true},
+	messages := []model.Message{
+		{Content: "No ReadMe file found in the package.", Source: model.Repository{}, TestName: "HasReadme"},
+		{Content: "no files", Source: model.Repository{}, TestName: "IsFreeOfSecrets", Skipped: true},
 	}
 
 	result := render("test/path", messages, nil, nil)
@@ -335,17 +335,17 @@ func TestPlainFormatter_FormatResults_RepositorySkipsOnly(t *testing.T) {
 func TestPlainFormatter_FormatResults_Diagnostics(t *testing.T) {
 	file := local("ok.txt")
 	broken := local("sub/broken.zip")
-	member := structs.NewMember(broken, "inner.txt", 1)
-	files := []structs.File{file, broken}
-	messages := []structs.Message{
+	member := model.NewMember(broken, "inner.txt", 1)
+	files := []model.File{file, broken}
+	messages := []model.Message{
 		{Content: "Found keyword 'secret'", Source: file, TestName: "IsFreeOfKeywords"},
 	}
-	diagnostics := []structs.Diagnostic{
-		{Level: structs.DiagWarning, Message: "rule matched no file"},
-		{Level: structs.DiagError, Message: "archive unreadable", Subject: "broken.zip", File: &broken},
-		{Level: structs.DiagWarning, Message: "member unreadable", Subject: "inner.txt", File: &member},
-		{Level: structs.DiagWarning, Message: "name only", Subject: "thing"},
-		{Level: structs.DiagInfo, Message: "info diagnostic text"},
+	diagnostics := []model.Diagnostic{
+		{Level: model.DiagWarning, Message: "rule matched no file"},
+		{Level: model.DiagError, Message: "archive unreadable", Subject: "broken.zip", File: &broken},
+		{Level: model.DiagWarning, Message: "member unreadable", Subject: "inner.txt", File: &member},
+		{Level: model.DiagWarning, Message: "name only", Subject: "thing"},
+		{Level: model.DiagInfo, Message: "info diagnostic text"},
 	}
 
 	result := render("test/path", messages, diagnostics, files)
@@ -367,8 +367,8 @@ func TestPlainFormatter_FormatResults_Diagnostics(t *testing.T) {
 		t.Errorf("Expected no diagnostics section without diagnostics, got: %s", withoutDiagnostics)
 	}
 
-	infoOnly := render("test/path", messages, []structs.Diagnostic{
-		{Level: structs.DiagInfo, Message: "info diagnostic text"},
+	infoOnly := render("test/path", messages, []model.Diagnostic{
+		{Level: model.DiagInfo, Message: "info diagnostic text"},
 	}, files)
 	if strings.Contains(infoOnly, "=== Diagnostics ===") {
 		t.Errorf("Expected no diagnostics section for info-only diagnostics, got: %s", infoOnly)
@@ -379,8 +379,8 @@ func TestPlainFormatter_FormatResults_Diagnostics(t *testing.T) {
 // without any issue Messages still reports its diagnostics: "No issues found"
 // must not be the whole story when a diagnostic says otherwise.
 func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
-	diagnostics := []structs.Diagnostic{
-		{Level: structs.DiagWarning, Message: "rule matched no file", Subject: "IsFreeOfKeywords"},
+	diagnostics := []model.Diagnostic{
+		{Level: model.DiagWarning, Message: "rule matched no file", Subject: "IsFreeOfKeywords"},
 	}
 
 	result := render("test/path", nil, diagnostics, others(3))
@@ -402,13 +402,13 @@ func TestPlainFormatter_FormatResults_DiagnosticsOnCleanRun(t *testing.T) {
 func TestPlainFormatter_FormatResults_LongMessagesInFull(t *testing.T) {
 	file := local("long.txt")
 	long := strings.Repeat("a", 76) + "é" + strings.Repeat("b", 100)
-	messages := []structs.Message{
+	messages := []model.Message{
 		{Content: long, Source: file, TestName: "Multi"},
 		{Content: long + "c", Source: file, TestName: "Multi"},
 		{Content: long, Source: file, TestName: "Single"},
 	}
 
-	result := render("test/path", messages, nil, []structs.File{file})
+	result := render("test/path", messages, nil, []model.File{file})
 
 	for _, want := range []string{
 		"  • Multi (2 occurrences):\n    - " + long + "\n    - " + long + "c\n",
@@ -422,24 +422,24 @@ func TestPlainFormatter_FormatResults_LongMessagesInFull(t *testing.T) {
 
 func TestPlainFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T) {
 	run := func(name, location string) string {
-		file := structs.File{Name: name, Path: "/p/" + name, RelPath: name, DisplayName: name}
+		file := model.File{Name: name, Path: "/p/" + name, RelPath: name, DisplayName: name}
 		zip := local("a.zip")
-		member := structs.NewMember(zip, name, 1)
-		messages := []structs.Message{
+		member := model.NewMember(zip, name, 1)
+		messages := []model.Message{
 			{Content: "metadata " + name, Source: &metadata.Entity{Kind: "package", Name: name}, TestName: "Meta"},
-			{Content: "readme misses " + name, Source: structs.Repository{}, TestName: "ReadMeContainsTOC"},
+			{Content: "readme misses " + name, Source: model.Repository{}, TestName: "ReadMeContainsTOC"},
 			{Content: "single " + name, Source: file, TestName: "HasNoWhiteSpace", Rules: []string{"rule " + name}},
 			{Content: "multi " + name, Source: file, TestName: "check " + name},
 			{Content: "multi again " + name, Source: file, TestName: "check " + name},
 			{Content: "too big: " + name, Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
 			{Content: "member " + name, Source: member, TestName: "IsFreeOfKeywords"},
 		}
-		diagnostics := []structs.Diagnostic{
-			{Level: structs.DiagWarning, Subject: name, Message: "unreadable " + name},
-			{Level: structs.DiagWarning, Subject: name, Message: "unreadable " + name, File: &file},
-			{Level: structs.DiagError, Message: "failed " + name},
+		diagnostics := []model.Diagnostic{
+			{Level: model.DiagWarning, Subject: name, Message: "unreadable " + name},
+			{Level: model.DiagWarning, Subject: name, Message: "unreadable " + name, File: &file},
+			{Level: model.DiagError, Message: "failed " + name},
 		}
-		return render(location, messages, diagnostics, []structs.File{file, zip})
+		return render(location, messages, diagnostics, []model.File{file, zip})
 	}
 
 	evil := run("evil\x1b]0;PWNED\x07\x1b[2J\u009b31m\xff\nLocation: forged", "loc\x1b[2J\nLocation: forged")

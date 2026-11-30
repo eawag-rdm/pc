@@ -15,11 +15,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/optimization"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 var invalidFileNameChars [256]bool
@@ -42,16 +42,16 @@ func init() {
 
 // hasFileNameSpecialChars returns a non-empty slice if file.Name contains
 // any invalid/special characters.
-func hasFileNameSpecialChars(file structs.File) []structs.Message {
+func hasFileNameSpecialChars(file model.File) []model.Message {
 	for i := 0; i < len(file.Name); i++ {
 		if invalidFileNameChars[file.Name[i]] {
-			return []structs.Message{{
+			return []model.Message{{
 				Content: fmt.Sprintf("File name contains invalid character: %q", file.Name[i]),
 				Source:  file,
 			}}
 		}
 	}
-	return []structs.Message{}
+	return []model.Message{}
 }
 
 // isFileNameTooLong measures the last path component of file.Name, cut at the
@@ -61,11 +61,11 @@ func hasFileNameSpecialChars(file structs.File) []structs.Message {
 // name is whatever the depositor typed and is measured the same way. The
 // character checks deliberately read every component instead - an invalid
 // character is invalid wherever in the path it sits.
-func isFileNameTooLong(file structs.File, maxLength int) []structs.Message {
+func isFileNameTooLong(file model.File, maxLength int) []model.Message {
 	if len(file.Name[strings.LastIndexAny(file.Name, "/\\")+1:]) > maxLength {
-		return []structs.Message{{Content: "File name is too long.", Source: file}}
+		return []model.Message{{Content: "File name is too long.", Source: file}}
 	}
-	return []structs.Message{}
+	return []model.Message{}
 }
 
 // defaultMaxFileNameLength is the name-length limit, in bytes, of a rule that
@@ -97,7 +97,7 @@ func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundR
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		units: []unit{{
-			scan: func(_ context.Context, file structs.File, _, _ [][]byte, _ reporting) []structs.Message {
+			scan: func(_ context.Context, file model.File, _, _ [][]byte, _ reporting) []model.Message {
 				return isFileNameTooLong(file, maxLength)
 			},
 			// Two rules with the same limit are one scan. The loader's
@@ -222,7 +222,7 @@ func lowerInto(dst, src []byte) []byte {
 	return dst
 }
 
-func hasOnlyASCII(file structs.File) []structs.Message {
+func hasOnlyASCII(file model.File) []model.Message {
 	var nonASCII string
 	for _, r := range file.Name {
 		if r > unicode.MaxASCII {
@@ -230,19 +230,19 @@ func hasOnlyASCII(file structs.File) []structs.Message {
 		}
 	}
 	if nonASCII != "" {
-		return []structs.Message{{Content: "File name contains non-ASCII character: " + nonASCII, Source: file}}
+		return []model.Message{{Content: "File name contains non-ASCII character: " + nonASCII, Source: file}}
 	}
-	return []structs.Message{}
+	return []model.Message{}
 }
 
 // Return true if c is a space character; otherwise, return false.
-func hasNoWhiteSpace(file structs.File) []structs.Message {
+func hasNoWhiteSpace(file model.File) []model.Message {
 	for i := 0; i < len(file.Name); i++ {
 		if file.Name[i] == ' ' {
-			return []structs.Message{{Content: "File name contains spaces.", Source: file}}
+			return []model.Message{{Content: "File name contains spaces.", Source: file}}
 		}
 	}
-	return []structs.Message{}
+	return []model.Message{}
 }
 
 // Common text file extensions
@@ -346,7 +346,7 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 		}
 		bound := keywordSet{matcher: optimization.NewMatcher(keywords), info: info}
 		units = append(units, unit{
-			scan: func(ctx context.Context, _ structs.File, body, lowered [][]byte, report reporting) []structs.Message {
+			scan: func(ctx context.Context, _ model.File, body, lowered [][]byte, report reporting) []model.Message {
 				return scanKeywords(ctx, bound, body, lowered, report)
 			},
 			key: unitKeyOf(keywordKey{strings.Join(keywords, "\x00"), info}),
@@ -367,8 +367,8 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 // The findings carry NO Source: boxing a File into one costs an allocation, so
 // the caller stamps it through sourceAll and the acquisition pays for one box
 // however many units report on it.
-func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, report reporting) []structs.Message {
-	var messages []structs.Message
+func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, report reporting) []model.Message {
+	var messages []model.Message
 	for idx, entry := range body {
 		if ctx.Err() != nil {
 			return messages
@@ -382,11 +382,11 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, r
 		}
 		if report == reportEach {
 			for _, match := range matches {
-				messages = append(messages, structs.Message{Content: set.info + " '" + match + "'"})
+				messages = append(messages, model.Message{Content: set.info + " '" + match + "'"})
 			}
 			continue
 		}
-		messages = append(messages, structs.Message{Content: set.info + " '" + joinMatches(matches) + "'"})
+		messages = append(messages, model.Message{Content: set.info + " '" + joinMatches(matches) + "'"})
 	}
 	return messages
 }
@@ -395,7 +395,7 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, r
 // it at most once per acquisition however many rules reported: src carries the
 // box across the calls of one acquisition, and is boxed on the first finding
 // rather than eagerly, so a clean file allocates nothing.
-func sourceAll(src *structs.Source, file structs.File, found []structs.Message) []structs.Message {
+func sourceAll(src *model.Source, file model.File, found []model.Message) []model.Message {
 	if len(found) == 0 {
 		return found
 	}
@@ -428,7 +428,7 @@ func joinMatches(matches []string) string {
 // runKeywords is RunFile for the keyword check: the file's own content at file
 // scope, its members at archive-member scope. Either way the content is
 // acquired ONCE here and handed to every rule that matched.
-func runKeywords(ctx context.Context, file structs.File, scope Scope, batch *Batch, rules []*BoundRule) []structs.Message {
+func runKeywords(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
 	if scope == ScopeArchiveMember {
 		return keywordsInArchive(ctx, file, batch, rules)
 	}
@@ -437,9 +437,9 @@ func runKeywords(ctx context.Context, file structs.File, scope Scope, batch *Bat
 
 // oversizeSkip acknowledges content the whole-file gate refuses, so every
 // output surfaces that it was not scanned.
-func oversizeSkip(file structs.File, subject string, size, limit int64) structs.Message {
+func oversizeSkip(file model.File, subject string, size, limit int64) model.Message {
 	reason := fmt.Sprintf("Skipped content scan of %s: file size (%d bytes) exceeds maximum (%d bytes).", subject, size, limit)
-	return structs.Skip(file, reason)
+	return model.Skip(file, reason)
 }
 
 // fileUnreadableReason acknowledges a file whose content could not be read.
@@ -450,8 +450,8 @@ const archiveUnreadableReason = "Skipped content scan of archive: archive could 
 
 // unreadableSkip acknowledges content that could not be read, so it never reads
 // as scanned and clean; transient keeps it uncached.
-func unreadableSkip(file structs.File, reason string, transient bool) structs.Message {
-	skip := structs.Skip(file, reason)
+func unreadableSkip(file model.File, reason string, transient bool) model.Message {
+	skip := model.Skip(file, reason)
 	skip.Transient = transient
 	return skip
 }
@@ -461,15 +461,15 @@ func unreadableSkip(file structs.File, reason string, transient bool) structs.Me
 // same file and owns the acknowledgement. A keyword rule scoped to file only
 // therefore leaves an unreadable archive unacknowledged - accepted. One of a
 // format that pass does not handle (a bare .gz) is acknowledged here.
-func fileReadSkip(file structs.File, err error) []structs.Message {
+func fileReadSkip(file model.File, err error) []model.Message {
 	if file.IsArchive && readers.IsSupportedArchive(file.Name) {
 		return nil
 	}
-	return []structs.Message{unreadableSkip(file, fileUnreadableReason, readers.IsTransientReadError(err))}
+	return []model.Message{unreadableSkip(file, fileUnreadableReason, readers.IsTransientReadError(err))}
 }
 
-func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rules []*BoundRule) []structs.Message {
-	var messages []structs.Message
+func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
 
 	// Check if the archive file itself exceeds the configured maximum size for content scanning
 	// This prevents conflicting behavior where archive is listed as "skipped" but contents still scanned
@@ -554,8 +554,8 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 		// is handed (the member gate matched the member path directly), so the
 		// scans are given the zero File. The scan leaves Source unset, so this
 		// stamp is what attributes the finding to the member it was found in.
-		var archivedFile structs.File
-		var src structs.Source // boxed once per member, shared by all findings
+		var archivedFile model.File
+		var src model.Source // boxed once per member, shared by all findings
 		built := false
 
 		for i := range merged.units {
@@ -564,12 +564,12 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 			if hit == 0 {
 				continue
 			}
-			found := u.scan(ctx, structs.File{}, body, lowered, reportJoined)
+			found := u.scan(ctx, model.File{}, body, lowered, reportJoined)
 			if len(found) == 0 {
 				continue
 			}
 			if !built {
-				archivedFile = structs.NewMember(file, fileName, int64(len(fileContent)))
+				archivedFile = model.NewMember(file, fileName, int64(len(fileContent)))
 				src = archivedFile
 				built = true
 			}
@@ -588,8 +588,8 @@ func keywordsInArchive(ctx context.Context, file structs.File, batch *Batch, rul
 	return messages
 }
 
-func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules []*BoundRule) []structs.Message {
-	var messages []structs.Message
+func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
 
 	// Large file warning removed - processing continues without notification
 
@@ -637,7 +637,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 		// once per file and not once per block or page.
 		body := [][]byte{bytes.Join(text.units, []byte("\n"))}
 		lowered := lowerAll(body)
-		var src structs.Source // the file boxed once, shared by every finding
+		var src model.Source // the file boxed once, shared by every finding
 		return scanUnits(ctx, notes, file, batch, rules, body, lowered, reportJoined, &src)
 	}
 
@@ -660,7 +660,7 @@ func keywordsInFile(ctx context.Context, file structs.File, batch *Batch, rules 
 		}
 		body := [][]byte{content}
 		lowered := lowerAll(body)
-		var src structs.Source // the file boxed once, shared by every finding
+		var src model.Source // the file boxed once, shared by every finding
 		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, reportJoined, &src)
 	} else {
 		// Handle binary files
@@ -691,7 +691,7 @@ type streamKey struct {
 
 // keepNew appends the findings one unit reported that the chunks before it did
 // not already carry.
-func keepNew(messages []structs.Message, seen map[streamKey]struct{}, unit int, found []structs.Message) []structs.Message {
+func keepNew(messages []model.Message, seen map[streamKey]struct{}, unit int, found []model.Message) []model.Message {
 	for _, message := range found {
 		// The content half is the LOWERED message: findings carry the original
 		// case of the chunk they were found in, so "Admin" in one chunk and
@@ -719,9 +719,9 @@ type streamUnit struct {
 // chunk, and every unit sees every chunk. Findings are deduplicated across
 // chunks, so a keyword on every line is still reported once. It walks the units
 // itself rather than through scanUnits, because the dedup happens per message.
-func streamKeywords(ctx context.Context, file structs.File, size int64, batch *Batch, rules []*BoundRule) []structs.Message {
-	var messages []structs.Message
-	var src structs.Source // the file boxed once, shared by every finding
+func streamKeywords(ctx context.Context, file model.File, size int64, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
+	var src model.Source // the file boxed once, shared by every finding
 	seen := make(map[streamKey]struct{})
 	// One wrapper pair for the whole file, not one per chunk: a scan borrows
 	// both and never retains them.
@@ -784,9 +784,9 @@ func lowerAll(body [][]byte) [][]byte {
 // tryReadBinary acknowledges genuine binary files (not archives - those go
 // through the archive checks). OOXML containers are routed before the text
 // sniff and never reach this point.
-func tryReadBinary(file structs.File) ([][]byte, *structs.Message) {
+func tryReadBinary(file model.File) ([][]byte, *model.Message) {
 	if !readers.IsSupportedArchive(file.Name) {
-		skip := structs.Skip(file, "Binary file detected")
+		skip := model.Skip(file, "Binary file detected")
 		return [][]byte{}, &skip
 	}
 	return [][]byte{}, nil
@@ -806,7 +806,7 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 			return nil, err
 		}
 		units = append(units, unit{
-			scan: func(_ context.Context, file structs.File, _, _ [][]byte, _ reporting) []structs.Message {
+			scan: func(_ context.Context, file model.File, _, _ [][]byte, _ reporting) []model.Message {
 				return isValidNameCore(file, disallowed)
 			},
 			// The list itself, quoted at load: two rules forbidding the same
@@ -823,11 +823,11 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 	}, nil
 }
 
-func isValidNameCore(file structs.File, invalidFileNames []string) []structs.Message {
+func isValidNameCore(file model.File, invalidFileNames []string) []model.Message {
 
 	var folders []string
 	var name string
-	var messages []structs.Message
+	var messages []model.Message
 
 	name = file.Name
 	// Check if the file name is a path and if it is, split it on either
@@ -842,14 +842,14 @@ func isValidNameCore(file structs.File, invalidFileNames []string) []structs.Mes
 	for _, invalidFileName := range invalidFileNames {
 		// Check 'exact' match, then the suffix; both ignore case
 		if strings.EqualFold(name, invalidFileName) {
-			messages = append(messages, structs.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
+			messages = append(messages, model.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
 		} else if hasSuffixFold(name, invalidFileName) {
-			messages = append(messages, structs.Message{Content: "File has an invalid suffix: " + file.Name, Source: file})
+			messages = append(messages, model.Message{Content: "File has an invalid suffix: " + file.Name, Source: file})
 		}
 		if len(folders) > 0 {
 			for _, folder := range folders {
 				if strings.EqualFold(folder, invalidFileName) {
-					messages = append(messages, structs.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
+					messages = append(messages, model.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
 				}
 			}
 		}

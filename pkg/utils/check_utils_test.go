@@ -9,10 +9,10 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed
@@ -41,12 +41,12 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	}
 	cases := map[string]ProgressCallback{
 		"nil progress":     nil,
-		"non-nil progress": func(structs.Progress) {},
+		"non-nil progress": func(model.Progress) {},
 	}
 	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
 			messages, _, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, nil, progress)
-			var notices []structs.Message
+			var notices []model.Message
 			for _, m := range messages {
 				if m.TestName == "FilesPresent" {
 					notices = append(notices, m)
@@ -66,7 +66,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 			if notice.Content == "" {
 				t.Error("no-files notice must carry a reason and content")
 			}
-			if _, ok := notice.Source.(structs.Repository); !ok {
+			if _, ok := notice.Source.(model.Repository); !ok {
 				t.Errorf("no-files notice should be repository-scoped, got %T", notice.Source)
 			}
 		})
@@ -79,7 +79,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
 	cases := map[string]ProgressCallback{
 		"nil progress":     nil,
-		"non-nil progress": func(structs.Progress) {},
+		"non-nil progress": func(model.Progress) {},
 	}
 	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -96,7 +96,7 @@ func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
 // admits compiles cfg and reports whether the file-scope rule of check admits
 // the file. Selectors are never compiled at match time, so every filter test
 // goes through the startup compile.
-func admits(t *testing.T, cfg config.Config, check string, file structs.File) bool {
+func admits(t *testing.T, cfg config.Config, check string, file model.File) bool {
 	t.Helper()
 	var subjects checks.Subjects
 	subjects.Set(file)
@@ -108,7 +108,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 	tests := []struct {
 		name         string
 		config       config.Config
-		file         structs.File
+		file         model.File
 		expectedSkip bool
 	}{
 		{
@@ -118,7 +118,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: false,
 		},
 		{
@@ -131,7 +131,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: false,
 		},
 		{
@@ -144,7 +144,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: true,
 		},
 		{
@@ -157,7 +157,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: true,
 		},
 		{
@@ -170,7 +170,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: false,
 		},
 		{
@@ -183,7 +183,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: false,
 		},
 		{
@@ -196,7 +196,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: true,
 		},
 		{
@@ -209,7 +209,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test .txt"},
+			file:         model.File{Name: "test .txt"},
 			expectedSkip: true,
 		},
 		{
@@ -222,7 +222,7 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: false,
 		},
 		{
@@ -237,13 +237,13 @@ func TestRuleAdmitsFile(t *testing.T) {
 					},
 				},
 			},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: false,
 		},
 		{
 			name:         "No rules at all",
 			config:       config.Config{},
-			file:         structs.File{Name: "test.txt"},
+			file:         model.File{Name: "test.txt"},
 			expectedSkip: false,
 		},
 	}
@@ -344,7 +344,7 @@ func TestMatchPatterns(t *testing.T) {
 			cfg := config.Config{Rules: []config.RuleSpec{
 				{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: test.list},
 			}}
-			result := admits(t, cfg, "HasOnlyASCII", structs.File{Name: test.str})
+			result := admits(t, cfg, "HasOnlyASCII", model.File{Name: test.str})
 			if result != test.expectedMatch {
 				t.Errorf("%v: selector match of %v against %q = %v; want %v", test.name, test.list, test.str, result, test.expectedMatch)
 			}
@@ -355,14 +355,14 @@ func TestMatchPatterns(t *testing.T) {
 // mockEntry wraps a plain per-file function as a one-rule plan entry - the shape
 // every dispatch function takes - so a dispatch test can exercise the dispatch
 // rather than a real check.
-func mockEntry(name string, run func(structs.File) []structs.Message) checks.PlanEntry {
+func mockEntry(name string, run func(model.File) []model.Message) checks.PlanEntry {
 	def := checks.CheckDef{
 		Name: name,
 		// The dispatch asserts the scope it hands RunFile against these, so a
 		// mock has to declare the phases the dispatch tests drive it through.
 		Scopes: checks.ScopesOf(checks.ScopeFile, checks.ScopeArchiveFileList, checks.ScopeArchiveMember),
-		RunFile: func(_ context.Context, file structs.File, _ checks.Scope, _ *checks.Batch, rules []*checks.BoundRule) []structs.Message {
-			var messages []structs.Message
+		RunFile: func(_ context.Context, file model.File, _ checks.Scope, _ *checks.Batch, rules []*checks.BoundRule) []model.Message {
+			var messages []model.Message
 			for range rules {
 				messages = append(messages, run(file)...)
 			}
@@ -376,12 +376,12 @@ func mockEntry(name string, run func(structs.File) []structs.Message) checks.Pla
 	}
 }
 
-func mockCheckPass(file structs.File) []structs.Message {
-	return []structs.Message{{Content: "Check passed"}}
+func mockCheckPass(file model.File) []model.Message {
+	return []model.Message{{Content: "Check passed"}}
 }
 
-func mockCheckFail(file structs.File) []structs.Message {
-	return []structs.Message{{Content: "Check failed"}}
+func mockCheckFail(file model.File) []model.Message {
+	return []model.Message{{Content: "Check failed"}}
 }
 
 func TestApplyChecksFilteredByFile(t *testing.T) {
@@ -403,20 +403,20 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 	tests := []struct {
 		name     string
 		entries  []checks.PlanEntry
-		files    []structs.File
-		expected []structs.Message
+		files    []model.File
+		expected []model.Message
 	}{
 		{
 			name:     "Single file, single check pass",
 			entries:  []checks.PlanEntry{mockEntry("mockCheckPass", mockCheckPass)},
-			files:    []structs.File{{Name: "test.txt"}},
-			expected: []structs.Message{{Content: "Check passed", TestName: "mockCheckPass"}},
+			files:    []model.File{{Name: "test.txt"}},
+			expected: []model.Message{{Content: "Check passed", TestName: "mockCheckPass"}},
 		},
 		{
 			name:     "Single file, single check fail",
 			entries:  []checks.PlanEntry{mockEntry("mockCheckFail", mockCheckFail)},
-			files:    []structs.File{{Name: "test.txt"}},
-			expected: []structs.Message{{Content: "Check failed", TestName: "mockCheckFail"}},
+			files:    []model.File{{Name: "test.txt"}},
+			expected: []model.Message{{Content: "Check failed", TestName: "mockCheckFail"}},
 		},
 		{
 			name: "Multiple files, multiple checks",
@@ -424,8 +424,8 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 				mockEntry("mockCheckPass", mockCheckPass),
 				mockEntry("mockCheckFail", mockCheckFail),
 			},
-			files: []structs.File{{Name: "test1.txt"}, {Name: "test2.txt"}},
-			expected: []structs.Message{
+			files: []model.File{{Name: "test1.txt"}, {Name: "test2.txt"}},
+			expected: []model.Message{
 				{Content: "Check passed", TestName: "mockCheckPass"},
 				{Content: "Check failed", TestName: "mockCheckFail"},
 				{Content: "Check passed", TestName: "mockCheckPass"},
@@ -438,8 +438,8 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 				Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
 				Include: []string{"other.txt"},
 			}),
-			files:    []structs.File{{Name: "naïve.txt"}},
-			expected: []structs.Message{},
+			files:    []model.File{{Name: "naïve.txt"}},
+			expected: []model.Message{},
 		},
 		{
 			name: "Check skipped due to exclude",
@@ -447,8 +447,8 @@ func TestApplyChecksFilteredByFile(t *testing.T) {
 				Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
 				Exclude: []string{"naïve.txt"},
 			}),
-			files:    []structs.File{{Name: "naïve.txt"}},
-			expected: []structs.Message{},
+			files:    []model.File{{Name: "naïve.txt"}},
+			expected: []model.Message{},
 		},
 	}
 
@@ -477,7 +477,7 @@ func buildNamedZip(t *testing.T, names []string) string {
 // member list; the same archive under the limit is checked normally.
 func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	path := buildNamedZip(t, []string{"a file.txt", "b file.txt", "c file.txt"})
-	archive := structs.File{Path: path, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
+	archive := model.File{Path: path, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
 	plan := compilePlan(t, config.Config{})
 	var nameChecks []checks.PlanEntry
 	for _, entry := range plan.Scope(checks.ScopeArchiveFileList) {
@@ -488,7 +488,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 
 	const memberLimit = 2
 	capped := config.Config{General: &config.GeneralConfig{MaxArchiveMemberCount: memberLimit}}
-	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, capped, nameChecks, []structs.File{archive})
+	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, capped, nameChecks, []model.File{archive})
 	if len(msgs) != 1 {
 		t.Fatalf("expected exactly the archive skip acknowledgement, got %d: %v", len(msgs), msgs)
 	}
@@ -501,13 +501,13 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	if want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", memberLimit); msgs[0].Content != want {
 		t.Errorf("skip reason is\n %q\nwant %q", msgs[0].Content, want)
 	}
-	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != archive.Name {
+	if src, ok := msgs[0].Source.(model.File); !ok || src.Name != archive.Name {
 		t.Errorf("walk-cap message must be attributed to the archive, got %+v", msgs[0].Source)
 	}
 
 	// Same archive, limit above the member count: the member names are checked.
 	uncapped := config.Config{General: &config.GeneralConfig{MaxArchiveMemberCount: 10}}
-	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, uncapped, nameChecks, []structs.File{archive})
+	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, uncapped, nameChecks, []model.File{archive})
 	if len(msgs) != 3 {
 		t.Fatalf("expected one whitespace issue per member, got %d: %v", len(msgs), msgs)
 	}
@@ -522,7 +522,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 // wrong one of the two selects no member here and the archive comes back clean.
 func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 	archivePath := buildNamedZip(t, []string{"data/report file.csv", "docs/notes file.csv"})
-	archive := structs.File{Path: archivePath, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
+	archive := model.File{Path: archivePath, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
 	const selected = "data/report file.csv"
 
 	cases := []struct {
@@ -547,11 +547,11 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 				}
 			}
 
-			msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, cfg, nameChecks, []structs.File{archive})
+			msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, cfg, nameChecks, []model.File{archive})
 			if len(msgs) != 1 {
 				t.Fatalf("expected the one member the gate admits to be checked, got %d: %v", len(msgs), msgs)
 			}
-			if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != selected {
+			if src, ok := msgs[0].Source.(model.File); !ok || src.Name != selected {
 				t.Errorf("the finding is sourced at %+v, want member %q", msgs[0].Source, selected)
 			}
 		})
@@ -567,7 +567,7 @@ func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 	if err := os.Rename(buildNamedZip(t, []string{"ok.txt", ""}), path); err != nil {
 		t.Fatal(err)
 	}
-	archive := structs.File{Path: path, Name: "field data.zip", DisplayName: "field data.zip", IsArchive: true}
+	archive := model.File{Path: path, Name: "field data.zip", DisplayName: "field data.zip", IsArchive: true}
 	var nameChecks []checks.PlanEntry
 	for _, entry := range compilePlan(t, config.Config{}).Scope(checks.ScopeArchiveFileList) {
 		if entry.Def.Name == "HasNoWhiteSpace" {
@@ -577,7 +577,7 @@ func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 	if len(nameChecks) == 0 {
 		t.Fatal("no HasNoWhiteSpace entry at archive-file-list scope - the test checks nothing")
 	}
-	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, config.Config{}, nameChecks, []structs.File{archive})
+	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, config.Config{}, nameChecks, []model.File{archive})
 	if len(msgs) != 0 {
 		t.Errorf("the nameless member must not be checked as %q, got %v", archive.Name, msgs)
 	}

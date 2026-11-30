@@ -1,4 +1,4 @@
-package structs
+package model
 
 // ArchiveNameCollector carries the member list one archive walk saw, so the
 // member-name checks can run on it instead of decompressing the archive a

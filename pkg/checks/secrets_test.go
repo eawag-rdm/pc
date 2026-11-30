@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // goScanner is an in-process secretScanner: it records what bind built it
@@ -93,7 +93,7 @@ func fakeSecretsRegistry(fake *goScanner) Registry {
 // runSecretsRule runs the secrets check over repository through the registry,
 // with its scanner replaced by fake, in a run of its own: Begin before, End
 // after, as the engine runs it.
-func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, repository structs.Repository, fake *goScanner) []structs.Message {
+func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, repository model.Repository, fake *goScanner) []model.Message {
 	t.Helper()
 	return runRepoRuleIn(t, ctx, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, repository, nil)
 }
@@ -173,8 +173,8 @@ func TestIsFreeOfSecretsFindingWordedByCount(t *testing.T) {
 			}
 			return out
 		}}
-		file := structs.File{Path: content, Name: "data.txt", Size: 2}
-		msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
+		file := model.File{Path: content, Name: "data.txt", Size: 2}
+		msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, fake)
 		if len(msgs) != 1 || msgs[0].Content != tt.want {
 			t.Errorf("got %v, want one message %q", msgs, tt.want)
 		}
@@ -195,8 +195,8 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 			{Path: p, Rule: "generic-api-key", Line: 3},
 		}
 	}}
-	file := structs.File{Path: content, Name: "data.txt", Size: 10}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, fake)
+	file := model.File{Path: content, Name: "data.txt", Size: 10}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, fake)
 
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 condensed message, got %d: %v", len(msgs), msgs)
@@ -205,7 +205,7 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 	if msgs[0].Content != want {
 		t.Errorf("content mismatch:\n got: %s\nwant: %s", msgs[0].Content, want)
 	}
-	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != "data.txt" {
+	if src, ok := msgs[0].Source.(model.File); !ok || src.Name != "data.txt" {
 		t.Errorf("finding not mapped back to source file: %v", msgs[0].Source)
 	}
 	if fake.runs != 1 || !slices.Equal(fake.paths, []string{content}) {
@@ -244,12 +244,12 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 				secretsRuleSpec(t, &cfg).Params[0]["maxFileSize"] = tt.maxFileSize
 			}
 
-			files := []structs.File{
+			files := []model.File{
 				{Path: small, Name: "small.txt", Size: 5},
 				{Path: big, Name: "big.txt", Size: 2048},
 			}
 			fake := &goScanner{}
-			msgs := runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
+			msgs := runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
 
 			if len(msgs) != 1 || !msgs[0].Skipped {
 				t.Fatalf("expected exactly one aggregate skip message, got %v", msgs)
@@ -275,9 +275,9 @@ func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024,
 	})
-	files := []structs.File{{Path: big, Name: "big.txt", Size: 5}} // the record understates it
+	files := []model.File{{Path: big, Name: "big.txt", Size: 5}} // the record understates it
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
 
 	if len(msgs) != 1 || !msgs[0].Skipped || !strings.Contains(msgs[0].Content, "of 1 file:") {
 		t.Fatalf("expected one aggregate skip for the oversized file, got %v", msgs)
@@ -297,17 +297,17 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 	testkit.WriteFile(t, plain, []byte("token = abc\n"))
 
 	cfg := secretsTestConfig(nil)
-	zipSize := structs.GetFileSize(zipPath)
+	zipSize := model.GetFileSize(zipPath)
 	// One byte under the container's size: the member would pass every member
 	// limit, so only a gate on the container itself can keep it out.
 	secretsRuleSpec(t, &cfg).Params[0]["maxFileSize"] = zipSize - 1
 
-	files := []structs.File{
-		{Path: plain, Name: "notes.txt", Size: structs.GetFileSize(plain)},
+	files := []model.File{
+		{Path: plain, Name: "notes.txt", Size: model.GetFileSize(plain)},
 		{Path: zipPath, Name: "data.zip", Size: zipSize, IsArchive: true},
 	}
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
 
 	if len(msgs) != 1 || !msgs[0].Skipped || !strings.Contains(msgs[0].Content, "of 1 file:") {
 		t.Fatalf("expected exactly one aggregate skip message counting the archive, got %v", msgs)
@@ -329,9 +329,9 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
 	}
-	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(general), structs.Repository{Files: []structs.File{archive}}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(general), model.Repository{Files: []model.File{archive}}, fake)
 
 	if len(fake.paths) != 1 || !strings.HasSuffix(fake.paths[0], "_secret.txt") || fake.contents[fake.paths[0]] != "token = abc\n" {
 		t.Fatalf("want the small member, and only it, extracted and scanned, got %v %v", fake.paths, fake.contents)
@@ -340,7 +340,7 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 	// iterator's skip of the oversized member is handed on.
 	foundFinding, foundSkip := false, false
 	for _, m := range msgs {
-		src, isFile := m.Source.(structs.File)
+		src, isFile := m.Source.(model.File)
 		if !isFile {
 			continue
 		}
@@ -386,10 +386,10 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 		MaxTotalArchiveMemory:  100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
 	})
-	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
 
 	// A temp dir that does not exist makes every write of a member fail.
-	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []structs.File{archive}}
+	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []model.File{archive}}
 	// No lists in this config, so the scan's selector filters nothing.
 	messages := walkArchive(context.Background(), &in, 0, archiveLimits(cfg.General), nil)
 
@@ -398,7 +398,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	}
 	foundAck := false
 	for _, m := range messages {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if m.Skipped && ok && strings.Contains(src.Name, "big.txt") {
 			foundAck = true
 		}
@@ -426,18 +426,18 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("first", "token in docx")}}...)
 	pdf := writePDFFixture(t, testkit.PDF("clean page", "token in pdf"))
 	tests := []struct {
-		file structs.File
+		file model.File
 		text string // a piece of the text the scanner must see
 	}{
-		{structs.File{Path: docx, Name: "notes.docx"}, "token in docx"},
-		{structs.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}, "column2"},
+		{model.File{Path: docx, Name: "notes.docx"}, "token in docx"},
+		{model.File{Path: "../../testdata/test.xlsx", Name: "test.xlsx"}, "column2"},
 		{pdf, "token in pdf"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file.Name, func(t *testing.T) {
-			tt.file.Size = structs.GetFileSize(tt.file.Path)
+			tt.file.Size = model.GetFileSize(tt.file.Path)
 			fake := &goScanner{report: echoFinding}
-			msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{tt.file}}, fake)
+			msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{tt.file}}, fake)
 
 			if len(fake.contents) != 1 || len(fake.paths) != 1 {
 				t.Fatalf("want exactly the extracted text scanned, got %v", fake.paths)
@@ -453,7 +453,7 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 			if len(msgs) != 1 || msgs[0].Skipped {
 				t.Fatalf("want one finding, got %v", msgs)
 			}
-			if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != tt.file.Name || src.Path != tt.file.Path {
+			if src, ok := msgs[0].Source.(model.File); !ok || src.Name != tt.file.Name || src.Path != tt.file.Path {
 				t.Errorf("finding not mapped back to %s: %+v", tt.file.Name, msgs[0].Source)
 			}
 		})
@@ -470,12 +470,12 @@ func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	for _, p := range []string{fakeDOCX, fakePDF} {
 		testkit.WriteFile(t, p, []byte("token = abc\n"))
 	}
-	files := []structs.File{
+	files := []model.File{
 		{Path: fakeDOCX, Name: "fake.docx", Size: 12},
 		{Path: fakePDF, Name: "fake.pdf", Size: 12},
 	}
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 	if len(msgs) != 0 {
 		t.Errorf("want no message, got %v", msgs)
 	}
@@ -502,23 +502,23 @@ func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
 	}
 	plain := filepath.Join(dir, "plain.txt")
 	testkit.WriteFile(t, plain, []byte("token = abc\n"))
-	files := []structs.File{
+	files := []model.File{
 		{Path: listedDir, Name: "old.zip", IsDir: true, IsArchive: true},
 		{Path: foundDir, Name: "folder.pdf", Size: 1},
 		{Path: plain, Name: "plain.txt", Size: 12},
 	}
 	fifo := filepath.Join(dir, "pipe")
 	if err := syscall.Mkfifo(fifo, 0o600); err == nil {
-		files = append(files, structs.File{Path: fifo, Name: "pipe", Size: 1})
+		files = append(files, model.File{Path: fifo, Name: "pipe", Size: 1})
 	} else {
 		t.Logf("no FIFO on this system: %v", err)
 	}
-	missing := structs.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 12}
-	notDir := structs.File{Path: filepath.Join(plain, "inner.txt"), Name: "inner.txt", Size: 12}
+	missing := model.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 12}
+	notDir := model.File{Path: filepath.Join(plain, "inner.txt"), Name: "inner.txt", Size: 12}
 	files = append(files, missing, notDir)
 
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 	if !slices.Equal(fake.paths, []string{plain}) {
 		t.Errorf("only the regular file may reach the scanner, got %v", fake.paths)
 	}
@@ -526,11 +526,11 @@ func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
 		t.Fatalf("want one acknowledgement per path that could not be stat'ed, got %v", msgs)
 	}
 	for i, want := range []struct {
-		file      structs.File
+		file      model.File
 		transient bool
 	}{{missing, true}, {notDir, false}} {
 		m := msgs[i]
-		if !m.Skipped || m.Content != fileStatFailedReason || m.Transient != want.transient || m.Source != structs.Source(want.file) {
+		if !m.Skipped || m.Content != fileStatFailedReason || m.Transient != want.transient || m.Source != model.Source(want.file) {
 			t.Errorf("acknowledgement %d = %+v, want %q on %s, Transient %v", i, m, fileStatFailedReason, want.file.Name, want.transient)
 		}
 	}
@@ -562,11 +562,11 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 		{"c.txt", "token = abc\n"},
 	}...)
 
-	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
-	missing := structs.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 5}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	missing := model.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 5}
 	broken := filepath.Join(dir, "broken.zip")
 	testkit.WriteFile(t, broken, []byte("not a zip"))
-	brokenArchive := structs.File{Path: broken, Name: "broken.zip", Size: 9, IsArchive: true}
+	brokenArchive := model.File{Path: broken, Name: "broken.zip", Size: 9, IsArchive: true}
 	general := &config.GeneralConfig{MaxArchiveFileSize: 1024, MaxTotalArchiveMemory: 1 << 20, MaxContentScanFileSize: 1 << 20}
 
 	// Cancelled up front: the missing file is not stat'ed and the broken
@@ -575,16 +575,16 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	// ends the run.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	for _, f := range []structs.File{missing, brokenArchive} {
+	for _, f := range []model.File{missing, brokenArchive} {
 		fake := &goScanner{}
-		if msgs := runSecretsRule(t, ctx, secretsTestConfig(general), structs.Repository{Files: []structs.File{f}}, fake); len(msgs) != 0 || fake.runs != 0 {
+		if msgs := runSecretsRule(t, ctx, secretsTestConfig(general), model.Repository{Files: []model.File{f}}, fake); len(msgs) != 0 || fake.runs != 0 {
 			t.Errorf("a cancelled run over %s staged or scanned: %d run(s), messages %v", f.Name, fake.runs, msgs)
 		}
 	}
 
 	// Cancelled once a member is staged: the walk stops there.
 	t.Run("mid-walk", func(t *testing.T) {
-		in := scanInput{run: testRun(t, newSpool()), files: []structs.File{archive}}
+		in := scanInput{run: testRun(t, newSpool()), files: []model.File{archive}}
 		copied := func() bool {
 			in.run.spool.mu.Lock()
 			defer in.run.spool.mu.Unlock()
@@ -600,13 +600,13 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	// Cancelled once the last copy is written: the scanner is not started.
 	t.Run("before the scanner", func(t *testing.T) {
 		docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token")}}...)
-		file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
+		file := model.File{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)}
 		copied := func() bool {
 			copies, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "pc-secrets-*", "*"))
 			return len(copies) > 0
 		}
 		fake := &goScanner{}
-		runSecretsRule(t, cancelWhen{context.Background(), copied}, secretsTestConfig(general), structs.Repository{Files: []structs.File{file}}, fake)
+		runSecretsRule(t, cancelWhen{context.Background(), copied}, secretsTestConfig(general), model.Repository{Files: []model.File{file}}, fake)
 		if fake.runs != 0 {
 			t.Errorf("the scanner ran for a cancelled caller")
 		}
@@ -626,18 +626,18 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 
 	plain := filepath.Join(dir, "plain.txt")
 	testkit.WriteFile(t, plain, []byte("nothing\n"))
-	files := []structs.File{
-		{Path: damaged, Name: "notes.docx", Size: structs.GetFileSize(damaged)},
+	files := []model.File{
+		{Path: damaged, Name: "notes.docx", Size: model.GetFileSize(damaged)},
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 
 	const parseAck = "Skipped secrets scan of file: container could not be parsed."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != parseAck {
 		t.Fatalf("want the parse acknowledgement only, got %v", msgs)
 	}
-	if src, ok := msgs[0].Source.(structs.File); !ok || src.Name != "notes.docx" {
+	if src, ok := msgs[0].Source.(model.File); !ok || src.Name != "notes.docx" {
 		t.Errorf("acknowledgement not on the docx: %+v", msgs[0].Source)
 	}
 	if !slices.Equal(fake.paths, []string{plain}) {
@@ -658,18 +658,18 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	// A temp root that does not exist makes the temp dir's creation fail.
 	t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
 
-	files := []structs.File{
-		{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)},
-		{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true},
+	files := []model.File{
+		{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)},
+		{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true},
 		{Path: plain, Name: "plain.txt", Size: 8},
 	}
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 	const want = "Secrets scan incomplete: no temporary directory could be created; 2 files were not scanned."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want || !msgs[0].Transient {
 		t.Fatalf("want %q only, got %v", want, msgs)
 	}
-	if _, ok := msgs[0].Source.(structs.Repository); !ok {
+	if _, ok := msgs[0].Source.(model.Repository); !ok {
 		t.Errorf("acknowledgement not on the repository: %+v", msgs[0].Source)
 	}
 	if !slices.Equal(fake.paths, []string{plain}) {
@@ -684,10 +684,10 @@ func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	const serverPath = "/var/lib/ckan/resources/abc/def/0123456789"
 	content := tempFile(t, []byte("nothing\n"))
 	defer os.Remove(content)
-	file := structs.File{Path: content, Name: "data.txt", Size: 8}
+	file := model.File{Path: content, Name: "data.txt", Size: 8}
 	fake := &goScanner{err: fmt.Errorf("betterleaks: exit status 2 (stderr: open %s: permission denied)", serverPath)}
-	var logger structs.Logger
-	runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake), "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, &logger)
+	var logger model.Logger
+	runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake), "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, &logger)
 
 	logged := false
 	for _, d := range logger.Drain() {
@@ -707,17 +707,17 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	// extraction notes a truncation.
 	text := docxXML(strings.Repeat("words ", 100))
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", text}, {"word/header1.xml", text}, {"word/footer1.xml", text}}...)
-	file := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
+	file := model.File{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)}
 	limits := archiveLimits(secretsTestConfig(nil).General)
 	limits.MaxMemberSize = 1000
 
-	written := scanInput{run: testRun(t, newSpool()), files: []structs.File{file}}
+	written := scanInput{run: testRun(t, newSpool()), files: []model.File{file}}
 	if msgs := stageFile(context.Background(), &written, 0, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
 		t.Fatalf("the fixture must note the truncation when the copy is written, got %v", msgs)
 	}
 
 	// A temp dir that does not exist makes the write of the copy fail.
-	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []structs.File{file}}
+	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []model.File{file}}
 	if msgs := stageFile(context.Background(), &in, 0, limits); len(msgs) != 0 {
 		t.Errorf("no note may speak of text never scanned, got %v", msgs)
 	}
@@ -860,14 +860,14 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 
 	// RelPath is what the file gate matches; the collectors set it (here by
 	// hand, since the repository is built without one).
-	files := []structs.File{
-		{Path: dropped, Name: "secret-notes.txt", RelPath: "secret-notes.txt", Size: structs.GetFileSize(dropped)},
-		{Path: kept, Name: "public.txt", RelPath: "public.txt", Size: structs.GetFileSize(kept)},
-		{Path: nested, Name: "creds.txt", RelPath: "sub/creds.txt", Size: structs.GetFileSize(nested)},
-		{Path: zipPath, Name: "data.zip", RelPath: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true},
+	files := []model.File{
+		{Path: dropped, Name: "secret-notes.txt", RelPath: "secret-notes.txt", Size: model.GetFileSize(dropped)},
+		{Path: kept, Name: "public.txt", RelPath: "public.txt", Size: model.GetFileSize(kept)},
+		{Path: nested, Name: "creds.txt", RelPath: "sub/creds.txt", Size: model.GetFileSize(nested)},
+		{Path: zipPath, Name: "data.zip", RelPath: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true},
 	}
 	fake := &goScanner{}
-	runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: files}, fake)
+	runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
 
 	if fake.runs != 1 {
 		t.Fatalf("want one scanner run, got %d", fake.runs)
@@ -888,8 +888,8 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 }
 
 func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
-	archive := structs.ToFile("/data/data.zip", "", 100, "")
-	in := scanInput{files: []structs.File{archive}}
+	archive := model.ToFile("/data/data.zip", "", 100, "")
+	in := scanInput{files: []model.File{archive}}
 	in.add(stagedItem{path: "/tmp/pc-secrets-x/a000/0000_secret.txt", member: "inner/secret.txt", size: 12})
 	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-secrets-x/a000/0000_secret.txt"}}
 
@@ -897,7 +897,7 @@ func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(msgs))
 	}
-	src, ok := msgs[0].Source.(structs.File)
+	src, ok := msgs[0].Source.(model.File)
 	if !ok || src.ArchiveName != "data.zip" || src.Name != "inner/secret.txt" {
 		t.Errorf("member finding should map to archive member source, got %+v", msgs[0].Source)
 	}
@@ -980,9 +980,9 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 	}
 	rule.Params[0]["maxProcs"] = int64(8)
 
-	file := structs.File{Path: content, Name: "data.txt", Size: 10}
+	file := model.File{Path: content, Name: "data.txt", Size: 10}
 	fake := &goScanner{}
-	runSecretsRule(t, context.Background(), cfg, structs.Repository{Files: []structs.File{file}}, fake)
+	runSecretsRule(t, context.Background(), cfg, model.Repository{Files: []model.File{file}}, fake)
 
 	if fake.maxProcs != 2 {
 		t.Errorf("scanner built with maxProcs %d (rule asked for 8 on a 2-core budget), want 2", fake.maxProcs)
@@ -1248,8 +1248,8 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 		name := filepath.Base(path)
 		t.Run(name, func(t *testing.T) {
 			cfg := secretsTestConfig(nil)
-			file := structs.File{Path: path, Name: name, Size: structs.GetFileSize(path)}
-			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, structs.Repository{Files: []structs.File{file}})
+			file := model.File{Path: path, Name: name, Size: model.GetFileSize(path)}
+			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, model.Repository{Files: []model.File{file}})
 			found := false
 			for _, m := range msgs {
 				if strings.Contains(m.Content, tail) {
@@ -1261,7 +1261,7 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 				}
 				// The token rule itself, not a generic key rule that the
 				// assignment alone could trip.
-				if src, ok := m.Source.(structs.File); ok && src.Name == name && strings.Contains(m.Content, "github-pat") {
+				if src, ok := m.Source.(model.File); ok && src.Name == name && strings.Contains(m.Content, "github-pat") {
 					found = true
 				}
 			}
@@ -1281,12 +1281,12 @@ func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 	t.Chdir(t.TempDir())
 	testkit.WriteFile(t, "plain.txt", []byte("token = abc\n"))
 	testkit.WriteZip(t, filepath.Join(".", "data.zip"), []testkit.Member{{"inner.txt", "token = abc\n"}}...)
-	files := []structs.File{
+	files := []model.File{
 		{Path: "plain.txt", Name: "plain.txt", Size: 12},
-		{Path: filepath.Join(".", "data.zip"), Name: "data.zip", Size: structs.GetFileSize("data.zip"), IsArchive: true},
+		{Path: filepath.Join(".", "data.zip"), Name: "data.zip", Size: model.GetFileSize("data.zip"), IsArchive: true},
 	}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 
 	if len(fake.paths) != 2 {
 		t.Fatalf("want the file and the member handed on, got %v", fake.paths)
@@ -1298,7 +1298,7 @@ func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 	}
 	var sources []string
 	for _, m := range msgs {
-		src, ok := m.Source.(structs.File)
+		src, ok := m.Source.(model.File)
 		if !ok {
 			t.Errorf("finding not mapped back to a file: %+v", m)
 			continue
@@ -1319,15 +1319,15 @@ func TestIsFreeOfSecretsRealBinaryRelativePath(t *testing.T) {
 	token := "gh" + "p_" + tail
 	t.Chdir(t.TempDir())
 	testkit.WriteFile(t, "config.txt", []byte("github_token = \""+token+"\"\n"))
-	file := structs.File{Path: "config.txt", Name: "config.txt", Size: structs.GetFileSize("config.txt")}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}})
+	file := model.File{Path: "config.txt", Name: "config.txt", Size: model.GetFileSize("config.txt")}
+	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}})
 	found := false
 	for _, m := range msgs {
 		if m.Skipped {
 			t.Errorf("unexpected skip message with real binary: %s", m.Content)
 			continue
 		}
-		if src, ok := m.Source.(structs.File); ok && src.Name == "config.txt" && strings.Contains(m.Content, "github-pat") {
+		if src, ok := m.Source.(model.File); ok && src.Name == "config.txt" && strings.Contains(m.Content, "github-pat") {
 			found = true
 		}
 	}
@@ -1344,25 +1344,25 @@ func TestIsFreeOfSecretsSymlinks(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "target.txt")
 	testkit.WriteFile(t, outside, []byte("token = abc\n"))
 	pkg := t.TempDir()
-	var files []structs.File
+	var files []model.File
 	for _, name := range []string{"first.txt", "second.txt"} {
 		link := filepath.Join(pkg, name)
 		if err := os.Symlink(outside, link); err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, structs.File{Path: link, Name: name, Size: 12})
+		files = append(files, model.File{Path: link, Name: name, Size: 12})
 	}
 	target, err := filepath.EvalSymlinks(outside)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: files}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 
 	if !slices.Equal(fake.paths, []string{target}) {
 		t.Errorf("want the target handed on once, got %v", fake.paths)
 	}
-	if len(msgs) != 1 || msgs[0].Source != structs.Source(files[0]) {
+	if len(msgs) != 1 || msgs[0].Source != model.Source(files[0]) {
 		t.Errorf("want one finding on the first link's File, got %+v", msgs)
 	}
 }
@@ -1380,15 +1380,15 @@ func TestIsFreeOfSecretsRealBinarySymlink(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	file := structs.File{Path: link, Name: "config.txt", Size: structs.GetFileSize(link)}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}})
+	file := model.File{Path: link, Name: "config.txt", Size: model.GetFileSize(link)}
+	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}})
 	found := false
 	for _, m := range msgs {
 		if m.Skipped {
 			t.Errorf("unexpected skip message with real binary: %s", m.Content)
 			continue
 		}
-		if m.Source == structs.Source(file) && strings.Contains(m.Content, "github-pat") {
+		if m.Source == model.Source(file) && strings.Contains(m.Content, "github-pat") {
 			found = true
 		}
 	}
@@ -1578,9 +1578,9 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 		{"notes.pdf", "plain text misnamed pdf\n"},
 	}...)
 
-	archive := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
 	fake := &goScanner{}
-	runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{archive}}, fake)
+	runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{archive}}, fake)
 
 	if len(fake.paths) != 2 {
 		t.Fatalf("want both members scanned, got %v", fake.paths)
@@ -1626,25 +1626,25 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 		{"inner.txt", "token = abc\n"},
 	}...)
 
-	docxFile := structs.File{Path: docx, Name: "notes.docx", Size: structs.GetFileSize(docx)}
-	oddFile := structs.File{Path: odd, Name: "odd.xlsx", Size: structs.GetFileSize(odd)}
-	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
-	plainFile := structs.File{Path: plain, Name: "plain.txt", Size: 8}
+	docxFile := model.File{Path: docx, Name: "notes.docx", Size: model.GetFileSize(docx)}
+	oddFile := model.File{Path: odd, Name: "odd.xlsx", Size: model.GetFileSize(odd)}
+	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
+	plainFile := model.File{Path: plain, Name: "plain.txt", Size: 8}
 
-	var logger structs.Logger
+	var logger model.Logger
 
 	tests := []struct {
 		name     string
-		files    []structs.File
+		files    []model.File
 		lost     string // the files the failure left unscanned, worded
 		keptAcks int    // big.txt's, from a walk
 	}{
 		// report.docx fails: the walk ends, the archive counts as one.
-		{"failure in a walk", []structs.File{zipFile, plainFile}, "1 file was", 1},
+		{"failure in a walk", []model.File{zipFile, plainFile}, "1 file was", 1},
 		// notes.docx fails; the archive is then not walked.
-		{"archive after the failure", []structs.File{docxFile, zipFile, plainFile}, "2 files were", 0},
+		{"archive after the failure", []model.File{docxFile, zipFile, plainFile}, "2 files were", 0},
 		// notes.docx fails; odd.xlsx is then not extracted.
-		{"container after the failure", []structs.File{docxFile, oddFile, plainFile}, "2 files were", 0},
+		{"container after the failure", []model.File{docxFile, oddFile, plainFile}, "2 files were", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1652,7 +1652,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			fake := &goScanner{}
 			limits := ackLimits
 			limits.MaxTotalMemory = 1 << 20 // room for the docx members under the OOXML budget
-			msgs := runSecretsScan(context.Background(), &in, structs.Repository{Files: tt.files}, fake, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
+			msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: tt.files}, fake, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
 
 			if !slices.Equal(fake.paths, []string{plain}) {
 				t.Errorf("the scanner must still run over the file that needs no copy, got %v", fake.paths)
@@ -1663,7 +1663,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 				switch {
 				case m.Content == want:
 					lost++
-					if _, onRepo := m.Source.(structs.Repository); !onRepo || !m.Transient {
+					if _, onRepo := m.Source.(model.Repository); !onRepo || !m.Transient {
 						t.Errorf("want a Transient acknowledgement on the repository, got %+v", m)
 					}
 				case strings.Contains(m.Content, "exceeds maximum archive member size"):
@@ -1698,7 +1698,7 @@ func TestIsFreeOfSecretsTempDirUnusedNoMessage(t *testing.T) {
 	testkit.WriteFile(t, plain, []byte("nothing\n"))
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), structs.Repository{Files: []structs.File{{Path: plain, Name: "plain.txt", Size: 8}}}, fake)
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{{Path: plain, Name: "plain.txt", Size: 8}}}, fake)
 	if len(msgs) != 0 || !slices.Equal(fake.paths, []string{plain}) {
 		t.Errorf("want the file scanned and no message, got %v over %v", msgs, fake.paths)
 	}
@@ -1765,7 +1765,7 @@ func TestCondenseSecretFindingsUnknownPath(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("want one finding, got %+v", msgs)
 	}
-	if _, ok := msgs[0].Source.(structs.Repository); !ok {
+	if _, ok := msgs[0].Source.(model.Repository); !ok {
 		t.Errorf("want the finding on the repository, got %+v", msgs[0].Source)
 	}
 }
@@ -1811,7 +1811,7 @@ func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
 			t.Error("want a panic outside a run")
 		}
 	}()
-	isFreeOfSecrets(context.Background(), structs.Repository{}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, newBatch(secretsTestConfig(nil).General), nil)
+	isFreeOfSecrets(context.Background(), model.Repository{}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, newBatch(secretsTestConfig(nil).General), nil)
 }
 
 // TestSharedWalkWriteFailure pins a failed write met during the keyword
@@ -1830,11 +1830,11 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 		{"inner.txt", "token = abc\n"},
 	}...)
 
-	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
+	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.GetFileSize(zipPath), IsArchive: true}
 	limits := ackLimits
 	limits.MaxTotalMemory = 1 << 20
 
-	run := func(shared bool) (secrets, keywords []structs.Message) {
+	run := func(shared bool) (secrets, keywords []model.Message) {
 		sess := testRun(t, &spool{dir: filepath.Join(dir, "missing")})
 		sess.stage = testStage(secretGate{rule: &BoundRule{unfiltered: true}, limit: 1 << 30})
 		sess.stage.limits = limits
@@ -1845,7 +1845,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 			keywords = def.RunFile(context.Background(), zipFile, ScopeArchiveMember, &b, rules)
 		}
 		in := scanInput{run: sess}
-		secrets = runSecretsScan(context.Background(), &in, structs.Repository{Files: []structs.File{zipFile}}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
+		secrets = runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{zipFile}}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
 		if walks := sess.walks.Load(); walks != 1 {
 			t.Errorf("shared=%v: want the archive walked once, got %d walks", shared, walks)
 		}
@@ -1862,7 +1862,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 	}
 	found := false
 	for _, m := range keywords {
-		if src, ok := m.Source.(structs.File); ok && src.Name == "inner.txt" && !m.Skipped {
+		if src, ok := m.Source.(model.File); ok && src.Name == "inner.txt" && !m.Skipped {
 			found = true
 		}
 	}
@@ -1926,7 +1926,7 @@ func copiesWritten(sess *Session) int {
 func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	docx := testkit.WriteZip(t, filepath.Join(t.TempDir(), "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = abc")}}...)
-	file := structs.ToFile(docx, "", -1, "")
+	file := model.ToFile(docx, "", -1, "")
 	understated := file
 	understated.Size = 1 // a recorded size under the file's own
 	tests := []struct {
@@ -1934,7 +1934,7 @@ func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 		cfg         config.Config
 		otherLimits bool
 		want        int
-		file        *structs.File // nil: file
+		file        *model.File // nil: file
 	}{
 		{"read", keywordsAndSecrets(0), false, 1, nil},
 		{"over every maxFileSize", keywordsAndSecrets(file.Size - 1), false, 0, nil},
@@ -1971,8 +1971,8 @@ func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 func TestCancelledHandOverIsNotShared(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
-	docx := structs.ToFile(testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = abc")}}...), "", -1, "")
-	archive := structs.ToFile(testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"a.txt", "token = abc\n"}}...), "", -1, "")
+	docx := model.ToFile(testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = abc")}}...), "", -1, "")
+	archive := model.ToFile(testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"a.txt", "token = abc\n"}}...), "", -1, "")
 	fake := &goScanner{report: echoFinding}
 	sess := beginRun(t, keywordsAndSecrets(0), fake)
 	cancelled, cancel := context.WithCancel(context.Background())
@@ -1985,7 +1985,7 @@ func TestCancelledHandOverIsNotShared(t *testing.T) {
 		t.Fatal("a cancelled hand-over counts as finished")
 	}
 	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
-	msgs := sec.Def.RunRepository(context.Background(), structs.Repository{Files: []structs.File{docx, archive}}, sec.Batch, sec.Rules)
+	msgs := sec.Def.RunRepository(context.Background(), model.Repository{Files: []model.File{docx, archive}}, sec.Batch, sec.Rules)
 	if secretsFound(msgs) != 2 {
 		t.Errorf("want both files scanned, got %v", msgs)
 	}
@@ -1995,7 +1995,7 @@ func TestCancelledHandOverIsNotShared(t *testing.T) {
 }
 
 // secretsFound counts the findings among msgs.
-func secretsFound(msgs []structs.Message) int {
+func secretsFound(msgs []model.Message) int {
 	n := 0
 	for _, m := range msgs {
 		if strings.HasPrefix(m.Content, "Possible secret") {
@@ -2010,12 +2010,12 @@ func secretsFound(msgs []structs.Message) int {
 // walks the archive itself and reports every member, as it does alone.
 func TestSharedWalkPanicFallsBack(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	archive := structs.ToFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), []testkit.Member{
+	archive := model.ToFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), []testkit.Member{
 		{"a.txt", "token = abc\n"}, {"b.txt", "token = abc\n"}, {"c.txt", "token = abc\n"}, {"d.txt", "token = abc\n"},
 	}...),
 
 		"", -1, "")
-	repo := structs.Repository{Files: []structs.File{archive}}
+	repo := model.Repository{Files: []model.File{archive}}
 	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
 	members := 0
 	sess.stage.onMember = func() {
@@ -2048,7 +2048,7 @@ func TestSharedWalkPanicFallsBack(t *testing.T) {
 // stages nothing, and the secrets scan walks the archive itself.
 func TestKeywordWalkUnderOtherLimitsIsNotShared(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	archive := structs.ToFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), []testkit.Member{{"a.txt", "token = abc\n"}}...), "", -1, "")
+	archive := model.ToFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), []testkit.Member{{"a.txt", "token = abc\n"}}...), "", -1, "")
 	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
 	kw := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
 	batch := *kw.Batch
@@ -2058,7 +2058,7 @@ func TestKeywordWalkUnderOtherLimitsIsNotShared(t *testing.T) {
 		t.Fatal("a walk under other limits was shared")
 	}
 	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
-	msgs := sec.Def.RunRepository(context.Background(), structs.Repository{Files: []structs.File{archive}}, sec.Batch, sec.Rules)
+	msgs := sec.Def.RunRepository(context.Background(), model.Repository{Files: []model.File{archive}}, sec.Batch, sec.Rules)
 	if secretsFound(msgs) != 1 {
 		t.Errorf("want the member scanned, got %v", msgs)
 	}

@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 )
 
 // write7z writes a 7z archive of body followed by the header next. The name
 // contains "b" so the test config's content rule admits it.
-func write7z(t *testing.T, body, next []byte) structs.File {
+func write7z(t *testing.T, body, next []byte) model.File {
 	t.Helper()
 	start := binary.LittleEndian.AppendUint64(nil, uint64(len(body)))
 	start = binary.LittleEndian.AppendUint64(start, uint64(len(next)))
@@ -23,15 +23,15 @@ func write7z(t *testing.T, body, next []byte) structs.File {
 	out = append(append(append(out, start...), body...), next...)
 	path := filepath.Join(t.TempDir(), "bad.7z")
 	testkit.WriteFile(t, path, out)
-	return structs.ToFile(path, "", -1, "")
+	return model.ToFile(path, "", -1, "")
 }
 
 // runOne runs the pipeline over one archive and returns the reasons of its
 // skip acknowledgements; any other message on the archive fails the test.
-func runOne(t *testing.T, f structs.File) map[string]bool {
+func runOne(t *testing.T, f model.File) map[string]bool {
 	t.Helper()
 	cfg := testConfig(t)
-	res := Run(context.Background(), &structs.Logger{}, cfg, planFor(t, cfg), []structs.File{f}, nil, nil)
+	res := Run(context.Background(), &model.Logger{}, cfg, planFor(t, cfg), []model.File{f}, nil, nil)
 	reasons := map[string]bool{}
 	for _, m := range res.Messages {
 		if m.TestName == "HasReadme" { // the package has no readme

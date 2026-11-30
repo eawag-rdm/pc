@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // Report is one run's result. Every slice in the model is nil when empty;
@@ -188,7 +188,7 @@ type archive struct {
 }
 
 type builder struct {
-	files    []structs.File
+	files    []model.File
 	archives map[string]*archive // absolute path -> archive; built on first use
 	index    map[key]int
 	entries  []entry
@@ -198,7 +198,7 @@ type builder struct {
 // Build makes the report. files is the collected file list; pdfs the PDFs the
 // run saw; rules the rules' own data by rule name (nil: none). Build only
 // reads rules. now is the report's timestamp.
-func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.File, pdfs []structs.File, rules map[string]RuleInfo, now time.Time) *Report {
+func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]RuleInfo, now time.Time) *Report {
 	r := &Report{Timestamp: now}
 	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files))}
@@ -206,7 +206,7 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 
 	for i := range msgs {
 		m := &msgs[i]
-		file, isFile := m.Source.(structs.File)
+		file, isFile := m.Source.(model.File)
 		switch {
 		case isFile && m.Skipped:
 			e := b.subject(file)
@@ -220,7 +220,7 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 		default:
 			ent, ok := m.Source.(*metadata.Entity)
 			if !ok {
-				// structs.Repository, or a source no check produces today: as
+				// model.Repository, or a source no check produces today: as
 				// in the old JSON, it is the repository's.
 				r.Repository.Findings = append(r.Repository.Findings, b.finding(m))
 				continue
@@ -313,9 +313,9 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 			_, n.Name, n.Path, n.Archive = b.locate(*d.File)
 		}
 		switch d.Level {
-		case structs.DiagError:
+		case model.DiagError:
 			r.Errors = append(r.Errors, n)
-		case structs.DiagWarning:
+		case model.DiagWarning:
 			r.Warnings = append(r.Warnings, n)
 		}
 	}
@@ -323,7 +323,7 @@ func Build(msgs []structs.Message, diags []structs.Diagnostic, files []structs.F
 }
 
 // checkName is m's check, "Unknown" when it has none (as the old JSON names it).
-func checkName(m *structs.Message) string {
+func checkName(m *model.Message) string {
 	if m.TestName == "" {
 		return "Unknown"
 	}
@@ -333,7 +333,7 @@ func checkName(m *structs.Message) string {
 // finding is m as a Finding. Its Rules is a copy: the message's slice belongs
 // to the compiled plan, which the server reuses across analyses. Each
 // distinct slice is copied once, so the findings of one rule share the copy.
-func (b *builder) finding(m *structs.Message) Finding {
+func (b *builder) finding(m *model.Message) Finding {
 	f := Finding{Check: checkName(m), Message: m.Content}
 	if len(m.Rules) > 0 {
 		if b.rules == nil {
@@ -364,7 +364,7 @@ func sortSubject(fs []Finding, ss []Skip) {
 
 // subject returns f's entry, adding it on first sight. The pointer is valid
 // until the next call.
-func (b *builder) subject(f structs.File) *entry {
+func (b *builder) subject(f model.File) *entry {
 	k := key{path: f.Path}
 	if f.ArchiveName != "" {
 		k.member, k.inArchive = f.RelPath, true
@@ -381,7 +381,7 @@ func (b *builder) subject(f structs.File) *entry {
 }
 
 // locate is where f sorts and how it is named.
-func (b *builder) locate(f structs.File) (p place, name, rel, arch string) {
+func (b *builder) locate(f model.File) (p place, name, rel, arch string) {
 	p.abs = f.Path
 	if f.ArchiveName == "" {
 		p.top, p.topFold = f.RelPath, strings.ToLower(f.RelPath)
@@ -405,7 +405,7 @@ func relative(name string) string {
 }
 
 // archive is member m's archive: its RelPath among the collected files.
-func (b *builder) archive(m structs.File) *archive {
+func (b *builder) archive(m model.File) *archive {
 	if b.archives == nil {
 		b.archives = make(map[string]*archive)
 		for _, f := range b.files {
@@ -429,7 +429,7 @@ func (b *builder) archive(m structs.File) *archive {
 }
 
 // refs names pdfs as Build names subjects, in the same order.
-func (b *builder) refs(pdfs []structs.File) []Ref {
+func (b *builder) refs(pdfs []model.File) []Ref {
 	if len(pdfs) == 0 {
 		return nil
 	}

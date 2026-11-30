@@ -1,4 +1,4 @@
-package structs
+package model
 
 // DiagLevel is the severity of a Diagnostic. Producers set it from the
 // constants below and both consumers (the report model's errors/warnings

@@ -10,7 +10,7 @@ package metadata
 import (
 	"strings"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 )
 
 // Rule is a named, deferred validator. Fn receives a field's value(s) and
@@ -36,9 +36,9 @@ type boundCheck struct {
 	rule  Rule
 }
 
-// GetValue satisfies structs.Source so metadata findings flow through the
+// GetValue satisfies model.Source so metadata findings flow through the
 // existing Message pipeline. An Entity contributes no files.
-func (e *Entity) GetValue() []structs.File { return nil }
+func (e *Entity) GetValue() []model.File { return nil }
 
 // Field records a field's values and registers zero or more checks against it
 // in one atomic call. Blank/whitespace-only values are dropped; "false" and

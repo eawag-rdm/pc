@@ -9,10 +9,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // Scope names one of the four dispatch phases. Three of them are not
@@ -94,11 +94,11 @@ type CheckDef struct {
 	// before the first cancellation point. scope names the dispatch phase; only
 	// the keyword check reads it, to tell a file's own content from an archive's
 	// members. batch carries what the whole invocation shares - see Batch.
-	RunFile func(ctx context.Context, file structs.File, scope Scope, batch *Batch, rules []*BoundRule) []structs.Message
+	RunFile func(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message
 
 	// RunRepository is RunFile's twin for the checks that need the whole file
 	// set rather than one file.
-	RunRepository func(ctx context.Context, repository structs.Repository, batch *Batch, rules []*BoundRule) []structs.Message
+	RunRepository func(ctx context.Context, repository model.Repository, batch *Batch, rules []*BoundRule) []model.Message
 }
 
 // Batch is the state one (check, scope) plan entry shares across ALL its rules.
@@ -138,7 +138,7 @@ type Batch struct {
 
 	// logger is the diagnostics of the run the batch serves: every batch copy
 	// a Session serves carries it. It is nil in the Plan, which discards.
-	logger *structs.Logger
+	logger *model.Logger
 }
 
 // Logger returns the diagnostics of the run the batch serves; nil (which
@@ -146,7 +146,7 @@ type Batch struct {
 // is exported only for a check defined outside the package, which has no other
 // way to reach the run's logger: today that is the fixture check of
 // pkg/server's contract test, which reports the fixture's diagnostics.
-func (b *Batch) Logger() *structs.Logger { return b.logger }
+func (b *Batch) Logger() *model.Logger { return b.logger }
 
 // newBatch resolves the scan bounds every rule of one plan entry shares.
 func newBatch(general *config.GeneralConfig) *Batch {
@@ -185,7 +185,7 @@ type unit struct {
 	// implementation may read them but must never retain them (the archive
 	// acquisition reuses one pair of slices for every member, and the streamed
 	// one hands out the chunk buffer itself).
-	scan func(ctx context.Context, file structs.File, body, lowered [][]byte, report reporting) []structs.Message
+	scan func(ctx context.Context, file model.File, body, lowered [][]byte, report reporting) []model.Message
 
 	// key is what makes two units of one (check, scope) entry the SAME unit:
 	// the parameters they bound, compared ONCE at graph build and never at scan
@@ -326,7 +326,7 @@ type BoundRule struct {
 	// built at bind and IMMUTABLE afterwards - several workers scan the same
 	// rule at once, so whatever a scan mutates stays local to the call.
 	units     []unit
-	applyRepo func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message
+	applyRepo func(ctx context.Context, repository model.Repository, batch *Batch, sel *selector.Selector) []model.Message
 
 	// secrets is the secrets scan's knobs, nil for every other check. A rule
 	// that carries them writes temp copies: Plan.Begin then hands every
@@ -366,7 +366,7 @@ type Subjects struct {
 // lazy business, so a subject no gate reads costs nothing beyond this call -
 // base, read only by the archive-file-list scope's gates, costs the path.Base
 // scan everywhere else and no more.
-func (s *Subjects) Set(file structs.File) {
+func (s *Subjects) Set(file model.File) {
 	s.path.Set(file.RelPath)
 	s.name.Set(file.Name)
 	s.base.Set(path.Base(file.Name))
@@ -403,7 +403,7 @@ func (r *BoundRule) matchSubject(s *Subjects) bool {
 // from the scratch its subject declares. The caller Sets both scratches once per
 // member - so an ignoreCase LITERAL gate scans a subject folded once for the
 // whole rule loop instead of running the regex engine per rule - and no
-// structs.File is built for the decision.
+// model.File is built for the decision.
 func (r *BoundRule) matchMember(pathSc, nameSc *selector.Scratch) bool {
 	if r.Member == nil {
 		return true
@@ -418,11 +418,11 @@ func (r *BoundRule) matchMember(pathSc, nameSc *selector.Scratch) bool {
 // selector skips the copy and passes the caller's slice unchanged - every
 // shipped config's case. Narrowing does not gate the rule: one whose selector
 // admits nothing still runs, and can report over an empty set.
-func (r *BoundRule) narrow(repository structs.Repository) structs.Repository {
+func (r *BoundRule) narrow(repository model.Repository) model.Repository {
 	if r.sel.Unfiltered() {
 		return repository
 	}
-	files := make([]structs.File, 0, len(repository.Files))
+	files := make([]model.File, 0, len(repository.Files))
 	var subjects Subjects
 	for _, file := range repository.Files {
 		subjects.Set(file)
@@ -445,7 +445,7 @@ func (r *BoundRule) narrow(repository structs.Repository) structs.Repository {
 //
 // names is the caller's interned slice: it is assigned, never copied, so every
 // tagged message shares one array and tagging allocates nothing.
-func tag(names []string, messages []structs.Message) []structs.Message {
+func tag(names []string, messages []model.Message) []model.Message {
 	if len(names) == 0 {
 		return messages
 	}
@@ -472,7 +472,7 @@ func tag(names []string, messages []structs.Message) []structs.Message {
 // src, when non-nil, stamps the file the acquisition read onto every finding,
 // boxing it once for the whole acquisition. The checks that read a file's NAME
 // pass nil: their findings carry the file already.
-func scanUnits(ctx context.Context, messages []structs.Message, file structs.File, batch *Batch, rules []*BoundRule, body, lowered [][]byte, report reporting, src *structs.Source) []structs.Message {
+func scanUnits(ctx context.Context, messages []model.Message, file model.File, batch *Batch, rules []*BoundRule, body, lowered [][]byte, report reporting, src *model.Source) []model.Message {
 	merged := batch.merged
 	active := merged.active(rules)
 	for i := range merged.units {
@@ -557,8 +557,8 @@ func NewRegistry() Registry {
 // one file name and no I/O, and scanUnits is far past the inlining budget, so
 // its frame is a measurable share of the one-rule shape every shipped config
 // compiles to. The duplicate is that trade.
-func runNameRules(ctx context.Context, file structs.File, _ Scope, batch *Batch, rules []*BoundRule) []structs.Message {
-	var messages []structs.Message
+func runNameRules(ctx context.Context, file model.File, _ Scope, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
 	merged := batch.merged
 	active := merged.active(rules)
 	for i := range merged.units {
@@ -575,8 +575,8 @@ func runNameRules(ctx context.Context, file structs.File, _ Scope, batch *Batch,
 // runRepositoryRules is RunRepository for every repository check: each rule
 // sees the repository narrowed by its own selector, and is handed that same
 // selector plus the batch's scan bounds - it never reads them back off itself.
-func runRepositoryRules(ctx context.Context, repository structs.Repository, batch *Batch, rules []*BoundRule) []structs.Message {
-	var messages []structs.Message
+func runRepositoryRules(ctx context.Context, repository model.Repository, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
 	for _, rule := range rules {
 		messages = append(messages, tag(rule.Rules, rule.applyRepo(ctx, rule.narrow(repository), batch, &rule.sel))...)
 	}
@@ -590,7 +590,7 @@ type noParams struct{}
 
 // bindNoParams binds a check that takes no parameters at all: the rule carries
 // nothing but its selector, and the zero RuleSpec is as good as any other.
-func bindNoParams(check func(structs.File) []structs.Message) func(config.RuleSpec, *config.GeneralConfig) (*BoundRule, error) {
+func bindNoParams(check func(model.File) []model.Message) func(config.RuleSpec, *config.GeneralConfig) (*BoundRule, error) {
 	return func(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, error) {
 		if err := rejectParams(spec); err != nil {
 			return nil, err
@@ -599,7 +599,7 @@ func bindNoParams(check func(structs.File) []structs.Message) func(config.RuleSp
 			Rule:  spec.Name,
 			Rules: []string{spec.Name},
 			units: []unit{{
-				scan: func(_ context.Context, file structs.File, _, _ [][]byte, _ reporting) []structs.Message {
+				scan: func(_ context.Context, file model.File, _, _ [][]byte, _ reporting) []model.Message {
 					return check(file)
 				},
 				key: unitKeyOf(noParams{}),

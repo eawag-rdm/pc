@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 
 	"github.com/bodgit/sevenzip"
 )
@@ -48,7 +48,7 @@ func TarGzStreamOpens() int64 {
 }
 
 // ReadZipFileListWithDisplayName reads the file list with archive display name
-func ReadZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]structs.File, bool, error) {
+func ReadZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, false, err
@@ -80,10 +80,10 @@ func ReadZipFileListWithDisplayName(filePath string, archiveDisplayName string, 
 	}
 
 	// Read the file list from the zip file
-	container := structs.File{Path: filePath, DisplayName: archiveDisplayName}
-	fileList := make([]structs.File, 0, len(reader.File))
+	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
+	fileList := make([]model.File, 0, len(reader.File))
 	for _, file := range reader.File {
-		fileList = append(fileList, structs.NewMember(container, file.Name, file.FileInfo().Size()))
+		fileList = append(fileList, model.NewMember(container, file.Name, file.FileInfo().Size()))
 	}
 	return fileList, false, nil
 
@@ -162,7 +162,7 @@ func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, ok bool) {
 // would turn every seek into a full read). The member cap bounds entries, not
 // memory: a single tar.Next can still buffer a whole GNU sparse-1.0 map before
 // the cap is consulted.
-func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]structs.File, bool, error) {
+func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, false, err
@@ -174,8 +174,8 @@ func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, 
 	}
 
 	tarReader := tar.NewReader(file)
-	container := structs.File{Path: filePath, DisplayName: archiveDisplayName}
-	var fileList []structs.File
+	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
+	var fileList []model.File
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
@@ -187,7 +187,7 @@ func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, 
 		if len(fileList) >= maxMembers {
 			return nil, true, nil
 		}
-		fileList = append(fileList, structs.NewMember(container, header.Name, header.Size))
+		fileList = append(fileList, model.NewMember(container, header.Name, header.Size))
 	}
 	return fileList, false, nil
 }
@@ -195,7 +195,7 @@ func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, 
 // ReadTarGzFileListWithDisplayName reads the file list with archive display
 // name, bounded by maxMembers and by the same countingReader budget the content
 // walk uses (DeclaredSizeBudgetMultiple x maxTotalMemory).
-func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int, maxTotalMemory int64) ([]structs.File, bool, error) {
+func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int, maxTotalMemory int64) ([]model.File, bool, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, false, err
@@ -215,8 +215,8 @@ func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string
 
 	counter := &countingReader{r: gzipReader, limit: walkByteBudget(maxTotalMemory)}
 	tarReader := tar.NewReader(counter)
-	container := structs.File{Path: filePath, DisplayName: archiveDisplayName}
-	var fileList []structs.File
+	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
+	var fileList []model.File
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
@@ -237,14 +237,14 @@ func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string
 		if len(fileList) >= maxMembers {
 			return nil, true, nil
 		}
-		fileList = append(fileList, structs.NewMember(container, header.Name, header.Size))
+		fileList = append(fileList, model.NewMember(container, header.Name, header.Size))
 	}
 	return fileList, false, nil
 }
 
 // Read7ZipFileListWithDisplayName reads the file list with archive display
 // name.
-func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]structs.File, bool, error) {
+func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
 	if archiveDisplayName == "" {
 		archiveDisplayName = path.Base(filePath)
 	}
@@ -260,10 +260,10 @@ func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string,
 		return nil, true, nil
 	}
 
-	container := structs.File{Path: filePath, DisplayName: archiveDisplayName}
-	fileList := make([]structs.File, 0, len(r.File))
+	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
+	fileList := make([]model.File, 0, len(r.File))
 	for _, f := range r.File {
-		fileList = append(fileList, structs.NewMember(container, f.Name, f.FileInfo().Size()))
+		fileList = append(fileList, model.NewMember(container, f.Name, f.FileInfo().Size()))
 	}
 
 	return fileList, false, nil
@@ -342,9 +342,9 @@ func IsStreamListArchive(filePath string) bool {
 // Every listed member carries the member path VERBATIM in Name and in RelPath -
 // a directory member keeps its trailing slash, and no reader normalizes it, so
 // one selector never sees two conventions. Every member is built by
-// structs.NewMember, so the nameless member a crafted archive can hold is
+// model.NewMember, so the nameless member a crafted archive can hold is
 // listed with an empty Name and RelPath, never under the archive's own name.
-func ReadArchiveFileList(file structs.File, maxMembers int, maxTotalMemory int64) ([]structs.File, bool, error) {
+func ReadArchiveFileList(file model.File, maxMembers int, maxTotalMemory int64) ([]model.File, bool, error) {
 	// Use DisplayName for archive reference (CKAN resource name or filename)
 	archiveDisplayName := file.GetDisplayName()
 
@@ -358,6 +358,6 @@ func ReadArchiveFileList(file structs.File, maxMembers int, maxTotalMemory int64
 	case archiveTarGz:
 		return ReadTarGzFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers, maxTotalMemory)
 	default:
-		return []structs.File{}, false, nil
+		return []model.File{}, false, nil
 	}
 }

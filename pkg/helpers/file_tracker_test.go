@@ -6,10 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 )
 
-func names(files []structs.File) []string {
+func names(files []model.File) []string {
 	out := make([]string, len(files))
 	for i, f := range files {
 		out[i] = f.Name
@@ -29,7 +29,7 @@ func TestFileTracker_ZeroValueEmpty(t *testing.T) {
 // them as added, in order.
 func TestFileTracker_AddFileIfPDF(t *testing.T) {
 	var tracker FileTracker
-	for _, file := range []structs.File{
+	for _, file := range []model.File{
 		{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"},
 		{Name: "named.pdf", Path: "/path/named.pdf"}, // no Suffix field
 		{Name: "document.txt", Suffix: ".txt"},
@@ -48,15 +48,15 @@ func TestFileTracker_AddFileIfPDF(t *testing.T) {
 	if want := []string{"document.pdf", "named.pdf", "document.PDF", "scan.Pdf", "docs/report.PDF", ""}; !slices.Equal(names(got), want) {
 		t.Errorf("tracked %q, want %q", names(got), want)
 	}
-	if want := (structs.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}); len(got) == 0 || got[0] != want {
+	if want := (model.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}); len(got) == 0 || got[0] != want {
 		t.Errorf("the file must be kept as added, got %+v", got)
 	}
 }
 
 func TestFileTracker_AddFileIfPDF_Member(t *testing.T) {
 	var tracker FileTracker
-	archive := structs.File{Name: "data.zip", Path: "/path/data.zip", DisplayName: "data.zip"}
-	member := structs.NewMember(archive, "docs/guide.pdf", 100)
+	archive := model.File{Name: "data.zip", Path: "/path/data.zip", DisplayName: "data.zip"}
+	member := model.NewMember(archive, "docs/guide.pdf", 100)
 
 	tracker.AddFileIfPDF(member)
 
@@ -75,7 +75,7 @@ func TestFileTracker_ConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			tracker.AddFileIfPDF(structs.File{Name: fmt.Sprintf("doc%d.pdf", id), Suffix: ".pdf"})
+			tracker.AddFileIfPDF(model.File{Name: fmt.Sprintf("doc%d.pdf", id), Suffix: ".pdf"})
 		}(i)
 	}
 

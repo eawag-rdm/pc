@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // TestNewWorkerPool_RespectsCappedGOMAXPROCS pins the sizing SOURCE: GOMAXPROCS
@@ -58,14 +58,14 @@ func TestWorkerPool_ProcessWork(t *testing.T) {
 	defer pool.stop()
 
 	// Mock check
-	testCheck := mockEntry("testCheck", func(file structs.File) []structs.Message {
-		return []structs.Message{
+	testCheck := mockEntry("testCheck", func(file model.File) []model.Message {
+		return []model.Message{
 			{Content: "Test message", Source: file},
 		}
 	})
 
 	// Create test work item
-	testFile := structs.File{Name: "test.txt", Path: "/test/test.txt"}
+	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
 	workItem := workItem{File: testFile, Checks: []checks.PlanEntry{testCheck}}
 
 	// Submit work
@@ -96,19 +96,19 @@ func TestWorkerPool_MultipleChecks(t *testing.T) {
 	defer pool.stop()
 
 	// Multiple checks
-	check1 := mockEntry("check1", func(file structs.File) []structs.Message {
-		return []structs.Message{{Content: "Check1 message", Source: file}}
+	check1 := mockEntry("check1", func(file model.File) []model.Message {
+		return []model.Message{{Content: "Check1 message", Source: file}}
 	})
 
-	check2 := mockEntry("check2", func(file structs.File) []structs.Message {
-		return []structs.Message{{Content: "Check2 message", Source: file}}
+	check2 := mockEntry("check2", func(file model.File) []model.Message {
+		return []model.Message{{Content: "Check2 message", Source: file}}
 	})
 
-	check3 := mockEntry("check3", func(file structs.File) []structs.Message {
-		return []structs.Message{} // No messages
+	check3 := mockEntry("check3", func(file model.File) []model.Message {
+		return []model.Message{} // No messages
 	})
 
-	testFile := structs.File{Name: "test.txt", Path: "/test/test.txt"}
+	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
 	workItem := workItem{File: testFile, Checks: []checks.PlanEntry{check1, check2, check3}}
 
 	pool.submit(workItem)
@@ -132,17 +132,17 @@ func TestWorkerPool_ConcurrentProcessing(t *testing.T) {
 		var mu sync.Mutex
 		inside := 0
 		allInside := make(chan struct{})
-		barrier := mockEntry("barrier", func(file structs.File) []structs.Message {
+		barrier := mockEntry("barrier", func(file model.File) []model.Message {
 			mu.Lock()
 			if inside++; inside == workers {
 				close(allInside)
 			}
 			mu.Unlock()
 			<-allInside
-			return []structs.Message{{Content: "Message for " + file.Name, Source: file}}
+			return []model.Message{{Content: "Message for " + file.Name, Source: file}}
 		})
 		for i := range workers {
-			if !pool.submit(workItem{File: structs.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []checks.PlanEntry{barrier}}) {
+			if !pool.submit(workItem{File: model.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []checks.PlanEntry{barrier}}) {
 				t.Fatalf("submit %d refused", i)
 			}
 		}
@@ -159,9 +159,9 @@ func TestWorkerPool_ConcurrentProcessing(t *testing.T) {
 func TestWorkerPool_SubmitAfterStop(t *testing.T) {
 	pool := newWorkerPool(context.Background(), &diagSink{}, 1)
 
-	testFile := structs.File{Name: "test.txt", Path: "/test/test.txt"}
-	testCheck := mockEntry("testCheck", func(file structs.File) []structs.Message {
-		return []structs.Message{}
+	testFile := model.File{Name: "test.txt", Path: "/test/test.txt"}
+	testCheck := mockEntry("testCheck", func(file model.File) []model.Message {
+		return []model.Message{}
 	})
 
 	workItem := workItem{File: testFile, Checks: []checks.PlanEntry{testCheck}}
@@ -188,7 +188,7 @@ func TestWorkerPool_CancelReleasesBlockedSubmit(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		pool := newWorkerPool(ctx, &diagSink{}, 1)
 		release := make(chan struct{})
-		stuck := mockEntry("stuck", func(structs.File) []structs.Message {
+		stuck := mockEntry("stuck", func(model.File) []model.Message {
 			<-release
 			return nil
 		})
@@ -197,7 +197,7 @@ func TestWorkerPool_CancelReleasesBlockedSubmit(t *testing.T) {
 		accepted := make(chan int)
 		go func() {
 			n := 0
-			for i := 0; i < 10 && pool.submit(workItem{File: structs.File{Name: "f"}, Checks: []checks.PlanEntry{stuck}}); i++ {
+			for i := 0; i < 10 && pool.submit(workItem{File: model.File{Name: "f"}, Checks: []checks.PlanEntry{stuck}}); i++ {
 				n++
 			}
 			accepted <- n
@@ -220,11 +220,11 @@ func TestWorkerPool_CancelReleasesBlockedSubmit(t *testing.T) {
 // acknowledged as skipped on that file, and the process stays alive.
 // Without safeRunCheck this test would crash the whole test binary.
 func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
-	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
+	panicking := mockEntry("panicking", func(model.File) []model.Message {
 		panic("boom: simulated check bug")
 	})
-	healthy := mockEntry("healthy", func(file structs.File) []structs.Message {
-		return []structs.Message{{Content: "healthy ran", Source: file}}
+	healthy := mockEntry("healthy", func(file model.File) []model.Message {
+		return []model.Message{{Content: "healthy ran", Source: file}}
 	})
 
 	sink := &diagSink{}
@@ -232,7 +232,7 @@ func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	pool.start()
 	defer pool.stop()
 
-	file := structs.File{Name: "a.txt", Path: "/tmp/a.txt"}
+	file := model.File{Name: "a.txt", Path: "/tmp/a.txt"}
 	if !pool.submit(workItem{File: file, Checks: []checks.PlanEntry{panicking, healthy}}) {
 		t.Fatal("submit failed")
 	}
@@ -247,7 +247,7 @@ func TestWorkerPool_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	// the RUN's sink - not silently swallowed.
 	found := false
 	for _, d := range sink.drain() {
-		if d.Level == structs.DiagError && strings.Contains(d.Message, "internal error") {
+		if d.Level == model.DiagError && strings.Contains(d.Message, "internal error") {
 			found = true
 			if d.Subject != file.GetDisplayName() {
 				t.Errorf("panic notice must be tagged with the file's display name, got %q", d.Subject)

@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // TestArchiveParallelProcessing tests that all archives of the same type
@@ -14,7 +14,7 @@ import (
 // This test ensures the message truncation bug doesn't regress.
 func TestArchiveParallelProcessing(t *testing.T) {
 	// Create mock archive files with the same base name but different extensions
-	files := []structs.File{
+	files := []model.File{
 		{Path: "test1.7z", Name: "test1.7z", IsArchive: true},
 		{Path: "test1.tar", Name: "test1.tar", IsArchive: true},
 		{Path: "test1.zip", Name: "test1.zip", IsArchive: true},
@@ -25,11 +25,11 @@ func TestArchiveParallelProcessing(t *testing.T) {
 	}
 
 	// Mock check that always returns a message for archive files
-	mockArchiveCheck := mockEntry("mockArchiveCheck", func(file structs.File) []structs.Message {
+	mockArchiveCheck := mockEntry("mockArchiveCheck", func(file model.File) []model.Message {
 		if !file.IsArchive {
-			return []structs.Message{}
+			return []model.Message{}
 		}
-		return []structs.Message{
+		return []model.Message{
 			{
 				Content: "Test issue found in archive " + file.Name,
 				Source:  file,
@@ -49,7 +49,7 @@ func TestArchiveParallelProcessing(t *testing.T) {
 	// Verify each archive file generated a message
 	archiveNames := make(map[string]bool)
 	for _, msg := range messages {
-		archiveNames[msg.Source.(structs.File).Name] = true
+		archiveNames[msg.Source.(model.File).Name] = true
 	}
 
 	expectedArchives := []string{"test1.7z", "test1.tar", "test1.zip", "test2.7z", "test2.tar", "test2.zip"}

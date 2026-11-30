@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/eawag-rdm/pc/pkg/utils"
 )
 
@@ -23,7 +23,7 @@ type lifetimeRun struct {
 	tmp   string // $TMPDIR for the run
 	cfg   config.Config
 	plan  *checks.Plan
-	files []structs.File
+	files []model.File
 }
 
 // newLifetimeRun compiles secretsRules (none: the secrets check off) with the
@@ -64,14 +64,14 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	files := []structs.File{
-		structs.ToFile(plain, "", -1, ""),
-		structs.ToFile(archive, "", -1, ""),
+	files := []model.File{
+		model.ToFile(plain, "", -1, ""),
+		model.ToFile(archive, "", -1, ""),
 	}
 	return lifetimeRun{tmp: tmp, cfg: cfg, plan: plan, files: files}
 }
 
-func (r lifetimeRun) run(ctx context.Context, progress utils.ProgressCallback) []structs.Message {
+func (r lifetimeRun) run(ctx context.Context, progress utils.ProgressCallback) []model.Message {
 	messages, _, _ := utils.ApplyAllChecks(ctx, r.cfg, r.plan, r.files, progress)
 	return messages
 }
@@ -110,7 +110,7 @@ func copiesIn(t *testing.T, tmp string) int {
 }
 
 // secretFindings counts the secrets scan's findings among messages.
-func secretFindings(messages []structs.Message) int {
+func secretFindings(messages []model.Message) int {
 	n := 0
 	for _, m := range messages {
 		if strings.HasPrefix(m.Content, "Possible secret") {
@@ -170,8 +170,8 @@ func TestSessionLifetimeProgressPanic(t *testing.T) {
 				t.Error("the progress panic must escape ApplyAllChecks")
 			}
 		}()
-		r.run(context.Background(), func(p structs.Progress) {
-			if p.Phase == structs.PhaseFinalizing {
+		r.run(context.Background(), func(p model.Progress) {
+			if p.Phase == model.PhaseFinalizing {
 				panic("progress")
 			}
 		})
@@ -237,8 +237,8 @@ func TestSessionLifetimeBeginAfterRemove(t *testing.T) {
 	checks.RemoveScanTempDirs()
 	t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
 	seen := false
-	messages := r.run(context.Background(), func(p structs.Progress) {
-		if p.Phase == structs.PhaseFinalizing {
+	messages := r.run(context.Background(), func(p model.Progress) {
+		if p.Phase == model.PhaseFinalizing {
 			seen = true
 			assertNoSpool(t, r.tmp)
 		}
@@ -266,8 +266,8 @@ func TestSessionSecretsOffCreatesNothing(t *testing.T) {
 	sess.End()
 
 	seen := false
-	r.run(context.Background(), func(p structs.Progress) {
-		if p.Phase == structs.PhaseFinalizing {
+	r.run(context.Background(), func(p model.Progress) {
+		if p.Phase == model.PhaseFinalizing {
 			seen = true
 			assertNoSpool(t, r.tmp)
 		}
@@ -286,7 +286,7 @@ func countedRun(t *testing.T, secretsRules int) (extractions, walks int64) {
 	r := newLifetimeRun(t, secretsRules, nil)
 	docx := filepath.Join(t.TempDir(), "notes.docx")
 	testkit.WriteZip(t, docx, testkit.Member{"word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`})
-	r.files = []structs.File{structs.ToFile(docx, "", -1, ""), r.files[1]}
+	r.files = []model.File{model.ToFile(docx, "", -1, ""), r.files[1]}
 	var sess *checks.Session
 	checks.OnBeginForTest(r.plan, func(s *checks.Session) { sess = s })
 	r.run(context.Background(), nil)

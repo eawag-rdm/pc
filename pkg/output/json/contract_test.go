@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/outputtest"
+	"github.com/eawag-rdm/pc/model"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	"github.com/eawag-rdm/pc/pkg/output/report"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // ruleInfo is a fixture rule's data from its message.
@@ -202,9 +202,9 @@ func TestJSONEmptyArraysNotNull(t *testing.T) {
 // TestJSONEmptyFileLists pins [] for a file's empty findings and skips, and
 // that a finding without rules leaves the key out.
 func TestJSONEmptyFileLists(t *testing.T) {
-	file := structs.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
-	msgs := []structs.Message{{Source: file, TestName: "IsValidName", Content: "bad"}}
-	out, err := jsonformatter.RenderCompact(report.Build(msgs, nil, []structs.File{file}, nil, nil, now))
+	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
+	msgs := []model.Message{{Source: file, TestName: "IsValidName", Content: "bad"}}
+	out, err := jsonformatter.RenderCompact(report.Build(msgs, nil, []model.File{file}, nil, nil, now))
 	if err != nil {
 		t.Fatal(err)
 	}

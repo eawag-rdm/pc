@@ -9,10 +9,10 @@ package analysis
 import (
 	"context"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/eawag-rdm/pc/pkg/utils"
 )
 
@@ -20,15 +20,15 @@ import (
 // scan while finding it.
 type Result struct {
 	// Messages are the findings, metadata checks first (see Run).
-	Messages []structs.Message
+	Messages []model.Message
 	// Diagnostics are the run's operator-facing notes: what the collectors
 	// reported before Run, then the scan's. Frontends route these to their
-	// operator channel; structs.Diagnostic documents which of them may also be
+	// operator channel; model.Diagnostic documents which of them may also be
 	// acknowledged to a depositor.
-	Diagnostics []structs.Diagnostic
+	Diagnostics []model.Diagnostic
 	// PDFFiles is the run's PDF list (utils.ApplyAllChecks says in which
 	// order). It belongs to this run alone: nothing carries it across runs.
-	PDFFiles []structs.File
+	PDFFiles []model.File
 	// Transient reports whether any of Messages records something the scan
 	// could not read this time, which makes the result unfit for a cache.
 	// A message a caller appends afterwards is not counted.
@@ -56,7 +56,7 @@ type Result struct {
 // reassemble nothing. Runs with loggers of their own share no diagnostics and
 // may run concurrently; the PDF worker pool, and its once-per-process startup
 // note, stay process-wide.
-func Run(ctx context.Context, logger *structs.Logger, cfg config.Config, plan *checks.Plan, files []structs.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
+func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *checks.Plan, files []model.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
 	messages := metadata.RunChecks(md)
 	fileMessages, diagnostics, pdfs := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)
@@ -67,6 +67,6 @@ func Run(ctx context.Context, logger *structs.Logger, cfg config.Config, plan *c
 		Messages:    messages,
 		Diagnostics: append(logger.Drain(), diagnostics...),
 		PDFFiles:    pdfs,
-		Transient:   structs.AnyTransient(messages),
+		Transient:   model.AnyTransient(messages),
 	}
 }

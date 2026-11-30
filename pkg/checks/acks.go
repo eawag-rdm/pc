@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // The scans an acknowledgement names: what was skipped, stopped or
@@ -20,20 +20,20 @@ const (
 // file, or an archive and its members - as acknowledgements of the named scan.
 // It is the one place a readers.Skip becomes a Message. The caller's dispatch
 // stamps the check name.
-func acks(noun string, src structs.File, skips []readers.Skip) []structs.Message {
+func acks(noun string, src model.File, skips []readers.Skip) []model.Message {
 	if len(skips) == 0 {
 		return nil
 	}
-	out := make([]structs.Message, 0, len(skips))
+	out := make([]model.Message, 0, len(skips))
 	for _, s := range skips {
 		// The file and the archive are src itself, and a member points back
 		// to it as a finding's member does: by its display name. A member
 		// without a name has nothing to be named by, so it stays on src.
 		subject := src
 		if s.Level == readers.SkipMember && s.Member != "" {
-			subject = structs.NewMember(src, s.Member, s.Size)
+			subject = model.NewMember(src, s.Member, s.Size)
 		}
-		m := structs.Skip(subject, ackText(noun, s))
+		m := model.Skip(subject, ackText(noun, s))
 		m.Transient = s.Transient
 		out = append(out, m)
 	}

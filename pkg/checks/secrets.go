@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // Defaults for the secrets check's parameter set. The scanner's default binary
@@ -105,7 +105,7 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 		Rule:    spec.Name,
 		Rules:   []string{spec.Name},
 		secrets: &bound,
-		applyRepo: func(ctx context.Context, repository structs.Repository, batch *Batch, sel *selector.Selector) []structs.Message {
+		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, sel *selector.Selector) []model.Message {
 			return isFreeOfSecrets(ctx, repository, scanner, bound, batch, sel)
 		},
 	}, nil
@@ -163,7 +163,7 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // removes it when the analysis ends; what the run staged already is reused.
 // The check runs only inside a Session: outside one it has nowhere to write,
 // and it panics - a wiring bug the engine's guard acknowledges.
-func isFreeOfSecrets(ctx context.Context, repo structs.Repository, scanner secretScanner, attrs secretAttrs, batch *Batch, memberFilter *selector.Selector) []structs.Message {
+func isFreeOfSecrets(ctx context.Context, repo model.Repository, scanner secretScanner, attrs secretAttrs, batch *Batch, memberFilter *selector.Selector) []model.Message {
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
@@ -182,8 +182,8 @@ func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in.
-func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []structs.Message {
-	var messages []structs.Message
+func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits readers.ArchiveLimits, maxContentScan int64, memberFilter *selector.Selector) []model.Message {
+	var messages []model.Message
 
 	// The files the scan reads: oversized ones are acknowledged in one
 	// aggregate skip. The excluded paths are already gone - the rule's
@@ -202,7 +202,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 			continue
 		}
 		// The size on disk: a CKAN File.Size is resource metadata.
-		if structs.GetFileSize(f.Path) > sizeLimit {
+		if model.GetFileSize(f.Path) > sizeLimit {
 			oversized++
 			continue
 		}
@@ -210,7 +210,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 	}
 	if oversized > 0 {
 		reason := fmt.Sprintf("Skipped secrets scan of %s: file size exceeds %s (%d bytes).", fileCount(oversized), limitName, sizeLimit)
-		messages = append(messages, structs.Skip(structs.Repository{}, reason))
+		messages = append(messages, model.Skip(model.Repository{}, reason))
 	}
 
 	// Each file in repository order: what the run's other checks staged of it
@@ -282,7 +282,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo structs.Repository,
 		}
 		// Transient for every failure - a timeout, a crash, a bad exit: a run
 		// that scanned nothing must not be cached as clean.
-		skip := structs.Skip(structs.Repository{}, reason)
+		skip := model.Skip(model.Repository{}, reason)
 		skip.Transient = true
 		return append(messages, skip)
 	}
@@ -314,14 +314,14 @@ const fileStatFailedReason = "Skipped secrets scan of file: file could not be re
 // extraction notes are dropped: they speak of a scan that never happened. Once
 // the spool has failed, a file named like a pdf/xlsx/docx is counted without
 // being extracted.
-func stageFile(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits) []structs.Message {
+func stageFile(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
 		in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
-		skip := structs.Skip(f, fileStatFailedReason)
+		skip := model.Skip(f, fileStatFailedReason)
 		skip.Transient = readers.IsTransientReadError(err)
-		return []structs.Message{skip}
+		return []model.Message{skip}
 	}
 	if !fi.Mode().IsRegular() {
 		return nil
@@ -334,9 +334,9 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 	if !ok {
 		if err := in.addFile(i); err != nil {
 			in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
-			skip := structs.Skip(f, fileStatFailedReason)
+			skip := model.Skip(f, fileStatFailedReason)
 			skip.Transient = readers.IsTransientReadError(err)
-			return []structs.Message{skip}
+			return []model.Message{skip}
 		}
 		return nil
 	}
@@ -363,7 +363,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits readers.Archive
 // the walk. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
-func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits, memberFilter *selector.Selector) []structs.Message {
+func walkArchive(ctx context.Context, in *scanInput, i int, limits readers.ArchiveLimits, memberFilter *selector.Selector) []model.Message {
 	archive := in.files[i]
 	var rec stagedFile
 	if in.run.spool.failed() {
@@ -402,11 +402,11 @@ func dropUnscanned(skips []readers.Skip, failed string) []readers.Skip {
 // The messages follow the scanner's input: the files in repository order, an
 // archive's members in walk order - whatever order the copies were written
 // in. A finding for a path the input never held comes last.
-func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.Message {
+func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Message {
 	type fileHits struct {
 		pos    int // in in.inputs; len(in.inputs) for a path it never held
 		path   string
-		source structs.Source
+		source model.Source
 		rules  map[string][]int
 	}
 	perFile := map[string]*fileHits{}
@@ -420,7 +420,7 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.M
 				// Never name the path: it may be a temp copy, which means
 				// nothing to the reader and is gone once the run ends.
 				in.logger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
-				hits.pos, hits.source = len(in.inputs), structs.Repository{}
+				hits.pos, hits.source = len(in.inputs), model.Repository{}
 			}
 			perFile[fd.Path] = hits
 		}
@@ -438,7 +438,7 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.M
 		return ordered[a].path < ordered[b].path
 	})
 
-	messages := make([]structs.Message, 0, len(ordered))
+	messages := make([]model.Message, 0, len(ordered))
 	for _, hits := range ordered {
 		ruleIDs := make([]string, 0, len(hits.rules))
 		for r := range hits.rules {
@@ -456,7 +456,7 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []structs.M
 		if found == 1 {
 			head = "Possible secret detected: "
 		}
-		messages = append(messages, structs.Message{
+		messages = append(messages, model.Message{
 			Content: head + strings.Join(parts, "; "),
 			Source:  hits.source,
 		})

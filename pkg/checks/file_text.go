@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // fileText is the text pc extracts from a top-level container file.
@@ -33,7 +33,7 @@ type fileText struct {
 // deterministic, and a container that happens to pass the printable heuristic
 // is never raw-scanned. A text file misnamed .xlsx is not a zip, so it falls
 // through to the caller's ordinary flow.
-func extractFileText(ctx context.Context, logger *structs.Logger, file structs.File, limits readers.ArchiveLimits) (text fileText, skips []readers.Skip, ok bool) {
+func extractFileText(ctx context.Context, logger *model.Logger, file model.File, limits readers.ArchiveLimits) (text fileText, skips []readers.Skip, ok bool) {
 	if kind := readers.OOXMLKind(file.Name); kind != "" {
 		if text, skips, ok := extractOOXML(logger, file, limits, kind); ok {
 			return text, skips, true
@@ -54,7 +54,7 @@ func extractsText(name string) bool {
 
 // extractOOXML reads a top-level xlsx/docx. ok = false means the file did not
 // open as a zip container at all.
-func extractOOXML(logger *structs.Logger, file structs.File, limits readers.ArchiveLimits, kind string) (fileText, []readers.Skip, bool) {
+func extractOOXML(logger *model.Logger, file model.File, limits readers.ArchiveLimits, kind string) (fileText, []readers.Skip, bool) {
 	var content [][]byte
 	var truncated, incomplete bool
 	var err error
@@ -119,7 +119,7 @@ func totalTextLen(pages [][]byte) int {
 // first 1028 bytes (1024 + the 4 magic bytes) BEFORE the whole-file read, so a
 // large non-PDF named .pdf costs ~1 KiB of I/O here instead of a full read that
 // gets discarded.
-func extractPDF(ctx context.Context, logger *structs.Logger, file structs.File, al readers.ArchiveLimits) (fileText, []readers.Skip, bool) {
+func extractPDF(ctx context.Context, logger *model.Logger, file model.File, al readers.ArchiveLimits) (fileText, []readers.Skip, bool) {
 	limits := pdfLimits(al)
 	// The one skip a PDF that is not read gets.
 	skip := func(kind readers.SkipKind, limit int64) []readers.Skip {

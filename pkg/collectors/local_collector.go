@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // LocalCollector reads all files from a local directory; what it cannot read
 // it reports to logger.
-func LocalCollector(path string, attrs config.LocalConfig, logger *structs.Logger) ([]structs.File, error) {
+func LocalCollector(path string, attrs config.LocalConfig, logger *model.Logger) ([]model.File, error) {
 	// Clean the path
 	cleanPath := filepath.Clean(path)
 
@@ -24,7 +24,7 @@ func LocalCollector(path string, attrs config.LocalConfig, logger *structs.Logge
 		return nil, fmt.Errorf("cannot access path %s: %w", cleanPath, err)
 	}
 
-	foundFiles := []structs.File{}
+	foundFiles := []model.File{}
 	// Walk paths are built as root + separator + entry, so cutting this prefix
 	// yields the repo-relative path as a slice of the walk path - no allocation
 	// per entry, and never filepath.Rel (which allocates and canonicalizes).
@@ -62,7 +62,7 @@ func LocalCollector(path string, attrs config.LocalConfig, logger *structs.Logge
 				// Top-level-only mode: directories are neither listed nor entered.
 				return filepath.SkipDir
 			}
-			dir := structs.ToFile(currentPath, d.Name(), -1, "")
+			dir := model.ToFile(currentPath, d.Name(), -1, "")
 			dir.RelPath = rel
 			dir.IsDir = true
 			foundFiles = append(foundFiles, dir)
@@ -77,7 +77,7 @@ func LocalCollector(path string, attrs config.LocalConfig, logger *structs.Logge
 				logger.Warning("Warning: could not get info for file %s: %v", currentPath, err)
 				return nil
 			}
-			file := structs.ToFile(currentPath, d.Name(), info.Size(), "")
+			file := model.ToFile(currentPath, d.Name(), info.Size(), "")
 			file.RelPath = rel
 			foundFiles = append(foundFiles, file)
 		}

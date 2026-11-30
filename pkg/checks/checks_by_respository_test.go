@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -30,15 +30,15 @@ func TestIsReadme(t *testing.T) {
 	names := []string{"readme.md", "readme.txt"}
 	tests := []struct {
 		name     string
-		file     structs.File
+		file     model.File
 		expected bool
 	}{
-		{"Test with readme.md", structs.File{Name: "readme.md"}, true},
-		{"Test with readme.txt", structs.File{Name: "readme.txt"}, true},
-		{"Test with README.MD", structs.File{Name: "README.MD"}, true},
-		{"Test with README.TXT", structs.File{Name: "README.TXT"}, true},
-		{"Test with other file", structs.File{Name: "otherfile.txt"}, false},
-		{"Test with empty file name", structs.File{Name: ""}, false},
+		{"Test with readme.md", model.File{Name: "readme.md"}, true},
+		{"Test with readme.txt", model.File{Name: "readme.txt"}, true},
+		{"Test with README.MD", model.File{Name: "README.MD"}, true},
+		{"Test with README.TXT", model.File{Name: "README.TXT"}, true},
+		{"Test with other file", model.File{Name: "otherfile.txt"}, false},
+		{"Test with empty file name", model.File{Name: ""}, false},
 	}
 
 	for _, tt := range tests {
@@ -52,7 +52,7 @@ func TestIsReadme(t *testing.T) {
 }
 
 func TestHasReadme_ConfiguredNames(t *testing.T) {
-	repo := structs.Repository{Files: []structs.File{
+	repo := model.Repository{Files: []model.File{
 		{Name: "README.rst"},
 		{Name: "data.csv"},
 	}}
@@ -84,13 +84,13 @@ func TestReadMeContainsTOC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			files := []structs.File{{Name: "file1.txt"}, {Name: "file2.txt"}}
+			files := []model.File{{Name: "file1.txt"}, {Name: "file2.txt"}}
 			if tt.readme != "" {
-				files = append([]structs.File{{Name: "readme.md", Path: tempFile(t, []byte(tt.readme))}}, files...)
+				files = append([]model.File{{Name: "readme.md", Path: tempFile(t, []byte(tt.readme))}}, files...)
 			}
 
 			var got []string
-			for _, m := range runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), structs.Repository{Files: files}) {
+			for _, m := range runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: files}) {
 				got = append(got, m.Content)
 			}
 			assert.Equal(t, tt.want, got)
@@ -137,12 +137,12 @@ func TestReadMeContainsTOCMissingList(t *testing.T) {
 			// The readme names no file, so every one of them is missing.
 			readmePath := filepath.Join(t.TempDir(), "readme.md")
 			testkit.WriteFile(t, readmePath, []byte("# Table of Contents\n"))
-			files := []structs.File{{Name: "readme.md", Path: readmePath}}
+			files := []model.File{{Name: "readme.md", Path: readmePath}}
 			for _, name := range tt.files {
-				files = append(files, structs.File{Name: name})
+				files = append(files, model.File{Name: name})
 			}
 
-			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), structs.Repository{Files: files})
+			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: files})
 
 			if len(result) != 1 {
 				t.Fatalf("expected exactly 1 message, got %d: %+v", len(result), result)
@@ -168,9 +168,9 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			readmePath := filepath.Join(t.TempDir(), "readme.md")
 			testkit.WriteFile(t, readmePath, []byte(tt.readme))
-			files := []structs.File{{Name: "readme.md", Path: readmePath}, {Name: ".gitignore"}}
+			files := []model.File{{Name: "readme.md", Path: readmePath}, {Name: ".gitignore"}}
 
-			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), structs.Repository{Files: files})
+			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: files})
 
 			var got []string
 			for _, m := range result {
@@ -186,7 +186,7 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
 	readmePath := filepath.Join(t.TempDir(), "readme.md")
 	testkit.WriteFile(t, readmePath, []byte("file1.txt is described here"))
-	repository := structs.Repository{Files: []structs.File{
+	repository := model.Repository{Files: []model.File{
 		{Name: "readme.md", Path: readmePath},
 		{Name: "file1.txt"},
 		{Name: "file2.txt"},
@@ -200,7 +200,7 @@ func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
 	if len(result) != 1 || !result[0].Skipped || result[0].Transient || result[0].Content != want {
 		t.Fatalf("want one cached skip %q, got %+v", want, result)
 	}
-	if src, ok := result[0].Source.(structs.File); !ok || src.Path != readmePath {
+	if src, ok := result[0].Source.(model.File); !ok || src.Path != readmePath {
 		t.Errorf("expected File source with path %q, got %+v", readmePath, result[0].Source)
 	}
 }
@@ -214,7 +214,7 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 		t.Fatalf("Failed to create directory at readme path: %v", err)
 	}
 
-	repository := structs.Repository{Files: []structs.File{
+	repository := model.Repository{Files: []model.File{
 		{Name: "readme.md", Path: readmePath},
 		{Name: "file1.txt"},
 	}}
@@ -233,7 +233,7 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 	if result[0].Content != "Skipped table-of-contents check: the ReadMe could not be read." {
 		t.Errorf("unexpected skip reason: %q", result[0].Content)
 	}
-	if src, ok := result[0].Source.(structs.File); !ok || src.Path != readmePath {
+	if src, ok := result[0].Source.(model.File); !ok || src.Path != readmePath {
 		t.Errorf("expected File source with path %q, got %+v; a Repository source would leave the skip anonymous downstream", readmePath, result[0].Source)
 	}
 }
@@ -241,7 +241,7 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 // TestReadMeContainsTOCReadFailureIsTransient: a ReadMe whose read fails is
 // acknowledged the same way, but not cached - the next read may succeed.
 func TestReadMeContainsTOCReadFailureIsTransient(t *testing.T) {
-	repository := structs.Repository{Files: []structs.File{
+	repository := model.Repository{Files: []model.File{
 		{Name: "readme.md", Path: failingReadPath(t)},
 		{Name: "file1.txt"},
 	}}
@@ -277,7 +277,7 @@ func TestPackageReadme(t *testing.T) {
 	const noReadme = "No ReadMe file at the top level of the repository."
 
 	t.Run("nested readme only", func(t *testing.T) {
-		repo := structs.Repository{Files: []structs.File{
+		repo := model.Repository{Files: []model.File{
 			{Name: "data.csv", RelPath: "data.csv"},
 			{Name: "README.md", RelPath: "lib/README.md", Path: nestedPath},
 		}}
@@ -290,7 +290,7 @@ func TestPackageReadme(t *testing.T) {
 	})
 
 	t.Run("top-level readme wins over a later nested one", func(t *testing.T) {
-		repo := structs.Repository{Files: []structs.File{
+		repo := model.Repository{Files: []model.File{
 			{Name: "README.md", RelPath: "README.md", Path: topPath},
 			{Name: "data.csv", RelPath: "data.csv"},
 			{Name: "lib", RelPath: "lib", IsDir: true},
@@ -305,7 +305,7 @@ func TestPackageReadme(t *testing.T) {
 	})
 
 	t.Run("last of several top-level readmes wins", func(t *testing.T) {
-		repo := structs.Repository{Files: []structs.File{
+		repo := model.Repository{Files: []model.File{
 			{Name: "README.md", RelPath: "README.md", Path: topPath},
 			{Name: "readme.txt", RelPath: "readme.txt", Path: otherTopPath},
 			{Name: "lib", RelPath: "lib", IsDir: true},
@@ -318,7 +318,7 @@ func TestPackageReadme(t *testing.T) {
 	})
 
 	t.Run("directory named readme", func(t *testing.T) {
-		repo := structs.Repository{Files: []structs.File{
+		repo := model.Repository{Files: []model.File{
 			{Name: "readme.md", RelPath: "readme.md", Path: dir, IsDir: true},
 			{Name: "data.csv", RelPath: "data.csv"},
 		}}
@@ -331,7 +331,7 @@ func TestPackageReadme(t *testing.T) {
 	})
 
 	t.Run("directory named readme with a readme inside", func(t *testing.T) {
-		repo := structs.Repository{Files: []structs.File{
+		repo := model.Repository{Files: []model.File{
 			{Name: "readme.md", RelPath: "readme.md", Path: dir, IsDir: true},
 			{Name: "README.md", RelPath: "readme.md/README.md", Path: nestedPath},
 			{Name: "data.csv", RelPath: "data.csv"},
@@ -347,9 +347,9 @@ func TestPackageReadme(t *testing.T) {
 	t.Run("CKAN resource is top level", func(t *testing.T) {
 		// A file built by ToFileWithDisplay, as the CKAN collector does, has the
 		// resource name as RelPath and so counts as top level.
-		readme := structs.ToFileWithDisplay(otherTopPath, "readme.txt", "readme.txt", 0, "", "")
-		data := structs.ToFileWithDisplay(filepath.Join(dir, "data.csv"), "data.csv", "data.csv", 0, "", "")
-		repo := structs.Repository{Files: []structs.File{readme, data}}
+		readme := model.ToFileWithDisplay(otherTopPath, "readme.txt", "readme.txt", 0, "", "")
+		data := model.ToFileWithDisplay(filepath.Join(dir, "data.csv"), "data.csv", "data.csv", 0, "", "")
+		repo := model.Repository{Files: []model.File{readme, data}}
 		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); msgs != nil {
 			t.Errorf("a CKAN readme resource satisfies HasReadme, got %+v", msgs)
 		}

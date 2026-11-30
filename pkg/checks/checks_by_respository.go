@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 /*
@@ -66,7 +66,7 @@ func bindHasReadme(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 	return &BoundRule{
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
-		applyRepo: func(_ context.Context, repository structs.Repository, _ *Batch, _ *selector.Selector) []structs.Message {
+		applyRepo: func(_ context.Context, repository model.Repository, _ *Batch, _ *selector.Selector) []model.Message {
 			return hasReadme(repository, names)
 		},
 	}, nil
@@ -80,7 +80,7 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 	return &BoundRule{
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
-		applyRepo: func(_ context.Context, repository structs.Repository, batch *Batch, _ *selector.Selector) []structs.Message {
+		applyRepo: func(_ context.Context, repository model.Repository, batch *Batch, _ *selector.Selector) []model.Message {
 			return readMeContainsTOC(repository, names, batch.maxContentScan, batch.logger)
 		},
 	}, nil
@@ -88,7 +88,7 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 
 // isReadMe reports whether file's name matches one of the readme names
 // (case-insensitive, full-filename match).
-func isReadMe(file structs.File, names []string) bool {
+func isReadMe(file model.File, names []string) bool {
 	lower := strings.ToLower(file.Name)
 	for _, name := range names {
 		if lower == strings.ToLower(name) {
@@ -101,8 +101,8 @@ func isReadMe(file structs.File, names []string) bool {
 // packageReadme returns the readme file at the top level of the package (no
 // "/" in its RelPath), the last in list order if there are several; a readme
 // in a subfolder or a directory never counts.
-func packageReadme(files []structs.File, names []string) (structs.File, bool) {
-	var readme structs.File
+func packageReadme(files []model.File, names []string) (model.File, bool) {
+	var readme model.File
 	found := false
 	for _, file := range files {
 		if file.IsDir || strings.Contains(file.RelPath, "/") || !isReadMe(file, names) {
@@ -114,17 +114,17 @@ func packageReadme(files []structs.File, names []string) (structs.File, bool) {
 }
 
 // Readme File is part of the package
-func hasReadme(repository structs.Repository, names []string) []structs.Message {
+func hasReadme(repository model.Repository, names []string) []model.Message {
 	if _, ok := packageReadme(repository.Files, names); ok {
 		return nil
 	}
-	return []structs.Message{{Content: "No ReadMe file at the top level of the repository.", Source: repository}}
+	return []model.Message{{Content: "No ReadMe file at the top level of the repository.", Source: repository}}
 }
 
 // readMeContainsTOC reports the package files whose names the top-level readme
 // does not mention; a readme it cannot read is reported to logger. A readme
 // over maxContentScan bytes is not read, like any other content.
-func readMeContainsTOC(repository structs.Repository, names []string, maxContentScan int64, logger *structs.Logger) []structs.Message {
+func readMeContainsTOC(repository model.Repository, names []string, maxContentScan int64, logger *model.Logger) []model.Message {
 	// if no readme, the check is not applicable
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {
@@ -134,7 +134,7 @@ func readMeContainsTOC(repository structs.Repository, names []string, maxContent
 	// A stat error is left to the read below, which reports it.
 	if info, err := os.Stat(readmeFile.Path); err == nil && info.Size() > maxContentScan {
 		reason := fmt.Sprintf("Skipped table-of-contents check: ReadMe file size (%d bytes) exceeds maximum (%d bytes).", info.Size(), maxContentScan)
-		return []structs.Message{structs.Skip(readmeFile, reason)}
+		return []model.Message{model.Skip(readmeFile, reason)}
 	}
 
 	// read the content of the readme file
@@ -143,9 +143,9 @@ func readMeContainsTOC(repository structs.Repository, names []string, maxContent
 	if err != nil {
 		logger.FileWarningOf(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
 		reason := "Skipped table-of-contents check: the ReadMe could not be read."
-		skip := structs.Skip(readmeFile, reason)
+		skip := model.Skip(readmeFile, reason)
 		skip.Transient = readers.IsTransientReadError(err)
-		return []structs.Message{skip}
+		return []model.Message{skip}
 	}
 
 	missing_files := []string{}
@@ -173,7 +173,7 @@ func readMeContainsTOC(repository structs.Repository, names []string, maxContent
 		if extra > 0 {
 			message += fmt.Sprintf(" +%d more", extra)
 		}
-		return []structs.Message{{Content: message, Source: repository}}
+		return []model.Message{{Content: message, Source: repository}}
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-package structs
+package model
 
 // Source identifies what a Message refers to: a File, a Repository or a
 // *metadata.Entity.

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // The rule-fanout benchmarks: one keyword parameter set versus three, over the
@@ -112,11 +112,11 @@ func benchTextBody() []byte {
 	return []byte(b.String())
 }
 
-func benchTextFile(b *testing.B) structs.File {
+func benchTextFile(b *testing.B) model.File {
 	b.Helper()
 	path := filepath.Join(b.TempDir(), "measurements.txt")
 	testkit.WriteFile(b, path, benchTextBody())
-	return structs.ToFile(path, "measurements.txt", -1, "")
+	return model.ToFile(path, "measurements.txt", -1, "")
 }
 
 // benchArchiveMembers is the member count the archive gates are stated against.
@@ -124,7 +124,7 @@ const benchArchiveMembers = 1000
 
 // benchArchiveFile writes a zip of benchArchiveMembers small text members, one
 // in five carrying a keyword hit.
-func benchArchiveFile(b *testing.B) structs.File {
+func benchArchiveFile(b *testing.B) model.File {
 	b.Helper()
 	body := "station report, 240 bytes of otherwise unremarkable text about the sampling campaign and its instruments; " +
 		"the numbers below are placeholders for the real series and exist only to give the scanner something to read.\n"
@@ -143,11 +143,11 @@ func benchArchiveFile(b *testing.B) structs.File {
 		members = append(members, testkit.Member{name, content})
 	}
 	path := testkit.WriteZip(b, filepath.Join(b.TempDir(), "campaign.zip"), members...)
-	return structs.ToFile(path, "campaign.zip", -1, "")
+	return model.ToFile(path, "campaign.zip", -1, "")
 }
 
 // benchPDFFile writes a five-page PDF, one hit per keyword group.
-func benchPDFFile(b *testing.B) structs.File {
+func benchPDFFile(b *testing.B) model.File {
 	b.Helper()
 	filler := strings.Repeat("sampling campaign report text with several words ", 12)
 	data := testkit.PDF(
@@ -159,7 +159,7 @@ func benchPDFFile(b *testing.B) structs.File {
 	)
 	path := filepath.Join(b.TempDir(), "report.pdf")
 	testkit.WriteFile(b, path, data)
-	return structs.ToFile(path, "report.pdf", -1, "")
+	return model.ToFile(path, "report.pdf", -1, "")
 }
 
 func benchmarkIsFreeOfKeywords(b *testing.B, ruleCount int) {
@@ -183,7 +183,7 @@ func BenchmarkIsFreeOfKeywordsRules3(b *testing.B) { benchmarkIsFreeOfKeywords(b
 // streamChunkSize streaming threshold, so the keyword scan takes the chunked
 // path instead of the whole-file one. nonASCII plants a valid UTF-8 'ä' every
 // ~100 KiB, so every chunk leaves the ASCII fast path of the lowercasing step.
-func benchStreamFile(b *testing.B, size int, nonASCII bool) structs.File {
+func benchStreamFile(b *testing.B, size int, nonASCII bool) model.File {
 	b.Helper()
 	body := benchTextBody()
 	var buf bytes.Buffer
@@ -199,7 +199,7 @@ func benchStreamFile(b *testing.B, size int, nonASCII bool) structs.File {
 	}
 	path := filepath.Join(b.TempDir(), "series.txt")
 	testkit.WriteFile(b, path, buf.Bytes())
-	return structs.ToFile(path, "series.txt", -1, "")
+	return model.ToFile(path, "series.txt", -1, "")
 }
 
 // benchmarkIsFreeOfKeywordsStream is the gate on the STREAMED acquisition: the
@@ -466,18 +466,18 @@ const (
 	benchNameFindings = benchNameFiles / 5
 )
 
-// benchNameFileSet builds names, not files: a name check reads structs.File and
+// benchNameFileSet builds names, not files: a name check reads model.File and
 // never the disk.
-func benchNameFileSet() []structs.File {
+func benchNameFileSet() []model.File {
 	exts := [...]string{"csv", "txt", "xlsx", "md"}
 	sites := [...]string{"lake_zurich", "greifensee", "sempachersee", "hallwilersee"}
-	files := make([]structs.File, benchNameFiles)
+	files := make([]model.File, benchNameFiles)
 	for i := range files {
 		name := fmt.Sprintf("%s_profile_%04d.%s", sites[i%len(sites)], i, exts[i%len(exts)])
 		if i%5 == 0 {
 			name = fmt.Sprintf("messwerte_grösse_%s_%04d.%s", sites[i%len(sites)], i, exts[i%len(exts)])
 		}
-		files[i] = structs.File{Name: name, Path: "/data/" + name, RelPath: name}
+		files[i] = model.File{Name: name, Path: "/data/" + name, RelPath: name}
 	}
 	return files
 }
@@ -535,7 +535,7 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 		testkit.Member{"big_a.txt", strings.Repeat("x", 4096)},
 		testkit.Member{"big_b.txt", strings.Repeat("y", 4096)},
 	)
-	archive := structs.ToFile(path, "budget.zip", -1, "")
+	archive := model.ToFile(path, "budget.zip", -1, "")
 
 	// A member cap of 1KB leaves the two big members unscanned, so the iterator
 	// records one skip acknowledgement each - the per-archive budget made

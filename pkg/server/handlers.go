@@ -13,13 +13,13 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/analysis"
 	"github.com/eawag-rdm/pc/internal/ckan"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	"github.com/eawag-rdm/pc/pkg/output/report"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // maxAnalyzeBodyBytes caps the request body. The body is a tiny JSON object
@@ -426,7 +426,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// The run's diagnostics. The CKAN calls report to none: logCKANOutcome
 	// logs package_show's outcome, and the freshness probe logs its own
 	// probe_result.
-	scanLog := &structs.Logger{}
+	scanLog := &model.Logger{}
 
 	// The package data comes from ONE call: package_show. Its outcome (a
 	// MalformedResourceError, a structured ckan.Error, the
@@ -459,7 +459,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		}
 	}
 
-	var files []structs.File
+	var files []model.File
 	if err == nil {
 		// File mapping + local path resolution work from the fetched document
 		// (no further CKAN calls), as does the metadata mapping below; the
@@ -507,9 +507,9 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	soft := h.convertScanDiagnostics(ctx, packageID, res.Diagnostics)
 	messages = append(messages, soft...)
 	// res.Transient covers the run's messages. The acknowledgements above are
-	// built with structs.Skip, which never sets Transient today; the OR keeps
+	// built with model.Skip, which never sets Transient today; the OR keeps
 	// the cache gate correct if one ever does.
-	transient := res.Transient || structs.AnyTransient(soft)
+	transient := res.Transient || model.AnyTransient(soft)
 
 	rep := report.Build(messages, nil, files, res.PDFFiles, h.rules, time.Now())
 	jsonResult, err := jsonformatter.RenderCompact(rep)
@@ -632,23 +632,23 @@ const unscannedReason = "The file could not be fully scanned."
 // identified by its File (path, and member path inside an archive), so two
 // files of one name get one acknowledgement each; a diagnostic that carries
 // only a display name is identified by that name. Subject-less diagnostics
-// (CKAN/transport/config notes) are log-only - see structs.Diagnostic for that
+// (CKAN/transport/config notes) are log-only - see model.Diagnostic for that
 // protocol.
 //
 // diags comes from analysis.Run: the run's whole diagnostic set.
-func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, diags []structs.Diagnostic) []structs.Message {
+func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, diags []model.Diagnostic) []model.Message {
 	if len(diags) == 0 {
 		return nil
 	}
 	type fileID struct{ path, member, name string }
-	var soft []structs.Message
+	var soft []model.Message
 	seen := make(map[fileID]struct{}, len(diags))
 	for _, d := range diags {
 		level := slog.LevelWarn
 		switch d.Level {
-		case structs.DiagError:
+		case model.DiagError:
 			level = slog.LevelError
-		case structs.DiagInfo:
+		case model.DiagInfo:
 			level = slog.LevelInfo
 		}
 		h.logger.LogAttrs(ctx, level, "scan_diagnostic",
@@ -662,7 +662,7 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 		}
 		// A file known by its display name alone: the name stands in for its
 		// path too, which keeps two such files apart in the report.
-		id, source := fileID{name: d.Subject}, structs.File{Path: d.Subject, Name: d.Subject, RelPath: d.Subject}
+		id, source := fileID{name: d.Subject}, model.File{Path: d.Subject, Name: d.Subject, RelPath: d.Subject}
 		if d.File != nil {
 			id, source = fileID{path: d.File.Path}, *d.File
 			if d.File.ArchiveName != "" {
@@ -673,7 +673,7 @@ func (h *Handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 			continue
 		}
 		seen[id] = struct{}{}
-		skip := structs.Skip(source, unscannedReason)
+		skip := model.Skip(source, unscannedReason)
 		skip.TestName = "Readability"
 		soft = append(soft, skip)
 	}

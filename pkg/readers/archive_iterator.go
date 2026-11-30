@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // ArchiveLimits carries the effective per-archive unpacking limits (derive via
@@ -93,7 +93,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // ends the walk before the next PDF or OOXML member is extracted, while the
 // member walk at large is the caller's to stop. The walk's diagnostics go to
 // logger.
-func WalkArchive(ctx context.Context, logger *structs.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector, names *structs.ArchiveNameCollector, yield func(Member) bool) []Skip {
+func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *selector.Selector, names *model.ArchiveNameCollector, yield func(Member) bool) []Skip {
 	w := newWalker(ctx, logger, archive, lim, admit)
 	w.walk(names, yield)
 	return w.skips
@@ -102,8 +102,8 @@ func WalkArchive(ctx context.Context, logger *structs.Logger, archive structs.Fi
 // walker is one walk over one archive, on one goroutine.
 type walker struct {
 	ctx     context.Context
-	logger  *structs.Logger // the run's diagnostics
-	archive structs.File    // as collected; the walk's diagnostics name it
+	logger  *model.Logger // the run's diagnostics
+	archive model.File    // as collected; the walk's diagnostics name it
 	lim     ArchiveLimits
 	yield   func(Member) bool
 	stop    bool // yield returned false, or a cancelled ctx was seen
@@ -132,8 +132,8 @@ type walker struct {
 	ooxmlCharged int64
 	ooxmlAck     bool
 
-	counter *countingReader               // tar.gz: bounds decompressed bytes; nil otherwise
-	names   *structs.ArchiveNameCollector // a claimed fill, open until the end of the archive; nil otherwise
+	counter *countingReader             // tar.gz: bounds decompressed bytes; nil otherwise
+	names   *model.ArchiveNameCollector // a claimed fill, open until the end of the archive; nil otherwise
 	skips   []Skip
 
 	// sniff is per-member scratch for content-type detection; sniffLen is how
@@ -143,7 +143,7 @@ type walker struct {
 	sniffLen int
 }
 
-func newWalker(ctx context.Context, logger *structs.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector) *walker {
+func newWalker(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *selector.Selector) *walker {
 	if admit != nil && admit.Unfiltered() {
 		admit = nil
 	}
@@ -151,7 +151,7 @@ func newWalker(ctx context.Context, logger *structs.Logger, archive structs.File
 		baseName: admit != nil && admit.Subject() == selector.SubjectName}
 }
 
-func (w *walker) walk(names *structs.ArchiveNameCollector, yield func(Member) bool) {
+func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool) {
 	w.yield = yield
 	switch kind := archiveKindOf(w.archive.Name); kind {
 	case archiveZip:
@@ -278,7 +278,7 @@ func (w *walker) emit(name string, content []byte, extracted bool) {
 }
 
 // tar opens a tar or tar.gz archive and walks its stream.
-func (w *walker) tar(gz bool, names *structs.ArchiveNameCollector) {
+func (w *walker) tar(gz bool, names *model.ArchiveNameCollector) {
 	file, err := os.Open(w.archive.Path)
 	if err != nil {
 		what := "opening tar file"
@@ -353,7 +353,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		// there, and which dispatch rewrites on the collected members before
 		// running any check over them.
 		if w.names != nil {
-			w.names.Note(structs.NewMember(structs.File{Path: w.archive.Path, Name: w.archive.Name}, header.Name, header.Size))
+			w.names.Note(model.NewMember(model.File{Path: w.archive.Path, Name: w.archive.Name}, header.Name, header.Size))
 		}
 
 		// Ack precedence: name filter (silent) -> nameless -> size -> memory.

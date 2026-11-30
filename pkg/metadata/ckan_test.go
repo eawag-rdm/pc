@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/ckan"
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 )
 
 func loadResult(t *testing.T, file string) *ckan.Package {
@@ -26,7 +26,7 @@ func loadResult(t *testing.T, file string) *ckan.Package {
 	return doc.Result
 }
 
-func countByTest(msgs []structs.Message) map[string]int {
+func countByTest(msgs []model.Message) map[string]int {
 	out := map[string]int{}
 	for _, m := range msgs {
 		out[m.TestName]++

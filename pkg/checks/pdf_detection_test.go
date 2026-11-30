@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed
@@ -25,11 +25,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func writePDFFixture(t *testing.T, data []byte) structs.File {
+func writePDFFixture(t *testing.T, data []byte) model.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "doc.pdf")
 	testkit.WriteFile(t, path, data)
-	return structs.File{Path: path, Name: "doc.pdf"}
+	return model.File{Path: path, Name: "doc.pdf"}
 }
 
 // TestTopLevelPDFReportsLikeTextFile: a top-level PDF is reported like a text
@@ -164,11 +164,11 @@ func TestMisnamedTextPDFFallsBack(t *testing.T) {
 
 // packageArchive writes members as package.<format> ("zip", "tar" or
 // "tar.gz") and returns it as the archive the walk is handed.
-func packageArchive(t *testing.T, format string, members ...testkit.Member) structs.File {
+func packageArchive(t *testing.T, format string, members ...testkit.Member) model.File {
 	t.Helper()
 	name := "package." + format
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), name), testkit.Archive(t, format, members...))
-	return structs.File{Path: path, Name: name, IsArchive: true}
+	return model.File{Path: path, Name: name, IsArchive: true}
 }
 
 func TestKeywordDetectedInArchivedPDF(t *testing.T) {
@@ -184,7 +184,7 @@ func TestKeywordDetectedInArchivedPDF(t *testing.T) {
 				if m.Skipped {
 					continue
 				}
-				src, ok := m.Source.(structs.File)
+				src, ok := m.Source.(model.File)
 				if !ok {
 					continue
 				}

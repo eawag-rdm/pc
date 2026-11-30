@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"sync"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // scanNameUnsafe matches the characters a temp file name does not keep. What
@@ -308,11 +308,11 @@ type secretGate struct {
 // repository phase applies before it stages a file: not a directory, admitted
 // by the rule's selector, and within its size limit - measured on disk, as
 // that phase measures it.
-func (st *secretStage) admits(f structs.File) bool {
+func (st *secretStage) admits(f model.File) bool {
 	if f.IsDir || len(st.gates) == 0 {
 		return false
 	}
-	size := structs.GetFileSize(f.Path)
+	size := model.GetFileSize(f.Path)
 	var subjects Subjects
 	subjects.Set(f)
 	for i := range st.gates {
@@ -342,7 +342,7 @@ func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stage
 // limits - and some secrets rule reads f. The record counts as finished only
 // when the caller had not cancelled: a cancelled extraction may have stopped
 // short, and the repository phase then extracts the file itself.
-func (s *Session) stageText(ctx context.Context, batch *Batch, f structs.File, text fileText, skips []readers.Skip) {
+func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []readers.Skip) {
 	s.extractions.Add(1)
 	st := s.stage
 	if batch.limits != st.limits || !st.admits(f) {
@@ -360,7 +360,7 @@ func (s *Session) stageText(ctx context.Context, batch *Batch, f structs.File, t
 // copy with the extraction's skips, the skips alone when there is no text,
 // and nothing but the loss when the spool has failed or the write fails - the
 // skips then speak of a scan that never happened.
-func (s *Session) writeText(rec *stagedFile, f structs.File, text fileText, skips []readers.Skip) {
+func (s *Session) writeText(rec *stagedFile, f model.File, text fileText, skips []readers.Skip) {
 	switch {
 	case s.spool.failed():
 		rec.lost = true
@@ -417,7 +417,7 @@ func (s *Session) newArchiveStage(rec *stagedFile) *archiveStage {
 // side that wants every member - and some secrets rule reads f. Once the
 // spool has failed the archive is lost from the start, as the secrets scan
 // would not walk it.
-func (s *Session) stageArchive(batch *Batch, f structs.File) *archiveStage {
+func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
 	s.walks.Add(1)
 	st := s.stage
 	if batch.limits != st.limits || !st.wantsAllMembers || (batch.admit != nil && !batch.admit.Unfiltered()) || !st.admits(f) {
@@ -472,10 +472,10 @@ func (a *archiveStage) end(ctx context.Context, skips []readers.Skip) {
 // copies written to the run's spool, in the order the scan staged them.
 type scanInput struct {
 	run    *Session
-	logger *structs.Logger // the run's diagnostics
-	files  []structs.File  // the rule's files, in repository order: stagedItem.file indexes them
-	inputs []stagedItem    // what the scanner is handed, in order
-	index  map[string]int  // the path of each input -> its position in inputs
+	logger *model.Logger  // the run's diagnostics
+	files  []model.File   // the rule's files, in repository order: stagedItem.file indexes them
+	inputs []stagedItem   // what the scanner is handed, in order
+	index  map[string]int // the path of each input -> its position in inputs
 
 	// lost counts what the spool's failure left unscanned, one per file:
 	// each top-level file whose copy was not written, or that was not
@@ -489,9 +489,9 @@ type scanInput struct {
 // unscanned; ok is false when it left nothing. It is about the repository and
 // Transient: a retry may find the disk writable again, so the result must not
 // be cached. Its log line names no file, so the server adds no per-file note.
-func (in *scanInput) lostMessage() (structs.Message, bool) {
+func (in *scanInput) lostMessage() (model.Message, bool) {
 	if in.lost == 0 {
-		return structs.Message{}, false
+		return model.Message{}, false
 	}
 	sp := in.run.spool
 	cause, err := "a temporary copy could not be written", sp.writeErr()
@@ -503,7 +503,7 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 	if in.lost == 1 {
 		verb = "was"
 	}
-	m := structs.Skip(structs.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %s %s not scanned.", cause, fileCount(in.lost), verb))
+	m := model.Skip(model.Repository{}, fmt.Sprintf("Secrets scan incomplete: %s; %s %s not scanned.", cause, fileCount(in.lost), verb))
 	m.Transient = true
 	return m, true
 }
@@ -513,7 +513,7 @@ func (in *scanInput) lostMessage() (structs.Message, bool) {
 // the secrets scan. ok is false when a copy of it is already in this input:
 // the file then shares its path with one staged before it, and is staged on
 // its own.
-func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []structs.Message, ok bool) {
+func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok bool) {
 	for _, item := range rec.items {
 		if _, seen := in.index[item.path]; seen {
 			return nil, false
@@ -570,11 +570,11 @@ func (in *scanInput) paths() []string {
 
 // source returns the File a finding in input pos is reported against: the
 // file itself, or the member it was copied from.
-func (in *scanInput) source(pos int) structs.File {
+func (in *scanInput) source(pos int) model.File {
 	item := in.inputs[pos]
 	f := in.files[item.file]
 	if item.member == "" {
 		return f
 	}
-	return structs.NewMember(f, item.member, item.size)
+	return model.NewMember(f, item.member, item.size)
 }

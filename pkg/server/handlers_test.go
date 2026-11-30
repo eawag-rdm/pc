@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // TestMain hands over to the PDF worker loop when this binary was re-executed
@@ -913,11 +913,11 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 			def := checks.CheckDef{
 				Name:   "skipRepo",
 				Scopes: checks.ScopesOf(checks.ScopeRepository),
-				RunRepository: func(_ context.Context, repo structs.Repository, _ *checks.Batch, _ []*checks.BoundRule) []structs.Message {
+				RunRepository: func(_ context.Context, repo model.Repository, _ *checks.Batch, _ []*checks.BoundRule) []model.Message {
 					mu.Lock()
 					runs++
 					mu.Unlock()
-					return []structs.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: tt.transient}}
+					return []model.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: tt.transient}}
 				},
 			}
 			plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{

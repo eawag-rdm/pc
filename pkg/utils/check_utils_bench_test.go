@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // benchFilterConfig is the filter workload: two of the six file checks carry
@@ -46,12 +46,12 @@ func benchUnfilteredConfig() config.Config {
 }
 
 // benchFilterFiles returns n files whose names hit both sides of every pattern.
-func benchFilterFiles(n int) []structs.File {
+func benchFilterFiles(n int) []model.File {
 	exts := [...]string{"txt", "png", "csv", "bin"}
-	files := make([]structs.File, n)
+	files := make([]model.File, n)
 	for i := range files {
 		name := fmt.Sprintf("file_%04d.%s", i, exts[i%len(exts)])
-		files[i] = structs.File{Name: name, Path: "/data/" + name, RelPath: name}
+		files[i] = model.File{Name: name, Path: "/data/" + name, RelPath: name}
 	}
 	return files
 }
@@ -125,7 +125,7 @@ func BenchmarkFilterChecksForFiles(b *testing.B) {
 	// - from either gate - fails here.
 	foldsCase := func(name string, want bool) {
 		var subjects checks.Subjects
-		subjects.Set(structs.File{Name: name, Path: "/data/" + name, RelPath: name})
+		subjects.Set(model.File{Name: name, Path: "/data/" + name, RelPath: name})
 		got := true
 		for _, entry := range folded {
 			for _, rule := range entry.Rules {

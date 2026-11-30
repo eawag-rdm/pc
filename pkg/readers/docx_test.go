@@ -12,12 +12,12 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestReadDOCXFile(t *testing.T) {
-	xlsxFile := structs.File{Path: "../../testdata/test.docx", Name: "test.docx", Size: 0, Suffix: ".docx"}
+	xlsxFile := model.File{Path: "../../testdata/test.docx", Name: "test.docx", Size: 0, Suffix: ".docx"}
 	content, _, _, err := ReadDOCXFile(xlsxFile, testOOXMLLimits)
 	if err != nil {
 		t.Fatalf("Failed to read XLSX file: %v", err)

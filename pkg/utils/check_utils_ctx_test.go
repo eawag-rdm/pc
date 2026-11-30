@@ -9,21 +9,21 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // writeTempFiles creates n small real files so the file checks have something
-// to stat/read, and returns them as structs.File values.
-func writeTempFiles(t *testing.T, n int) []structs.File {
+// to stat/read, and returns them as model.File values.
+func writeTempFiles(t *testing.T, n int) []model.File {
 	t.Helper()
 	dir := t.TempDir()
-	files := make([]structs.File, 0, n)
+	files := make([]model.File, 0, n)
 	for i := 0; i < n; i++ {
 		path := filepath.Join(dir, "file"+string(rune('a'+i))+".txt")
 		testkit.WriteFile(t, path, []byte("hello"))
-		files = append(files, structs.File{Name: filepath.Base(path), Path: path})
+		files = append(files, model.File{Name: filepath.Base(path), Path: path})
 	}
 	return files
 }
@@ -37,7 +37,7 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // expired before the checks start
 
-	done := make(chan []structs.Message, 1)
+	done := make(chan []model.Message, 1)
 	go func() {
 		messages, _, _ := ApplyAllChecks(ctx, config.Config{}, compilePlan(t, config.Config{}), files, nil)
 		done <- messages
@@ -63,16 +63,16 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 	// No files are created on disk: the mock check below never opens them, and
 	// dispatch selects on the name alone.
-	files := make([]structs.File, 0, 200)
+	files := make([]model.File, 0, 200)
 	for i := 0; i < 200; i++ {
 		name := fmt.Sprintf("file%03d.txt", i)
-		files = append(files, structs.File{Name: name, Path: filepath.Join("testdata-none", name)})
+		files = append(files, model.File{Name: name, Path: filepath.Join("testdata-none", name)})
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel() // the mock cancels mid-scan; this covers the paths where it does not
 	var run atomic.Int32
-	slow := mockEntry("slow", func(structs.File) []structs.Message {
+	slow := mockEntry("slow", func(model.File) []model.Message {
 		if run.Add(1) == 4 { // cancel once the pool is under way
 			cancel()
 		}
@@ -107,11 +107,11 @@ func TestApplyChecksFilteredByFile_CancelledMidScan_ReturnsPromptly(t *testing.T
 func TestApplyChecksFilteredByFile_PanickingCheck_Parallel(t *testing.T) {
 	files := writeTempFiles(t, 3) // >= 2 files selects the parallel path
 
-	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
+	panicking := mockEntry("panicking", func(model.File) []model.Message {
 		panic("boom: simulated check bug")
 	})
-	healthy := mockEntry("healthy", func(file structs.File) []structs.Message {
-		return []structs.Message{{Content: "healthy ran", Source: file}}
+	healthy := mockEntry("healthy", func(file model.File) []model.Message {
+		return []model.Message{{Content: "healthy ran", Source: file}}
 	})
 
 	messages := applyFileChecks(context.Background(), &diagSink{}, []checks.PlanEntry{panicking, healthy}, files, nil)

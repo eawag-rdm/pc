@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // TestResultValueEquivalence pins the whole point of the diagnostics return:
@@ -23,16 +23,16 @@ func TestResultValueEquivalence(t *testing.T) {
 	dir := t.TempDir()
 	broken := filepath.Join(dir, "broken.zip")
 	testkit.WriteFile(t, broken, []byte("this is not a zip file"))
-	files := []structs.File{{Path: broken, Name: "broken.zip", IsArchive: true}}
+	files := []model.File{{Path: broken, Name: "broken.zip", IsArchive: true}}
 
-	entry := mockEntry("listCheck", func(structs.File) []structs.Message { return nil })
+	entry := mockEntry("listCheck", func(model.File) []model.Message { return nil })
 	sink := &diagSink{}
 	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{}, []checks.PlanEntry{entry}, files)
 
 	diags := sink.drain()
 	found := false
 	for _, d := range diags {
-		if d.Level == structs.DiagWarning && strings.Contains(d.Message, "reading archive file list") {
+		if d.Level == model.DiagWarning && strings.Contains(d.Message, "reading archive file list") {
 			found = true
 			if d.Subject != "broken.zip" {
 				t.Errorf("diagnostic must be tagged with the archive's display name, got %q", d.Subject)
@@ -58,7 +58,7 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	var once sync.Once
-	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
+	panicking := mockEntry("panicking", func(model.File) []model.Message {
 		// Cancel from inside the first check, so the cancellation lands while
 		// the pool is running, then panic to emit a diagnostic.
 		once.Do(cancel)
@@ -90,8 +90,8 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 // MemberNames, so it does not pin the member-name collector.
 func TestDiagSinkDropsMemberNames(t *testing.T) {
 	var sink diagSink
-	file := structs.File{Path: "/scan/a.zip", Name: "a.zip", MemberNames: structs.NewArchiveNameCollector(1)}
-	sink.add(structs.DiagWarning, &file, "x")
+	file := model.File{Path: "/scan/a.zip", Name: "a.zip", MemberNames: model.NewArchiveNameCollector(1)}
+	sink.add(model.DiagWarning, &file, "x")
 	if d := sink.drain(); len(d) != 1 || d[0].File == nil || d[0].File.MemberNames != nil || d[0].File.Path != file.Path {
 		t.Errorf("diagnostics = %+v", d)
 	}
@@ -102,7 +102,7 @@ func TestDiagSinkDropsMemberNames(t *testing.T) {
 
 func TestDiagSinkDrainTransfersOwnership(t *testing.T) {
 	sink := &diagSink{}
-	sink.add(structs.DiagWarning, &structs.File{Name: "a.txt"}, "first")
+	sink.add(model.DiagWarning, &model.File{Name: "a.txt"}, "first")
 	first := sink.drain()
 	if len(first) != 1 || first[0].Message != "first" {
 		t.Fatalf("drain did not return the diagnostic: %v", first)
@@ -117,7 +117,7 @@ func TestDiagSinkDrainTransfersOwnership(t *testing.T) {
 	}
 
 	// And a later add starts a fresh run's worth, invisible to the old owner.
-	sink.add(structs.DiagError, &structs.File{Name: "b.txt"}, "second")
+	sink.add(model.DiagError, &model.File{Name: "b.txt"}, "second")
 	if len(first) != 1 || first[0].Message != "first" {
 		t.Fatalf("drained slice was mutated by a later add: %v", first)
 	}
@@ -138,16 +138,16 @@ func TestDiagnosticsFromParallelArchives(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	var files []structs.File
+	var files []model.File
 	const n = 4
 	for i := range n {
 		name := fmt.Sprintf("broken%d.zip", i)
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte("not a zip file"))
-		files = append(files, structs.File{Path: path, Name: name, IsArchive: true})
+		files = append(files, model.File{Path: path, Name: name, IsArchive: true})
 	}
 
-	entry := mockEntry("listCheck", func(structs.File) []structs.Message { return nil })
+	entry := mockEntry("listCheck", func(model.File) []model.Message { return nil })
 	sink := &diagSink{}
 	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{}, []checks.PlanEntry{entry}, files)
 
@@ -164,10 +164,10 @@ func TestDiagnosticsFromParallelArchives(t *testing.T) {
 // merely that SOME diagnostic came back is not enough: a broken archive fixture
 // also trips the file-list phase, which would mask a member phase that reports
 // nothing at all.
-func assertPanicDiagnostic(t *testing.T, diags []structs.Diagnostic) {
+func assertPanicDiagnostic(t *testing.T, diags []model.Diagnostic) {
 	t.Helper()
 	for _, d := range diags {
-		if d.Level == structs.DiagError && strings.Contains(d.Message, "internal error") {
+		if d.Level == model.DiagError && strings.Contains(d.Message, "internal error") {
 			return
 		}
 	}
@@ -176,7 +176,7 @@ func assertPanicDiagnostic(t *testing.T, diags []structs.Diagnostic) {
 
 // assertPanicSkip fails unless m acknowledges, for reason, that check panicked
 // on source: a non-transient skip, so the result is cached like any verdict.
-func assertPanicSkip(t *testing.T, m structs.Message, check string, source structs.Source, reason string) {
+func assertPanicSkip(t *testing.T, m model.Message, check string, source model.Source, reason string) {
 	t.Helper()
 	if !m.Skipped || m.Transient || m.TestName != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
 		t.Errorf("expected a non-transient skip of %s on %+v, got %+v", check, source, m)
@@ -184,8 +184,8 @@ func assertPanicSkip(t *testing.T, m structs.Message, check string, source struc
 }
 
 // panicSkips returns the skips among messages.
-func panicSkips(messages []structs.Message) []structs.Message {
-	var skips []structs.Message
+func panicSkips(messages []model.Message) []model.Message {
+	var skips []model.Message
 	for _, m := range messages {
 		if m.Skipped {
 			skips = append(skips, m)
@@ -197,7 +197,7 @@ func panicSkips(messages []structs.Message) []structs.Message {
 // panickingPlan is a check that always panics, declared for one scope, so a
 // phase can be driven into its recover path and asked for the diagnostic.
 func panickingPlan(scope checks.Scope) *checks.Plan {
-	entry := mockEntry("panicking", func(structs.File) []structs.Message {
+	entry := mockEntry("panicking", func(model.File) []model.Message {
 		panic("boom: simulated check bug")
 	})
 	entry.Def.Scopes = checks.ScopesOf(scope)
@@ -210,7 +210,7 @@ func panickingPlan(scope checks.Scope) *checks.Plan {
 func TestProgressReturnsDiagnostics(t *testing.T) {
 	files := writeTempFiles(t, 3)
 	_, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
-		panickingPlan(checks.ScopeFile), files, func(structs.Progress) {})
+		panickingPlan(checks.ScopeFile), files, func(model.Progress) {})
 
 	assertPanicDiagnostic(t, diags)
 }
@@ -222,7 +222,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	def := checks.CheckDef{
 		Name:   "panickingRepo",
 		Scopes: checks.ScopesOf(checks.ScopeRepository),
-		RunRepository: func(context.Context, structs.Repository, *checks.Batch, []*checks.BoundRule) []structs.Message {
+		RunRepository: func(context.Context, model.Repository, *checks.Batch, []*checks.BoundRule) []model.Message {
 			panic("boom: simulated repository check bug")
 		},
 	}
@@ -239,7 +239,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	if len(skips) != 1 {
 		t.Fatalf("expected one skip of the panicking repository check, got %v", messages)
 	}
-	assertPanicSkip(t, skips[0], "panickingRepo", structs.Repository{}, checkPanicReason)
+	assertPanicSkip(t, skips[0], "panickingRepo", model.Repository{}, checkPanicReason)
 }
 
 // TestArchiveMemberPhaseReturnsDiagnostics pins the sink threading of the
@@ -249,12 +249,12 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "member.zip")
 	testkit.WriteFile(t, path, []byte("not a zip"))
-	files := []structs.File{{Path: path, Name: "member.zip", IsArchive: true}}
+	files := []model.File{{Path: path, Name: "member.zip", IsArchive: true}}
 
 	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
 		panickingPlan(checks.ScopeArchiveMember), files, nil)
 	assertPanicDiagnostic(t, diags)
-	var skips []structs.Message
+	var skips []model.Message
 	for _, m := range panicSkips(messages) {
 		if m.TestName == "panicking" {
 			skips = append(skips, m)
@@ -270,17 +270,17 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 // check panicking on every member of an archive is acknowledged once, on the
 // archive, while its healthy sibling still runs on every member.
 func TestArchiveFileListPanicSkipsOncePerCheck(t *testing.T) {
-	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
+	panicking := mockEntry("panicking", func(model.File) []model.Message {
 		panic("boom: simulated check bug")
 	})
-	healthy := mockEntry("healthy", func(file structs.File) []structs.Message {
-		return []structs.Message{{Content: "healthy ran", Source: file}}
+	healthy := mockEntry("healthy", func(file model.File) []model.Message {
+		return []model.Message{{Content: "healthy ran", Source: file}}
 	})
-	archive := structs.File{Path: "../../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
+	archive := model.File{Path: "../../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
 
 	sink := &diagSink{}
 	messages := applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{},
-		[]checks.PlanEntry{panicking, healthy}, []structs.File{archive})
+		[]checks.PlanEntry{panicking, healthy}, []model.File{archive})
 	assertPanicDiagnostic(t, sink.drain())
 
 	skips := panicSkips(messages)
@@ -305,14 +305,14 @@ func TestArchiveFileListPanicSkipsOncePerCheck(t *testing.T) {
 func TestArchiveFileListPanicSkipSurvivesCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	panicking := mockEntry("panicking", func(structs.File) []structs.Message {
+	panicking := mockEntry("panicking", func(model.File) []model.Message {
 		cancel()
 		panic("boom: simulated check bug")
 	})
-	archive := structs.File{Path: "../../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
+	archive := model.File{Path: "../../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
 
 	messages := applyChecksFilteredByFileOnArchiveFileList(ctx, &diagSink{}, config.Config{},
-		[]checks.PlanEntry{panicking}, []structs.File{archive})
+		[]checks.PlanEntry{panicking}, []model.File{archive})
 	if skips := panicSkips(messages); len(skips) != 1 {
 		t.Fatalf("expected the panicking check's skip despite the cancel, got %v", messages)
 	}
@@ -329,30 +329,30 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 	// hit it outside any guard.
 	broken := mockEntry("broken", nil)
 	broken.Rules = []*checks.BoundRule{nil}
-	healthy := mockEntry("healthy", func(structs.File) []structs.Message { return nil })
-	memberOnly := mockEntry("memberOnly", func(structs.File) []structs.Message { return nil })
+	healthy := mockEntry("healthy", func(model.File) []model.Message { return nil })
+	memberOnly := mockEntry("memberOnly", func(model.File) []model.Message { return nil })
 
 	tests := []struct {
 		name    string
-		archive structs.File
-		run     func(sink *diagSink, archive structs.File) []structs.Message
+		archive model.File
+		run     func(sink *diagSink, archive model.File) []model.Message
 		want    []string
 	}{
 		{
 			name:    "file-list pass",
-			archive: structs.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", IsArchive: true},
-			run: func(sink *diagSink, archive structs.File) []structs.Message {
+			archive: model.File{Path: "../../testdata/archives/test.zip", Name: "test.zip", IsArchive: true},
+			run: func(sink *diagSink, archive model.File) []model.Message {
 				return applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{},
-					[]checks.PlanEntry{broken, healthy}, []structs.File{archive})
+					[]checks.PlanEntry{broken, healthy}, []model.File{archive})
 			},
 			want: []string{"broken", "healthy"},
 		},
 		{
 			name:    "stream-list pass",
-			archive: structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", IsArchive: true},
-			run: func(sink *diagSink, archive structs.File) []structs.Message {
+			archive: model.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", IsArchive: true},
+			run: func(sink *diagSink, archive model.File) []model.Message {
 				return applyChecksFilteredByFileOnArchive(context.Background(), sink, config.Config{},
-					[]checks.PlanEntry{broken, healthy}, []checks.PlanEntry{healthy, memberOnly}, []structs.File{archive})
+					[]checks.PlanEntry{broken, healthy}, []checks.PlanEntry{healthy, memberOnly}, []model.File{archive})
 			},
 			want: []string{"broken", "healthy", "memberOnly"},
 		},
@@ -367,7 +367,7 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 				t.Fatalf("expected one skip per distinct check %v, got %v", tt.want, messages)
 			}
 			for _, check := range tt.want {
-				if !slices.ContainsFunc(messages, func(m structs.Message) bool { return m.TestName == check }) {
+				if !slices.ContainsFunc(messages, func(m model.Message) bool { return m.TestName == check }) {
 					t.Errorf("expected a skip of %s, got %v", check, messages)
 				}
 			}

@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // keywordConfig builds a config that scans for the given literal keywords.
@@ -44,7 +44,7 @@ func TestKeywordDetectedInTopLevelOOXML(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(filepath.Base(tt.fixture), func(t *testing.T) {
 			cfg := keywordConfig([]string{tt.keyword})
-			file := structs.File{Path: tt.fixture, Name: filepath.Base(tt.fixture)}
+			file := model.File{Path: tt.fixture, Name: filepath.Base(tt.fixture)}
 			msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 			found := false
 			for _, m := range msgs {
@@ -68,7 +68,7 @@ func TestKeywordDetectedInTopLevelOOXML(t *testing.T) {
 }
 
 // buildArchiveWithOOXML packs both fixtures plus a decoy into zip/tar/tar.gz.
-func buildArchiveWithOOXML(t *testing.T, format string) structs.File {
+func buildArchiveWithOOXML(t *testing.T, format string) model.File {
 	t.Helper()
 	xlsxData, err := os.ReadFile("../../testdata/test.xlsx")
 	if err != nil {
@@ -99,7 +99,7 @@ func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
 				if m.Skipped {
 					continue
 				}
-				src, ok := m.Source.(structs.File)
+				src, ok := m.Source.(model.File)
 				if !ok {
 					continue
 				}
@@ -136,7 +136,7 @@ func TestTopLevelXLSXRowErrorAck(t *testing.T) {
 	// Row 2 of partialXLSX indexes past the shared strings, so the library drops it.
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "partial.xlsx"), partialXLSX(t))
 
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, structs.File{Path: path, Name: "partial.xlsx"})
+	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: "partial.xlsx"})
 	const ack = "Content scan of file incomplete: parts of the workbook could not be read; scanned the rest."
 	acks, found := 0, false
 	for _, m := range msgs {
@@ -158,7 +158,7 @@ func findingsOf(t *testing.T, name string, data []byte) []string {
 	t.Helper()
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), name), data)
 	var out []string
-	for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password", "root"}), ScopeFile, structs.File{Path: path, Name: name}) {
+	for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password", "root"}), ScopeFile, model.File{Path: path, Name: name}) {
 		if !m.Skipped {
 			out = append(out, m.Content)
 		}

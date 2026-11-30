@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // buildParityFixture writes a PDF-free file set covering the check groups the
@@ -22,24 +22,24 @@ import (
 // both runs skip that branch identically and parity there is untested.
 // PDF-free on purpose - the wasm reader's cold compile would dominate the
 // runtime without testing anything here.
-func buildParityFixture(t *testing.T) []structs.File {
+func buildParityFixture(t *testing.T) []model.File {
 	t.Helper()
 	dir := t.TempDir()
 
-	write := func(name, content string) structs.File {
+	write := func(name, content string) model.File {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte(content))
-		return structs.ToFile(path, "", -1, "")
+		return model.ToFile(path, "", -1, "")
 	}
 
 	zipPath := writeZipFixture(t, dir)
 
-	return []structs.File{
+	return []model.File{
 		write("notes b.txt", "password in here"),   // whitespace + keyword hit
 		write("naïve_data.csv", "a,b\n1,2\n"),      // non-ASCII name
 		write(strings.Repeat("x", 70)+".txt", "x"), // over-long name
 		write(".Rhistory", "history"),              // disallowed name
-		structs.ToFile(zipPath, "", -1, ""),        // archive: name walk + content scan
+		model.ToFile(zipPath, "", -1, ""),          // archive: name walk + content scan
 	}
 }
 
@@ -60,12 +60,12 @@ func writeZipFixture(tb testing.TB, dir string) string {
 // slice makes it non-comparable. Repository identity is deliberately out of
 // scope - both runs build the Repository from the same file slice, so the
 // file count is all this comparison needs from it.
-func messageKey(m structs.Message) string {
+func messageKey(m model.Message) string {
 	var source string
 	switch s := m.Source.(type) {
-	case structs.File:
+	case model.File:
 		source = strings.Join([]string{s.Path, s.Name, s.DisplayName, s.ArchiveName}, "\x1f")
-	case structs.Repository:
+	case model.Repository:
 		source = fmt.Sprintf("repository(%d files)", len(s.Files))
 	default:
 		source = fmt.Sprintf("%T", m.Source)
@@ -73,7 +73,7 @@ func messageKey(m structs.Message) string {
 	return strings.Join([]string{m.TestName, m.Content, fmt.Sprint(m.Skipped), source}, "\x1e")
 }
 
-func messageMultiset(messages []structs.Message) map[string]int {
+func messageMultiset(messages []model.Message) map[string]int {
 	counts := make(map[string]int, len(messages))
 	for _, m := range messages {
 		counts[messageKey(m)]++
@@ -90,7 +90,7 @@ type progressCall struct {
 // assertEngineParity runs the engine over files without and with a progress
 // callback and asserts the two runs agree. Message order is not part of the contract - the parallel path finishes files
 // out of order - so the comparison is over multisets.
-func assertEngineParity(t *testing.T, cfg config.Config, files []structs.File) {
+func assertEngineParity(t *testing.T, cfg config.Config, files []model.File) {
 	t.Helper()
 
 	plan := compilePlan(t, cfg)
@@ -100,7 +100,7 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []structs.File) {
 	// Ticks are emitted from the pool's collect loop, which is this goroutine,
 	// so an unguarded slice is safe here. Ticking from a worker breaks it.
 	var calls []progressCall
-	withProgress, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(p structs.Progress) {
+	withProgress, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
@@ -108,7 +108,7 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []structs.File) {
 	// must not keep this test green - the file pipeline has to produce messages.
 	fileMessages := 0
 	for _, m := range plain {
-		if _, ok := m.Source.(structs.File); ok {
+		if _, ok := m.Source.(model.File); ok {
 			fileMessages++
 		}
 	}
@@ -198,7 +198,7 @@ func TestApplyAllChecks_ProgressParity(t *testing.T) {
 			{"keywords": []string{"password"}, "info": "found"},
 		},
 	}})
-	assertEngineParity(t, fused, []structs.File{tarGzFixture(t)})
+	assertEngineParity(t, fused, []model.File{tarGzFixture(t)})
 }
 
 // TestApplyAllChecks_ProgressTotalCountsDispatchedItems pins the announced
@@ -225,7 +225,7 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	// as an unfiltered default rule, or one more rule beside a filtering one,
 	// would dispatch it again. Asked of the compiled gates, not of the config:
 	// one check may carry several rules, and only the gates say what each admits.
-	naive := structs.File{Name: excluded, RelPath: excluded}
+	naive := model.File{Name: excluded, RelPath: excluded}
 	var subjects checks.Subjects
 	subjects.Set(naive)
 	for _, entry := range plan.Scope(checks.ScopeFile) {
@@ -250,7 +250,7 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 
 	// Ticks come from the collect loop, this goroutine - see assertEngineParity.
 	var calls []progressCall
-	ApplyAllChecks(context.Background(), cfg, plan, files, func(p structs.Progress) {
+	ApplyAllChecks(context.Background(), cfg, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 

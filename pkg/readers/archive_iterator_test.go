@@ -22,27 +22,27 @@ import (
 	"testing/iotest"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // archiveAt is the archive File a walk test walks: a path and a name.
-func archiveAt(path, name string) structs.File {
-	return structs.File{Path: path, Name: name}
+func archiveAt(path, name string) model.File {
+	return model.File{Path: path, Name: name}
 }
 
 // walkAll walks an archive to its end and returns the members it handed over,
 // in walk order, and its skips.
-func walkAll(ctx context.Context, archive structs.File, lim ArchiveLimits, admit *selector.Selector) ([]Member, []Skip) {
+func walkAll(ctx context.Context, archive model.File, lim ArchiveLimits, admit *selector.Selector) ([]Member, []Skip) {
 	w := newWalker(ctx, nil, archive, lim, admit)
 	return w.drain(nil), w.skips
 }
 
 // drain runs w to its end, filling names, and returns the members it handed
 // over, in walk order. A test that reads the walk's state afterwards uses it.
-func (w *walker) drain(names *structs.ArchiveNameCollector) []Member {
+func (w *walker) drain(names *model.ArchiveNameCollector) []Member {
 	var got []Member
 	w.walk(names, func(m Member) bool {
 		got = append(got, m)
@@ -841,12 +841,12 @@ func TestMemberTransientReadErrorNotCached(t *testing.T) {
 }
 
 func TestTarGzMemberNamesMatchFileList(t *testing.T) {
-	archive := structs.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}
+	archive := model.File{Path: "../../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}
 	want, truncated, err := ReadArchiveFileList(archive, 1000, 100*1024*1024)
 	require.NoError(t, err)
 	require.False(t, truncated)
 
-	collector := structs.NewArchiveNameCollector(1000)
+	collector := model.NewArchiveNameCollector(1000)
 	nfi := newWalker(context.Background(), nil, archive,
 		testLimits(1024*1024), nil)
 	nfi.drain(collector)
@@ -867,7 +867,7 @@ func TestTarGzMemberNamesCapTruncates(t *testing.T) {
 	}
 	testkit.WriteTarGz(t, path, members...)
 
-	collector := structs.NewArchiveNameCollector(3)
+	collector := model.NewArchiveNameCollector(3)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "capped.tar.gz"),
 		testLimits(1024*1024), nil)
 	count := len(nfi.drain(collector))
@@ -888,7 +888,7 @@ func TestTarGzMemberNamesTruncatedStreamYieldsNoList(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Truncate(path, info.Size()-40))
 
-	collector := structs.NewArchiveNameCollector(1000)
+	collector := model.NewArchiveNameCollector(1000)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "cut.tar.gz"),
 		testLimits(1024*1024), nil)
 	nfi.drain(collector)
@@ -918,7 +918,7 @@ func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 	require.NoError(t, gw.Close())
 	require.NoError(t, f.Close())
 
-	collector := structs.NewArchiveNameCollector(1000)
+	collector := model.NewArchiveNameCollector(1000)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "flood.tar.gz"),
 		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 200 * 1024 * 1024, MaxMemberCount: 1000}, nil)
 	assert.Empty(t, nfi.drain(collector), "zero-size members are never content-scan candidates")

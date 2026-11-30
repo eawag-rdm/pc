@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 func TestLocalCollector(t *testing.T) {
@@ -66,7 +66,7 @@ func depthTestTree(t *testing.T) string {
 	return root
 }
 
-func collectedNames(files []structs.File) []string {
+func collectedNames(files []model.File) []string {
 	names := make([]string, 0, len(files))
 	for _, f := range files {
 		names = append(names, f.Name)
@@ -138,7 +138,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 
 	// Keyed by RelPath, which is unique within a scan (Name is not); the value
 	// pins the basename that goes with it.
-	assertRelPaths := func(t *testing.T, files []structs.File, want map[string]string) {
+	assertRelPaths := func(t *testing.T, files []model.File, want map[string]string) {
 		t.Helper()
 		got := make(map[string]string, len(files))
 		for _, f := range files {

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/ckan"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // buildPackage decodes a minimal package_show result from a package name and
@@ -53,7 +53,7 @@ func TestCkanResources(t *testing.T) {
 		t.Fatalf("expected 1 file, got %d", len(files))
 	}
 
-	expectedFile := structs.File{
+	expectedFile := model.File{
 		Path:        "https://opendata.eawag.ch/dataset/3c2ff3ab-151c-44a4-8769-fba684663020/resource/8bf5b5f2-75a0-4a6a-a484-8b4dacd324bc/download/finalreportlakeice.pdf",
 		Name:        "finalreportlakeice.pdf",
 		RelPath:     "finalreportlakeice.pdf",
@@ -110,7 +110,7 @@ func TestCkanCollectorRelPath(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		file     structs.File
+		file     model.File
 		wantPath string
 		wantRel  string
 	}{

@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // asciiRule is one [[rule]] for the parameterless name check, as the config
@@ -87,14 +87,14 @@ func pairSeenIn(t *testing.T, marks *ruleMarks, entries []checks.PlanEntry, chec
 // ruleReportFiles writes one file per name into a fresh temp dir. The files are
 // real because the file phase acquires content: a missing file would add a
 // diagnostic of its own.
-func ruleReportFiles(t *testing.T, names ...string) []structs.File {
+func ruleReportFiles(t *testing.T, names ...string) []model.File {
 	t.Helper()
 	dir := t.TempDir()
-	files := make([]structs.File, 0, len(names))
+	files := make([]model.File, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte("harmless\n"))
-		files = append(files, structs.ToFile(path, name, -1, ""))
+		files = append(files, model.ToFile(path, name, -1, ""))
 	}
 	return files
 }
@@ -108,11 +108,11 @@ func ruleReportFiles(t *testing.T, names ...string) []structs.File {
 // buildNamedZip fixes the file name on disk, so each archive's own Name is set
 // here: the reader switches on Name's suffix and opens Path, and a failure
 // message has to be able to tell the two apart.
-func ruleReportArchives(t *testing.T) []structs.File {
+func ruleReportArchives(t *testing.T) []model.File {
 	t.Helper()
-	archives := []structs.File{
-		structs.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "a.zip", -1, ""),
-		structs.ToFile(buildNamedZip(t, []string{"beta.txt"}), "b.zip", -1, ""),
+	archives := []model.File{
+		model.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "a.zip", -1, ""),
+		model.ToFile(buildNamedZip(t, []string{"beta.txt"}), "b.zip", -1, ""),
 	}
 	// The disjointness is the fixture's contract, so it is checked rather than
 	// assumed: a shared member would silently defuse every fold assertion below.
@@ -136,7 +136,7 @@ func ruleReportArchives(t *testing.T) []structs.File {
 // ruleReportMembers asks the reader the same question the archive file list
 // phase asks, with the same bounds, so a fixture's member set is verified rather
 // than assumed.
-func ruleReportMembers(t *testing.T, archive structs.File) []string {
+func ruleReportMembers(t *testing.T, archive model.File) []string {
 	t.Helper()
 	maxMembers, maxMemory := archiveWalkLimits(planConfig(nil))
 	list, truncated, err := readers.ReadArchiveFileList(archive, maxMembers, maxMemory)
@@ -154,8 +154,8 @@ func ruleReportMembers(t *testing.T, archive structs.File) []string {
 // rule given. Names are matched in their QUOTED form - the way the report spells
 // them - so "alpha" never matches a note about "alpha-two", and the assertion
 // stays off the exact wording.
-func ruleDiagsNaming(diags []structs.Diagnostic, level structs.DiagLevel, names ...string) []structs.Diagnostic {
-	var found []structs.Diagnostic
+func ruleDiagsNaming(diags []model.Diagnostic, level model.DiagLevel, names ...string) []model.Diagnostic {
+	var found []model.Diagnostic
 	for _, diag := range diags {
 		if diag.Level != level {
 			continue
@@ -177,7 +177,7 @@ func ruleDiagsNaming(diags []structs.Diagnostic, level structs.DiagLevel, names 
 // assertRuleDiags asserts how many rule diagnostics of one level name the given
 // rules, and that each one carries an EMPTY subject - the operator channel that
 // keeps a configuration note out of the depositor-facing response.
-func assertRuleDiags(t *testing.T, diags []structs.Diagnostic, level structs.DiagLevel, want int, names ...string) {
+func assertRuleDiags(t *testing.T, diags []model.Diagnostic, level model.DiagLevel, want int, names ...string) {
 	t.Helper()
 	found := ruleDiagsNaming(diags, level, names...)
 	if len(found) != want {
@@ -198,7 +198,7 @@ func assertRuleDiags(t *testing.T, diags []structs.Diagnostic, level structs.Dia
 // - a count by name alone would read a notice ABOUT the rule as an accusation
 // AGAINST it. deadRuleReason tells the two apart, and it is the producer's own
 // const so the two spellings cannot drift.
-func assertNoDeadRule(t *testing.T, diags []structs.Diagnostic, name string) {
+func assertNoDeadRule(t *testing.T, diags []model.Diagnostic, name string) {
 	t.Helper()
 	for _, diag := range diags {
 		// Quoted, the way the report spells a rule name, so "alpha" never matches
@@ -225,10 +225,10 @@ func TestRuleReportDeadRuleWarnsOnce(t *testing.T) {
 
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "tar-only")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "csv-only")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "tar-only")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-only")
 	// The two rules never admitted the same file, so nothing may claim they did.
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "csv-only", "tar-only")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-only", "tar-only")
 }
 
 // TestRuleReportOverlapOnFilteredPath pins the overlap notice on the selection
@@ -261,7 +261,7 @@ func TestRuleReportOverlapOnFilteredPath(t *testing.T) {
 
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "csv-rule", "alpha-rule")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-rule", "alpha-rule")
 	assertNoDeadRule(t, diags, "csv-rule")
 	assertNoDeadRule(t, diags, "alpha-rule")
 }
@@ -305,13 +305,13 @@ func TestRuleReportOverlapFollowsTheUnits(t *testing.T) {
 
 	msgs, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "csv-secrets", "alpha-secrets")
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "csv-secrets", "alpha-tokens")
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "alpha-secrets", "alpha-tokens")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-secrets", "alpha-secrets")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "csv-secrets", "alpha-tokens")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "alpha-secrets", "alpha-tokens")
 
 	// The silence's other half, on the findings rather than on the marks: the
 	// keyword both rules bound is read once and reported once, naming both.
-	var shared []structs.Message
+	var shared []model.Message
 	for _, msg := range msgs {
 		if slices.Contains(msg.Rules, "csv-secrets") && slices.Contains(msg.Rules, "alpha-secrets") {
 			shared = append(shared, msg)
@@ -344,7 +344,7 @@ func TestRuleReportOverlapNeedsASharedFile(t *testing.T) {
 
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "csv-secrets", "txt-tokens")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-secrets", "txt-tokens")
 	// Each rule did admit a file of its own, so neither is silent for being dead.
 	assertNoDeadRule(t, diags, "csv-secrets")
 	assertNoDeadRule(t, diags, "txt-tokens")
@@ -401,7 +401,7 @@ func TestRuleReportUnfilteredFastPathMarksEveryRule(t *testing.T) {
 	assertNoDeadRule(t, diags, "wide-two")
 	// One scan, so nothing to warn about: the two rules bind the same (empty)
 	// parameter set and a file they both admit carries one finding naming both.
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "wide-one", "wide-two")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-one", "wide-two")
 }
 
 // TestRuleReportEmptyPackageStaysSilent pins both halves of the fast path's
@@ -438,9 +438,9 @@ func TestRuleReportEmptyPackageStaysSilent(t *testing.T) {
 
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, nil, nil)
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "wide-one", "wide-two")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "wide-one")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "wide-two")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-one", "wide-two")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-one")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-two")
 }
 
 // TestRuleReportProgressEntryPointEmits pins the report with a progress
@@ -455,10 +455,10 @@ func TestRuleReportProgressEntryPointEmits(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(structs.Progress) {})
+	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(model.Progress) {})
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "tar-only")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "csv-only")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "tar-only")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-only")
 }
 
 // TestRuleReportCancelledRunEmitsNothing pins the cancellation gate with and
@@ -477,16 +477,16 @@ func TestRuleReportCancelledRunEmitsNothing(t *testing.T) {
 	plan := compilePlan(t, cfg)
 
 	_, complete, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
-	assertRuleDiags(t, complete, structs.DiagWarning, 1, "tar-only")
+	assertRuleDiags(t, complete, model.DiagWarning, 1, "tar-only")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	_, plain, _ := ApplyAllChecks(ctx, cfg, plan, files, nil)
-	assertRuleDiags(t, plain, structs.DiagWarning, 0, "tar-only")
+	assertRuleDiags(t, plain, model.DiagWarning, 0, "tar-only")
 
-	_, progress, _ := ApplyAllChecks(ctx, cfg, plan, files, func(structs.Progress) {})
-	assertRuleDiags(t, progress, structs.DiagWarning, 0, "tar-only")
+	_, progress, _ := ApplyAllChecks(ctx, cfg, plan, files, func(model.Progress) {})
+	assertRuleDiags(t, progress, model.DiagWarning, 0, "tar-only")
 }
 
 // TestRuleReportUnexercisedScopeStaysSilent pins what makes a dead-rule warning
@@ -505,12 +505,12 @@ func TestRuleReportUnexercisedScopeStaysSilent(t *testing.T) {
 	// rules may not be called dead.
 	plainFiles := ruleReportFiles(t, "alpha.csv", "beta.csv")
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, plainFiles, nil)
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "list-dead")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-dead")
 
 	// Same rule, same plan, a package whose member lists are walked: now the
 	// silence above is the scope's, not a report that never fires.
 	_, diags, _ = ApplyAllChecks(context.Background(), cfg, plan, ruleReportArchives(t), nil)
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "list-dead")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "list-dead")
 }
 
 // TestRuleReportEmptyArchiveIsNotEvidence is the other half of that flag, and the
@@ -524,7 +524,7 @@ func TestRuleReportEmptyArchiveIsNotEvidence(t *testing.T) {
 	// A zip writer closed without adding an entry: a valid archive holding
 	// nothing. buildNamedZip writes it into its own temp dir.
 	path := buildNamedZip(t, nil)
-	archive := structs.ToFile(path, "members.zip", -1, "")
+	archive := model.ToFile(path, "members.zip", -1, "")
 	if !archive.IsArchive {
 		t.Fatal("the fixture must be collected as an archive, or the phase never looks at it")
 	}
@@ -543,8 +543,8 @@ func TestRuleReportEmptyArchiveIsNotEvidence(t *testing.T) {
 		t.Fatalf("the fixture must hold no member at all, got %v", members)
 	}
 
-	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []structs.File{archive}, nil)
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "list-rule")
+	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-rule")
 }
 
 // TestRuleReportArchiveMemberScopeStaysSilent pins the other scope the report
@@ -583,9 +583,9 @@ func TestRuleReportArchiveMemberScopeStaysSilent(t *testing.T) {
 	// The contract: no member of either archive matches either rule, and the two
 	// never meet - so neither a dead-rule warning nor an overlap notice may appear.
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, ruleReportArchives(t), nil)
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "member-nowhere")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "member-elsewhere")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "member-nowhere", "member-elsewhere")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "member-nowhere")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "member-elsewhere")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "member-nowhere", "member-elsewhere")
 }
 
 // TestRuleReportRepositoryScopeStaysSilent pins the scope the report
@@ -599,7 +599,7 @@ func TestRuleReportRepositoryScopeStaysSilent(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "readme.md")
 	testkit.WriteFile(t, readme, []byte("lists nothing\n"))
-	files := []structs.File{
+	files := []model.File{
 		{Path: readme, Name: "readme.md", RelPath: "docs/readme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "raw/data.csv"},
 	}
@@ -645,8 +645,8 @@ func TestRuleReportRepositoryScopeStaysSilent(t *testing.T) {
 	messages := applyChecksFilteredByRepository(context.Background(), sink, plan.Scope(checks.ScopeRepository), files)
 	diags := append(sink.drain(), sink.rules.diagnostics()...)
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "readme-nowhere")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "toc-one", "toc-two")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "readme-nowhere")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "toc-one", "toc-two")
 
 	// The other half of the reason: narrowed to nothing, the rule still RAN and
 	// still reported - the finding a dead-rule warning would have contradicted.
@@ -690,12 +690,12 @@ func TestRuleReportArchiveFileListFold(t *testing.T) {
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, archives, nil)
 
 	// Each rule was marked in one worker's buffer only; both must survive the join.
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "list-alpha")
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "list-beta")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-alpha")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-beta")
 	// The rule no member of either archive matches is still reported, once.
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "list-dead")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "list-dead")
 	// Disjoint members: the two live rules never met on one file.
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "list-alpha", "list-beta")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-alpha", "list-beta")
 }
 
 // TestRuleReportFoldAccumulatesAcrossArchives pins what the fold ACCUMULATES,
@@ -707,8 +707,8 @@ func TestRuleReportArchiveFileListFold(t *testing.T) {
 // a lost exercised flag drops every warning the scope earned, and a lost pair
 // drops the overlap notice.
 func TestRuleReportFoldAccumulatesAcrossArchives(t *testing.T) {
-	populated := structs.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "one.zip", -1, "")
-	empty := structs.ToFile(buildNamedZip(t, nil), "empty.zip", -1, "")
+	populated := model.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "one.zip", -1, "")
+	empty := model.ToFile(buildNamedZip(t, nil), "empty.zip", -1, "")
 	if members := ruleReportMembers(t, populated); len(members) != 1 {
 		t.Fatalf("the first archive must hold exactly one member, got %v", members)
 	}
@@ -733,7 +733,7 @@ func TestRuleReportFoldAccumulatesAcrossArchives(t *testing.T) {
 
 	// The exercised flag: the first walk reached its members, so the scope stays
 	// exercised even though the second one proved nothing.
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "list-dead")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "list-dead")
 	// The hits: alpha.txt admitted both live rules during the first walk.
 	assertNoDeadRule(t, diags, "list-alpha")
 	assertNoDeadRule(t, diags, "list-txt")
@@ -743,7 +743,7 @@ func TestRuleReportFoldAccumulatesAcrossArchives(t *testing.T) {
 	if !pairSeenIn(t, sink.rules.scopes[checks.ScopeArchiveFileList], entries, "HasOnlyASCII", 0, 1) {
 		t.Error("the pair the first walk recorded must survive the fold of the second")
 	}
-	assertRuleDiags(t, diags, structs.DiagWarning, 0, "list-alpha", "list-txt")
+	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-alpha", "list-txt")
 }
 
 // TestRuleReportLocalBuffersArePrivate pins the property the fold above RESTS on,
@@ -1006,7 +1006,7 @@ func TestRuleReportDeadRuleWithSecretsScan(t *testing.T) {
 			t.Fatalf("the secrets scan did not run: %s", m.Content)
 		}
 	}
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "tar-only")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "tar-only")
 	assertNoDeadRule(t, diags, "csv-only")
 }
 
@@ -1024,5 +1024,5 @@ func TestRuleReportOverlapWithSecretsScan(t *testing.T) {
 
 	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
 
-	assertRuleDiags(t, diags, structs.DiagWarning, 1, "csv-secrets", "alpha-tokens")
+	assertRuleDiags(t, diags, model.DiagWarning, 1, "csv-secrets", "alpha-tokens")
 }

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 func TestSummaryGenerator_Generate_EmptyData(t *testing.T) {
@@ -42,7 +42,7 @@ func TestSummaryGenerator_Generate_Scanning(t *testing.T) {
 }
 
 func TestSummaryGenerator_Generate_SingleCheck(t *testing.T) {
-	data := buildReport([]structs.Message{
+	data := buildReport([]model.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
 	})
 
@@ -78,7 +78,7 @@ func TestSummaryGenerator_Generate_SingleCheck(t *testing.T) {
 }
 
 func TestSummaryGenerator_Generate_MultipleChecks(t *testing.T) {
-	data := buildReport([]structs.Message{
+	data := buildReport([]model.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
 		found(localFile("secrets.txt"), "IsFreeOfKeywords", "Found 'API_KEY'"),
 		found(localFile("my file.txt"), "IsValidName", "File name contains spaces"),
@@ -103,7 +103,7 @@ func TestSummaryGenerator_Generate_MultipleChecks(t *testing.T) {
 
 func TestSummaryGenerator_Generate_ArchiveNesting(t *testing.T) {
 	zip, tgz := localFile("archive.zip"), localFile("data.tar.gz")
-	data := buildReport([]structs.Message{
+	data := buildReport([]model.Message{
 		found(memberOf(zip, "secrets/config.txt"), "IsFreeOfKeywords", "Possible credentials in file 'PASSWORD'"),
 		found(memberOf(tgz, "backup/settings.ini"), "IsFreeOfKeywords", "Possible credentials in file 'API_KEY'"),
 	}, zip, tgz)
@@ -126,8 +126,8 @@ func TestSummaryGenerator_Generate_ArchiveNesting(t *testing.T) {
 }
 
 func TestSummaryGenerator_Generate_RepositoryIssues(t *testing.T) {
-	data := buildReport([]structs.Message{
-		found(structs.Repository{}, "HasReadme", "No README file found"),
+	data := buildReport([]model.Message{
+		found(model.Repository{}, "HasReadme", "No README file found"),
 	})
 
 	sg := NewSummaryGenerator(data, "test", "Test intro text.", 5, 3)
@@ -144,10 +144,10 @@ func TestSummaryGenerator_Generate_RepositoryIssues(t *testing.T) {
 
 func TestSummaryGenerator_Generate_MixedIssues(t *testing.T) {
 	zip := localFile("archive.zip")
-	data := buildReport([]structs.Message{
+	data := buildReport([]model.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
 		found(memberOf(zip, "nested/file.txt"), "IsFreeOfKeywords", "Found 'SECRET'"),
-		found(structs.Repository{}, "HasReadMe", "No README file found"),
+		found(model.Repository{}, "HasReadMe", "No README file found"),
 	}, zip)
 
 	sg := NewSummaryGenerator(data, "mixed-test", "Test intro text.", 5, 3)
@@ -259,7 +259,7 @@ func TestNormalizeMessageKey(t *testing.T) {
 func TestTruncation_SameParentPath(t *testing.T) {
 	// Create 10 issues in the same parent folder
 	zip := localFile("data.zip")
-	var msgs []structs.Message
+	var msgs []model.Message
 	for i := 0; i < 10; i++ {
 		msgs = append(msgs, found(memberOf(zip, "Level0/not used/file"+string(rune('A'+i))+".xml"), "HasValidFileName", "File name contains spaces"))
 	}
@@ -282,7 +282,7 @@ func TestTruncation_SameParentPath(t *testing.T) {
 func TestTruncation_DifferentMessageTypes(t *testing.T) {
 	// Create issues with DIFFERENT error types in the same parent folder
 	zip := localFile("data.zip")
-	var msgs []structs.Message
+	var msgs []model.Message
 
 	// 8 issues with keyword detection
 	for i := 0; i < 8; i++ {
@@ -314,7 +314,7 @@ func TestTruncation_SameMessageNormalized(t *testing.T) {
 	// Create issues with same error TYPE but different specific values
 	// These should be grouped together since the normalized message is the same
 	zip := localFile("data.zip")
-	var msgs []structs.Message
+	var msgs []model.Message
 
 	// 8 issues with 'Q:' detected
 	for i := 0; i < 8; i++ {
@@ -344,7 +344,7 @@ func TestTruncation_SameMessageNormalized(t *testing.T) {
 
 func TestTruncation_NoTruncationForSmallGroups(t *testing.T) {
 	// Create only 4 issues - below truncation threshold
-	var msgs []structs.Message
+	var msgs []model.Message
 	for i := 0; i < 4; i++ {
 		msgs = append(msgs, found(localFile("file"+string(rune('A'+i))+".txt"), "HasValidFileName", "Some issue"))
 	}
@@ -394,7 +394,7 @@ func TestSummaryGenerator_EmptyIntroText(t *testing.T) {
 func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 	// Create 8 issues in the same parent folder
 	zip := localFile("data.zip")
-	var msgs []structs.Message
+	var msgs []model.Message
 	for i := 0; i < 8; i++ {
 		msgs = append(msgs, found(memberOf(zip, "Level0/file"+string(rune('A'+i))+".xml"), "HasValidFileName", "File name contains spaces"))
 	}
@@ -446,7 +446,7 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 // names, messages, and a truncated group's parent path.
 func summaryFixture(s string) string {
 	arch := localFile("arch" + s + ".zip")
-	data := buildReport([]structs.Message{
+	data := buildReport([]model.Message{
 		{Content: "meta" + s, Source: &metadata.Entity{Kind: "resource" + s, Name: "res" + s}, TestName: "M"},
 		found(localFile("dir"+s+"/a.txt"), "Check"+s, "msg"+s),
 		found(localFile("dir"+s+"/b.txt"), "Check"+s, "msg"+s),

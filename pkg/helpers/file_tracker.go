@@ -4,7 +4,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/eawag-rdm/pc/pkg/structs"
+	"github.com/eawag-rdm/pc/model"
 )
 
 // FileTracker lists the files named like PDFs, in the order they were added.
@@ -13,13 +13,13 @@ import (
 type FileTracker struct {
 	// files is unexported on purpose: it is mutated under mu, so an exported
 	// field would be a racy bypass of SnapshotFiles.
-	files []structs.File
+	files []model.File
 	mu    sync.Mutex
 }
 
 // AddFileIfPDF records file if its name ends in ".pdf", ignoring case. A
 // member is recorded as the File the walk built for it, ArchiveName and all.
-func (ft *FileTracker) AddFileIfPDF(file structs.File) {
+func (ft *FileTracker) AddFileIfPDF(file model.File) {
 	if !strings.EqualFold(file.Suffix, ".pdf") && !hasSuffixFold(file.Name, ".pdf") {
 		return
 	}
@@ -31,10 +31,10 @@ func (ft *FileTracker) AddFileIfPDF(file structs.File) {
 // SnapshotFiles returns a copy of the tracked files taken under the tracker's
 // lock. It is the only way out of the tracker: ft.files is mutated under ft.mu
 // by AddFileIfPDF, so any unsynchronized read would be a data race.
-func (ft *FileTracker) SnapshotFiles() []structs.File {
+func (ft *FileTracker) SnapshotFiles() []model.File {
 	ft.mu.Lock()
 	defer ft.mu.Unlock()
-	return append([]structs.File(nil), ft.files...)
+	return append([]model.File(nil), ft.files...)
 }
 
 // hasSuffixFold reports whether s ends in suffix, ignoring case.

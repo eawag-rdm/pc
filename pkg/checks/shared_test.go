@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/eawag-rdm/pc/pkg/utils"
 )
 
@@ -27,16 +27,16 @@ const sharedDocument = `<w:document xmlns:w="http://schemas.openxmlformats.org/w
 // containers with text, without text and unparsable; a plain file; a zip and
 // a tar.gz with a text member, a docx member and a member over the member
 // size limit. The keyword "token" is in each text.
-func sharedFiles(t *testing.T) []structs.File {
+func sharedFiles(t *testing.T) []model.File {
 	t.Helper()
 	dir := t.TempDir()
 	docx := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
 	big := strings.Repeat("token ", 1000) // over sharedGeneral's member size
-	var files []structs.File
+	var files []model.File
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
 		testkit.WriteFile(t, p, data)
-		files = append(files, structs.ToFile(p, "", -1, ""))
+		files = append(files, model.ToFile(p, "", -1, ""))
 	}
 	write("notes.docx", docx)
 	write("broken.docx", testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument}, testkit.Member{"word/document.xml", sharedDocument}))
@@ -100,19 +100,19 @@ type sharedResult struct {
 }
 
 // render is one message as a comparable line: content, source, flags.
-func render(m structs.Message) string {
+func render(m model.Message) string {
 	src := "?"
 	switch s := m.Source.(type) {
-	case structs.File:
+	case model.File:
 		src = s.ArchiveName + ">" + s.Name
-	case structs.Repository:
+	case model.Repository:
 		src = "repository"
 	}
 	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Skipped, m.Transient, m.Rules)
 }
 
 // runShared runs the analysis of o over files.
-func runShared(t *testing.T, o sharedOpts, files []structs.File) sharedResult {
+func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	t.Helper()
 	t.Setenv("TMPDIR", t.TempDir())
 	cfg := sharedConfig(o)
@@ -276,15 +276,15 @@ func TestSharedInvariantMatrix(t *testing.T) {
 
 // manyFiles writes a package large enough to keep every worker of the file
 // and archive phases busy: docx files, zips with a docx member, plain files.
-func manyFiles(t *testing.T) []structs.File {
+func manyFiles(t *testing.T) []model.File {
 	t.Helper()
 	dir := t.TempDir()
 	docx := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
-	var files []structs.File
+	var files []model.File
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
 		testkit.WriteFile(t, p, data)
-		files = append(files, structs.ToFile(p, "", -1, ""))
+		files = append(files, model.ToFile(p, "", -1, ""))
 	}
 	for i := range 48 {
 		write(fmt.Sprintf("notes_%02d.docx", i), docx)
@@ -325,8 +325,8 @@ func TestSharedCleanupManyWorkers(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			ticked := false
-			progress := func(p structs.Progress) {
-				if p.Phase == structs.PhaseFileChecks && !p.Start && !ticked && tc.tick != nil {
+			progress := func(p model.Progress) {
+				if p.Phase == model.PhaseFileChecks && !p.Start && !ticked && tc.tick != nil {
 					ticked = true
 					if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*", "*")); len(dirs) == 0 {
 						t.Log("no copy on disk yet at the first tick")
@@ -371,11 +371,11 @@ func TestSharedBenchWorkload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var files []structs.File
+	var files []model.File
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
 		testkit.WriteFile(t, p, data)
-		files = append(files, structs.ToFile(p, "", -1, ""))
+		files = append(files, model.ToFile(p, "", -1, ""))
 	}
 	for i := range 10 {
 		write(fmt.Sprintf("report_%02d.docx", i), docx)

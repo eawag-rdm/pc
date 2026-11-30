@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/selector"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // bindTestRule compiles cfg through the REAL boot gate - Compile, the one both
@@ -110,7 +110,7 @@ func mergedBatch(t testing.TB, general *config.GeneralConfig, rules ...*BoundRul
 
 // runRule runs one check over one file through its bound rules, batched as the
 // dispatch batches them.
-func runRule(t testing.TB, name string, cfg config.Config, scope Scope, file structs.File) []structs.Message {
+func runRule(t testing.TB, name string, cfg config.Config, scope Scope, file model.File) []model.Message {
 	t.Helper()
 	def, rules, batch := bindTestRule(t, name, cfg, scope)
 	return def.RunFile(context.Background(), file, scope, batch, rules)
@@ -118,7 +118,7 @@ func runRule(t testing.TB, name string, cfg config.Config, scope Scope, file str
 
 // runRepoRule is runRule for the repository-scoped checks, whose rules narrow
 // the file set before the check sees it.
-func runRepoRule(t testing.TB, name string, cfg config.Config, repository structs.Repository) []structs.Message {
+func runRepoRule(t testing.TB, name string, cfg config.Config, repository model.Repository) []model.Message {
 	t.Helper()
 	return runRepoRuleIn(t, context.Background(), NewRegistry(), name, cfg, repository, nil)
 }
@@ -126,7 +126,7 @@ func runRepoRule(t testing.TB, name string, cfg config.Config, repository struct
 // runRepoRuleIn is runRepoRule against registry and under ctx, in a run of
 // its own - Begin before, End after - as the engine runs it: the secrets
 // check runs only in one.
-func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository structs.Repository, logger *structs.Logger) []structs.Message {
+func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository model.Repository, logger *model.Logger) []model.Message {
 	t.Helper()
 	bindTestRuleIn(t, registry, name, cfg, ScopeRepository) // fails a fixture that plans no such rule, naming why
 	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
@@ -327,8 +327,8 @@ func TestParseScopeRoundTrip(t *testing.T) {
 // Name already is the base name. A declared "path" subject keeps addressing
 // the whole member path.
 func TestArchiveFileListBaseNames(t *testing.T) {
-	member := structs.File{Name: "data/report.csv", RelPath: "data/report.csv"}
-	plain := structs.File{Name: "report.csv", RelPath: "data/report.csv"}
+	member := model.File{Name: "data/report.csv", RelPath: "data/report.csv"}
+	plain := model.File{Name: "report.csv", RelPath: "data/report.csv"}
 	bind := func(t *testing.T, subject string, include []string, scope Scope) *BoundRule {
 		t.Helper()
 		spec := config.RuleSpec{Name: "list-rule", Check: "HasOnlyASCII", Enabled: true, Subject: subject, Include: include}
@@ -383,13 +383,13 @@ func TestDefaultRuleLeavesMessagesUntagged(t *testing.T) {
 	if toc.Rule != config.DefaultRulePrefix+"ReadMeContainsTOC" {
 		t.Fatalf("expected the synthesized default rule, got %q", toc.Rule)
 	}
-	synthesized := tag(toc.Rules, []structs.Message{{Content: "no table of contents"}})
+	synthesized := tag(toc.Rules, []model.Message{{Content: "no table of contents"}})
 	if len(synthesized) != 1 || len(synthesized[0].Rules) != 0 {
 		t.Errorf("a synthesized default rule must leave Rules empty, got %q", synthesized[0].Rules)
 	}
 
 	readme := planEntry(t, plan, "HasReadme", ScopeRepository).Rules[0]
-	authored := tag(readme.Rules, []structs.Message{{Content: "no README"}})
+	authored := tag(readme.Rules, []model.Message{{Content: "no README"}})
 	if len(authored) != 1 || len(authored[0].Rules) != 1 || authored[0].Rules[0] != "readme-present" {
 		t.Errorf("an operator-authored rule must stamp its name, got %q", authored[0].Rules)
 	}
@@ -412,7 +412,7 @@ func TestMergedFindingNamesEveryContributingRule(t *testing.T) {
 		t.Fatalf("expected both rules in the plan, got %d", len(rules))
 	}
 
-	file := structs.File{Name: "grösse.csv", RelPath: "grösse.csv"}
+	file := model.File{Name: "grösse.csv", RelPath: "grösse.csv"}
 	msgs := def.RunFile(context.Background(), file, ScopeFile, batch, rules)
 	if len(msgs) != 1 {
 		t.Fatalf("two rules that bound one unit must report once, got %d: %v", len(msgs), msgs)
@@ -453,7 +453,7 @@ func TestMergedAttributionExcludesNonMatchingRules(t *testing.T) {
 		{"grösse.log", []string{"ascii-logs"}},
 	}
 	for _, tc := range cases {
-		file := structs.File{Name: tc.name, RelPath: tc.name}
+		file := model.File{Name: tc.name, RelPath: tc.name}
 		// The selection the dispatch runs per (file, rule) before it invokes
 		// the check.
 		var subjects Subjects
@@ -488,7 +488,7 @@ func TestEntryWithNoMatchedRuleRunsNoUnit(t *testing.T) {
 	}}
 	def, rules, batch := bindTestRule(t, "HasOnlyASCII", cfg, ScopeFile)
 
-	file := structs.File{Name: "grösse.log", RelPath: "grösse.log"}
+	file := model.File{Name: "grösse.log", RelPath: "grösse.log"}
 	var subjects Subjects
 	subjects.Set(file)
 	if rules[0].Match(&subjects) {
@@ -518,7 +518,7 @@ func TestBindKeywordsMultipleParamSets(t *testing.T) {
 		t.Fatalf("bind: %v", err)
 	}
 	rules := []*BoundRule{rule}
-	msgs := def.RunFile(context.Background(), structs.File{Path: path, Name: "notes.txt"}, ScopeFile, mergedBatch(t, general, rules...), rules)
+	msgs := def.RunFile(context.Background(), model.File{Path: path, Name: "notes.txt"}, ScopeFile, mergedBatch(t, general, rules...), rules)
 	if len(msgs) != 2 {
 		t.Fatalf("expected one finding per parameter set, got %v", msgs)
 	}
@@ -545,7 +545,7 @@ func TestBindValidNameMultipleParamSets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
-	file := structs.File{Name: "__pycache__/notes.Rhistory", Path: "__pycache__/notes.Rhistory"}
+	file := model.File{Name: "__pycache__/notes.Rhistory", Path: "__pycache__/notes.Rhistory"}
 	rules := []*BoundRule{rule}
 	msgs := def.RunFile(context.Background(), file, ScopeFile, mergedBatch(t, general, rules...), rules)
 	if len(msgs) != 2 {
@@ -579,7 +579,7 @@ func TestBindFileNameTooLongMaxLength(t *testing.T) {
 				t.Fatalf("bind: %v", err)
 			}
 			rules := []*BoundRule{rule}
-			msgs := def.RunFile(context.Background(), structs.File{Name: tc.file}, ScopeFile, mergedBatch(t, general, rules...), rules)
+			msgs := def.RunFile(context.Background(), model.File{Name: tc.file}, ScopeFile, mergedBatch(t, general, rules...), rules)
 			if len(msgs) != tc.want {
 				t.Errorf("%q: expected %d finding(s), got %v", tc.file, tc.want, msgs)
 			}
@@ -611,7 +611,7 @@ func TestBindFileNameTooLongDistinctLimits(t *testing.T) {
 	for _, tc := range []struct {
 		length, want int
 	}{{15, 1}, {25, 2}} {
-		file := structs.File{Name: strings.Repeat("a", tc.length)}
+		file := model.File{Name: strings.Repeat("a", tc.length)}
 		if msgs := def.RunFile(context.Background(), file, ScopeFile, batch, rules); len(msgs) != tc.want {
 			t.Errorf("%d-byte name: expected %d finding(s), got %v", tc.length, tc.want, msgs)
 		}

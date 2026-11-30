@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/readers"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // Session is one analysis run over a Plan. It owns what a run creates and
@@ -31,7 +31,7 @@ type Session struct {
 // Otherwise it creates the run's one temp directory, and the batches point at
 // the run too. Every secrets rule of the run writes to that one directory.
 // Each Begin must be paired with an End.
-func (p *Plan) Begin(logger *structs.Logger) *Session {
+func (p *Plan) Begin(logger *model.Logger) *Session {
 	s := &Session{scopes: p.scopes}
 	spools := p.spools()
 	if spools {
@@ -101,7 +101,7 @@ func (p *Plan) newSecretStage() *secretStage {
 // top-level file under batch - extractFileText's results - for the secrets
 // scan to reuse. It is nil-safe: in a run without a secrets scan the receiver
 // is nil, and this nil check is all the keyword check pays.
-func (s *Session) offerText(ctx context.Context, batch *Batch, f structs.File, text fileText, skips []readers.Skip, ok bool) {
+func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text fileText, skips []readers.Skip, ok bool) {
 	if s == nil || !ok {
 		return
 	}
@@ -113,7 +113,7 @@ func (s *Session) offerText(ctx context.Context, batch *Batch, f structs.File, t
 // walk. nil when the run has no secrets scan, the walk cannot serve it, or no
 // secrets rule reads f - and then addMember and endArchive cost a nil check
 // each.
-func (s *Session) beginArchive(batch *Batch, f structs.File) *archiveStage {
+func (s *Session) beginArchive(batch *Batch, f model.File) *archiveStage {
 	if s == nil {
 		return nil
 	}

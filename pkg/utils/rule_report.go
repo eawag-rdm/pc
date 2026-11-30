@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/pkg/checks"
-	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // ruleMarks records, for ONE scope, which rules the selection pass admitted and
@@ -269,17 +269,17 @@ const differentScans = "scan for different things"
 // what drain() handed them. A nil report has none.
 //
 // Both kinds carry an EMPTY subject: they describe the configuration, not a
-// file, so they belong on the operator channel (see structs.Diagnostic).
+// file, so they belong on the operator channel (see model.Diagnostic).
 //
 // Order is deterministic - scopes, then plan order of entries and rules, then
 // pairs by (a, b) - so a rendered run is comparable to the next one. It reads
 // the marks without the lock: every phase has returned by the time the entry
 // points call this, so every worker that folded is joined.
-func (r *ruleReport) diagnostics() []structs.Diagnostic {
+func (r *ruleReport) diagnostics() []model.Diagnostic {
 	if r == nil {
 		return nil
 	}
-	var items []structs.Diagnostic
+	var items []model.Diagnostic
 	// One stamp for the whole batch: these are verdicts about the run, all
 	// reached at the same instant - the moment its last phase joined.
 	stamp := time.Now().Format(time.RFC3339)
@@ -295,7 +295,7 @@ func (r *ruleReport) diagnostics() []structs.Diagnostic {
 						// Only the fact, no diagnosis of the surface: the rule may
 						// be a synthesized one inheriting another rule's
 						// selectors, so naming its own patterns would be wrong.
-						items = append(items, newDiagnosticAt(structs.DiagWarning, "",
+						items = append(items, newDiagnosticAt(model.DiagWarning, "",
 							fmt.Sprintf("rule %q of check %s (scope %s) %s", entry.Rules[j].Rule, entry.Def.Name, scope, deadRuleReason), stamp))
 					}
 				}
@@ -324,7 +324,7 @@ func (r *ruleReport) diagnostics() []structs.Diagnostic {
 						// JSON formatter keeps error and warning and drops the
 						// rest (pkg/output/json/formatter.go), and every other
 						// CLI renderer is built from that JSON.
-						items = append(items, newDiagnosticAt(structs.DiagWarning, "",
+						items = append(items, newDiagnosticAt(model.DiagWarning, "",
 							fmt.Sprintf("rules %q and %q of check %s (scope %s) select overlapping files and %s, so a file both admit can be reported twice", entry.Rules[a].Rule, entry.Rules[b].Rule, entry.Def.Name, scope, differentScans), stamp))
 					}
 				}
