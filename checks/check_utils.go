@@ -396,7 +396,7 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, cfg config.Confi
 	maxMembers, maxTotalMemory := archiveWalkLimits(cfg)
 	fileList, truncated, err := parsers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
 	if err != nil {
-		sink.add(model.DiagWarning, &archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
+		sink.logger.FileWarningOf(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err))
 	}
 	if truncated {
@@ -664,32 +664,33 @@ func noFilesNotice() model.Message {
 // no work. Reporting never changes the messages. The file phase is pooled, so
 // its messages arrive in completion order and the order varies between runs.
 //
-// The second return value carries the scan's diagnostics, none of them a
-// finding: first what checks and parsers reported through the run's
-// Session, then what the ENGINE emits - what happened to the SCAN (an archive
-// whose file list could not be read, a check that panicked), and - on a run
-// that was not cancelled - verdicts on the rule CONFIGURATION, namely a
-// configured rule that matched no file and two rules of one check that both
-// applied to one file. Only two of the four scopes are reported that way;
-// newRuleReport says why the other two cannot be. What the collectors reported
-// before the scan is not among them: Run adds it. See
-// model.Diagnostic for who may see which.
+// logger is the run's one diagnostics buffer and must not be nil: checks and
+// parsers report to it through the run's Session, and the ENGINE reports what
+// happened to the SCAN (an archive whose file list could not be read, a check
+// that panicked) to it too. The second return value drains it - whatever it
+// held before the scan (Run's caller has the collectors write to it) included,
+// all in the order emitted - and appends, on a run that was not cancelled,
+// verdicts on the rule CONFIGURATION, namely a configured rule that matched no
+// file and two rules of one check that both applied to one file. None of them
+// is a finding. Only two of the four scopes are reported that way;
+// newRuleReport says why the other two cannot be. See model.Diagnostic for who
+// may see which.
 //
 // The third return value is the run's PDF list: top-level files named like a
 // PDF in input order, then archive members (as the walk built their File) in
 // the order the archive walks reached them, which varies with the pool.
-func ApplyAllChecks(ctx context.Context, config config.Config, plan *Plan, files []model.File, progress ProgressCallback) ([]model.Message, []model.Diagnostic, []model.File) {
+func ApplyAllChecks(ctx context.Context, logger *model.Logger, config config.Config, plan *Plan, files []model.File, progress ProgressCallback) ([]model.Message, []model.Diagnostic, []model.File) {
 	if plan == nil {
 		panic("checks: ApplyAllChecks requires a compiled *Plan")
 	}
 	var messages []model.Message
-	sink := &diagSink{rules: newRuleReport(plan)}
+	sink := &diagSink{logger: logger, rules: newRuleReport(plan)}
 
 	// The run's own state - its diagnostics, the secrets scan's temp
 	// directory - lives in the session. End runs once every phase has returned,
 	// and each phase joins its workers before it returns; the defer also covers
 	// a panic escaping.
-	sess := plan.Begin(&sink.logger)
+	sess := plan.Begin(logger)
 	defer sess.End()
 	fileChecks := sess.Scope(ScopeFile)
 	listChecks := sess.Scope(ScopeArchiveFileList)
@@ -767,7 +768,7 @@ func ApplyAllChecks(ctx context.Context, config config.Config, plan *Plan, files
 	// Drained HERE, once, after every phase has returned: each phase's runner
 	// joins every worker it started before it returns - which is also what makes
 	// the rule report's folded marks complete.
-	diagnostics := append(sink.logger.Drain(), sink.drain()...)
+	diagnostics := logger.Drain()
 	// A cancelled run must not accuse the configuration: the scan stopped where
 	// the deadline caught it, so "this rule matched nothing" would be a statement
 	// about the walk rather than about the config - and on a server timeout it

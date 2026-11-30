@@ -139,12 +139,12 @@ func runItem(ctx context.Context, sink *diagSink, item workItem) []model.Message
 }
 
 // logPanic reports a recovered check panic. The panic value and stack go to
-// stderr for the operator; the run's sink gets only a short, path-free notice -
+// stderr for the operator; the run's logger gets only a short, path-free notice -
 // tagged with file (nil for none) when the failure concerns one file, so the
 // server can acknowledge that file as unscanned.
 func logPanic(sink *diagSink, what string, file *model.File, recovered interface{}) {
 	log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-	sink.add(model.DiagError, file, "%s failed: internal error", what)
+	sink.logger.Log(model.DiagError, file, "%s failed: internal error", what)
 }
 
 // safeRun is the canonical panic guard around check execution: it runs fn and

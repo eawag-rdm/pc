@@ -125,12 +125,12 @@ In a response of the server both lists are always empty. The server writes these
 
 ### Order
 
-The order is fixed, so two results can be compared:
+Files, findings, checks and rules keep a fixed order, so two results can be compared on their findings:
 
 - `files`: by path, without regard to case. The members of an archive follow directly after the archive.
 - `findings`: by check, then in the order the check reported them.
 - `checks` and `rules`: by name.
-- `errors` and `warnings`: first the notices of the readers, collectors and checks, then those of the scan engine. Each notice has its own `timestamp`.
+- `errors` and `warnings`: in the order they happened; the warnings about the rules come last, after the scan. Each notice has its own `timestamp`. This order can differ between two runs with the same input, so compare these lists as a set.
 
 ### When the scan fails
 

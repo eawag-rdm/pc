@@ -32,7 +32,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	}
 	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
-			messages, _, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, nil, progress)
+			messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, nil, progress)
 			var notices []model.Message
 			for _, m := range messages {
 				if m.TestName == "FilesPresent" {
@@ -75,7 +75,7 @@ func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
 					t.Fatal("must panic on a nil plan")
 				}
 			}()
-			ApplyAllChecks(context.Background(), config.Config{}, nil, nil, progress)
+			ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{}, nil, nil, progress)
 		})
 	}
 }

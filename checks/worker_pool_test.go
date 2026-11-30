@@ -153,7 +153,7 @@ func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 		return []model.Message{{Content: "healthy ran", Source: file}}
 	})
 
-	sink := &diagSink{}
+	sink := &diagSink{logger: &model.Logger{}}
 	file := model.File{Name: "a.txt", Path: "/tmp/a.txt"}
 	// Two items, so the pooled path runs them on worker goroutines.
 	items := []workItem{
@@ -174,7 +174,7 @@ func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	// The failure must be acknowledged as a short, path-free error diagnostic on
 	// the RUN's sink - not silently swallowed.
 	found := false
-	for _, d := range sink.drain() {
+	for _, d := range sink.logger.Drain() {
 		if d.Level == model.DiagError && strings.Contains(d.Message, "internal error") {
 			found = true
 			if d.Subject != file.GetDisplayName() {

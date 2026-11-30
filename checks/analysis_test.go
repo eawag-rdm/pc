@@ -188,18 +188,19 @@ func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name stri
 	return res, fromCollector, fromWalk, fromEngine
 }
 
-// TestRun_MergesDiagnostics pins Run as the run's single merge point: what the
-// collectors wrote to the run's logger, what checks and parsers reported
-// during the scan and what the engine returns by value all come back in one
-// Result.Diagnostics, in that order, and the logger is left empty.
+// TestRun_MergesDiagnostics pins the run's one diagnostics buffer: what the
+// collectors wrote to the run's logger, what the engine reported in the
+// file-list phase and what the parsers reported in the later member phase all
+// come back in one Result.Diagnostics, in the order they were emitted, and
+// the logger is left empty.
 func TestRun_MergesDiagnostics(t *testing.T) {
 	var logger model.Logger
 	res, fromCollector, fromWalk, fromEngine := runWithDiagnostics(t, &logger, "data.csv", "broken.zip")
 	if fromCollector < 0 || fromWalk < 0 || fromEngine < 0 {
 		t.Fatalf("collector %d, walk %d, engine %d: one is missing from %v", fromCollector, fromWalk, fromEngine, res.Diagnostics)
 	}
-	if fromCollector > fromWalk || fromWalk > fromEngine {
-		t.Errorf("collector %d, walk %d, engine %d: want them in that order", fromCollector, fromWalk, fromEngine)
+	if fromCollector > fromEngine || fromEngine > fromWalk {
+		t.Errorf("collector %d, engine %d, walk %d: want them in that order", fromCollector, fromEngine, fromWalk)
 	}
 	if buffered := logger.Drain(); len(buffered) != 0 {
 		t.Errorf("Run must drain the logger, it still holds %v", buffered)

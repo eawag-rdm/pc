@@ -261,11 +261,11 @@ const deadRuleReason = "matched no file this run"
 // the format strings that carry them.
 const differentScans = "scan for different things"
 
-// diagnostics returns the run's rule diagnostics, built through the same
-// constructor diagSink.add uses. They are RETURNED rather than pushed into the
-// sink: the report hangs off the sink, and a child writing back into its parent
-// hides where the run's diagnostics come from - the entry point appends these to
-// what drain() handed them. A nil report has none.
+// diagnostics returns the run's rule diagnostics. They are RETURNED rather
+// than pushed into the run's logger: the report hangs off the sink, and a child
+// writing back into its parent hides where the run's diagnostics come from -
+// ApplyAllChecks appends these to what it drained from the logger. A nil
+// report has none.
 //
 // Both kinds carry an EMPTY subject: they describe the configuration, not a
 // file, so they belong on the operator channel (see model.Diagnostic).
@@ -294,8 +294,8 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 						// Only the fact, no diagnosis of the surface: the rule may
 						// be a synthesized one inheriting another rule's
 						// selectors, so naming its own patterns would be wrong.
-						items = append(items, newDiagnosticAt(model.DiagWarning, "",
-							fmt.Sprintf("rule %q of check %s (scope %s) %s", entry.Rules[j].Rule, entry.Def.Name, scope, deadRuleReason), stamp))
+						items = append(items, model.Diagnostic{Level: model.DiagWarning, Timestamp: stamp,
+							Message: fmt.Sprintf("rule %q of check %s (scope %s) %s", entry.Rules[j].Rule, entry.Def.Name, scope, deadRuleReason)})
 					}
 				}
 			}
@@ -323,8 +323,8 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 						// JSON formatter keeps error and warning and drops the
 						// rest (output/json/formatter.go), and every other
 						// CLI renderer is built from that JSON.
-						items = append(items, newDiagnosticAt(model.DiagWarning, "",
-							fmt.Sprintf("rules %q and %q of check %s (scope %s) select overlapping files and %s, so a file both admit can be reported twice", entry.Rules[a].Rule, entry.Rules[b].Rule, entry.Def.Name, scope, differentScans), stamp))
+						items = append(items, model.Diagnostic{Level: model.DiagWarning, Timestamp: stamp,
+							Message: fmt.Sprintf("rules %q and %q of check %s (scope %s) select overlapping files and %s, so a file both admit can be reported twice", entry.Rules[a].Rule, entry.Rules[b].Rule, entry.Def.Name, scope, differentScans)})
 					}
 				}
 			}

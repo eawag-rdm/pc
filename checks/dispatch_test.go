@@ -363,7 +363,7 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 			plan := compilePlan(t, *cfg)
 			counts := countInvocations(plan)
 
-			ApplyAllChecks(context.Background(), *cfg, plan, multisetFixture(t), nil)
+			ApplyAllChecks(context.Background(), &model.Logger{}, *cfg, plan, multisetFixture(t), nil)
 
 			var diffs []string
 			for key, n := range want {
@@ -415,7 +415,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	cfg.General.MaxContentScanFileSize = 1
 	plan := compilePlan(t, cfg)
 
-	messages, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+	messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 
 	// The unreadable archives draw unrelated findings and diagnostics; only the
 	// skip acknowledgements are this test's business - all three wordings of
@@ -525,7 +525,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 			cfg.General.MaxContentScanFileSize = 1
 			plan := compilePlan(t, cfg)
 
-			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
+			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 			var got, opened []model.Message
 			for _, m := range messages {
@@ -606,7 +606,7 @@ func runPipeline(t *testing.T, cfg config.Config, files []model.File) ([]model.M
 	plan := compilePlan(t, cfg)
 
 	before := parsers.TarGzStreamOpens()
-	messages, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+	messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 	opens := parsers.TarGzStreamOpens() - before
 	return messages, opens
 }
@@ -943,7 +943,7 @@ func TestFusedWalkUnopenedArchiveStillGetsListed(t *testing.T) {
 
 	cfg := fusedWalkConfig()
 	plan := compilePlan(t, cfg)
-	messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
+	messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 	for _, m := range messages {
 		src, ok := m.Source.(model.File)
@@ -1006,7 +1006,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 
 			cfg := fusedWalkConfig()
 			plan := compilePlan(t, cfg)
-			messages, _, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
+			messages, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 			reason := "archive could not be read."
 			if tt.corrupt {
@@ -1077,7 +1077,7 @@ func TestBareGzipIsNoArchiveForTheArchivePasses(t *testing.T) {
 	cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "member-names", Check: "HasOnlyASCII", Scope: []string{"archive-file-list"}, Enabled: true})
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
+	_, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
 
 	for _, d := range diags {
 		if strings.Contains(d.Message, "archive") {
@@ -1146,7 +1146,7 @@ func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 	plan := compilePlan(t, cfg)
 
 	run := func(file model.File) []model.Diagnostic {
-		_, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, []model.File{file}, nil)
+		_, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{file}, nil)
 		return diags
 	}
 
@@ -1191,7 +1191,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 				t.Fatalf("the fixture must leave %d file-list entries, got %d", wantEntries, got)
 			}
 
-			_, _, tracked := ApplyAllChecks(context.Background(), cfg, plan, []model.File{archive}, nil)
+			_, _, tracked := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, []model.File{archive}, nil)
 
 			got := slices.ContainsFunc(tracked, func(f model.File) bool {
 				return f.ArchiveName == archive.Name && f.Name == member

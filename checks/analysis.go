@@ -12,8 +12,9 @@ import (
 type Result struct {
 	// Messages are the findings, metadata checks first (see Run).
 	Messages []model.Message
-	// Diagnostics are the run's operator-facing notes: what the collectors
-	// reported before Run, then the scan's. Frontends route these to their
+	// Diagnostics are the run's operator-facing notes, in the order they were
+	// emitted: what the collectors reported before Run, then the scan's, then
+	// the verdicts on the rule configuration. Frontends route these to their
 	// operator channel; model.Diagnostic documents which of them may also be
 	// acknowledged to a depositor.
 	Diagnostics []model.Diagnostic
@@ -44,22 +45,20 @@ type Result struct {
 // plan carries the bound rules of every check, compiled once at startup by each
 // frontend (Compile) so a bad pattern or parameter fails the boot rather
 // than a run.
-// Run is also the run's single MERGE POINT for diagnostics: it drains logger -
-// the run's own, which the collectors have written to by the time it is
-// called - and appends the diagnostics of the scan. Frontends therefore
-// reassemble nothing. Runs with loggers of their own share no diagnostics and
-// may run concurrently; the PDF worker pool, and its once-per-process startup
-// note, stay process-wide.
+//
+// logger is the run's one diagnostics buffer: the collectors have written to
+// it by the time Run is called, and the scan writes to it after them, so
+// Result.Diagnostics comes out in time order and frontends reassemble
+// nothing. Runs with loggers of their own share no diagnostics and may run
+// concurrently; the PDF worker pool, and its once-per-process startup note,
+// stay process-wide.
 func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *Plan, files []model.File, md *CkanMetadata, progress ProgressCallback) Result {
 	messages := RunMetadataChecks(md)
-	fileMessages, diagnostics, pdfs := ApplyAllChecks(ctx, cfg, plan, files, progress)
+	fileMessages, diagnostics, pdfs := ApplyAllChecks(ctx, logger, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)
-	// Diagnostics are GROUPED, not chronological: the collectors' first, then
-	// the checks' and parsers', then the engine's own. Each item carries its own
-	// emission Timestamp for a consumer that needs the real order.
 	return Result{
 		Messages:    messages,
-		Diagnostics: append(logger.Drain(), diagnostics...),
+		Diagnostics: diagnostics,
 		PDFFiles:    pdfs,
 		Transient:   model.AnyTransient(messages),
 	}

@@ -45,8 +45,19 @@ func (l *Logger) Warning(format string, args ...interface{}) {
 // acknowledge that file and two files of one name stay two. The copy it keeps
 // has no MemberNames: a diagnostic must not pin a member-name collector.
 func (l *Logger) FileWarningOf(file File, format string, args ...interface{}) {
-	file.MemberNames = nil
-	l.log(DiagWarning, file.GetDisplayName(), &file, format, args...)
+	l.Log(DiagWarning, &file, format, args...)
+}
+
+// Log buffers a message at level. file is the file it is about, kept as
+// FileWarningOf keeps it, or nil for a run-wide message.
+func (l *Logger) Log(level DiagLevel, file *File, format string, args ...interface{}) {
+	if file == nil {
+		l.log(level, "", nil, format, args...)
+		return
+	}
+	f := *file
+	f.MemberNames = nil
+	l.log(level, f.GetDisplayName(), &f, format, args...)
 }
 
 // Drain takes the captured messages and clears the buffer in one critical

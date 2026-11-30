@@ -18,7 +18,7 @@ import (
 // makeBrokenArchiveCKAN is makePDFCKAN's sibling: it serves one uploaded
 // resource whose FileStore bytes are NOT the archive their name claims, so the
 // archive-file-list phase fails to read it and the check engine emits a run
-// diagnostic by value (checks.diagSink -> checks.Result.Diagnostics). It
+// diagnostic (the run's logger -> checks.Result.Diagnostics). It
 // returns the storage root so a caller can assert that path never reaches the
 // response - t.TempDir() hands out a NEW directory per call and asserting on a
 // second one can never fire.
@@ -41,7 +41,7 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 }
 
 // TestHandler_Analyze_EngineDiagnosticReachesResponse pins the SERVER WIRING of
-// the returned diagnostics: a diagnostic the check ENGINE produced by value
+// the returned diagnostics: a diagnostic the check ENGINE produced
 // must reach the audience split - its raw text into the operator log, a soft
 // path-free acknowledgement into the depositor's response.
 //
@@ -49,7 +49,7 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 // only that the response holds an acknowledgement for broken.zip pins nothing:
 // parsers emits its own subject-tagged warning for the same file through
 // the run's logger, so the acknowledgement appears either way. Only the
-// engine's own text ("archive filelist checks") is unique to the value channel.
+// engine's own text ("archive filelist checks") is unique to the engine.
 func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 	ckan, pcConfig, storage := makeBrokenArchiveCKAN(t)
 	defer ckan.Close()

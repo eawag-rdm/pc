@@ -165,7 +165,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 
 	b.Run("plain", func(b *testing.B) {
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -175,7 +175,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		noList := benchPipelineNoListConfig()
 		noListPlan := benchPipelinePlan(b, noList)
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), noList, noListPlan, files, nil)
+			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, noList, noListPlan, files, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -183,7 +183,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 
 	b.Run("progress", func(b *testing.B) {
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(model.Progress) {})
+			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(model.Progress) {})
 			benchPipelineDiagnostics = diags
 			return messages
 		})
@@ -194,7 +194,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		secretsPlan := benchPipelinePlan(b, withSecrets)
 		secretsFiles := append(slices.Clone(files), benchContainerTree(b)...)
 		run(b, func() []model.Message {
-			messages, diags, _ := ApplyAllChecks(context.Background(), withSecrets, secretsPlan, secretsFiles, nil)
+			messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, withSecrets, secretsPlan, secretsFiles, nil)
 			benchPipelineDiagnostics = diags
 			return messages
 		})

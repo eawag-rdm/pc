@@ -16,8 +16,8 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// TestResultValueEquivalence pins the whole point of the diagnostics return:
-// an unreadable archive is reported to the CALLER, by value.
+// TestResultValueEquivalence pins that an unreadable archive is reported to
+// the run's logger, tagged with the archive.
 func TestResultValueEquivalence(t *testing.T) {
 	dir := t.TempDir()
 	broken := filepath.Join(dir, "broken.zip")
@@ -25,10 +25,10 @@ func TestResultValueEquivalence(t *testing.T) {
 	files := []model.File{{Path: broken, Name: "broken.zip", IsArchive: true}}
 
 	entry := mockEntry("listCheck", func(model.File) []model.Message { return nil })
-	sink := &diagSink{}
+	sink := &diagSink{logger: &model.Logger{}}
 	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{}, []PlanEntry{entry}, files)
 
-	diags := sink.drain()
+	diags := sink.logger.Drain()
 	found := false
 	for _, d := range diags {
 		if d.Level == model.DiagWarning && strings.Contains(d.Message, "reading archive file list") {
@@ -46,8 +46,8 @@ func TestResultValueEquivalence(t *testing.T) {
 	}
 }
 
-// TestDiagnosticsSurviveCancellation covers the one behaviour the value channel
-// actually risks: a diagnostic emitted by a worker during a run that is being
+// TestDiagnosticsSurviveCancellation covers the one behaviour the run's
+// logger actually risks: a diagnostic emitted by a worker during a run that is being
 // cancelled must still come back.
 //
 // It does NOT pin where the drain sits: that rests on the join order (the
@@ -65,7 +65,7 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	})
 
 	plan := NewPlan(map[Scope][]PlanEntry{ScopeFile: {panicking}})
-	_, diags, _ := ApplyAllChecks(ctx, config.Config{}, plan, files, nil)
+	_, diags, _ := ApplyAllChecks(ctx, &model.Logger{}, config.Config{}, plan, files, nil)
 
 	if len(diags) == 0 {
 		t.Fatal("a cancelled run dropped the diagnostics its workers had already produced")
@@ -77,57 +77,8 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	}
 }
 
-// TestDiagSinkDrainTransfersOwnership pins that drain TAKES the diagnostics
-// rather than copying them out: the sink is empty afterwards, so a second drain
-// cannot report the same diagnostic twice, and a later add cannot write into
-// the backing array the caller now holds.
-//
-// Asserting only "the returned slice was not mutated" would pin nothing - with
-// items left in place, the next add usually grows the slice into a fresh array
-// and the old one survives by luck of capacity.
-// TestDiagSinkDropsMemberNames: the File a diagnostic keeps has no
-// MemberNames, so it does not pin the member-name collector.
-func TestDiagSinkDropsMemberNames(t *testing.T) {
-	var sink diagSink
-	file := model.File{Path: "/scan/a.zip", Name: "a.zip", MemberNames: model.NewArchiveNameCollector(1)}
-	sink.add(model.DiagWarning, &file, "x")
-	if d := sink.drain(); len(d) != 1 || d[0].File == nil || d[0].File.MemberNames != nil || d[0].File.Path != file.Path {
-		t.Errorf("diagnostics = %+v", d)
-	}
-	if file.MemberNames == nil {
-		t.Error("add cleared the caller's MemberNames")
-	}
-}
-
-func TestDiagSinkDrainTransfersOwnership(t *testing.T) {
-	sink := &diagSink{}
-	sink.add(model.DiagWarning, &model.File{Name: "a.txt"}, "first")
-	first := sink.drain()
-	if len(first) != 1 || first[0].Message != "first" {
-		t.Fatalf("drain did not return the diagnostic: %v", first)
-	}
-	if d := first[0]; d.Subject != "a.txt" || d.File == nil || d.File.Name != "a.txt" {
-		t.Fatalf("the diagnostic must name and carry its file: %+v", d)
-	}
-
-	// Empty afterwards: a second drain must not re-report what the first took.
-	if again := sink.drain(); len(again) != 0 {
-		t.Fatalf("drain left the sink loaded, second drain returned %v", again)
-	}
-
-	// And a later add starts a fresh run's worth, invisible to the old owner.
-	sink.add(model.DiagError, &model.File{Name: "b.txt"}, "second")
-	if len(first) != 1 || first[0].Message != "first" {
-		t.Fatalf("drained slice was mutated by a later add: %v", first)
-	}
-	second := sink.drain()
-	if len(second) != 1 || second[0].Message != "second" {
-		t.Fatalf("expected only the later diagnostic, got %v", second)
-	}
-}
-
 // TestDiagnosticsFromParallelArchives exercises the one path where several
-// goroutines call sink.add concurrently: two or more archives select
+// goroutines report to the run's logger concurrently: two or more archives select
 // applyArchiveFileListChecksParallel, and each worker reports its own
 // unreadable archive. Worth running under -race; the single-archive test above
 // only covers the sequential branch.
@@ -147,11 +98,11 @@ func TestDiagnosticsFromParallelArchives(t *testing.T) {
 	}
 
 	entry := mockEntry("listCheck", func(model.File) []model.Message { return nil })
-	sink := &diagSink{}
+	sink := &diagSink{logger: &model.Logger{}}
 	applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{}, []PlanEntry{entry}, files)
 
 	subjects := map[string]bool{}
-	for _, d := range sink.drain() {
+	for _, d := range sink.logger.Drain() {
 		subjects[d.Subject] = true
 	}
 	if len(subjects) != n {
@@ -208,7 +159,7 @@ func panickingPlan(scope Scope) *Plan {
 // on the nil-progress path pinned above.
 func TestProgressReturnsDiagnostics(t *testing.T) {
 	files := writeTempFiles(t, 3)
-	_, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
+	_, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{},
 		panickingPlan(ScopeFile), files, func(model.Progress) {})
 
 	assertPanicDiagnostic(t, diags)
@@ -232,7 +183,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 	}}})
 
 	files := writeTempFiles(t, 1)
-	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{}, plan, files, nil)
+	messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{}, plan, files, nil)
 	assertPanicDiagnostic(t, diags)
 	skips := panicSkips(messages)
 	if len(skips) != 1 {
@@ -250,7 +201,7 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	testkit.WriteFile(t, path, []byte("not a zip"))
 	files := []model.File{{Path: path, Name: "member.zip", IsArchive: true}}
 
-	messages, diags, _ := ApplyAllChecks(context.Background(), config.Config{},
+	messages, diags, _ := ApplyAllChecks(context.Background(), &model.Logger{}, config.Config{},
 		panickingPlan(ScopeArchiveMember), files, nil)
 	assertPanicDiagnostic(t, diags)
 	var skips []model.Message
@@ -277,10 +228,10 @@ func TestArchiveFileListPanicSkipsOncePerCheck(t *testing.T) {
 	})
 	archive := model.File{Path: "../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
 
-	sink := &diagSink{}
+	sink := &diagSink{logger: &model.Logger{}}
 	messages := applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, config.Config{},
 		[]PlanEntry{panicking, healthy}, []model.File{archive})
-	assertPanicDiagnostic(t, sink.drain())
+	assertPanicDiagnostic(t, sink.logger.Drain())
 
 	skips := panicSkips(messages)
 	if len(skips) != 1 {
@@ -358,9 +309,9 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sink := &diagSink{}
+			sink := &diagSink{logger: &model.Logger{}}
 			messages := tt.run(sink, tt.archive)
-			assertPanicDiagnostic(t, sink.drain())
+			assertPanicDiagnostic(t, sink.logger.Drain())
 
 			if len(messages) != len(tt.want) {
 				t.Fatalf("expected one skip per distinct check %v, got %v", tt.want, messages)

@@ -12,8 +12,8 @@ import (
 // TestConvertScanDiagnostics asserts the server-mode split of raw scan
 // diagnostics: one soft skip acknowledgement per distinct affected file
 // (Subject, for diagnostics that carry no File), and subject-less diagnostics log-only. It covers both
-// sources, since checks.Run hands the handler one merged set: diagnostics the
-// engine returned by value, and diagnostics it drained from the run's logger.
+// shapes checks.Run hands the handler in one set: diagnostics that carry their
+// File, and name-only ones.
 func TestConvertScanDiagnostics(t *testing.T) {
 	var logger model.Logger
 
@@ -24,10 +24,9 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	logger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
 	logger.Warning("CKAN request failed with status code 500")
 
-	// checks.Run hands the handler the run's WHOLE diagnostic set: what it
-	// drained from the run's logger (the three above) plus what the check engine
-	// returned by value (the two name-only ones below). Both classes must be
-	// split the same way.
+	// checks.Run hands the handler the run's WHOLE diagnostic set: the three
+	// above plus the two name-only ones below. Both classes must be split the
+	// same way.
 	nameOnly := func(subject, message string) model.Diagnostic {
 		return model.Diagnostic{Level: model.DiagError, Message: message, Subject: subject, Timestamp: "2026-08-13T00:00:00Z"}
 	}
@@ -67,10 +66,10 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	if !subjects["data.csv"] || !subjects["archive.zip"] {
 		t.Errorf("expected soft skips for data.csv and archive.zip, got %v", subjects)
 	}
-	// The engine-returned diagnostic must be acknowledged exactly like a
-	// global-sourced one - the value channel is not a second-class input.
+	// A name-only diagnostic must be acknowledged exactly like one that
+	// carries its File.
 	if !subjects["broken.zip"] {
-		t.Errorf("engine-returned diagnostic produced no soft skip, got %v", subjects)
+		t.Errorf("name-only diagnostic produced no soft skip, got %v", subjects)
 	}
 }
 

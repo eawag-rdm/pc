@@ -122,7 +122,7 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	var res sharedResult
 	var sess *checks.Session
 	checks.OnBeginForTest(plan, func(s *checks.Session) { sess = s })
-	messages, _, _ := checks.ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+	messages, _, _ := checks.ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 	if sess == nil {
 		t.Fatal("the run began no session")
 	}
@@ -333,7 +333,7 @@ func TestSharedCleanupManyWorkers(t *testing.T) {
 					tc.tick(cancel)
 				}
 			}
-			messages, _, _ := checks.ApplyAllChecks(ctx, cfg, plan, files, progress)
+			messages, _, _ := checks.ApplyAllChecks(ctx, &model.Logger{}, cfg, plan, files, progress)
 			if tc.tick != nil && !ticked {
 				t.Fatal("the file phase never ticked")
 			}

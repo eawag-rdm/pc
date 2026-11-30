@@ -94,12 +94,12 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []model.File) {
 
 	plan := compilePlan(t, cfg)
 
-	plain, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, nil)
+	plain, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, nil)
 
 	// Ticks are emitted from the pool's collect loop, which is this goroutine,
 	// so an unguarded slice is safe here. Ticking from a worker breaks it.
 	var calls []progressCall
-	withProgress, _, _ := ApplyAllChecks(context.Background(), cfg, plan, files, func(p model.Progress) {
+	withProgress, _, _ := ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
@@ -249,7 +249,7 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 
 	// Ticks come from the collect loop, this goroutine - see assertEngineParity.
 	var calls []progressCall
-	ApplyAllChecks(context.Background(), cfg, plan, files, func(p model.Progress) {
+	ApplyAllChecks(context.Background(), &model.Logger{}, cfg, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
