@@ -55,7 +55,7 @@ func runTests(m *testing.M) int {
 
 	testBinaryPath = filepath.Join(tmpDir, "pc")
 
-	buildCmd := exec.Command("go", "build", "-o", testBinaryPath, ".")
+	buildCmd := exec.Command("go", "build", "-ldflags", "-X "+versionPath+"="+testVersion, "-o", testBinaryPath, ".")
 	if output, err := buildCmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "TestMain: failed to build pc test binary: %v\nOutput: %s\n", err, string(output))
 		return 1
@@ -63,6 +63,14 @@ func runTests(m *testing.M) int {
 
 	return m.Run()
 }
+
+// versionPath is the variable the release builds stamp with -X, and
+// testVersion the value TestMain stamps; TestVersionFlag pins that the stamp
+// lands, since the linker ignores a wrong path silently.
+const (
+	versionPath = "github.com/eawag-rdm/pc/config.version"
+	testVersion = "v9.9.9-test"
+)
 
 // cliRules is the [[rule]] set every CLI test config shares.
 const cliRules = `
@@ -202,11 +210,29 @@ func TestHelpFlag(t *testing.T) {
 
 	// Verify help output contains expected flags
 	helpText := string(output)
-	expectedFlags := []string{"-config", "-location", "-help", "-no-tui", "-html", "-json", "-plain"}
+	expectedFlags := []string{"-config", "-location", "-help", "-version", "-no-tui", "-html", "-json", "-plain"}
 	for _, flag := range expectedFlags {
 		if !strings.Contains(helpText, flag) {
 			t.Errorf("Help output missing flag: %s", flag)
 		}
+	}
+}
+
+// TestVersionFlag pins -version: the stamped version on stdout, exit 0, no
+// config read. A positional argument after it is still a usage error.
+func TestVersionFlag(t *testing.T) {
+	out, err := exec.Command(testBinaryPath, "-config", "/nonexistent.toml", "-version").Output()
+	if err != nil {
+		t.Fatalf("-version: %v", err)
+	}
+	if got, want := string(out), "pc "+testVersion+"\n"; got != want {
+		t.Errorf("-version printed %q, want %q", got, want)
+	}
+
+	err = exec.Command(testBinaryPath, "-version", "x").Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Errorf("-version x: want exit status 2, got %v", err)
 	}
 }
 

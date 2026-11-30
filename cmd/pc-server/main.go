@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -28,10 +29,15 @@ func main() {
 	// the [server] section of pc.toml.
 	configPath := flag.String("config", "", "Path to PC config file (pc.toml); if omitted, standard locations are searched")
 	help := flag.Bool("help", false, "Show usage information")
+	showVersion := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
 
 	if *help {
 		printUsage()
+		return
+	}
+	if *showVersion {
+		fmt.Println("pc-server", config.Version())
 		return
 	}
 
@@ -150,6 +156,7 @@ func printUsage() {
 	log.Println("Examples:")
 	log.Println("  pc-server                       # search standard locations for pc.toml")
 	log.Println("  pc-server -config /etc/pc/pc.toml")
+	log.Println("  pc-server -version              # print the version and exit")
 	log.Println("")
 	log.Println("The listen address and all other settings come from the [server]")
 	log.Println("section of the config file; the server takes no tunable flags.")

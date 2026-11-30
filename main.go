@@ -47,6 +47,7 @@ func main() {
 	cfg := flag.String("config", defaultConfig, "Path to the config file")
 	folder_or_url := flag.String("location", defaultFolder, "Path to local folder or CKAN package name. It depends on the set collector.")
 	help := flag.Bool("help", false, "Show usage information")
+	showVersion := flag.Bool("version", false, "Print the version and exit")
 	noTui := flag.Bool("no-tui", false, "Disable interactive TUI viewer")
 	jsonOutput := flag.Bool("json", false, "Output JSON format to stdout")
 	htmlOutput := flag.String("html", "", "Generate HTML report to specified file (e.g., --html report.html)")
@@ -61,6 +62,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unexpected argument %q: pc takes no positional arguments (the location is set with -location)\n", flag.Arg(0))
 		flag.Usage()
 		os.Exit(2)
+	}
+
+	if *showVersion {
+		fmt.Println("pc", config.Version())
+		return
 	}
 
 	// Validate mutually exclusive flags
