@@ -382,253 +382,25 @@ func TestArchiveLimits(t *testing.T) {
 	})
 }
 
-// TestParseServerConfigWrongType verifies that a [server] / [server.smtp] key that
-// is PRESENT but the wrong type fails fast (ParseConfig returns a non-nil error
-// naming the key) instead of being silently skipped and keeping the default.
-func TestParseServerConfigWrongType(t *testing.T) {
-	tests := []struct {
-		name      string
-		toml      string
-		errSubstr string // substring (the key name) the error must mention
-	}{
-		{
-			name: "PerIPRequestsPerHourString",
-			toml: `
-			[server]
-			perIPRequestsPerHour = "4"
-			`,
-			errSubstr: "perIPRequestsPerHour",
-		},
-		{
-			name: "RequestTimeoutSecondsBool",
-			toml: `
-			[server]
-			requestTimeoutSeconds = true
-			`,
-			errSubstr: "requestTimeoutSeconds",
-		},
-		{
-			name: "ListenAddressInt",
-			toml: `
-			[server]
-			listenAddress = 123
-			`,
-			errSubstr: "listenAddress",
-		},
-		{
-			name: "GlobalRequestsPerHourString",
-			toml: `
-			[server]
-			globalRequestsPerHour = "20"
-			`,
-			errSubstr: "globalRequestsPerHour",
-		},
-		{
-			name: "AnalysisBusyWaitSecondsString",
-			toml: `
-			[server]
-			analysisBusyWaitSeconds = "2"
-			`,
-			errSubstr: "analysisBusyWaitSeconds",
-		},
-		{
-			name: "MaxTrackedRateKeysFloat",
-			toml: `
-			[server]
-			maxTrackedRateKeys = 1.5
-			`,
-			errSubstr: "maxTrackedRateKeys",
-		},
-		{
-			name: "ContactMessageInt",
-			toml: `
-			[server]
-			contactMessage = 7
-			`,
-			errSubstr: "contactMessage",
-		},
-		{
-			name: "LogClientIPString",
-			toml: `
-			[server]
-			logClientIP = "true"
-			`,
-			errSubstr: "logClientIP",
-		},
-		{
-			name: "TrustedProxiesString",
-			toml: `
-			[server]
-			trustedProxies = "10.0.0.0/8"
-			`,
-			errSubstr: "trustedProxies",
-		},
-		{
-			name: "AllowedOriginsString",
-			toml: `
-			[server]
-			allowedOrigins = "https://a.example.org"
-			`,
-			errSubstr: "allowedOrigins",
-		},
-		{
-			name: "SMTPPortString",
-			toml: `
-			[server.smtp]
-			port = "25"
-			`,
-			errSubstr: "port",
-		},
-		{
-			name: "SMTPHostInt",
-			toml: `
-			[server.smtp]
-			host = 25
-			`,
-			errSubstr: "host",
-		},
-		{
-			name: "SMTPFromInt",
-			toml: `
-			[server.smtp]
-			from = 1
-			`,
-			errSubstr: "from",
-		},
-		{
-			name: "SMTPToString",
-			toml: `
-			[server.smtp]
-			to = "admin@example.org"
-			`,
-			errSubstr: "to",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			configFile := createTempConfigFile(t, tt.toml)
-
-			// ParseConfig must reject the wrong-typed key.
-			config, err := ParseConfig(configFile)
-			assert.Error(t, err)
-			assert.Nil(t, config)
-			if err != nil {
-				assert.Contains(t, err.Error(), tt.errSubstr)
-			}
-
-			// LoadConfig wraps ParseConfig; it must also fail.
-			cfg, lerr := LoadConfig(configFile)
-			assert.Error(t, lerr)
-			assert.Nil(t, cfg)
-		})
-	}
-}
-
-// TestParseServerConfigSliceElementType verifies that a [server] / [server.smtp]
-// slice key whose CONTAINER is a TOML array but whose ELEMENTS are not all strings
-// fails fast (instead of silently dropping the non-string elements). It also
-// confirms an all-string slice still parses and a missing key keeps the default.
-func TestParseServerConfigSliceElementType(t *testing.T) {
-	t.Run("TrustedProxiesNonStringElement", func(t *testing.T) {
-		tomlContent := `
-		[server]
-		trustedProxies = [1, 2]
-		`
-		configFile := createTempConfigFile(t, tomlContent)
-
-		config, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Nil(t, config)
-		if err != nil {
-			assert.Contains(t, err.Error(), "trustedProxies")
-		}
-
-		cfg, lerr := LoadConfig(configFile)
-		assert.Error(t, lerr)
-		assert.Nil(t, cfg)
-		if lerr != nil {
-			assert.Contains(t, lerr.Error(), "trustedProxies")
-		}
-	})
-
-	t.Run("AllowedOriginsMixedElement", func(t *testing.T) {
-		tomlContent := `
-		[server]
-		allowedOrigins = ["ok", 5]
-		`
-		configFile := createTempConfigFile(t, tomlContent)
-
-		config, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Nil(t, config)
-		if err != nil {
-			assert.Contains(t, err.Error(), "allowedOrigins")
-		}
-
-		cfg, lerr := LoadConfig(configFile)
-		assert.Error(t, lerr)
-		assert.Nil(t, cfg)
-		if lerr != nil {
-			assert.Contains(t, lerr.Error(), "allowedOrigins")
-		}
-	})
-
-	t.Run("SMTPToMixedElement", func(t *testing.T) {
-		tomlContent := `
-		[server.smtp]
-		to = ["a@b.c", 7]
-		`
-		configFile := createTempConfigFile(t, tomlContent)
-
-		config, err := ParseConfig(configFile)
-		assert.Error(t, err)
-		assert.Nil(t, config)
-		if err != nil {
-			assert.Contains(t, err.Error(), "to")
-		}
-
-		cfg, lerr := LoadConfig(configFile)
-		assert.Error(t, lerr)
-		assert.Nil(t, cfg)
-		if lerr != nil {
-			assert.Contains(t, lerr.Error(), "to")
-		}
-	})
-
-	t.Run("AllStringSliceParses", func(t *testing.T) {
-		tomlContent := `
+// TestParseServerConfigStringSlices pins the [server] / [server.smtp] keys
+// that hold arrays of strings.
+func TestParseServerConfigStringSlices(t *testing.T) {
+	configFile := createTempConfigFile(t, `
 		[server]
 		trustedProxies = ["10.0.0.0/8", "192.168.0.0/16"]
 		allowedOrigins = ["https://a.example.org"]
 
 		[server.smtp]
 		to = ["admin1@example.org", "admin2@example.org"]
-		`
-		configFile := createTempConfigFile(t, tomlContent)
+		`)
 
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.NotNil(t, config)
-		assert.Equal(t, []string{"10.0.0.0/8", "192.168.0.0/16"}, config.Server.TrustedProxies)
-		assert.Equal(t, []string{"https://a.example.org"}, config.Server.AllowedOrigins)
-		assert.Equal(t, []string{"admin1@example.org", "admin2@example.org"}, config.Server.SMTP.To)
-	})
-
-	t.Run("MissingSliceKeyKeepsDefault", func(t *testing.T) {
-		tomlContent := `
-		[server]
-		listenAddress = "0.0.0.0:9090"
-		`
-		configFile := createTempConfigFile(t, tomlContent)
-
-		config, err := ParseConfig(configFile)
-		assert.NoError(t, err)
-		assert.NotNil(t, config)
-		assert.Nil(t, config.Server.TrustedProxies)
-		assert.Nil(t, config.Server.AllowedOrigins)
-		assert.Nil(t, config.Server.SMTP.To)
-	})
+	config, err := ParseConfig(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, []string{"10.0.0.0/8", "192.168.0.0/16"}, config.Server.TrustedProxies)
+	assert.Equal(t, []string{"https://a.example.org"}, config.Server.AllowedOrigins)
+	assert.Equal(t, []string{"admin1@example.org", "admin2@example.org"}, config.Server.SMTP.To)
 }
 
 // TestParseServerConfigMissingKeyKeepsDefault confirms a MISSING [server] key
@@ -643,14 +415,18 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 	configFile := createTempConfigFile(t, tomlContent)
 
 	config, err := ParseConfig(configFile)
-	assert.NoError(t, err)
-	assert.NotNil(t, config)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Overridden key took effect.
 	assert.Equal(t, "0.0.0.0:9090", config.Server.ListenAddress)
 	// Missing keys keep their defaults.
 	assert.Equal(t, DefaultServerPerIPRequestsPerHour, config.Server.PerIPRequestsPerHour)
 	assert.Equal(t, DefaultServerRequestTimeoutSeconds, config.Server.RequestTimeoutSeconds)
 	assert.Equal(t, DefaultServerSMTPPort, config.Server.SMTP.Port)
+	assert.Nil(t, config.Server.TrustedProxies)
+	assert.Nil(t, config.Server.AllowedOrigins)
+	assert.Nil(t, config.Server.SMTP.To)
 }
 
 // TestParseShippedConfigsLoad confirms the shipped, correctly-typed configs
@@ -869,7 +645,23 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 		{"summary negative", "[general]\nsummaryMaxIssuesBeforeTruncation = -5\n", "[general] summaryMaxIssuesBeforeTruncation must be >= 0, got -5"},
 		{"group negative", "[general]\nsummaryMinGroupSizeForTruncation = -5\n", "[general] summaryMinGroupSizeForTruncation must be >= 0, got -5"},
 		{"general not a table", "general = 5\n", "[general] must be a table"},
+		{"server count type", "[server]\nperIPRequestsPerHour = \"4\"\n", "[server] perIPRequestsPerHour must be an integer, got string"},
+		{"server global count type", "[server]\nglobalRequestsPerHour = \"20\"\n", "[server] globalRequestsPerHour must be an integer, got string"},
+		{"server timeout type", "[server]\nrequestTimeoutSeconds = true\n", "[server] requestTimeoutSeconds must be an integer, got bool"},
+		{"server busy wait type", "[server]\nanalysisBusyWaitSeconds = \"2\"\n", "[server] analysisBusyWaitSeconds must be an integer, got string"},
+		{"server keys float", "[server]\nmaxTrackedRateKeys = 1.5\n", "[server] maxTrackedRateKeys must be an integer, got float64"},
+		{"server address type", "[server]\nlistenAddress = 123\n", "[server] listenAddress must be a string, got int64"},
+		{"server contact type", "[server]\ncontactMessage = 7\n", "[server] contactMessage must be a string, got int64"},
+		{"server log type", "[server]\nlogClientIP = \"true\"\n", "[server] logClientIP must be a boolean, got string"},
+		{"server proxies type", "[server]\ntrustedProxies = \"10.0.0.0/8\"\n", "[server] trustedProxies must be an array of strings, got string"},
+		{"server proxies element", "[server]\ntrustedProxies = [1, 2]\n", "[server] trustedProxies must be an array of strings, got a int64 element"},
+		{"server origins type", "[server]\nallowedOrigins = \"https://a.example.org\"\n", "[server] allowedOrigins must be an array of strings, got string"},
+		{"server origins element", "[server]\nallowedOrigins = [\"ok\", 5]\n", "[server] allowedOrigins must be an array of strings, got a int64 element"},
 		{"smtp port type", "[server.smtp]\nport = \"25\"\n", "[server.smtp] port must be an integer, got string"},
+		{"smtp host type", "[server.smtp]\nhost = 25\n", "[server.smtp] host must be a string, got int64"},
+		{"smtp from type", "[server.smtp]\nfrom = 1\n", "[server.smtp] from must be a string, got int64"},
+		{"smtp to type", "[server.smtp]\nto = \"admin@example.org\"\n", "[server.smtp] to must be an array of strings, got string"},
+		{"smtp to element", "[server.smtp]\nto = [\"a@b.c\", 7]\n", "[server.smtp] to must be an array of strings, got a int64 element"},
 		{"local depth type", "[collector.LocalCollector]\nattrs = {maxFolderDepth = \"2\"}\n", "[collector.LocalCollector] attrs: maxFolderDepth must be an integer, got string"},
 		{"local count type", "[collector.LocalCollector]\nattrs = {maxFileCount = \"5\"}\n", "[collector.LocalCollector] attrs: maxFileCount must be an integer"},
 		{"local include type", "[collector.LocalCollector]\nattrs = {includeFolders = 1}\n", "[collector.LocalCollector] attrs: includeFolders must be a boolean, got int64"},
