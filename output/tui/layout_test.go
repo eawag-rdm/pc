@@ -26,7 +26,7 @@ func screenLines(scr tcell.SimulationScreen) []string {
 }
 
 // draw lays the app out for a w by h screen and returns what it draws.
-func draw(t *testing.T, a *App, w, h int) []string {
+func draw(t testing.TB, a *App, w, h int) []string {
 	t.Helper()
 	scr := tcell.NewSimulationScreen("UTF-8")
 	if err := scr.Init(); err != nil {
@@ -141,8 +141,8 @@ func TestLayoutSizes(t *testing.T) {
 		if lineWith(lines, " Files ─") != "" || !strings.HasPrefix(lineWith(lines, " Details "), "╔ Details ") {
 			t.Errorf("want the details alone:\n%s", strings.Join(lines, "\n"))
 		}
-		if !strings.Contains(lineWith(lines, "↑↓"), "↑↓ scroll") {
-			t.Errorf("the hints do not say the arrows scroll: %q", lineWith(lines, "↑↓"))
+		if !strings.Contains(lineWith(lines, "↑↓"), "↑↓ scroll") || lineWith(lines, "A all") == "" {
+			t.Errorf("the hints do not say the arrows scroll and A shows all:\n%s", strings.Join(lines, "\n"))
 		}
 	})
 

@@ -6,6 +6,7 @@ package tui
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -41,6 +42,7 @@ type App struct {
 	tab       int    // the open tab, an index into tabs
 	sel       [2]int // the selected row of the Files and of the Checks tab
 	inDetails bool   // the details have the focus, not the list
+	all       bool   // the details list every entry, not the first maxEntries
 
 	startup func() // called when Run starts
 
@@ -90,6 +92,7 @@ func NewScanningApp() *App {
 	a.list.SetSelectionChangedFunc(func(row, _ int) {
 		if row != a.sel[a.tab] {
 			a.sel[a.tab] = row
+			a.all = false
 			a.show()
 		}
 	})
@@ -300,7 +303,7 @@ func (a *App) keyParts() []string {
 		parts = append(parts, hint("Tab", "pane"))
 	}
 	if a.inDetails {
-		parts = append(parts, hint("←→", "view"), hint("↑↓", "scroll"))
+		parts = append(parts, hint("←→", "view"), hint("↑↓", "scroll"), hint("A", "all"))
 	} else {
 		parts = append(parts, hint("Enter", "details"), hint("←→", "view"), hint("↑↓", "move"))
 	}
@@ -343,6 +346,11 @@ func (a *App) key(event *tcell.EventKey) *tcell.EventKey {
 			a.open(tabChecks)
 		case 'd':
 			a.focus(true)
+		case 'a':
+			a.all = true
+			row, column := a.details.GetScrollOffset()
+			a.show()
+			a.details.ScrollTo(row, column)
 		case 'x':
 			a.showSummary()
 		default:
@@ -372,6 +380,7 @@ func (a *App) open(tab int) {
 	}
 	a.tab = tab
 	a.inDetails = !a.listed()
+	a.all = false
 	a.reveal()
 	a.show()
 	a.layout()
@@ -389,11 +398,18 @@ func (a *App) focus(details bool) {
 	a.refocus()
 }
 
-// show writes the details of the open tab and its selected row.
+// show writes the details of the open tab and its selected row: the first
+// maxEntries entries, all of them once A was pressed.
 func (a *App) show() {
-	var sb strings.Builder
-	tabs[a.tab].write(a, &sb)
-	a.details.SetText(sb.String()).ScrollToBeginning()
+	p := page{max: maxEntries}
+	if a.all {
+		p.max = math.MaxInt
+	}
+	tabs[a.tab].write(a, &p)
+	if p.n > p.max {
+		fmt.Fprintf(&p, "\n[yellow]%d more.[-] Press [yellow]A[-] to show all %d.\n", p.n-p.max, p.n)
+	}
+	a.details.SetText(p.String()).ScrollToBeginning()
 }
 
 // UpdateData shows a finished report, from any goroutine.

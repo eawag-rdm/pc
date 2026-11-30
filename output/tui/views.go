@@ -21,11 +21,12 @@ const (
 
 // tabs are the views, in the order of the HTML report: its list of files,
 // then its tabs. count is the number in the tab bar; write writes the details
-// pane, for the selected row in a tab with a list.
+// pane, for the selected row in a tab with a list. Every write asks the page
+// for each entry it lists.
 var tabs = [...]struct {
 	name  string
 	count func(*App) int
-	write func(*App, *strings.Builder)
+	write func(*App, *page)
 }{
 	tabFiles:  {"Files", func(a *App) int { return len(a.files) }, (*App).writeFile},
 	tabChecks: {"Checks", func(a *App) int { return len(a.data.Checks) }, (*App).writeCheck},
@@ -33,12 +34,29 @@ var tabs = [...]struct {
 	{"Metadata", func(a *App) int { return len(a.data.Metadata) }, (*App).writeMetadata},
 	{"Skipped", func(a *App) int { return a.data.Summary.FilesSkipped }, (*App).writeSkipped},
 	{"PDFs", func(a *App) int { return len(a.data.PDFFiles) }, (*App).writePDFs},
-	{"Warnings", func(a *App) int { return len(a.data.Warnings) }, func(a *App, sb *strings.Builder) {
-		writeNotices(sb, "Warnings", "yellow", a.data.Warnings)
+	{"Warnings", func(a *App) int { return len(a.data.Warnings) }, func(a *App, p *page) {
+		writeNotices(p, "Warnings", "yellow", a.data.Warnings)
 	}},
-	{"Errors", func(a *App) int { return len(a.data.Errors) }, func(a *App, sb *strings.Builder) {
-		writeNotices(sb, "Errors", "red", a.data.Errors)
+	{"Errors", func(a *App) int { return len(a.data.Errors) }, func(a *App, p *page) {
+		writeNotices(p, "Errors", "red", a.data.Errors)
 	}},
+}
+
+// maxEntries is the number of entries the details list before A is asked
+// for, as in the HTML report: a long list costs time at every selection.
+const maxEntries = 200
+
+// page is the details text being written. It counts the entries of the
+// view and takes the first max of them.
+type page struct {
+	strings.Builder
+	n, max int
+}
+
+// next counts one entry and reports whether it is to be written.
+func (p *page) next() bool {
+	p.n++
+	return p.n <= p.max
 }
 
 // listed reports whether the open tab has a list beside the details.
@@ -162,43 +180,46 @@ func none(text string) string {
 }
 
 // writeHeading writes a view's heading.
-func writeHeading(sb *strings.Builder, text string) {
-	sb.WriteString("[yellow::b]" + text + "[-::-]\n")
+func writeHeading(p *page, text string) {
+	p.WriteString("[yellow::b]" + text + "[-::-]\n")
 }
 
 // writeFinding writes finding number n under head, which is safe for
 // display: the check in a file's details, the file in a check's.
-func writeFinding(sb *strings.Builder, n int, head string, f report.Finding) {
-	fmt.Fprintf(sb, "\n[aqua]%d.[-] %s %s\n   %s\n", n, badge(f.Priority, f.Priority.Label()), head, safeText(f.Message))
+func writeFinding(p *page, n int, head string, f report.Finding) {
+	fmt.Fprintf(p, "\n[aqua]%d.[-] %s %s\n   %s\n", n, badge(f.Priority, f.Priority.Label()), head, safeText(f.Message))
 }
 
 // writeFile writes what pc found in the selected file: its findings, then
 // the checks that skipped it.
-func (a *App) writeFile(sb *strings.Builder) {
+func (a *App) writeFile(p *page) {
 	row := a.row()
 	if row < 0 {
 		if a.data.Timestamp.IsZero() {
-			sb.WriteString(none("No results yet."))
+			p.WriteString(none("No results yet."))
 		} else {
-			sb.WriteString(none("No file has a finding or a skip."))
+			p.WriteString(none("No file has a finding or a skip."))
 		}
 		return
 	}
 	f, findings, skips := a.file(row)
-	writeHeading(sb, safeText(subjectLabel(f)))
+	writeHeading(p, safeText(subjectLabel(f)))
 	if f != nil {
-		sb.WriteString("Name: " + safeText(f.Name) + "\n")
-		sb.WriteString("Path: " + safeText(f.Path) + "\n")
+		p.WriteString("Name: " + safeText(f.Name) + "\n")
+		p.WriteString("Path: " + safeText(f.Path) + "\n")
 		if f.Archive != "" {
-			sb.WriteString("Archive: " + safeText(f.Archive) + "\n")
+			p.WriteString("Archive: " + safeText(f.Archive) + "\n")
 		}
 	}
-	fmt.Fprintf(sb, "\n[green]Findings (%d)[-]\n", len(findings))
+	fmt.Fprintf(p, "\n[green]Findings (%d)[-]\n", len(findings))
 
 	// A rule's message is shown under the first finding that names the rule.
 	var shown map[string]bool
 	for i, finding := range findings {
-		writeFinding(sb, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
+		if !p.next() {
+			continue
+		}
+		writeFinding(p, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
 		for _, rule := range finding.Rules {
 			msg := a.ruleMessage(rule)
 			if msg == "" || shown[rule] {
@@ -208,15 +229,17 @@ func (a *App) writeFile(sb *strings.Builder) {
 				shown = make(map[string]bool)
 			}
 			shown[rule] = true
-			sb.WriteString("   [::d]" + safeText(rule+": "+msg) + "[::-]\n")
+			p.WriteString("   [::d]" + safeText(rule+": "+msg) + "[::-]\n")
 		}
 	}
 
 	if len(skips) > 0 {
-		fmt.Fprintf(sb, "\n[green]Skipped (%d)[-]\n", len(skips))
+		fmt.Fprintf(p, "\n[green]Skipped (%d)[-]\n", len(skips))
 	}
 	for i, skip := range skips {
-		fmt.Fprintf(sb, "\n[aqua]%d. %s[-]\n   %s\n", i+1, safeText(skip.Check), safeText(skip.Reason))
+		if p.next() {
+			fmt.Fprintf(p, "\n[aqua]%d. %s[-]\n   %s\n", i+1, safeText(skip.Check), safeText(skip.Reason))
+		}
 	}
 }
 
@@ -233,22 +256,20 @@ func (a *App) ruleMessage(name string) string {
 
 // writeCheck writes the selected check's findings over the files, the
 // members and the repository, in the report's order.
-func (a *App) writeCheck(sb *strings.Builder) {
+func (a *App) writeCheck(p *page) {
 	row := a.row()
 	if row < 0 {
-		sb.WriteString(none("No check reported a finding."))
+		p.WriteString(none("No check reported a finding."))
 		return
 	}
 	check := a.data.Checks[row]
-	writeHeading(sb, safeText(check.Check))
-	fmt.Fprintf(sb, "\n[green]Findings (%d)[-]\n", check.Findings)
+	writeHeading(p, safeText(check.Check))
+	fmt.Fprintf(p, "\n[green]Findings (%d)[-]\n", check.Findings)
 
-	n := 0
 	write := func(label string, findings []report.Finding) {
 		for _, f := range findings {
-			if f.Check == check.Check {
-				n++
-				writeFinding(sb, n, "[aqua]"+safeText(label)+"[-]", f)
+			if f.Check == check.Check && p.next() {
+				writeFinding(p, p.n, "[aqua]"+safeText(label)+"[-]", f)
 			}
 		}
 	}
@@ -261,25 +282,27 @@ func (a *App) writeCheck(sb *strings.Builder) {
 }
 
 // writeRules writes each rule with its own data and the subjects it flagged.
-func (a *App) writeRules(sb *strings.Builder) {
+func (a *App) writeRules(p *page) {
 	if len(a.data.Rules) == 0 {
-		sb.WriteString(none("No rule findings."))
+		p.WriteString(none("No rule findings."))
 		return
 	}
 
-	// hit is one subject a rule flagged and the number of its findings that
-	// name the rule.
+	// hit is one subject a rule flagged (nil: the repository) and the number
+	// of its findings that name the rule.
 	type hit struct {
-		label string
-		n     int
+		subject *report.Subject
+		n       int
 	}
 	// The subjects of each rule, in the report's order, and the number of
 	// findings that name a rule (one finding of two rules counts once): one
-	// pass over the findings.
+	// pass over the findings. A rule keeps the hits the page has room for;
+	// more counts the others.
 	hits := make(map[string][]hit, len(a.data.Rules))
+	more := make(map[string]int)
 	counts := make(map[string]int)
 	total := 0
-	add := func(label string, findings []report.Finding) {
+	add := func(subject *report.Subject, findings []report.Finding) {
 		clear(counts)
 		for _, f := range findings {
 			if len(f.Rules) > 0 {
@@ -290,93 +313,109 @@ func (a *App) writeRules(sb *strings.Builder) {
 			}
 		}
 		for rule, n := range counts {
-			hits[rule] = append(hits[rule], hit{label, n})
+			if len(hits[rule]) < p.max {
+				hits[rule] = append(hits[rule], hit{subject, n})
+			} else {
+				more[rule]++
+			}
 		}
 	}
 	for i := range a.data.Files {
 		if f := &a.data.Files[i]; len(f.Findings) > 0 {
-			add(subjectLabel(f), f.Findings)
+			add(f, f.Findings)
 		}
 	}
-	add(repositoryLabel, a.data.Repository.Findings)
+	add(nil, a.data.Repository.Findings)
 
-	writeHeading(sb, fmt.Sprintf("Rule findings (%d)", total))
+	writeHeading(p, fmt.Sprintf("Rule findings (%d)", total))
 	for _, rule := range a.data.Rules {
-		fmt.Fprintf(sb, "\n[green]%s (%d)[-] %s\n", safeText(rule.Rule), rule.Findings, badge(rule.Priority, rule.Priority.Label()))
+		fmt.Fprintf(p, "\n[green]%s (%d)[-] %s\n", safeText(rule.Rule), rule.Findings, badge(rule.Priority, rule.Priority.Label()))
 		if rule.Message != "" {
-			sb.WriteString(safeText(rule.Message) + "\n")
+			p.WriteString(safeText(rule.Message) + "\n")
 		}
-		sb.WriteString("[::d]Check: " + safeText(rule.Check) + "[::-]\n")
+		p.WriteString("[::d]Check: " + safeText(rule.Check) + "[::-]\n")
 		for i, h := range hits[rule.Rule] {
-			fmt.Fprintf(sb, "[aqua]%d.[-] %s [::d](%d)[::-]\n", i+1, safeText(h.label), h.n)
+			if p.next() {
+				fmt.Fprintf(p, "[aqua]%d.[-] %s [::d](%d)[::-]\n", i+1, safeText(subjectLabel(h.subject)), h.n)
+			}
 		}
+		p.n += more[rule.Rule]
 	}
 }
 
 // writeMetadata writes the metadata entities with their findings.
-func (a *App) writeMetadata(sb *strings.Builder) {
+func (a *App) writeMetadata(p *page) {
 	if len(a.data.Metadata) == 0 {
-		sb.WriteString(none("No metadata findings."))
+		p.WriteString(none("No metadata findings."))
 		return
 	}
-	writeHeading(sb, fmt.Sprintf("Metadata findings (%d)", a.data.Summary.MetadataFindings))
+	writeHeading(p, fmt.Sprintf("Metadata findings (%d)", a.data.Summary.MetadataFindings))
 	for _, entity := range a.data.Metadata {
-		sb.WriteString("\n[green]" + safeText(entity.Kind+": "+entity.Name) + "[-]\n")
+		p.WriteString("\n[green]" + safeText(entity.Kind+": "+entity.Name) + "[-]\n")
 		for i, finding := range entity.Findings {
-			writeFinding(sb, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
+			if p.next() {
+				writeFinding(p, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
+			}
 		}
 	}
 }
 
 // writeSkipped writes every skip notice, over the files, the members and the
 // repository; the heading counts files (Summary.FilesSkipped).
-func (a *App) writeSkipped(sb *strings.Builder) {
-	n := 0
+func (a *App) writeSkipped(p *page) {
 	write := func(label string, skips []report.Skip) {
 		for _, skip := range skips {
-			if n++; n == 1 {
-				writeHeading(sb, fmt.Sprintf("Skipped files (%d)", a.data.Summary.FilesSkipped))
+			if !p.next() {
+				continue
 			}
-			fmt.Fprintf(sb, "\n[aqua]%d.[-] %s\n", n, safeText(label))
+			if p.n == 1 {
+				writeHeading(p, fmt.Sprintf("Skipped files (%d)", a.data.Summary.FilesSkipped))
+			}
+			fmt.Fprintf(p, "\n[aqua]%d.[-] %s\n", p.n, safeText(label))
 			if skip.Check != "" {
-				sb.WriteString("   [::d]Check: " + safeText(skip.Check) + "[::-]\n")
+				p.WriteString("   [::d]Check: " + safeText(skip.Check) + "[::-]\n")
 			}
-			sb.WriteString("   [::d]Reason: " + safeText(skip.Reason) + "[::-]\n")
+			p.WriteString("   [::d]Reason: " + safeText(skip.Reason) + "[::-]\n")
 		}
 	}
 	for i := range a.data.Files {
 		write(subjectLabel(&a.data.Files[i]), a.data.Files[i].Skipped)
 	}
 	write(repositoryLabel, a.data.Repository.Skipped)
-	if n == 0 {
-		sb.WriteString(none("No skipped files."))
+	if p.n == 0 {
+		p.WriteString(none("No skipped files."))
 	}
 }
 
 // writePDFs writes the PDF files the run saw.
-func (a *App) writePDFs(sb *strings.Builder) {
+func (a *App) writePDFs(p *page) {
 	if len(a.data.PDFFiles) == 0 {
-		sb.WriteString(none("No PDF files found."))
+		p.WriteString(none("No PDF files found."))
 		return
 	}
-	writeHeading(sb, fmt.Sprintf("PDF files (%d)", len(a.data.PDFFiles)))
-	sb.WriteByte('\n')
+	writeHeading(p, fmt.Sprintf("PDF files (%d)", len(a.data.PDFFiles)))
+	p.WriteByte('\n')
 	for i, file := range a.data.PDFFiles {
-		fmt.Fprintf(sb, "[aqua]%d.[-] %s\n", i+1, safeText(report.Label(file.Archive, file.Path)))
+		if p.next() {
+			fmt.Fprintf(p, "[aqua]%d.[-] %s\n", i+1, safeText(report.Label(file.Archive, file.Path)))
+		}
 	}
 }
 
 // writeNotices writes the run's warnings or errors under title: each with
 // its timestamp and, when it names one, the file it concerns, as plain and
 // HTML show it.
-func writeNotices(sb *strings.Builder, title, color string, notices []report.Notice) {
+func writeNotices(p *page, title, color string, notices []report.Notice) {
 	if len(notices) == 0 {
-		sb.WriteString(none("No " + strings.ToLower(title) + "."))
+		p.WriteString(none("No " + strings.ToLower(title) + "."))
 		return
 	}
-	writeHeading(sb, fmt.Sprintf("%s (%d)", title, len(notices)))
-	sb.WriteByte('\n')
+	writeHeading(p, fmt.Sprintf("%s (%d)", title, len(notices)))
+	p.WriteByte('\n')
 	for i, n := range notices {
+		if !p.next() {
+			continue
+		}
 		name := n.Name
 		if n.Path != "" {
 			name = report.Label(n.Archive, n.Path)
@@ -385,7 +424,7 @@ func writeNotices(sb *strings.Builder, title, color string, notices []report.Not
 		if name != "" {
 			text = name + ": " + text
 		}
-		fmt.Fprintf(sb, "[%s]%d.[-] [::d]%s[::-] %s\n", color, i+1, safeText(n.Timestamp), safeText(text))
+		fmt.Fprintf(p, "[%s]%d.[-] [::d]%s[::-] %s\n", color, i+1, safeText(n.Timestamp), safeText(text))
 	}
 }
 
