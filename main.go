@@ -169,10 +169,18 @@ func main() {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		// Single package_show call; files and metadata both derive from it. The
-		// CLI has no deadline of its own, so the call runs under Background, and
-		// it authenticates with the config's token.
-		pkg, err := client.PackageShow(context.Background(), scanLog, *folder_or_url, generalConfig.CKAN.Token)
+		// Single package_show call; files and metadata both derive from it. It
+		// is bounded by [server] ckanRequestTimeoutSeconds, as in the server
+		// (the parser fills in the default), and authenticates with the
+		// config's token.
+		timeout := generalConfig.Server.CkanRequestTimeoutSeconds
+		if timeout <= 0 {
+			outputError("collector_error", fmt.Sprintf("[server] ckanRequestTimeoutSeconds must be > 0, got %d", timeout))
+			os.Exit(1)
+		}
+		ckanCtx, ckanCancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+		pkg, err := client.PackageShow(ckanCtx, scanLog, *folder_or_url, generalConfig.CKAN.Token)
+		ckanCancel()
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)

@@ -148,7 +148,7 @@ The server runs one analysis at a time. A second request waits up to `analysisBu
 
 Two time limits apply to each analysis:
 
-- `ckanRequestTimeoutSeconds` (default 10) for the call to CKAN. After it: `502 ckan_unavailable`.
+- `ckanRequestTimeoutSeconds` (default 10) for the call to CKAN. After it: `502 ckan_unavailable`. The CLI reads this key too, for its own call to CKAN; there it ends with `collector_error`.
 - `requestTimeoutSeconds` (default 300) for the whole request. After it the checks stop and the caller gets `504 analysis_timeout`.
 
 ## Rate limits
@@ -268,7 +268,7 @@ All keys of `[server]`. The keys for rate limits, the allow-list and the cache a
 | `maxTrackedRateKeys` | 10000 | See [Rate limits](#rate-limits). |
 | `analysisBusyWaitSeconds` | 2 | How long a request waits for a running analysis before `service_busy`. |
 | `requestTimeoutSeconds` | 300 | Time limit for a whole analysis. |
-| `ckanRequestTimeoutSeconds` | 10 | Time limit for the call to CKAN. Must not be larger than `requestTimeoutSeconds`. |
+| `ckanRequestTimeoutSeconds` | 10 | Time limit for the call to CKAN. Must not be larger than `requestTimeoutSeconds`. The CLI uses it too; there a timeout is a `collector_error`. |
 | `contactMessage` | `If you can't resolve this yourself, please contact rdm@eawag.ch.` | The `contact` text in errors. Set your own address. |
 | `logClientIP` | `true` | Write the client address to the access log. It is personal data. |
 | `resultCacheDir` | empty | See [Result cache](#result-cache). |

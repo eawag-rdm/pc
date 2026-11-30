@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -431,6 +433,57 @@ func TestScanCKANPackage(t *testing.T) {
 	}
 	if len(doc.Files) != 1 || doc.Files[0].Name != "notes.txt" || len(doc.Files[0].Findings) != 1 || doc.Files[0].Findings[0].Check != "IsFreeOfKeywords" {
 		t.Errorf("files = %+v, want notes.txt with its keyword finding\n%s", doc.Files, stdout)
+	}
+}
+
+// TestScanCKANPackageTimesOut: a CKAN that accepts the call and never answers
+// ends the CLI after [server] ckanRequestTimeoutSeconds with a collector error,
+// instead of keeping it waiting.
+func TestScanCKANPackageTimesOut(t *testing.T) {
+	tempDir := t.TempDir()
+	release := make(chan struct{})
+	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(ckan.Close)
+	t.Cleanup(func() { close(release) })
+	configPath := writeConfig(t, tempDir, "CkanCollector", fmt.Sprintf(
+		"\n[server]\nckanRequestTimeoutSeconds = 1\n[collector.CkanCollector]\nattrs = {url = %q, token = \"\", verify = false, ckan_storage_path = %q}\n", ckan.URL, tempDir))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, testBinaryPath, "-config", configPath, "-location", "demo-pkg", "-json")
+	start := time.Now()
+	stdout, err := cmd.Output()
+	if ctx.Err() != nil {
+		t.Fatalf("the CLI still waited on CKAN after %v", time.Since(start))
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("exit = %v, want exit code 1\n%s", err, stdout)
+	}
+	if !strings.Contains(string(stdout), "collector_error") {
+		t.Errorf("stdout lacks the collector error:\n%s", stdout)
+	}
+}
+
+// TestScanCKANPackageRefusesZeroTimeout: a ckanRequestTimeoutSeconds of 0 is
+// refused by name, as the server refuses it at boot, before CKAN is called.
+func TestScanCKANPackageRefusesZeroTimeout(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := writeConfig(t, tempDir, "CkanCollector", fmt.Sprintf(
+		"\n[server]\nckanRequestTimeoutSeconds = 0\n[collector.CkanCollector]\nattrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = %q}\n", tempDir))
+
+	stdout, err := exec.Command(testBinaryPath, "-config", configPath, "-location", "demo-pkg", "-json").Output()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("exit = %v, want exit code 1\n%s", err, stdout)
+	}
+	if !strings.Contains(string(stdout), "collector_error") || !strings.Contains(string(stdout), "ckanRequestTimeoutSeconds") {
+		t.Errorf("stdout lacks the collector error naming the key:\n%s", stdout)
 	}
 }
 

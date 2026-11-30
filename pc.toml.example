@@ -92,7 +92,8 @@ requestTimeoutSeconds = 300
 # Upper bound for the single CKAN package_show call, in seconds. A CKAN that
 # cannot answer a metadata GET within this window is reported as unavailable
 # (ckan_unavailable) instead of eating the analysis time budget. Must be <=
-# requestTimeoutSeconds.
+# requestTimeoutSeconds. The CLI bounds its own CKAN call with it too and
+# reports a timeout as collector_error.
 ckanRequestTimeoutSeconds = 10
 # Result cache dir (server-only, absolute path); empty disables. Its reserved "entries" subdir is wiped at every start (a failed wipe aborts the boot); one server per dir.
 resultCacheDir        = ""
