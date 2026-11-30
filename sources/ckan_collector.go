@@ -122,8 +122,8 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 // caller refuses it as unreadable).
 // It returns a non-nil error wrapping ErrResourceUnreadable when the resolved
 // path escapes the configured storage root (path containment, spec §5) so the
-// caller cannot read a file outside the mounted share, and a configuration
-// error for a storage root checkStorageRoot refuses.
+// caller cannot read a file outside the mounted share. ckanStoragePath must
+// have passed CKANConfig.Validate (CollectCKAN).
 func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	parsedURL, err := neturl.Parse(resourceURL)
