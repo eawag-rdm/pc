@@ -15,7 +15,7 @@ lede: "pc has ten checks. Seven look at one file or archive member at a time. Th
 | [`IsValidName`](#isvalidname) | names | `file`, `archive-file-list` | `disallowed_names` | yes |
 | [`IsFreeOfKeywords`](#isfreeofkeywords) | contents | `file`, `archive-member` | `keywords`, `info` | yes |
 | [`IsFreeOfSecrets`](#isfreeofsecrets) | contents | `repository` | `binary`, `timeoutSeconds`, `maxProcs`, `maxFileSize` | off without one |
-| [`IsNotPublisherPDF`](#isnotpublisherpdf) | contents | `file` | none | off without one |
+| [`IsNotPublisherPDF`](#isnotpublisherpdf) | contents, names | `file`, `archive-file-list` | none | off without one |
 | [`HasReadme`](#hasreadme) | the package | `repository` | `readme_names` | yes |
 | [`ReadMeContainsTOC`](#readmecontainstoc) | the package | `repository` | none | no |
 
@@ -245,7 +245,7 @@ The scanner does not report short, simple passwords such as `password = hunter2`
 
 ## IsNotPublisherPDF
 
-Reports a PDF that looks like a journal article as the publisher made it: its built-in metadata names the DOI of a known publisher. A publisher's version often may not be republished. An accepted manuscript is fine.
+Reports a PDF that looks like a journal article as the publisher made it: its built-in metadata names the DOI of a known publisher, or its name is a publisher's download name. A publisher's version often may not be republished. An accepted manuscript is fine.
 
 The check is **off unless `pc.toml` has a rule for it**. A rule turns it on, unless the rule sets `enabled = false`. The check takes no parameters.
 
@@ -268,11 +268,28 @@ papers/watres-2020.pdf
 - The publisher must be in pc's built-in list of subscription and hybrid publishers, such as Elsevier, Springer Nature, Wiley, Taylor & Francis or the American Chemical Society. Open-access-only publishers (MDPI, Frontiers, PLOS, Copernicus, BMC), preprint servers and data repositories are not in the list.
 - A PDF whose XMP marks it as an accepted manuscript or an author's original (`jav:journal_article_version` `AM` or `AO`) is not reported. A proof (`P`) is.
 
+### Download names
+
+A PDF whose name is a publisher's download name is reported too, even when its metadata names no DOI. The name is compared without regard to case, and without its folder. pc knows three names, each built from an article number that no other file carries:
+
+| Publisher | Name | Example |
+|---|---|---|
+| Elsevier | `1-s2.0-S`, the 16-character PII, `-main.pdf` | `1-s2.0-S0043135420300336-main.pdf` |
+| Springer Nature | `s`, journal, year and article number, check character | `s10661-020-08123-4.pdf` |
+| American Chemical Society | the DOI suffix | `acs.est.9b01234.pdf` |
+
+```text {title="finding"}
+papers/1-s2.0-S0043135420300336-main.pdf
+  File name looks like a publisher's download (Elsevier). Check its licence before republishing; otherwise use the accepted manuscript or a DOI link.
+```
+
+A file whose metadata names a DOI gets the metadata finding only, not a second one for its name. Names that other files may have too are not used: Wiley's `Journal - 2021 - Author - Title.pdf`, Taylor & Francis's digits-only names, `article.pdf`, `fulltext.pdf` or a DOI as file name. Elsevier's supplements (`-mmc1.pdf`) are not reported. Springer's numbers also name the open-access BMC and SpringerOpen papers, so their downloads are reported.
+
 ### How it works
 
-pc reads only the first and the last 256 KiB of the PDF and searches the raw bytes. It parses and decompresses nothing. So the check also works on PDFs over `maxPDFFileSize` or `maxPDFPages`, and it costs little time. A PDF whose metadata is compressed, or that names no DOI, is not found.
+pc reads only the first and the last 256 KiB of the PDF and searches the raw bytes. It parses and decompresses nothing. So the check also works on PDFs over `maxPDFFileSize` or `maxPDFPages`, and it costs little time. A PDF that names its DOI only inside compressed streams, and has no Crossmark link or download name, is not found.
 
-A PDF inside an archive is not checked. A file that cannot be read gives no finding; the run's log notes it.
+Inside an archive, only the member's name is checked, at the `archive-file-list` scope: the same name gives the same finding as at the top level. A file that cannot be read is checked by its name only; the run's log notes it.
 
 ## HasReadme
 

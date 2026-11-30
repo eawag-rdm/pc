@@ -15,8 +15,7 @@ Checks are run by file / repository (data package):
 - IsValidName (nonsense files, e.g. `.Rhistory`)
 - HasFileNameSpecialChars (``~!?@#$%^&*`;,'"()<>[]{}``)
 - IsFileNameTooLong (>maxLength bytes, default 64)
-- IsNotPublisherPDF (PDF metadata); a journal article as its publisher made it,
-  found by a known publisher's DOI in the PDF's own metadata; off without a rule
+- IsNotPublisherPDF (publisher's article PDF: DOI in its metadata or a download name; off without a rule)
 
 **By repository:**
 - HasReadme (a readme file exists at the top level of the repository)
