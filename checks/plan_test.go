@@ -3,10 +3,12 @@ package checks
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -281,24 +283,58 @@ func TestCompileSkipsDisabledSecretScan(t *testing.T) {
 	}
 }
 
-// TestPlanRuleMessages pins that the plan gives the messages of its enabled
-// declared rules only - not of a disabled rule, an anchor without one or a
-// synthesized default - and a fresh map on every call.
-func TestPlanRuleMessages(t *testing.T) {
-	if got := compileAnchored(t, anchoredConfig(nil)).RuleMessages(); got != nil {
-		t.Errorf("no rule has a message: got %q, want nil", got)
+// TestPlanRuleInfo pins that the plan gives the data of its enabled declared
+// rules only - not of a disabled rule or a synthesized default - with the
+// configured priority or the default one, and a fresh map on every call.
+func TestPlanRuleInfo(t *testing.T) {
+	if got := NewPlan(nil).RuleInfo(); got != nil {
+		t.Errorf("no declared rule: got %+v, want nil", got)
 	}
 	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{
-		{Name: "ascii", Check: "HasOnlyASCII", Enabled: true, Message: "Use ASCII names."},
-		{Name: "spaces", Check: "HasNoWhiteSpace", Enabled: false, Message: "No spaces."},
+		{Name: "ascii", Check: "HasOnlyASCII", Enabled: true, Message: "Use ASCII names.", Priority: "must"},
+		{Name: "spaces", Check: "HasNoWhiteSpace", Enabled: false, Message: "No spaces.", Priority: "recommended"},
+		{Name: "length", Check: "IsFileNameTooLong", Enabled: true, Priority: "recommended"},
 	}))
-	got := plan.RuleMessages()
-	if len(got) != 1 || got["ascii"] != "Use ASCII names." {
-		t.Errorf("RuleMessages() = %q, want only ascii's", got)
+	got := plan.RuleInfo()
+	want := map[string]RuleInfo{
+		"ascii":  {Message: "Use ASCII names.", Priority: model.PriorityMust},
+		"length": {Priority: model.PriorityRecommended},
 	}
-	got["ascii"] = "changed"
-	if plan.RuleMessages()["ascii"] != "Use ASCII names." {
-		t.Error("RuleMessages() hands out the plan's own map")
+	// The anchors set no priority: they get the default. Every other check
+	// has a synthesized default rule, which has no entry.
+	for _, check := range AnchoredChecks() {
+		want[check] = RuleInfo{Priority: model.DefaultPriority}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("RuleInfo() = %+v, want %+v", got, want)
+	}
+	got["ascii"] = RuleInfo{}
+	if plan.RuleInfo()["ascii"].Message != "Use ASCII names." {
+		t.Error("RuleInfo() hands out the plan's own map")
+	}
+}
+
+// TestCompileRejectsBadPriority: an unknown priority fails the load on an
+// enabled and on a disabled rule, joined with the rule's other faults.
+func TestCompileRejectsBadPriority(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		cfg := anchoredConfig([]config.RuleSpec{
+			{Name: "high", Check: "HasOnlyASCII", Enabled: enabled, Priority: "high"},
+			{Name: "case", Check: "HasNoWhiteSpace", Enabled: enabled, Priority: "Must", Scope: []string{"nowhere"}},
+		})
+		_, err := Compile(&cfg, NewRegistry())
+		if err == nil {
+			t.Fatalf("enabled = %v: compile accepted unknown priorities", enabled)
+		}
+		for _, want := range []string{
+			`rule "high": unknown priority "high" (want one of must, should, recommended)`,
+			`rule "case": unknown priority "Must"`,
+			`rule "case": unknown scope`,
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("enabled = %v: error does not name %q:\n%v", enabled, want, err)
+			}
+		}
 	}
 }
 

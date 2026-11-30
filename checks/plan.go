@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
 )
 
@@ -68,9 +69,8 @@ type Plan struct {
 	limits         parsers.ArchiveLimits
 	maxContentScan int64
 
-	// messages is each enabled declared rule's message, by rule name; rules
-	// without one are absent.
-	messages map[string]string
+	// rules is each enabled declared rule's own data, by rule name.
+	rules map[string]RuleInfo
 
 	// onBegin, when set, is handed every Session Begin starts: a test seam
 	// (export_test.go), set before the plan's first run.
@@ -113,15 +113,21 @@ func (p *Plan) add(scope Scope, ct CheckType, rule *BoundRule) {
 	})
 }
 
-// RuleMessages returns the message of each enabled rule that declares one, by
-// rule name: the text the outputs show with the rule's findings. A
-// synthesized default rule has none. The map is a fresh copy, nil when no
-// rule has a message.
-func (p *Plan) RuleMessages() map[string]string {
-	if len(p.messages) == 0 {
+// RuleInfo is a declared rule's own data, which the outputs show with its
+// findings.
+type RuleInfo struct {
+	Message  string         // explains the rule's findings; empty: none
+	Priority model.Priority // as configured, else model.DefaultPriority
+}
+
+// RuleInfo returns the data of each enabled declared rule by rule name. A
+// synthesized default rule has no entry. The map is a fresh copy, nil when
+// the plan has no declared rule.
+func (p *Plan) RuleInfo() map[string]RuleInfo {
+	if len(p.rules) == 0 {
 		return nil
 	}
-	return maps.Clone(p.messages)
+	return maps.Clone(p.rules)
 }
 
 // scope returns the bound rules of one dispatch scope, grouped by check. It is
@@ -178,6 +184,14 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 			continue
 		}
 		named[spec.Name] = struct{}{}
+		// Independent of the rest of the rule, so its fault joins theirs.
+		priority := model.DefaultPriority
+		if spec.Priority != "" {
+			var err error
+			if priority, err = model.ParsePriority(spec.Priority); err != nil {
+				errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
+			}
+		}
 		def, known := reg.lookup(spec.Check)
 		if !known {
 			// ruleSpecs filtered unknown checks already; hand-built spec lists
@@ -201,7 +215,8 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 			errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
 			continue
 		}
-		if strings.HasPrefix(spec.Name, config.DefaultRulePrefix) {
+		declared := !strings.HasPrefix(spec.Name, config.DefaultRulePrefix)
+		if !declared {
 			// A synthesized default rule names no configuration an operator
 			// wrote and its findings are rendered to end users, so they stay
 			// untagged. Decided ONCE here rather than per message in tag.
@@ -214,11 +229,11 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 			errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
 			continue
 		}
-		if spec.Enabled && spec.Message != "" {
-			if plan.messages == nil {
-				plan.messages = make(map[string]string)
+		if spec.Enabled && declared {
+			if plan.rules == nil {
+				plan.rules = make(map[string]RuleInfo)
 			}
-			plan.messages[spec.Name] = spec.Message
+			plan.rules[spec.Name] = RuleInfo{Message: spec.Message, Priority: priority}
 		}
 		for i, scope := range scopes {
 			// Validated like any other rule, but a disabled rule stays out of

@@ -91,15 +91,15 @@ type RuleInfo struct {
 	Message string
 }
 
-// RulesFrom is the rules argument of Build from each rule's message by rule
-// name (checks.Plan.RuleMessages); nil when no rule has any.
-func RulesFrom(messages map[string]string) map[string]RuleInfo {
-	if len(messages) == 0 {
+// RulesFrom is the rules argument of Build from each rule's data by rule
+// name (checks.Plan.RuleInfo); nil when there is none.
+func RulesFrom(info map[string]checks.RuleInfo) map[string]RuleInfo {
+	if len(info) == 0 {
 		return nil
 	}
-	rules := make(map[string]RuleInfo, len(messages))
-	for name, msg := range messages {
-		rules[name] = RuleInfo{Message: msg}
+	rules := make(map[string]RuleInfo, len(info))
+	for name, ri := range info {
+		rules[name] = RuleInfo{Message: ri.Message}
 	}
 	return rules
 }

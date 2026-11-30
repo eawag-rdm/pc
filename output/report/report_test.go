@@ -24,7 +24,7 @@ func TestRulesFrom(t *testing.T) {
 	if got := RulesFrom(nil); got != nil {
 		t.Fatalf("no messages: got %+v, want nil", got)
 	}
-	got := RulesFrom(map[string]string{"ascii-names": "Use ASCII names."})
+	got := RulesFrom(map[string]checks.RuleInfo{"ascii-names": {Message: "Use ASCII names.", Priority: model.PriorityMust}})
 	if want := map[string]RuleInfo{"ascii-names": {Message: "Use ASCII names."}}; !maps.Equal(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

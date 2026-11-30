@@ -146,7 +146,11 @@ func duplicateRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
 		// and Scope a non-nil slice.
 		for i := 0; i < j; i++ {
 			if reflect.DeepEqual(identities[i], identities[j]) {
-				errs = append(errs, fmt.Errorf("rule %q: resolves to the same rule as %q; remove one", rules[j].Name, rules[i].Name))
+				note := ""
+				if rules[i].Priority != rules[j].Priority {
+					note = " (a different priority does not make a rule distinct)"
+				}
+				errs = append(errs, fmt.Errorf("rule %q: resolves to the same rule as %q%s; remove one", rules[j].Name, rules[i].Name, note))
 				break
 			}
 		}
@@ -157,8 +161,8 @@ func duplicateRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
 // ruleIdentity is what makes two rules of one check the SAME rule: every
 // declared field that does work, under the readings the rest of the load gives
 // it. Name is not among them - a twin differs in its name, and leaving it out
-// is the whole statement of that. Nor is Message: it is shown with the
-// findings and changes nothing a rule scans. The key is EXPLICIT rather
+// is the whole statement of that. Nor are Message and Priority: they are
+// shown with the findings and change nothing a rule scans. The key is EXPLICIT rather
 // than the whole config.RuleSpec so that a field added in config joins the
 // identity relation only when someone decides it belongs here.
 type ruleIdentity struct {

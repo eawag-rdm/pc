@@ -32,6 +32,7 @@ type RuleSpec struct {
 	Include    []string // selector include patterns
 	Exclude    []string // selector exclude patterns
 	Message    string   // shown with the rule's findings in every output; empty: none
+	Priority   string   // the level of the rule's findings (checks validates it); empty: the default
 	// Params holds the check-specific parameter sets, type-checked by the
 	// check's Bind: each [rule.params] table is one set and the repeated
 	// [[rule.params]] form carries several.
@@ -571,7 +572,7 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	known := map[string]bool{
 		"name": true, "check": true, "scope": true, "subject": true,
 		"enabled": true, "ignoreCase": true, "include": true, "exclude": true,
-		"message": true, "params": true,
+		"message": true, "priority": true, "params": true,
 	}
 	keys := make([]string, 0, len(table))
 	for key := range table {
@@ -593,6 +594,7 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	if err := errors.Join(
 		tomlString(l, table, "name", &spec.Name), tomlString(l, table, "check", &spec.Check),
 		tomlString(l, table, "subject", &spec.Subject), tomlString(l, table, "message", &spec.Message),
+		tomlString(l, table, "priority", &spec.Priority),
 		tomlBool(l, table, "enabled", &spec.Enabled), tomlBool(l, table, "ignoreCase", &spec.IgnoreCase),
 		tomlStringSlice(l, table, "scope", &spec.Scope), tomlStringSlice(l, table, "include", &spec.Include),
 		tomlStringSlice(l, table, "exclude", &spec.Exclude),
@@ -607,6 +609,11 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	}
 	if spec.Check == "" {
 		return RuleSpec{}, fmt.Errorf("%s: check is required", label)
+	}
+	// An empty Priority means "not set"; a written priority = "" must not
+	// pass for that.
+	if _, set := table["priority"]; set && spec.Priority == "" {
+		return RuleSpec{}, fmt.Errorf("%s: priority must not be empty", label)
 	}
 
 	// [rule.params] declares ONE parameter set; the repeated [[rule.params]]

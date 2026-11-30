@@ -143,6 +143,21 @@ check   = "HasOnlyASCII"
 	}
 }
 
+// TestRuleSpecsIgnoresPriority: two rules that differ only in their priority
+// are one rule, and the error says why.
+func TestRuleSpecsIgnoresPriority(t *testing.T) {
+	_, err := assembleRuleSpecs(
+		config.RuleSpec{Name: "a", Check: "HasOnlyASCII", Enabled: true},
+		config.RuleSpec{Name: "b", Check: "HasOnlyASCII", Enabled: true, Priority: "must"},
+	)
+	if err == nil {
+		t.Fatal("a priority difference must not save a duplicate rule")
+	}
+	if want := `rule "b": resolves to the same rule as "a" (a different priority does not make a rule distinct)`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error must say %q: %v", want, err)
+	}
+}
+
 // TestRuleSpecsIgnoresScopeDeclarationOrder pins the other half of the scope
 // normalization: a rule serves a SET of scopes, so the same set written in two
 // orders is one rule said twice.
@@ -752,7 +767,7 @@ func TestRuleSpecsReportsEveryDuplicatePairAtOnce(t *testing.T) {
 // retire the refusal outright - and then listed here. The declaration ORDER is
 // not the contract, the set of names is.
 func TestRuleSpecFieldNamesAreDecidedAbout(t *testing.T) {
-	want := []string{"Check", "Enabled", "Exclude", "IgnoreCase", "Include", "Message", "Name", "Params", "Scope", "Subject"}
+	want := []string{"Check", "Enabled", "Exclude", "IgnoreCase", "Include", "Message", "Name", "Params", "Priority", "Scope", "Subject"}
 	specType := reflect.TypeOf(config.RuleSpec{})
 	got := make([]string, 0, specType.NumField())
 	for i := 0; i < specType.NumField(); i++ {
