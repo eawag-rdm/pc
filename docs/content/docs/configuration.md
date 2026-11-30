@@ -34,7 +34,7 @@ Sizes are in bytes. The column "Built-in" is the value pc uses when the key is m
 | Key | Built-in | Template | Meaning |
 |---|---|---|---|
 | `maxArchiveFileSize` | 10 MiB | 10 MiB | Largest archive member that is unpacked and read. Also the cap on the text extracted from one PDF. |
-| `maxTotalArchiveMemory` | 100 MiB | 512 MiB | Memory budget for one archive. Also caps the LZMA dictionaries of a 7z archive. |
+| `maxTotalArchiveMemory` | 100 MiB | 512 MiB | Memory budget for one archive. |
 | `maxArchiveMemberCount` | 1000 | 1000 | Most members per archive. `0` means 1000, not "no limit". |
 | `maxPDFPages` | 10 | 10 | A PDF with more pages is skipped whole. `0` means 10. |
 | `maxPDFFileSize` | 1 MiB | 1 MiB | A larger PDF is not read at all. `0` means 1 MiB. |
@@ -72,10 +72,8 @@ pc opens `.zip`, `.tar`, `.tar.gz`, `.tgz` and `.7z`. The extension is matched w
 - A member larger than `maxArchiveFileSize` is not read. Its name is still checked.
 - When the members read so far exceed `maxTotalArchiveMemory`, the remaining members are not read.
 - An archive with more than `maxArchiveMemberCount` members: the content scan stops at the limit and keeps what it found so far. The name checks do not run on the archive at all.
-- An encrypted 7z archive is not read.
 - A damaged tar archive is read up to the damage.
 - For `.tar.gz` the unpacked data is limited to 4 times `maxTotalArchiveMemory`. A member count alone would not stop an archive that unpacks to a huge size.
-- A `.7z` whose member needs LZMA dictionaries larger than `maxTotalArchiveMemory` is not read. A `.7z` with more than 131,072 files, folders or streams, or with a header over 16 MiB, is not read either.
 - The `.xlsx` and `.docx` members of one archive share a budget of 4 times `maxTotalArchiveMemory`. When it is used up, the remaining ones are not read.
 - A PDF inside an archive must pass the same two PDF limits. All PDFs of one archive together may take 120 seconds; after that the remaining PDFs are skipped.
 - A member that cannot be read is reported and the scan goes on with the next one.
