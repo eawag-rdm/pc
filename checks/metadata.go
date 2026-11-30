@@ -1,7 +1,7 @@
 // The CKAN metadata checks: a model for a CKAN package's metadata and a
 // deferred check mechanism.
 //
-// NewCkanMetadata maps a CKAN package_show response into Entities, attaching
+// NewCKANMetadata maps a CKAN package_show response into Entities, attaching
 // fields and the checks to run against them. The checks
 // are recorded during collection but executed later by RunMetadataChecks - the same
 // collect-then-check split used for files elsewhere in pc.
@@ -59,14 +59,14 @@ func (e *MetaEntity) Field(name string, values []string, rules ...MetaRule) {
 	}
 }
 
-// CkanMetadata is the collection of entities for one data package.
-type CkanMetadata struct {
+// CKANMetadata is the collection of entities for one data package.
+type CKANMetadata struct {
 	Entities []*MetaEntity
 }
 
 // Entity creates an entity of the given kind, registers it on m, and returns
 // it so the collector can attach fields and checks.
-func (m *CkanMetadata) Entity(kind, name string) *MetaEntity {
+func (m *CKANMetadata) Entity(kind, name string) *MetaEntity {
 	e := &MetaEntity{Kind: kind, Name: name, Fields: map[string][]string{}}
 	m.Entities = append(m.Entities, e)
 	return e

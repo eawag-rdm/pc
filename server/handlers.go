@@ -31,7 +31,7 @@ const serverVersion = "1.0.0"
 // derive from the same config defaults, so there is one source of truth.
 const (
 	defaultRequestTimeout     = time.Duration(config.DefaultServerRequestTimeoutSeconds) * time.Second
-	defaultCkanRequestTimeout = time.Duration(config.DefaultServerCkanRequestTimeoutSeconds) * time.Second
+	defaultCKANRequestTimeout = time.Duration(config.DefaultServerCKANRequestTimeoutSeconds) * time.Second
 )
 
 // packageIDPattern is CKAN's name grammar; it also matches lowercase UUIDs
@@ -393,15 +393,15 @@ func configuredRequestTimeout(pcConfig *config.Config) time.Duration {
 	return defaultRequestTimeout
 }
 
-// configuredCkanRequestTimeout derives the upper bound for the CKAN
+// configuredCKANRequestTimeout derives the upper bound for the CKAN
 // package_show call from [server] ckanRequestTimeoutSeconds. It is always at
 // most the whole-analysis timeout (enforced by validateServerSettings). The
 // freshness probe is bounded separately (ckanProbeTimeoutCap).
-func configuredCkanRequestTimeout(pcConfig *config.Config) time.Duration {
-	if pcConfig != nil && pcConfig.Server != nil && pcConfig.Server.CkanRequestTimeoutSeconds > 0 {
-		return time.Duration(pcConfig.Server.CkanRequestTimeoutSeconds) * time.Second
+func configuredCKANRequestTimeout(pcConfig *config.Config) time.Duration {
+	if pcConfig != nil && pcConfig.Server != nil && pcConfig.Server.CKANRequestTimeoutSeconds > 0 {
+		return time.Duration(pcConfig.Server.CKANRequestTimeoutSeconds) * time.Second
 	}
-	return defaultCkanRequestTimeout
+	return defaultCKANRequestTimeout
 }
 
 // ckanProbeTimeoutCap is the freshness probe's own upper bound, applied on top
@@ -437,7 +437,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// checks phase's time budget. The deadline starts fresh here: whatever the
 	// probe above spent delayed the request, it did not shorten this call.
 	ckanStart := time.Now()
-	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCkanRequestTimeout(h.pcConfig))
+	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCKANRequestTimeout(h.pcConfig))
 	pkg, err := h.ckan.PackageShow(ckanCtx, packageID, token)
 	ckanCancel()
 
@@ -462,7 +462,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		// (no further CKAN calls), as does the metadata mapping below; the
 		// Malformed/Unreadable failures share the same catalogue mapping as
 		// fetch failures.
-		files, err = sources.CollectCkan(pkg, h.pcConfig.CKAN)
+		files, err = sources.CollectCKAN(pkg, h.pcConfig.CKAN)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
@@ -480,7 +480,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// whole-analysis deadline: the checks loop stops between files once it
 	// fires, so the spec's hard upper bound holds over the checks phase too -
 	// the handler then maps the expired context to analysis_timeout (504).
-	res := checks.Run(ctx, scanLog, *h.pcConfig, h.plan, files, checks.NewCkanMetadata(pkg), nil)
+	res := checks.Run(ctx, scanLog, *h.pcConfig, h.plan, files, checks.NewCKANMetadata(pkg), nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {
@@ -572,7 +572,7 @@ func (h *Handler) cachedIfFresh(ctx context.Context, packageID, token string) ([
 		return nil, false
 	}
 	start := time.Now()
-	probeCtx, probeCancel := context.WithTimeout(ctx, min(configuredCkanRequestTimeout(h.pcConfig), ckanProbeTimeoutCap))
+	probeCtx, probeCancel := context.WithTimeout(ctx, min(configuredCKANRequestTimeout(h.pcConfig), ckanProbeTimeoutCap))
 	modified, ok, err := h.ckan.ModifiedAt(probeCtx, packageID, token)
 	probeCancel()
 

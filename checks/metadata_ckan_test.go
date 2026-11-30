@@ -35,8 +35,8 @@ func countByTest(msgs []model.Message) map[string]int {
 }
 
 // package_show.json - a "complete" publication package; all resources public.
-func TestCkanComplete(t *testing.T) {
-	m := NewCkanMetadata(loadResult(t, "package_show.json"))
+func TestCKANComplete(t *testing.T) {
+	m := NewCKANMetadata(loadResult(t, "package_show.json"))
 	if len(m.Entities) != 21 { // 1 package + 20 resources
 		t.Fatalf("expected 21 entities, got %d", len(m.Entities))
 	}
@@ -59,8 +59,8 @@ func TestCkanComplete(t *testing.T) {
 }
 
 // package_show_incomplete.json - an "incomplete" package with restricted resources.
-func TestCkanIncomplete(t *testing.T) {
-	m := NewCkanMetadata(loadResult(t, "package_show_incomplete.json"))
+func TestCKANIncomplete(t *testing.T) {
+	m := NewCKANMetadata(loadResult(t, "package_show_incomplete.json"))
 	if len(m.Entities) != 8 { // 1 package + 7 resources
 		t.Fatalf("expected 8 entities, got %d", len(m.Entities))
 	}

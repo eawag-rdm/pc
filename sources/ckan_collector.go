@@ -149,7 +149,7 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, e
 
 	localResourcePath := fmt.Sprintf("%s/%s/%s", rsc1, rsc2, rsc3)
 
-	// Checked here as well as in CollectCkan: an empty, relative or filesystem
+	// Checked here as well as in CollectCKAN: an empty, relative or filesystem
 	// root would let resource paths resolve outside any mounted share.
 	if err := checkStorageRoot(ckanStoragePath); err != nil {
 		return "", err
@@ -238,16 +238,16 @@ func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath
 	return path, nil
 }
 
-var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
+var errCKANSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
 
 // NewCkanClient returns the CKAN client for the [collector.CkanCollector]
 // settings, refusing a section without url, token or verify, or with an empty
 // url. The server
-// refuses an incomplete section at boot (validateCkanCollector), but the CLI
+// refuses an incomplete section at boot (validateCKANCollector), but the CLI
 // path never runs boot validation, so the check has to live here too.
 func NewCkanClient(cc *config.CKANConfig) (*Client, error) {
 	if cc == nil {
-		return nil, errCkanSectionMissing
+		return nil, errCKANSectionMissing
 	}
 	for _, k := range cc.Missing {
 		switch k {
@@ -263,15 +263,15 @@ func NewCkanClient(cc *config.CKANConfig) (*Client, error) {
 	return New(cc.URL, cc.Verify), nil
 }
 
-// CollectCkan maps an already-fetched package to its upload files, resolved to
+// CollectCKAN maps an already-fetched package to its upload files, resolved to
 // their local FileStore paths. It performs no network IO. The caller builds
-// the package's metadata checks itself (checks.NewCkanMetadata).
+// the package's metadata checks itself (checks.NewCKANMetadata).
 // Path containment and the missing-on-disk check (spec §5) live in
 // resolveLocalResource; a failure there, a resource URL it cannot map
 // included, carries ErrResourceUnreadable.
-func CollectCkan(pkg *Package, cc *config.CKANConfig) ([]model.File, error) {
+func CollectCKAN(pkg *Package, cc *config.CKANConfig) ([]model.File, error) {
 	if cc == nil {
-		return nil, errCkanSectionMissing
+		return nil, errCKANSectionMissing
 	}
 	if slices.Contains(cc.Missing, "ckan_storage_path") {
 		return nil, fmt.Errorf("ckan_storage_path attribute not found or not a string")

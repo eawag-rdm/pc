@@ -163,7 +163,7 @@ const (
 	DefaultServerContactMessage            = "If you can't resolve this yourself, please contact rdm@eawag.ch."
 	DefaultServerLogClientIP               = true
 	DefaultServerRequestTimeoutSeconds     = 300
-	DefaultServerCkanRequestTimeoutSeconds = 10
+	DefaultServerCKANRequestTimeoutSeconds = 10
 	DefaultServerResultCacheMaxEntries     = 500
 	DefaultServerResultCacheMaxAgeHours    = 0 // no age limit: metadata_modified alone keys freshness
 )
@@ -198,7 +198,7 @@ type ServerConfig struct {
 	ContactMessage            string      // Contact suffix shown in error envelopes
 	LogClientIP               bool        // Whether to log the client IP
 	RequestTimeoutSeconds     int         // Hard upper bound for a whole analysis request (CKAN call + checks), in seconds
-	CkanRequestTimeoutSeconds int         // Upper bound for the single CKAN package_show call, in seconds (must be <= RequestTimeoutSeconds)
+	CKANRequestTimeoutSeconds int         // Upper bound for the single CKAN package_show call, in seconds (must be <= RequestTimeoutSeconds)
 	ResultCacheDir            string      // Directory for the per-package result cache; empty disables caching
 	ResultCacheMaxEntries     int         // Max cached packages before oldest-entry eviction (default 500)
 	ResultCacheMaxAgeHours    int         // TTL for cache entries in hours; 0 (the default) disables the TTL
@@ -269,7 +269,7 @@ func ParseConfig(filename string) (*Config, error) {
 			ContactMessage:            DefaultServerContactMessage,
 			LogClientIP:               DefaultServerLogClientIP,
 			RequestTimeoutSeconds:     DefaultServerRequestTimeoutSeconds,
-			CkanRequestTimeoutSeconds: DefaultServerCkanRequestTimeoutSeconds,
+			CKANRequestTimeoutSeconds: DefaultServerCKANRequestTimeoutSeconds,
 			ResultCacheDir:            "",
 			ResultCacheMaxEntries:     DefaultServerResultCacheMaxEntries,
 			ResultCacheMaxAgeHours:    DefaultServerResultCacheMaxAgeHours,
@@ -326,7 +326,7 @@ func ParseConfig(filename string) (*Config, error) {
 		add(tomlString(s, serverData, "contactMessage", &c.Server.ContactMessage))
 		add(tomlBool(s, serverData, "logClientIP", &c.Server.LogClientIP))
 		add(tomlInt(s, serverData, "requestTimeoutSeconds", &c.Server.RequestTimeoutSeconds))
-		add(tomlInt(s, serverData, "ckanRequestTimeoutSeconds", &c.Server.CkanRequestTimeoutSeconds))
+		add(tomlInt(s, serverData, "ckanRequestTimeoutSeconds", &c.Server.CKANRequestTimeoutSeconds))
 		add(tomlString(s, serverData, "resultCacheDir", &c.Server.ResultCacheDir))
 		add(tomlInt(s, serverData, "resultCacheMaxEntries", &c.Server.ResultCacheMaxEntries))
 		add(tomlInt(s, serverData, "resultCacheMaxAgeHours", &c.Server.ResultCacheMaxAgeHours))

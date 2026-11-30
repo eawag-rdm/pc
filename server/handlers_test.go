@@ -2096,7 +2096,7 @@ func TestHandler_Analyze_SlowCKAN_TimesOutAsUnavailable(t *testing.T) {
 	defer close(release) // runs BEFORE slow.Close (LIFO), unblocking the stub
 
 	pcConfig := ckanPCConfig(slow.URL)
-	pcConfig.Server.CkanRequestTimeoutSeconds = 1
+	pcConfig.Server.CKANRequestTimeoutSeconds = 1
 	handler := NewHandler(pcConfig, Config{}, discardLogger(), testPlan(pcConfig))
 
 	body := bytes.NewBufferString(`{"package_id": "slow-pkg"}`)

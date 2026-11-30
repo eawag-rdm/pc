@@ -3,7 +3,7 @@ package checks
 import "testing"
 
 func TestFieldDropsBlankValues(t *testing.T) {
-	m := &CkanMetadata{}
+	m := &CKANMetadata{}
 	e := m.Entity("package", "p")
 	e.Field("a", []string{"  ", "", "keep"}, MetaRequired())
 	got := e.Fields["a"]
@@ -13,7 +13,7 @@ func TestFieldDropsBlankValues(t *testing.T) {
 }
 
 func TestFieldRegistersChecksWithoutRunning(t *testing.T) {
-	m := &CkanMetadata{}
+	m := &CKANMetadata{}
 	e := m.Entity("package", "p")
 	e.Field("status", []string{"draft"}, MetaRequired(), MetaEquals("complete"))
 	if len(e.checks) != 2 {
@@ -26,7 +26,7 @@ func TestFieldRegistersChecksWithoutRunning(t *testing.T) {
 }
 
 func TestEntitiesRegisteredInOrder(t *testing.T) {
-	m := &CkanMetadata{}
+	m := &CKANMetadata{}
 	m.Entity("package", "p")
 	m.Entity("resource", "r")
 	if len(m.Entities) != 2 {
@@ -38,7 +38,7 @@ func TestEntitiesRegisteredInOrder(t *testing.T) {
 }
 
 func TestRunChecksReportsFailures(t *testing.T) {
-	m := &CkanMetadata{}
+	m := &CKANMetadata{}
 	e := m.Entity("package", "p")
 	e.Field("status", []string{"draft"}, MetaEquals("complete"))
 	msgs := RunMetadataChecks(m)
@@ -54,7 +54,7 @@ func TestRunChecksReportsFailures(t *testing.T) {
 }
 
 func TestRunChecksPassesClean(t *testing.T) {
-	m := &CkanMetadata{}
+	m := &CKANMetadata{}
 	m.Entity("resource", "r").
 		Field("restricted_level", []string{"public"}, MetaRequired(), MetaEquals("public"))
 	if msgs := RunMetadataChecks(m); len(msgs) != 0 {

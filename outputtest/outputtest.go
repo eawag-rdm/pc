@@ -97,7 +97,7 @@ func skip(src model.Source, check, reason string, transient bool) model.Message 
 // Messages are in a fixed order, so the one order-dependent value today (the
 // path a merged subject keeps) is fixed.
 func Build() Fixture {
-	md := &checks.CkanMetadata{}
+	md := &checks.CKANMetadata{}
 	md.Entity("package", "pkg-one").Field("author", nil, checks.MetaRequired())
 	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, checks.MetaRequired(), checks.MetaEquals("public"))
 	msgs := checks.RunMetadataChecks(md)

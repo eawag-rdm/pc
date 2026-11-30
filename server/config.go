@@ -94,11 +94,11 @@ func validateServerSettings(pcConfig *config.Config, addr string) error {
 	if s.RequestTimeoutSeconds <= 0 {
 		return fmt.Errorf("server requestTimeoutSeconds must be > 0, got %d", s.RequestTimeoutSeconds)
 	}
-	if s.CkanRequestTimeoutSeconds <= 0 {
-		return fmt.Errorf("server ckanRequestTimeoutSeconds must be > 0, got %d", s.CkanRequestTimeoutSeconds)
+	if s.CKANRequestTimeoutSeconds <= 0 {
+		return fmt.Errorf("server ckanRequestTimeoutSeconds must be > 0, got %d", s.CKANRequestTimeoutSeconds)
 	}
-	if s.CkanRequestTimeoutSeconds > s.RequestTimeoutSeconds {
-		return fmt.Errorf("server ckanRequestTimeoutSeconds (%d) must not exceed requestTimeoutSeconds (%d): the CKAN call runs inside the whole-analysis deadline", s.CkanRequestTimeoutSeconds, s.RequestTimeoutSeconds)
+	if s.CKANRequestTimeoutSeconds > s.RequestTimeoutSeconds {
+		return fmt.Errorf("server ckanRequestTimeoutSeconds (%d) must not exceed requestTimeoutSeconds (%d): the CKAN call runs inside the whole-analysis deadline", s.CKANRequestTimeoutSeconds, s.RequestTimeoutSeconds)
 	}
 
 	// Result cache: settings only matter when a cache dir is set (empty = the
@@ -203,12 +203,12 @@ func (c Config) LoadPCConfig() (*config.Config, error) {
 	return config.LoadConfig(c.ConfigPath)
 }
 
-// validateCkanCollector fails fast at boot if the [collector.CkanCollector]
+// validateCKANCollector fails fast at boot if the [collector.CkanCollector]
 // section is missing any attr the analyze path requires (spec §5). Without this,
 // a missing TOML key only surfaces per request as an opaque internal_error 500
 // from the collector. Validating here turns those latent 500s into a clear,
 // actionable startup error. The attr types are checked by the config parser.
-func validateCkanCollector(pcConfig *config.Config) error {
+func validateCKANCollector(pcConfig *config.Config) error {
 	if pcConfig == nil {
 		return fmt.Errorf("CkanCollector configuration is missing: PC config is nil")
 	}
@@ -254,7 +254,7 @@ func validateCkanCollector(pcConfig *config.Config) error {
 // readiness probe is deliberately tokenless; blanking the value at boot makes
 // the guarantee structural - no present or future server code path can send
 // a token that is no longer in memory. Called by New after
-// validateCkanCollector (which only requires the key to be present; "" stays
+// validateCKANCollector (which only requires the key to be present; "" stays
 // valid).
 func scrubConfigToken(pcConfig *config.Config) {
 	if pcConfig.CKAN != nil {

@@ -104,11 +104,11 @@ func TestNew_ScrubsConfigToken(t *testing.T) {
 	}
 }
 
-// TestNew_MissingCkanAttr_FailsAtBoot asserts that an incomplete
+// TestNew_MissingCKANAttr_FailsAtBoot asserts that an incomplete
 // [collector.CkanCollector] section makes server.New fail at startup with a clear
 // error, rather than booting and surfacing the problem as a per-request
 // internal_error 500 (spec §5 fail-fast).
-func TestNew_MissingCkanAttr_FailsAtBoot(t *testing.T) {
+func TestNew_MissingCKANAttr_FailsAtBoot(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/pc.toml"
 	// A CkanCollector with url + token + verify but NO ckan_storage_path:

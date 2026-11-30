@@ -7,31 +7,31 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// fullCkan returns a complete, valid set of CkanCollector settings.
-func fullCkan() config.CKANConfig {
+// fullCKAN returns a complete, valid set of CkanCollector settings.
+func fullCKAN() config.CKANConfig {
 	return config.CKANConfig{URL: "https://ckan.example.org", StoragePath: "/srv/ckan/storage"}
 }
 
-// TestValidateCkanCollector_FailFast asserts that a missing required
+// TestValidateCKANCollector_FailFast asserts that a missing required
 // CkanCollector attr is caught at validation time with a clear error naming the
 // offending attr (so it fails at BOOT instead of as a per-request 500). Wrong
 // types are refused earlier, by the config parser.
-func TestValidateCkanCollector_FailFast(t *testing.T) {
+func TestValidateCKANCollector_FailFast(t *testing.T) {
 	t.Run("complete config is valid", func(t *testing.T) {
-		cc := fullCkan()
-		if err := validateCkanCollector(&config.Config{CKAN: &cc}); err != nil {
+		cc := fullCKAN()
+		if err := validateCKANCollector(&config.Config{CKAN: &cc}); err != nil {
 			t.Fatalf("expected valid config, got error: %v", err)
 		}
 	})
 
 	t.Run("nil config", func(t *testing.T) {
-		if err := validateCkanCollector(nil); err == nil {
+		if err := validateCKANCollector(nil); err == nil {
 			t.Fatal("expected error for nil config")
 		}
 	})
 
 	t.Run("missing CkanCollector section", func(t *testing.T) {
-		if err := validateCkanCollector(&config.Config{}); err == nil {
+		if err := validateCKANCollector(&config.Config{}); err == nil {
 			t.Fatal("expected error for missing CkanCollector")
 		}
 	})
@@ -54,9 +54,9 @@ func TestValidateCkanCollector_FailFast(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cc := fullCkan()
+			cc := fullCKAN()
 			tc.mutate(&cc)
-			err := validateCkanCollector(&config.Config{CKAN: &cc})
+			err := validateCKANCollector(&config.Config{CKAN: &cc})
 			if err == nil {
 				t.Fatalf("expected a startup error for %q", tc.name)
 			}
@@ -131,7 +131,7 @@ func validServerConfig() *config.ServerConfig {
 		ContactMessage:            config.DefaultServerContactMessage,
 		LogClientIP:               true,
 		RequestTimeoutSeconds:     config.DefaultServerRequestTimeoutSeconds,
-		CkanRequestTimeoutSeconds: config.DefaultServerCkanRequestTimeoutSeconds,
+		CKANRequestTimeoutSeconds: config.DefaultServerCKANRequestTimeoutSeconds,
 	}
 }
 
@@ -168,9 +168,9 @@ func TestValidateServerSettings(t *testing.T) {
 		{name: "analysisBusyWait of 1 valid", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.AnalysisBusyWaitSeconds = 1 }, wantErr: false},
 		{name: "zero maxTrackedRateKeys", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.MaxTrackedRateKeys = 0 }, wantErr: true},
 		{name: "zero requestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.RequestTimeoutSeconds = 0 }, wantErr: true},
-		{name: "zero ckanRequestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CkanRequestTimeoutSeconds = 0 }, wantErr: true},
-		{name: "ckanRequestTimeout above requestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CkanRequestTimeoutSeconds = s.RequestTimeoutSeconds + 1 }, wantErr: true},
-		{name: "ckanRequestTimeout equal to requestTimeout valid", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CkanRequestTimeoutSeconds = s.RequestTimeoutSeconds }, wantErr: false},
+		{name: "zero ckanRequestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CKANRequestTimeoutSeconds = 0 }, wantErr: true},
+		{name: "ckanRequestTimeout above requestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CKANRequestTimeoutSeconds = s.RequestTimeoutSeconds + 1 }, wantErr: true},
+		{name: "ckanRequestTimeout equal to requestTimeout valid", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CKANRequestTimeoutSeconds = s.RequestTimeoutSeconds }, wantErr: false},
 		// resultCacheDir drives a startup delete of its entries subdir, so a
 		// relative path (resolved against the process working dir) is rejected.
 		{name: "relative resultCacheDir", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) {

@@ -626,11 +626,11 @@ func TestEmptyDirectory(t *testing.T) {
 	}
 }
 
-// TestConfigWithCkanCollector exercises the CkanCollector branch WITHOUT any
+// TestConfigWithCKANCollector exercises the CkanCollector branch WITHOUT any
 // network access: it omits the -location flag, so the binary fails fast on the
 // "Please provide a CKAN package name" validation in main.go before it would
 // ever contact a CKAN server. It is therefore safe to run in CI.
-func TestConfigWithCkanCollector(t *testing.T) {
+func TestConfigWithCKANCollector(t *testing.T) {
 	tempDir := t.TempDir()
 
 	configPath := writeConfig(t, tempDir, "CkanCollector", `

@@ -56,7 +56,7 @@ func New(cfg Config) (*Server, error) {
 	// wrong-typed (spec §5): otherwise a bad/absent TOML key only surfaces as an
 	// opaque internal_error 500 on the FIRST /analyze request. Catching it here
 	// gives the operator a clear, actionable error before the server starts.
-	if err := validateCkanCollector(pcConfig); err != nil {
+	if err := validateCKANCollector(pcConfig); err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 

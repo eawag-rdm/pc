@@ -133,7 +133,7 @@ func main() {
 	var (
 		files          []model.File
 		filesErr       error
-		metadataResult *checks.CkanMetadata
+		metadataResult *checks.CKANMetadata
 		// scanLog holds the run's diagnostics, from the collectors on;
 		// checks.Run drains it into the result.
 		scanLog = &model.Logger{}
@@ -169,7 +169,7 @@ func main() {
 		// is bounded by [server] ckanRequestTimeoutSeconds, as in the server
 		// (the parser fills in the default), and authenticates with the
 		// config's token.
-		timeout := generalConfig.Server.CkanRequestTimeoutSeconds
+		timeout := generalConfig.Server.CKANRequestTimeoutSeconds
 		if timeout <= 0 {
 			outputError("collector_error", fmt.Sprintf("[server] ckanRequestTimeoutSeconds must be > 0, got %d", timeout))
 			os.Exit(1)
@@ -181,12 +181,12 @@ func main() {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		files, err = sources.CollectCkan(pkg, generalConfig.CKAN)
+		files, err = sources.CollectCKAN(pkg, generalConfig.CKAN)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		metadataResult = checks.NewCkanMetadata(pkg)
+		metadataResult = checks.NewCKANMetadata(pkg)
 
 	} else {
 		outputError("collector_error", "Unknown collector")

@@ -33,8 +33,8 @@ func buildFiles(t *testing.T) []model.File {
 
 // buildMetadata returns metadata whose checks all fail, so RunChecks yields a
 // known, non-empty message set.
-func buildMetadata() *CkanMetadata {
-	md := &CkanMetadata{}
+func buildMetadata() *CKANMetadata {
+	md := &CKANMetadata{}
 	md.Entity("package", "pkg-one").Field("author", nil, MetaRequired())
 	md.Entity("resource", "res-one").Field("description", nil, MetaRequired())
 	return md

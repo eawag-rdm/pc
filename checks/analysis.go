@@ -52,7 +52,7 @@ type Result struct {
 // nothing. Runs with loggers of their own share no diagnostics and may run
 // concurrently; the PDF worker pool, and its once-per-process startup note,
 // stay process-wide.
-func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *Plan, files []model.File, md *CkanMetadata, progress ProgressCallback) Result {
+func Run(ctx context.Context, logger *model.Logger, cfg config.Config, plan *Plan, files []model.File, md *CKANMetadata, progress ProgressCallback) Result {
 	messages := RunMetadataChecks(md)
 	fileMessages, diagnostics, pdfs := ApplyAllChecks(ctx, logger, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)

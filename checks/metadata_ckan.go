@@ -2,15 +2,15 @@ package checks
 
 import "github.com/eawag-rdm/pc/sources"
 
-// NewCkanMetadata maps a CKAN package_show result into a CkanMetadata: one "package"
+// NewCKANMetadata maps a CKAN package_show result into a CKANMetadata: one "package"
 // entity plus one "resource" entity per resource, with the Eawag publication
 // checks registered against them.
 //
 // This is the pure mapping step - no IO - so it is fully unit-testable.
 // Booleans and numbers are read as their JSON spelling, so the model stays
 // uniformly string-typed; a missing or null field reads as "".
-func NewCkanMetadata(p *sources.Package) *CkanMetadata {
-	m := &CkanMetadata{}
+func NewCKANMetadata(p *sources.Package) *CKANMetadata {
+	m := &CKANMetadata{}
 
 	pkg := m.Entity("package", p.Name.Text())
 	pkg.Field("title", one(p.Title.Text()), MetaRequired(), MetaTitleFormat())
