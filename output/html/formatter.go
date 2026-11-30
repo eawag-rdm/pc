@@ -12,17 +12,17 @@ import (
 	"github.com/eawag-rdm/pc/output/report"
 )
 
-// HTMLFormatter handles generation of static HTML reports
-type HTMLFormatter struct{}
+// Formatter handles generation of static HTML reports
+type Formatter struct{}
 
-// NewHTMLFormatter creates a new HTML formatter instance
-func NewHTMLFormatter() *HTMLFormatter {
-	return &HTMLFormatter{}
+// New creates a new HTML formatter instance
+func New() *Formatter {
+	return &Formatter{}
 }
 
 // GenerateReport writes r as a static HTML file: the page embeds r's JSON
 // document (the one -json prints) and its JavaScript renders it.
-func (h *HTMLFormatter) GenerateReport(r *report.Report, outputPath string) error {
+func (h *Formatter) GenerateReport(r *report.Report, outputPath string) error {
 	data, err := jsonformatter.Render(r)
 	if err != nil {
 		return err

@@ -31,7 +31,7 @@ func others(n int) []model.File {
 // render builds the report from msgs, diags and the collected files and
 // formats it.
 func render(location string, msgs []model.Message, diags []model.Diagnostic, files []model.File) string {
-	return NewPlainFormatter().FormatResults(location, report.Build(msgs, diags, files, nil, nil, time.Time{}))
+	return New().FormatResults(location, report.Build(msgs, diags, files, nil, nil, time.Time{}))
 }
 
 func TestPlainFormatter_FormatResults_NoIssues(t *testing.T) {

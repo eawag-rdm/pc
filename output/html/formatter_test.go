@@ -19,7 +19,7 @@ func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: 
 func generate(t *testing.T, r *report.Report) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "report.html")
-	if err := NewHTMLFormatter().GenerateReport(r, path); err != nil {
+	if err := New().GenerateReport(r, path); err != nil {
 		t.Fatalf("GenerateReport failed: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -78,7 +78,7 @@ func TestGenerateReport_EmptyData(t *testing.T) {
 
 func TestGenerateReport_InvalidOutputPath(t *testing.T) {
 	// /dev/null is a device, not a directory, so /dev/null/anything will always fail
-	if err := NewHTMLFormatter().GenerateReport(&report.Report{}, "/dev/null/report.html"); err == nil {
+	if err := New().GenerateReport(&report.Report{}, "/dev/null/report.html"); err == nil {
 		t.Error("Expected error for invalid output path, but got none")
 	}
 }
@@ -87,7 +87,7 @@ func TestGenerateReport_DirectoryCreation(t *testing.T) {
 	// Create nested directory path that doesn't exist yet
 	outputPath := filepath.Join(t.TempDir(), "reports", "2023", "test_report.html")
 
-	if err := NewHTMLFormatter().GenerateReport(&report.Report{}, outputPath); err != nil {
+	if err := New().GenerateReport(&report.Report{}, outputPath); err != nil {
 		t.Fatalf("GenerateReport failed to create nested directories: %v", err)
 	}
 	if _, err := os.Stat(outputPath); os.IsNotExist(err) {

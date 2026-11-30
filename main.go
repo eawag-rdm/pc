@@ -254,7 +254,7 @@ func main() {
 
 				// Generate HTML if requested (during TUI scan).
 				if generateHtml {
-					htmlFormatter := htmlformatter.NewHTMLFormatter()
+					htmlFormatter := htmlformatter.New()
 					if err := htmlFormatter.GenerateReport(rep, *htmlOutput); err != nil {
 						scanErrors <- fmt.Errorf("HTML generation error: %v", err)
 						return
@@ -312,7 +312,7 @@ func main() {
 
 		// Generate HTML if requested.
 		if generateHtml {
-			htmlFormatter := htmlformatter.NewHTMLFormatter()
+			htmlFormatter := htmlformatter.New()
 			if err := htmlFormatter.GenerateReport(rep, *htmlOutput); err != nil {
 				outputError("html_error", fmt.Sprintf("Error generating HTML report: %v", err))
 				os.Exit(1)
@@ -329,7 +329,7 @@ func main() {
 			}
 			fmt.Println(string(out))
 		} else if *plainOutput {
-			plainFormatter := plainformatter.NewPlainFormatter()
+			plainFormatter := plainformatter.New()
 			plainResult := plainFormatter.FormatResults(*folder_or_url, rep)
 			fmt.Print(plainResult)
 		}

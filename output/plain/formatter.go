@@ -8,12 +8,12 @@ import (
 	"github.com/eawag-rdm/pc/output/report"
 )
 
-// PlainFormatter provides plain text formatting for scan results
-type PlainFormatter struct{}
+// Formatter provides plain text formatting for scan results
+type Formatter struct{}
 
-// NewPlainFormatter creates a new plain text formatter
-func NewPlainFormatter() *PlainFormatter {
-	return &PlainFormatter{}
+// New creates a new plain text formatter
+func New() *Formatter {
+	return &Formatter{}
 }
 
 // FormatResults formats the report as a concise plain text summary, in the
@@ -21,7 +21,7 @@ func NewPlainFormatter() *PlainFormatter {
 // count comes from the report. Diagnostics are rendered as a trailing
 // section, one line each: this is the terse surface, so a diagnostic gets its
 // level, its file when it has one, and its message - nothing more.
-func (f *PlainFormatter) FormatResults(location string, r *report.Report) string {
+func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	var output strings.Builder
 	s := r.Summary
 

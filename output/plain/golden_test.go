@@ -25,6 +25,6 @@ var plainNotes = []outputtest.Note{
 func TestPlainGolden(t *testing.T) {
 	f := outputtest.Build()
 	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), time.Time{})
-	out := NewPlainFormatter().FormatResults("/scan", r)
+	out := New().FormatResults("/scan", r)
 	outputtest.Golden(t, "testdata/report.golden", out, plainNotes)
 }
