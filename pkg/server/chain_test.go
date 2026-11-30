@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,11 +76,11 @@ func send(t *testing.T, method, url string, header http.Header, body string) (in
 
 // TestNewWiresTheMiddlewareChain drives the handler New builds, not a chain a
 // test assembles, so the middlewares are pinned where production puts them:
-// request ids and CORS on every response, catalogue envelopes for unknown
-// routes, the token parser, the single analysis slot, draining, and the rate
-// limiter (per client, global, proxy-aware) on the analyze route only.
-// Recover is the one link not pinned here: no handler behind it can panic,
-// so removing it from New passes this test.
+// request ids and CORS on every response, the access log, catalogue envelopes
+// for unknown routes, the token parser, the single analysis slot, draining,
+// and the rate limiter (per client, global, proxy-aware) on the analyze route
+// only. Recover is the one link not pinned here: no handler behind it can
+// panic, so removing it from New passes this test.
 func TestNewWiresTheMiddlewareChain(t *testing.T) {
 	const analyze = "/api/v1/analyze"
 	const origin = "https://portal.example.org"
@@ -92,6 +94,9 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		defer unblock()
 		srv, ts := chainServer(t, `allowedOrigins = ["`+origin+`"]`, started, release)
 		srv.handler.analysisBusyWait = 10 * time.Millisecond
+		var logBuf bytes.Buffer
+		var logMu sync.Mutex
+		srv.handler.logger = slog.New(slog.NewJSONHandler(&syncWriter{w: &logBuf, mu: &logMu}, nil))
 
 		status, _, h := send(t, "GET", ts.URL+"/health", http.Header{"Origin": {origin}}, "")
 		if status != http.StatusOK || h.Get("X-Request-Id") == "" || h.Get("Access-Control-Allow-Origin") != origin || h.Get("Vary") != "Origin" {
@@ -100,8 +105,15 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		if status, _, _ := send(t, "OPTIONS", ts.URL+analyze, http.Header{"Origin": {origin}}, ""); status != http.StatusNoContent {
 			t.Errorf("preflight: status %d, want 204", status)
 		}
-		if status, code, _ := send(t, "GET", ts.URL+"/nope", nil, ""); status != http.StatusNotFound || code != CodeNotFound {
+		status, code, h := send(t, "GET", ts.URL+"/nope", nil, "")
+		if status != http.StatusNotFound || code != CodeNotFound {
 			t.Errorf("unknown route: %d %q, want 404 %q", status, code, CodeNotFound)
+		}
+		logMu.Lock()
+		logged := logBuf.String()
+		logMu.Unlock()
+		if want := `"msg":"access","request_id":"` + h.Get("X-Request-Id") + `","method":"GET","path":"/nope"`; !strings.Contains(logged, want) {
+			t.Errorf("access log %q lacks %q", logged, want)
 		}
 		if status, code, _ := send(t, "POST", ts.URL+analyze, http.Header{"Authorization": {"Basic abc"}}, `{"package_id":"fast"}`); status != http.StatusBadRequest || code != CodeInvalidRequest {
 			t.Errorf("malformed Authorization: %d %q, want 400 %q", status, code, CodeInvalidRequest)
