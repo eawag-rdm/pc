@@ -31,6 +31,7 @@ const (
 )
 
 var (
+	pdfHeader     = []byte("%PDF")
 	xmpOpen       = []byte("<x:xmpmeta")
 	xmpClose      = []byte("</x:xmpmeta>")
 	dcFormat      = []byte("dc:format")
@@ -60,7 +61,8 @@ func bindPublisherPDF(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule
 
 // runPublisherPDF is RunFile for IsNotPublisherPDF: at file scope it reads the
 // two ends of a file named .pdf once and hands them to the entry's unit, with
-// the name. An archive's member has only its name: its Path is the archive's.
+// the name. Only a file with the PDF header in its first KiB, where PDF
+// readers look for it, has its ends checked. An archive's member has only its name: its Path is the archive's.
 // Nothing is parsed or decompressed, so no PDF gate applies. A read error goes
 // to the run's diagnostics and leaves the name to check.
 func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
@@ -74,6 +76,10 @@ func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *B
 		var err error
 		if ends, err = readEnds(file.Path, *buf); err != nil {
 			batch.logger.FileWarningOf(file, "IsNotPublisherPDF: cannot read '%s': %v", file.Path, err)
+		}
+		// 1028 mirrors pdfMagicWindow in parsers/pdf.go: "%PDF" at any offset up to 1024.
+		if len(ends) > 0 && !bytes.Contains(ends[0][:min(len(ends[0]), 1028)], pdfHeader) {
+			ends = nil // no PDF: only its name is checked
 		}
 	}
 	var src model.Source // the file boxed once, shared by every finding

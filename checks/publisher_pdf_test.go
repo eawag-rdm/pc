@@ -149,6 +149,12 @@ func TestIsNotPublisherPDF(t *testing.T) {
 			data: paper("/doi (("+strings.Repeat("x", maxInfoString-len("(/doi(10.1")-1)+"/doi("+testDOI+")", "", "", 10)},
 		{name: "a prefix inside a number", data: paper("/Subject (210.1016/j.test.2024.e1)", "", "", 10)},
 		{name: "a prefix after a letter", data: paper(docXMP("x10.1016/j.test.2024.e1"), "", "", 10)},
+
+		{name: "header after junk bytes", data: append([]byte("\x00\r\n"), paper(docXMP(testDOI), "", "", 10)...), want: elsevier},
+		{name: "no header: a text file named .pdf", data: []byte("see https://crossmark.crossref.org/dialog/?doi=" + testDOI + "\n")},
+		{name: "no header, with a download name", file: elsevierName, data: []byte(docXMP(testDOI)), want: downloadFinding("Elsevier")},
+		{name: "header at offset 1024", data: append(bytes.Repeat([]byte(" "), 1024), paper(docXMP(testDOI), "", "", 10)...), want: elsevier},
+		{name: "header at offset 1025", data: append(bytes.Repeat([]byte(" "), 1025), paper(docXMP(testDOI), "", "", 10)...)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -351,8 +357,11 @@ func BenchmarkIsNotPublisherPDF(b *testing.B) {
 	}
 }
 
-// craftedInfo is two windows of Info keys whose strings never close.
-func craftedInfo() []byte { return bytes.Repeat([]byte("/doi("), 2*pdfWindow/len("/doi(")) }
+// craftedInfo is a PDF header and two windows of Info keys whose strings
+// never close.
+func craftedInfo() []byte {
+	return append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte("/doi("), 2*pdfWindow/len("/doi("))...)
+}
 
 // TestPublisherDOICrafted pins that windows full of Info keys whose strings
 // never close are decoded once, into one buffer.

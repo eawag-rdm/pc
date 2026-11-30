@@ -287,7 +287,7 @@ A file whose metadata names a DOI gets the metadata finding only, not a second o
 
 ### How it works
 
-pc reads only the first and the last 256 KiB of the PDF and searches the raw bytes. It parses and decompresses nothing. So the check also works on PDFs over `maxPDFFileSize` or `maxPDFPages`, and it costs little time. A PDF that names its DOI only inside compressed streams, and has no Crossmark link or download name, is not found.
+pc reads only the first and the last 256 KiB of the PDF and searches the raw bytes. A file that does not start with `%PDF` in its first 1024 bytes is not checked for metadata, only by its name. It parses and decompresses nothing. So the check also works on PDFs over `maxPDFFileSize` or `maxPDFPages`, and it costs little time. A PDF that names its DOI only inside compressed streams, and has no Crossmark link or download name, is not found.
 
 Inside an archive, only the member's name is checked, at the `archive-file-list` scope: the same name gives the same finding as at the top level. A file that cannot be read is checked by its name only; the run's log notes it.
 
