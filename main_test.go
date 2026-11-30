@@ -580,6 +580,26 @@ func TestScanOutcome(t *testing.T) {
 	}
 }
 
+// wantErrorEnvelope runs the pc binary with args and requires exit status 1
+// and a JSON error envelope of wantType whose message contains wantMsg.
+func wantErrorEnvelope(t *testing.T, args []string, wantType, wantMsg string) {
+	t.Helper()
+	output, err := exec.Command(testBinaryPath, args...).CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("want exit status 1, got %v\nOutput: %s", err, output)
+	}
+	var envelope struct {
+		Error *struct{ Type, Message string }
+	}
+	if err := json.Unmarshal(output, &envelope); err != nil || envelope.Error == nil {
+		t.Fatalf("output is not a JSON error envelope (%v):\n%s", err, output)
+	}
+	if envelope.Error.Type != wantType || !strings.Contains(envelope.Error.Message, wantMsg) {
+		t.Errorf("error = %+v, want type %q and a message containing %q", *envelope.Error, wantType, wantMsg)
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -591,40 +611,7 @@ func TestInvalidConfig(t *testing.T) {
 		t.Fatalf("Failed to create invalid config file: %v", err)
 	}
 
-	// Run scanner with invalid config
-	cmd := exec.Command(testBinaryPath, "-config", invalidConfigPath, "-location", ".")
-	output, err := cmd.CombinedOutput()
-
-	// Command should exit 1
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("Expected exit code 1 for an invalid config, got %v", err)
-	}
-
-	// Check for error in JSON output
-	var errorResult map[string]interface{}
-	err = json.Unmarshal(output, &errorResult)
-	if err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify error is present in JSON output
-	if _, hasError := errorResult["error"]; !hasError {
-		t.Errorf("Expected error in JSON output for invalid config, but none found. Output: %s", string(output))
-	}
-
-	// Verify error structure
-	if errorField, exists := errorResult["error"]; exists {
-		if errorMap, ok := errorField.(map[string]interface{}); ok {
-			if errorType, exists := errorMap["type"]; !exists || errorType != "config_error" {
-				t.Error("Error type should be 'config_error'")
-			}
-		} else {
-			t.Error("Error field is not a map")
-		}
-	} else {
-		t.Error("JSON error output missing 'error' field")
-	}
+	wantErrorEnvelope(t, []string{"-config", invalidConfigPath, "-location", "."}, "config_error", "Error loading config")
 }
 
 // TestInvalidFilterPattern asserts the second boot gate: an include/exclude
@@ -640,30 +627,7 @@ name    = "HasOnlyASCII-bad-pattern"
 check   = "HasOnlyASCII"
 include = ["("]
 `+localTail)
-
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", tempDir, "-no-tui", "-json")
-	output, err := cmd.CombinedOutput()
-
-	// Command should exit 1
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("Expected exit code 1 for an uncompilable pattern, got %v", err)
-	}
-
-	var errorResult map[string]interface{}
-	if err := json.Unmarshal(output, &errorResult); err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-	errorMap, ok := errorResult["error"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("Expected a config_error envelope for an uncompilable pattern. Output: %s", string(output))
-	}
-	if errorMap["type"] != "config_error" {
-		t.Errorf("Error type should be 'config_error', got %v", errorMap["type"])
-	}
-	if msg, _ := errorMap["message"].(string); !strings.Contains(msg, "HasOnlyASCII") {
-		t.Errorf("Error message should name the offending rule, got %q", msg)
-	}
+	wantErrorEnvelope(t, []string{"-config", configPath, "-location", tempDir, "-no-tui", "-json"}, "config_error", "HasOnlyASCII")
 }
 
 func TestNonexistentLocation(t *testing.T) {
@@ -674,35 +638,7 @@ func TestNonexistentLocation(t *testing.T) {
 
 	// Run scanner with nonexistent location
 	nonexistentPath := filepath.Join(tempDir, "nonexistent")
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", nonexistentPath)
-	output, err := cmd.CombinedOutput()
-
-	// Command should exit 1
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("Expected exit code 1 for a nonexistent location, got %v", err)
-	}
-
-	// Check for error in JSON output
-	var errorResult map[string]interface{}
-	err = json.Unmarshal(output, &errorResult)
-	if err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify error is present in JSON output
-	if _, hasError := errorResult["error"]; !hasError {
-		t.Errorf("Expected error in JSON output for nonexistent location, but none found. Output: %s", string(output))
-	}
-
-	// Verify error indicates collector error
-	if errorField, exists := errorResult["error"]; exists {
-		if errorMap, ok := errorField.(map[string]interface{}); ok {
-			if errorType, exists := errorMap["type"]; !exists || errorType != "collector_error" {
-				t.Error("Error type should be 'collector_error'")
-			}
-		}
-	}
+	wantErrorEnvelope(t, []string{"-config", configPath, "-location", nonexistentPath}, "collector_error", nonexistentPath)
 }
 
 // TestLocationPathForms pins that the location is taken as given: a relative
@@ -809,36 +745,7 @@ func TestConfigWithCkanCollector(t *testing.T) {
 attrs = {url = "https://example.com", token = "", verify = true}
 `)
 
-	// Run scanner with CKAN collector but default location (should fail)
-	cmd := exec.Command(testBinaryPath, "-config", configPath)
-	output, err := cmd.CombinedOutput()
-
-	// Command should exit 1
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("Expected exit code 1 for a CKAN collector without -location, got %v", err)
-	}
-
-	// Check for error in JSON output
-	var errorResult map[string]interface{}
-	if err := json.Unmarshal(output, &errorResult); err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify error is present in JSON output
-	if _, hasError := errorResult["error"]; !hasError {
-		t.Errorf("Expected error in JSON output for CKAN collector with default location, but none found. Output: %s", string(output))
-	}
-
-	if errorField, exists := errorResult["error"]; exists {
-		if errorMap, ok := errorField.(map[string]interface{}); ok {
-			if message, exists := errorMap["message"]; exists {
-				if !strings.Contains(message.(string), "CKAN package name") {
-					t.Error("Error message should mention CKAN package name")
-				}
-			}
-		}
-	}
+	wantErrorEnvelope(t, []string{"-config", configPath}, "collector_error", "Please provide a CKAN package name")
 }
 
 func TestProfileFlags(t *testing.T) {
@@ -892,36 +799,7 @@ func TestInvalidHTMLPath(t *testing.T) {
 	testkit.WriteFile(t, notADir, nil)
 	invalidHTMLPath := filepath.Join(notADir, "report.html")
 
-	// Run scanner with invalid HTML path (need --no-tui since --html alone launches TUI)
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", testDir, "-html", invalidHTMLPath, "-no-tui")
-	output, err := cmd.CombinedOutput()
-
-	// Command should exit 1
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("Expected exit code 1 for an unwritable HTML path, got %v", err)
-	}
-
-	// Check for error in JSON output
-	var errorResult map[string]interface{}
-	err = json.Unmarshal(output, &errorResult)
-	if err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify error is present in JSON output
-	if _, hasError := errorResult["error"]; !hasError {
-		t.Errorf("Expected error in JSON output for invalid HTML path, but none found. Output: %s", string(output))
-	}
-
-	// Verify error indicates HTML error
-	if errorField, exists := errorResult["error"]; exists {
-		if errorMap, ok := errorField.(map[string]interface{}); ok {
-			if errorType, exists := errorMap["type"]; !exists || errorType != "html_error" {
-				t.Error("Error type should be 'html_error'")
-			}
-		}
-	}
+	wantErrorEnvelope(t, []string{"-config", configPath, "-location", testDir, "-html", invalidHTMLPath, "-no-tui"}, "html_error", "Error generating HTML report")
 }
 
 func TestUnknownCollector(t *testing.T) {
@@ -929,37 +807,8 @@ func TestUnknownCollector(t *testing.T) {
 
 	configPath := writeConfig(t, tempDir, "UnknownCollector", "")
 
-	// Run scanner with unknown collector
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", ".")
-	output, err := cmd.CombinedOutput()
-
-	// Command should exit 1
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("Expected exit code 1 for an unknown collector, got %v", err)
-	}
-
-	// Check for error in JSON output
-	var errorResult map[string]interface{}
-	if err := json.Unmarshal(output, &errorResult); err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-
-	// Verify error is present in JSON output
-	if _, hasError := errorResult["error"]; !hasError {
-		t.Errorf("Expected error in JSON output for unknown collector, but none found. Output: %s", string(output))
-	}
-
-	if errorField, exists := errorResult["error"]; exists {
-		if errorMap, ok := errorField.(map[string]interface{}); ok {
-			if message, exists := errorMap["message"]; exists {
-				// The config load refuses the name before any collector runs.
-				if !strings.Contains(message.(string), `[operation.main] collector must be "LocalCollector" or "CkanCollector", got "UnknownCollector"`) {
-					t.Errorf("Error message should name the unknown collector: %s", message)
-				}
-			}
-		}
-	}
+	// The config load refuses the name before any collector runs.
+	wantErrorEnvelope(t, []string{"-config", configPath, "-location", "."}, "config_error", `[operation.main] collector must be "LocalCollector" or "CkanCollector", got "UnknownCollector"`)
 }
 
 // TestMissingOperationMain asserts that a config lacking an [operation.main]
@@ -973,35 +822,7 @@ func TestMissingOperationMain(t *testing.T) {
 	// missing operation, not the missing rules).
 	configPath := writeConfig(t, tempDir, "", "")
 
-	// Run scanner: must emit a JSON error envelope, not panic.
-	cmd := exec.Command(testBinaryPath, "-config", configPath, "-location", ".")
-	output, err := cmd.CombinedOutput()
-
-	// Command should exit 1
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("Expected exit code 1 for a config missing [operation.main], got %v", err)
-	}
-
-	var errorResult map[string]interface{}
-	if err := json.Unmarshal(output, &errorResult); err != nil {
-		t.Fatalf("Output is not valid JSON: %v\nOutput: %s", err, string(output))
-	}
-
-	errorField, exists := errorResult["error"]
-	if !exists {
-		t.Fatalf("Expected an error envelope for a config missing [operation.main]. Output: %s", string(output))
-	}
-	errorMap, ok := errorField.(map[string]interface{})
-	if !ok {
-		t.Fatalf("Error field is not a map. Output: %s", string(output))
-	}
-	if errorType, _ := errorMap["type"].(string); errorType != "collector_error" {
-		t.Errorf("Error type should be 'collector_error', got %q", errorType)
-	}
-	if message, _ := errorMap["message"].(string); !strings.Contains(message, "operation.main") {
-		t.Errorf("Error message should mention [operation.main], got %q", message)
-	}
+	wantErrorEnvelope(t, []string{"-config", configPath, "-location", "."}, "collector_error", "operation.main")
 }
 
 func TestJSONAndPlainConflict(t *testing.T) {
