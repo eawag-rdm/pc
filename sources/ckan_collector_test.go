@@ -344,8 +344,9 @@ func TestGetLocalResourcePath(t *testing.T) {
 
 // TestStorageRootRefused: a storage root that cannot confine resource paths -
 // the filesystem root, however spelled, or a relative path - is refused when a
-// package is collected, so no resource resolves to a path outside a mounted
-// share. An absolute root below "/" resolves as before.
+// package is collected and again by getLocalResourcePath itself, so no
+// resource resolves to a path outside a mounted share. An absolute root below
+// "/" resolves as before.
 func TestStorageRootRefused(t *testing.T) {
 	const url = "https://opendata.eawag.ch/dataset/d/resource/abcdef123/download/readme.md"
 	for _, tt := range []struct {
@@ -362,6 +363,9 @@ func TestStorageRootRefused(t *testing.T) {
 		if tt.want == "" {
 			if collectErr == nil || !strings.Contains(collectErr.Error(), "absolute path below the filesystem root") {
 				t.Errorf("root %q: CollectCKAN err = %v, want the root refused", tt.root, collectErr)
+			}
+			if got, err := getLocalResourcePath(url, tt.root); !errors.Is(err, ErrResourceUnreadable) {
+				t.Errorf("root %q: getLocalResourcePath = %q, %v; want the root refused", tt.root, got, err)
 			}
 			continue
 		}

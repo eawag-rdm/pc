@@ -122,8 +122,8 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 // caller refuses it as unreadable).
 // It returns a non-nil error wrapping ErrResourceUnreadable when the resolved
 // path escapes the configured storage root (path containment, spec §5) so the
-// caller cannot read a file outside the mounted share. ckanStoragePath must
-// have passed CKANConfig.Validate (CollectCKAN).
+// caller cannot read a file outside the mounted share, and when
+// ckanStoragePath is relative or the filesystem root and so confines nothing.
 func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	parsedURL, err := neturl.Parse(resourceURL)
@@ -148,9 +148,16 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, e
 
 	localResourcePath := fmt.Sprintf("%s/%s/%s", rsc1, rsc2, rsc3)
 
-	// The root passed CKANConfig.Validate (CollectCKAN): an empty, relative or
-	// filesystem root would let resource paths resolve outside any mounted share.
+	// CKANConfig.Validate (CollectCKAN) already refuses such a root; checked
+	// again here as a second layer: an empty, relative or filesystem root would
+	// let resource paths resolve outside any mounted share.
 	root := filepath.Clean(ckanStoragePath)
+	if !filepath.IsAbs(root) || filepath.Dir(root) == root {
+		return "", fmt.Errorf(
+			"storage root %q is not an absolute path below the filesystem root: %w",
+			ckanStoragePath, ErrResourceUnreadable,
+		)
+	}
 	if !strings.HasSuffix(root, "resources") {
 		root = filepath.Join(root, "resources")
 	}
