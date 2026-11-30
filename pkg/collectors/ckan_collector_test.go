@@ -100,7 +100,7 @@ func TestCkanCollectorRelPath(t *testing.T) {
 		{"url_type": "upload", "name": "data file.csv", "url": resURL(namedID, "data%20file.csv"), "size": float64(5)},
 		{"url_type": "upload", "name": "", "url": resURL(unnamedID, "blob.csv"), "size": float64(5)},
 	})
-	collected, err := CollectCkan(pkg, &config.CKANConfig{StoragePath: root}, nil)
+	collected, err := CollectCkan(pkg, &config.CKANConfig{StoragePath: root})
 	files := collected.Files
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -288,7 +288,7 @@ func TestCkanCollectorMissingAttrsNoPanic(t *testing.T) {
 	}
 
 	t.Run("ckan_storage_path missing", func(t *testing.T) {
-		_, err := CollectCkan(&ckan.Package{}, &config.CKANConfig{Missing: []string{"ckan_storage_path"}}, nil)
+		_, err := CollectCkan(&ckan.Package{}, &config.CKANConfig{Missing: []string{"ckan_storage_path"}})
 		if err == nil || err.Error() != "ckan_storage_path attribute not found or not a string" {
 			t.Errorf("err = %v, want the missing ckan_storage_path named", err)
 		}
@@ -319,7 +319,7 @@ func TestCkanCollectorEmptyAttrsRefused(t *testing.T) {
 		}
 	}
 	for _, root := range []string{"", "  "} {
-		_, err := CollectCkan(&ckan.Package{}, &config.CKANConfig{URL: "http://example.invalid", StoragePath: root}, nil)
+		_, err := CollectCkan(&ckan.Package{}, &config.CKANConfig{URL: "http://example.invalid", StoragePath: root})
 		if err == nil || err.Error() != "ckan_storage_path attribute must be a non-empty string" {
 			t.Errorf("storage path %q: err = %v, want the empty ckan_storage_path named", root, err)
 		}
@@ -331,7 +331,7 @@ func TestCkanCollectorEmptyAttrsRefused(t *testing.T) {
 // dereference.
 func TestCkanCollectorMissingSectionNoPanic(t *testing.T) {
 	_, clientErr := NewCkanClient(nil)
-	_, collectErr := CollectCkan(&ckan.Package{}, nil, nil)
+	_, collectErr := CollectCkan(&ckan.Package{}, nil)
 	for _, err := range []error{clientErr, collectErr} {
 		if err == nil || !strings.Contains(err.Error(), "CkanCollector configuration is missing") {
 			t.Errorf("err = %v, want the missing configuration named", err)
@@ -404,7 +404,7 @@ func TestStorageRootRefused(t *testing.T) {
 		{"/srv/ckan/", "/srv/ckan/resources/abc/def/123"},
 	} {
 		got, err := getLocalResourcePath(url, tt.root)
-		_, collectErr := CollectCkan(&ckan.Package{}, &config.CKANConfig{StoragePath: tt.root}, nil)
+		_, collectErr := CollectCkan(&ckan.Package{}, &config.CKANConfig{StoragePath: tt.root})
 		if tt.want == "" {
 			if err == nil || !strings.Contains(err.Error(), "absolute path below the filesystem root") {
 				t.Errorf("root %q: resolved %q, err %v; want the root refused", tt.root, got, err)

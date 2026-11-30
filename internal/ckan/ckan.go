@@ -14,8 +14,6 @@ import (
 	neturl "net/url"
 	"strings"
 	"time"
-
-	"github.com/eawag-rdm/pc/pkg/output"
 )
 
 // maxResponseBytes caps how much of a CKAN response is read. Package metadata
@@ -188,9 +186,8 @@ func (r *result) UnmarshalJSON(b []byte) error {
 // server's hard requestTimeout, spec §2) or it is cancelled (client
 // disconnect), client.Do and the subsequent body read are aborted instead of
 // blocking on a slow/hung CKAN socket. A cancelled/expired context surfaces as
-// a transport *Error (mapped to ckan_unavailable / 504 by the server). Every
-// failure is also reported to logger, the run's diagnostics.
-func (c *Client) call(ctx context.Context, logger *output.Logger, a action, query, token string, dst json.Unmarshaler) error {
+// a transport *Error (mapped to ckan_unavailable / 504 by the server).
+func (c *Client) call(ctx context.Context, a action, query, token string, dst json.Unmarshaler) error {
 	url := fmt.Sprintf("%s/api/3/action/%s?%s", c.baseURL, a.name, query)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -207,7 +204,6 @@ func (c *Client) call(ctx context.Context, logger *output.Logger, a action, quer
 		// underlying error (it can carry the package-id-carrying URL) nor the
 		// token; the server maps this to ckan_unavailable (and distinguishes a
 		// deadline as 504 via the request context).
-		logger.Warning("CKAN request failed: transport error")
 		return &Error{Transport: true}
 	}
 	defer resp.Body.Close()
@@ -216,22 +212,19 @@ func (c *Client) call(ctx context.Context, logger *output.Logger, a action, quer
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 
 	if resp.StatusCode != http.StatusOK {
-		// Log a non-secret diagnostic: status code only. Never log the URL (it
-		// carries the package id query) or the token (exfiltration vector).
-		logger.Warning("CKAN request failed with status code %d", resp.StatusCode)
+		// The status code only: never the URL (it carries the package id query)
+		// or the token (exfiltration vector).
 		return &Error{StatusCode: resp.StatusCode}
 	}
 	if readErr != nil {
 		// The connection died mid-body: same failure class as a failed dial - no
 		// usable response. Never embed the underlying error (URL/token hygiene,
 		// see above).
-		logger.Warning("CKAN request failed: transport error reading response body")
 		return &Error{Transport: true}
 	}
 	if int64(len(body)) > maxResponseBytes {
 		// A response DID arrive - it is simply too big to use. That is an unusable
 		// body, not a transport failure (nothing failed at the socket level).
-		logger.Warning("CKAN response exceeded the %d byte limit and was rejected", maxResponseBytes)
 		return &Error{Unusable: true, Detail: unusableDetailOversized}
 	}
 
@@ -240,9 +233,6 @@ func (c *Client) call(ctx context.Context, logger *output.Logger, a action, quer
 	// the parse error (it can quote the body) - the Detail is a fixed string.
 	env := envelope{Result: result{v: dst}}
 	if err := json.Unmarshal(body, &env); err != nil {
-		// Log what the parser objected to (an offset/single char, never body
-		// content) so the discarded cause is not lost.
-		logger.Warning("CKAN %s response could not be parsed as JSON: %v", a.name, err)
 		return &Error{Unusable: true, Detail: a.malformed}
 	}
 	// HTTP 200 may still carry a CKAN Action API failure (success:false).
@@ -254,11 +244,9 @@ func (c *Client) call(ctx context.Context, logger *output.Logger, a action, quer
 		if json.Unmarshal(env.Error, &errObj) == nil {
 			_ = json.Unmarshal(errObj["__type"], &errType)
 		}
-		logger.Warning("CKAN request succeeded (200) but body reports failure (__type=%q)", errType)
 		return &Error{StatusCode: actionErrorStatus(errType), StatusFromBody: true}
 	}
 	if !env.Result.found {
-		logger.Warning("CKAN %s response has no 'result' object", a.name)
 		return &Error{Unusable: true, Detail: a.noResult}
 	}
 	return nil
@@ -271,12 +259,12 @@ func (c *Client) call(ctx context.Context, logger *output.Logger, a action, quer
 // files and the metadata checks both work from the returned Package, so one
 // analysis fetches the package exactly once. token authenticates the call; an
 // empty one makes it anonymous.
-func (c *Client) PackageShow(ctx context.Context, logger *output.Logger, packageID, token string) (*Package, error) {
+func (c *Client) PackageShow(ctx context.Context, packageID, token string) (*Package, error) {
 	// Always escape the package id when building the CKAN URL (spec §2): the id
 	// is validated upstream, but escaping is a defence-in-depth invariant of URL
 	// construction here.
 	var pkg Package
-	if err := c.call(ctx, logger, packageShow, "id="+neturl.QueryEscape(packageID), token, &pkg); err != nil {
+	if err := c.call(ctx, packageShow, "id="+neturl.QueryEscape(packageID), token, &pkg); err != nil {
 		return nil, err
 	}
 	return &pkg, nil
@@ -358,8 +346,7 @@ func (c *Client) ModifiedAt(ctx context.Context, packageID, token string) (strin
 	fq := neturl.QueryEscape(fmt.Sprintf(`(name:"%s" OR id:"%s")`, term, term))
 
 	var res searchResult
-	// No run's diagnostics: the caller logs the probe's outcome.
-	if err := c.call(ctx, nil, packageSearch, "fq="+fq+"&rows=1&include_private=true", token, &res); err != nil {
+	if err := c.call(ctx, packageSearch, "fq="+fq+"&rows=1&include_private=true", token, &res); err != nil {
 		return "", false, err
 	}
 

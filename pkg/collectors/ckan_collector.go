@@ -12,7 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/internal/ckan"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -277,9 +276,8 @@ type Collected struct {
 // their local FileStore paths, and to its metadata. It performs no network IO.
 // Path containment and the missing-on-disk check (spec §5) live in
 // resolveLocalResource; a failure there, a resource URL it cannot map
-// included, carries ErrResourceUnreadable. The logger parameter is unused:
-// nothing here is only logged any more.
-func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig, _ *output.Logger) (Collected, error) {
+// included, carries ErrResourceUnreadable.
+func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig) (Collected, error) {
 	if cc == nil {
 		return Collected{}, errCkanSectionMissing
 	}

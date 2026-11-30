@@ -423,8 +423,9 @@ const ckanProbeTimeoutCap = 5 * time.Second
 // the error mapping here; the caller has run the freshness probe
 // (cachedIfFresh) first.
 func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount int, cached bool, errCode, errMsg string) {
-	// The run's diagnostics, from package_show on. The probe reports to none:
-	// it maps nothing, and logs its own outcome.
+	// The run's diagnostics. The CKAN calls report to none: logCKANOutcome
+	// logs package_show's outcome, and the freshness probe logs its own
+	// probe_result.
 	scanLog := &output.Logger{}
 
 	// The package data comes from ONE call: package_show. Its outcome (a
@@ -440,7 +441,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// probe above spent delayed the request, it did not shorten this call.
 	ckanStart := time.Now()
 	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCkanRequestTimeout(h.pcConfig))
-	pkg, err := h.ckan.PackageShow(ckanCtx, scanLog, packageID, token)
+	pkg, err := h.ckan.PackageShow(ckanCtx, packageID, token)
 	ckanCancel()
 
 	// The fetched document's metadata_modified is what the entry is keyed on:
@@ -463,7 +464,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		// File mapping + local path resolution and the metadata mapping work from
 		// the fetched document (no further CKAN calls); the Malformed/Unreadable
 		// failures share the same catalogue mapping as fetch failures.
-		collected, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN, scanLog)
+		collected, err = collectors.CollectCkan(pkg, h.pcConfig.CKAN)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {

@@ -179,13 +179,13 @@ func main() {
 			os.Exit(1)
 		}
 		ckanCtx, ckanCancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
-		pkg, err := client.PackageShow(ckanCtx, scanLog, *folder_or_url, generalConfig.CKAN.Token)
+		pkg, err := client.PackageShow(ckanCtx, *folder_or_url, generalConfig.CKAN.Token)
 		ckanCancel()
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		collected, err := collectors.CollectCkan(pkg, generalConfig.CKAN, scanLog)
+		collected, err := collectors.CollectCkan(pkg, generalConfig.CKAN)
 		if err != nil {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
