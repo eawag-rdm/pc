@@ -159,7 +159,7 @@ func secretsRuleSpec(t *testing.T, cfg *config.Config) *config.RuleSpec {
 // TestIsFreeOfSecretsFindingWordedByCount pins the singular for one finding
 // and the plural for two, also when both are one rule's.
 func TestIsFreeOfSecretsFindingWordedByCount(t *testing.T) {
-	content := tempFile([]byte("x\n"))
+	content := tempFile(t, []byte("x\n"))
 	defer os.Remove(content)
 	for _, tt := range []struct {
 		lines []int
@@ -184,7 +184,7 @@ func TestIsFreeOfSecretsFindingWordedByCount(t *testing.T) {
 }
 
 func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
-	content := tempFile([]byte("stripe_key = \"sk_live_whatever\"\n"))
+	content := tempFile(t, []byte("stripe_key = \"sk_live_whatever\"\n"))
 	defer os.Remove(content)
 
 	fake := &goScanner{report: func(p string) []secretFinding {
@@ -220,8 +220,8 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 // are set - the lower of the two, named in the acknowledgement so an operator
 // reads which one dropped the file.
 func TestIsFreeOfSecretsSizeGate(t *testing.T) {
-	small := tempFile([]byte("small"))
-	big := tempFile([]byte(strings.Repeat("x", 2048)))
+	small := tempFile(t, []byte("small"))
+	big := tempFile(t, []byte(strings.Repeat("x", 2048)))
 	defer os.Remove(small)
 	defer os.Remove(big)
 
@@ -684,7 +684,7 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 // acknowledgement text is pinned in acks.golden.
 func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	const serverPath = "/var/lib/ckan/resources/abc/def/0123456789"
-	content := tempFile([]byte("nothing\n"))
+	content := tempFile(t, []byte("nothing\n"))
 	defer os.Remove(content)
 	file := structs.File{Path: content, Name: "data.txt", Size: 8}
 	fake := &goScanner{err: fmt.Errorf("betterleaks: exit status 2 (stderr: open %s: permission denied)", serverPath)}
@@ -967,7 +967,7 @@ func TestSecretAttrsInheritMaxCores(t *testing.T) {
 // [general] maxCores however the rule was written. That the cap reaches the
 // child process is TestBetterleaksScanArgsAndCap's.
 func TestSecretScanChildInheritsMaxCores(t *testing.T) {
-	content := tempFile([]byte("nothing to find\n"))
+	content := tempFile(t, []byte("nothing to find\n"))
 	defer os.Remove(content)
 
 	cfg := secretsTestConfig(&config.GeneralConfig{

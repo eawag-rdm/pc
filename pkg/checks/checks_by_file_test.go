@@ -21,12 +21,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
-func check(e error) {
-	if e != nil {
-		panic(e)
-	}
-}
-
 // isFreeOfKeywordsCoreList scans one body with one keyword list, the shape the
 // keyword tests assert against - sourced at the file the way an acquisition
 // sources it, since the scan itself leaves Source unset. It lives here, not
@@ -37,12 +31,11 @@ func isFreeOfKeywordsCoreList(file structs.File, keywordList []string, info stri
 	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body), reportJoined))
 }
 
-func tempFile(content []byte) string {
-	file, err := os.CreateTemp("", "go-testing")
-	check(err)
-	_, err = file.Write(content)
-	check(err)
-	return file.Name()
+// tempFile writes content to a file in the test's temporary directory and
+// returns its path.
+func tempFile(t *testing.T, content []byte) string {
+	t.Helper()
+	return testkit.WriteFile(t, filepath.Join(t.TempDir(), "content"), content)
 }
 
 func TestHasOnlyASCII(t *testing.T) {
@@ -364,7 +357,6 @@ func TestHasFileNameSpecialChars(t *testing.T) {
 func TestIsFreeOfKeywords(t *testing.T) {
 	tests := []struct {
 		name     string
-		file     structs.File
 		keywords string
 		info     string
 		content  []byte
@@ -372,7 +364,6 @@ func TestIsFreeOfKeywords(t *testing.T) {
 	}{
 		{
 			name:     "No keywords",
-			file:     structs.File{Path: tempFile([]byte("This is a test file without keywords."))},
 			keywords: "keyword1|keyword2",
 			info:     "Keywords found:",
 			content:  []byte("This is a test file without keywords."),
@@ -380,23 +371,20 @@ func TestIsFreeOfKeywords(t *testing.T) {
 		},
 		{
 			name:     "Single keyword",
-			file:     structs.File{Path: tempFile([]byte("This file contains keyword1."))},
 			keywords: "keyword1|keyword2",
 			info:     "Keywords found:",
 			content:  []byte("This file contains keyword1."),
-			expected: []structs.Message{{Content: "Keywords found: 'keyword1'", Source: structs.File{Path: tempFile([]byte("This file contains keyword1."))}}},
+			expected: []structs.Message{{Content: "Keywords found: 'keyword1'"}},
 		},
 		{
 			name:     "Multiple keywords",
-			file:     structs.File{Path: tempFile([]byte("This file contains keyword1 and keyword2."))},
 			keywords: "keyword1|keyword2",
 			info:     "Keywords found:",
 			content:  []byte("This file contains keyword1 and keyword2."),
-			expected: []structs.Message{{Content: "Keywords found: 'keyword1', 'keyword2'", Source: structs.File{Path: tempFile([]byte("This file contains keyword1 and keyword2."))}}},
+			expected: []structs.Message{{Content: "Keywords found: 'keyword1', 'keyword2'"}},
 		},
 		{
 			name:     "Binary file",
-			file:     structs.File{Path: tempFile([]byte{0x00, 0x01, 0x02})},
 			keywords: "keyword1|keyword2",
 			info:     "Keywords found:",
 			content:  []byte{0x00, 0x01, 0x02},
@@ -404,7 +392,6 @@ func TestIsFreeOfKeywords(t *testing.T) {
 		},
 		{
 			name:     "Path",
-			file:     structs.File{Path: tempFile([]byte("This is some text."))},
 			keywords: "/Users/",
 			info:     "Keywords found:",
 			content:  []byte("This is some text."),
@@ -412,17 +399,16 @@ func TestIsFreeOfKeywords(t *testing.T) {
 		},
 		{
 			name:     "Path2",
-			file:     structs.File{Path: tempFile([]byte("ADHABDAID /Users/"))},
 			keywords: "/Users/",
 			info:     "Keywords found:",
 			content:  []byte("ADHABDAID /Users/"),
-			expected: []structs.Message{{Content: "Keywords found: '/Users/'", Source: structs.File{Path: tempFile([]byte("ADHABDAID /Users/"))}}},
+			expected: []structs.Message{{Content: "Keywords found: '/Users/'"}},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := isFreeOfKeywordsCoreList(tt.file, strings.Split(tt.keywords, "|"), tt.info, [][]byte{tt.content})
+			result := isFreeOfKeywordsCoreList(structs.File{Name: "x.txt"}, strings.Split(tt.keywords, "|"), tt.info, [][]byte{tt.content})
 			if len(result) != len(tt.expected) {
 				t.Errorf("expected %v, got %v", tt.expected, result)
 			}
@@ -648,7 +634,7 @@ func TestIsTextFile(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			filePath := tempFile(tt.content)
+			filePath := tempFile(t, tt.content)
 			defer os.Remove(filePath)
 
 			result, err := isTextFile(filePath, filepath.Base(filePath))
@@ -996,7 +982,7 @@ func TestOOXMLMisnamedTextFileStillScanned(t *testing.T) {
 }
 
 func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
-	path := tempFile([]byte("password is hunter2 and more text"))
+	path := tempFile(t, []byte("password is hunter2 and more text"))
 	defer os.Remove(path)
 
 	file := structs.File{Path: path, Name: "big.txt", DisplayName: "big.txt"}
@@ -1047,7 +1033,7 @@ func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
 }
 
 func TestIsFreeOfKeywords_NormalFileNotSkipped(t *testing.T) {
-	path := tempFile([]byte("password is hunter2"))
+	path := tempFile(t, []byte("password is hunter2"))
 	defer os.Remove(path)
 
 	file := structs.File{Path: path, Name: "ok.txt", DisplayName: "ok.txt"}
@@ -1723,7 +1709,7 @@ func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 	// Null bytes make isTextFile report a binary file; the filename has no
 	// supported-archive extension, so the binary-skip branch fires.
-	path := tempFile([]byte{0x00, 0x01, 0x02, 0x00, 0xff, 0xfe})
+	path := tempFile(t, []byte{0x00, 0x01, 0x02, 0x00, 0xff, 0xfe})
 	defer os.Remove(path)
 
 	file := structs.File{Path: path, Name: "blob.bin", DisplayName: "blob.bin"}

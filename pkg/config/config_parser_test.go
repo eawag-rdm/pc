@@ -72,21 +72,10 @@ func TestParseConfig(t *testing.T) {
 	[collector.CkanCollector]
 	attrs = { "url" = "https://ckan.example.org", "token" = "" }
 	`
-	tmpFile, err := os.CreateTemp("", "test_config_*.toml")
-	assert.NoError(t, err)
-	defer os.Remove(tmpFile.Name())
-
-	_, err = tmpFile.Write([]byte(tomlContent))
-	assert.NoError(t, err)
-	tmpFile.Close()
-
-	// Parse the temporary TOML file
-	config, err := ParseConfig(tmpFile.Name())
+	config, err := ParseConfig(createTempConfigFile(t, tomlContent))
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.NoError(t, err)
-	assert.NotNil(t, config)
 
 	// Validate the parsed data
 	// The attrs the file left out are named, for the front ends to refuse.

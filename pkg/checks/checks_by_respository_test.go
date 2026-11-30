@@ -125,20 +125,7 @@ func TestReadMeContainsTOC(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.readmeContent != "" {
-				tempFile, err := os.CreateTemp("", "readme_*.md")
-				if err != nil {
-					t.Fatalf("Failed to create temporary readme file: %v", err)
-				}
-				defer os.Remove(tempFile.Name())
-
-				if _, err := tempFile.Write([]byte(tt.readmeContent)); err != nil {
-					t.Fatalf("Failed to write to temporary readme file: %v", err)
-				}
-				if err := tempFile.Close(); err != nil {
-					t.Fatalf("Failed to close temporary readme file: %v", err)
-				}
-
-				tt.repository.Files[0].Path = tempFile.Name()
+				tt.repository.Files[0].Path = tempFile(t, []byte(tt.readmeContent))
 			}
 
 			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), tt.repository)

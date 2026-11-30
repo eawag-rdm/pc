@@ -10,12 +10,7 @@ import (
 )
 
 func TestLocalCollector(t *testing.T) {
-	// Create a temporary directory
-	tempDir, err := os.MkdirTemp("", "localcollector_test")
-	if err != nil {
-		t.Fatalf("Failed to create temp directory: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	// Create some temporary files
 	files := []struct {

@@ -504,7 +504,7 @@ func TestEntryWithNoMatchedRuleRunsNoUnit(t *testing.T) {
 // rule carries N parameter sets, each matched and reported with its own info -
 // exactly as a legacy section's keywordArguments list bound.
 func TestBindKeywordsMultipleParamSets(t *testing.T) {
-	path := tempFile([]byte("the password sits next to Q:\\share\n"))
+	path := tempFile(t, []byte("the password sits next to Q:\\share\n"))
 	defer os.Remove(path)
 	general := &config.GeneralConfig{MaxContentScanFileSize: 1024 * 1024}
 	def, _ := NewRegistry().Lookup("IsFreeOfKeywords")
