@@ -8,9 +8,6 @@ import (
 	"github.com/eawag-rdm/pc/outputtest"
 )
 
-// ruleInfo is a fixture rule's data from its message.
-func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: message} }
-
 // The plain output for the shared fixture. Rewrite the golden with
 // `go test ./output/plain -run TestPlainGolden -update`.
 
@@ -24,7 +21,7 @@ var plainNotes = []outputtest.Note{
 // is fixed, so the output is compared as it is.
 func TestPlainGolden(t *testing.T) {
 	f := outputtest.Build()
-	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), time.Time{})
+	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
 	out := New().FormatResults("/scan", r)
 	outputtest.Golden(t, "testdata/report.golden", out, plainNotes)
 }

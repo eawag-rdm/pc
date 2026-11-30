@@ -15,9 +15,6 @@ import (
 	"github.com/eawag-rdm/pc/outputtest"
 )
 
-// ruleInfo is a fixture rule's data from its message.
-func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: message} }
-
 // The JSON contract: the goldens pin the report document for the fixture.
 // Rewrite the golden with `go test ./output/json -run TestJSONGolden -update`.
 
@@ -32,7 +29,7 @@ var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 func fixtureJSON(t *testing.T) []byte {
 	t.Helper()
 	f := outputtest.Build()
-	out, err := jsonformatter.Render(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now))
+	out, err := jsonformatter.Render(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +49,7 @@ func TestJSONGolden(t *testing.T) {
 // TestRenderCompact pins that the compact form is the same document.
 func TestRenderCompact(t *testing.T) {
 	f := outputtest.Build()
-	compact, err := jsonformatter.RenderCompact(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now))
+	compact, err := jsonformatter.RenderCompact(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now))
 	if err != nil {
 		t.Fatal(err)
 	}

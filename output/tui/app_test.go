@@ -216,7 +216,7 @@ func TestSubjectDetailsRuleMessage(t *testing.T) {
 	app := newTestApp(report.Build([]model.Message{
 		found(file, "IsFreeOfKeywords", "hit 1", "words"),
 		found(file, "IsFreeOfKeywords", "hit 2", "words", "plain"),
-	}, nil, []model.File{file}, nil, map[string]report.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
+	}, nil, []model.File{file}, nil, map[string]checks.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
 	app.current = 0
 	app.showSubjectDetails()
 	got := app.detailsContent.GetText(false)

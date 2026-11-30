@@ -15,26 +15,11 @@ import (
 	"github.com/eawag-rdm/pc/outputtest"
 )
 
-// ruleInfo is a fixture rule's data from its message.
-func ruleInfo(message string) RuleInfo { return RuleInfo{Message: message} }
-
-// TestRulesFrom: each rule's message reaches Build's rules argument by rule
-// name, and no messages give nil.
-func TestRulesFrom(t *testing.T) {
-	if got := RulesFrom(nil); got != nil {
-		t.Fatalf("no messages: got %+v, want nil", got)
-	}
-	got := RulesFrom(map[string]checks.RuleInfo{"ascii-names": {Message: "Use ASCII names.", Priority: model.PriorityMust}})
-	if want := map[string]RuleInfo{"ascii-names": {Message: "Use ASCII names."}}; !maps.Equal(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
-}
-
 var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
 func buildFixture() *Report {
 	f := outputtest.Build()
-	return Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now)
+	return Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
 }
 
 // line is a subject in one line: archive, path, name, then the checks of its
@@ -88,7 +73,7 @@ func TestBuildFixtureFiles(t *testing.T) {
 	}
 	// Rules is the report's copy, one per distinct slice, never the message's.
 	f := outputtest.Build()
-	r = Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now)
+	r = Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
 	var src *string
 	for _, m := range f.Messages {
 		if len(m.Rules) == 2 {
@@ -112,8 +97,11 @@ func TestBuildFixtureFiles(t *testing.T) {
 func TestBuildFixtureRest(t *testing.T) {
 	r := buildFixture()
 
-	wantSummary := Summary{Files: 12, FilesWithFindings: 8, FileFindings: 12, RepositoryFindings: 1, MetadataFindings: 2, FilesSkipped: 4}
-	if r.Summary != wantSummary {
+	// Every finding counts under its priority: the two-rule finding as must,
+	// the metadata as must, the skips not at all.
+	wantSummary := Summary{Files: 12, FilesWithFindings: 8, FileFindings: 12, RepositoryFindings: 1, MetadataFindings: 2, FilesSkipped: 4,
+		ByPriority: []PriorityCount{{model.PriorityMust, 5}, {model.PriorityShould, 6}, {model.PriorityRecommended, 4}}}
+	if !reflect.DeepEqual(r.Summary, wantSummary) {
 		t.Errorf("summary = %+v, want %+v", r.Summary, wantSummary)
 	}
 	if !r.Timestamp.Equal(now) {
@@ -121,7 +109,7 @@ func TestBuildFixtureRest(t *testing.T) {
 	}
 
 	wantRepo := Block{
-		Findings: []Finding{{Check: "HasReadme", Message: "No ReadMe file found in the package.", Rules: []string{"readme"}}},
+		Findings: []Finding{{Check: "HasReadme", Message: "No ReadMe file found in the package.", Rules: []string{"readme"}, Priority: model.PriorityMust}},
 		Skipped:  []Skip{{Check: "IsFreeOfSecrets", Reason: "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes)."}},
 	}
 	if !reflect.DeepEqual(r.Repository, wantRepo) {
@@ -139,17 +127,19 @@ func TestBuildFixtureRest(t *testing.T) {
 		t.Errorf("checks = %+v", r.Checks)
 	}
 	// keywords-strict comes only from the two-rule finding, which also counts
-	// under keywords. Each rule carries its message; secrets has none.
-	msg := outputtest.Build().RuleMessages
+	// under keywords. Each rule carries its priority and message; secrets has
+	// no message.
+	info := outputtest.Build().Rules
+	msg := func(rule string) string { return info[rule].Message }
 	wantRules := []RuleCount{
-		{"keywords", "IsFreeOfKeywords", 7, msg["keywords"]},
-		{"keywords-strict", "IsFreeOfKeywords", 1, msg["keywords-strict"]},
-		{"names", "IsValidName", 4, msg["names"]},
-		{"readme", "HasReadme", 1, msg["readme"]},
-		{"secrets", "IsFreeOfSecrets", 1, ""},
+		{"keywords", "IsFreeOfKeywords", 7, model.PriorityShould, msg("keywords")},
+		{"keywords-strict", "IsFreeOfKeywords", 1, model.PriorityMust, msg("keywords-strict")},
+		{"names", "IsValidName", 4, model.PriorityRecommended, msg("names")},
+		{"readme", "HasReadme", 1, model.PriorityMust, msg("readme")},
+		{"secrets", "IsFreeOfSecrets", 1, model.PriorityMust, ""},
 	}
-	if msg["keywords"] == "" || msg["secrets"] != "" {
-		t.Fatalf("fixture messages = %q", msg)
+	if msg("keywords") == "" || msg("secrets") != "" {
+		t.Fatalf("fixture rules = %+v", info)
 	}
 	if !slices.Equal(r.Rules, wantRules) {
 		t.Errorf("rules = %+v", r.Rules)
@@ -184,7 +174,7 @@ func TestBuildFixtureRest(t *testing.T) {
 // listed in first-seen order, and the metadata checks run before the engine.
 func TestBuildOrderIndependent(t *testing.T) {
 	f := outputtest.Build()
-	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), now)
+	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
 	md := 0
 	for md < len(f.Messages) {
 		if _, ok := f.Messages[md].Source.(*checks.MetaEntity); !ok {
@@ -204,7 +194,7 @@ func TestBuildOrderIndependent(t *testing.T) {
 		rng.Shuffle(len(engine), func(a, b int) { engine[a], engine[b] = engine[b], engine[a] })
 		rng.Shuffle(len(files), func(a, b int) { files[a], files[b] = files[b], files[a] })
 		rng.Shuffle(len(pdfs), func(a, b int) { pdfs[a], pdfs[b] = pdfs[b], pdfs[a] })
-		if got := Build(msgs, f.Diagnostics, files, pdfs, outputtest.Rules(f, ruleInfo), now); !reflect.DeepEqual(got, want) {
+		if got := Build(msgs, f.Diagnostics, files, pdfs, f.Rules, now); !reflect.DeepEqual(got, want) {
 			t.Fatalf("shuffle %d: report differs", i)
 		}
 	}
@@ -340,9 +330,11 @@ func TestBuildSkipOrder(t *testing.T) {
 	}
 }
 
-// TestBuildEmpty: every slice of an empty report is nil.
+// TestBuildEmpty: every slice of an empty report is nil, but the count of
+// each priority, which is zero.
 func TestBuildEmpty(t *testing.T) {
-	if r := Build(nil, nil, nil, nil, nil, now); !reflect.DeepEqual(r, &Report{Timestamp: now}) {
+	want := &Report{Timestamp: now, Summary: Summary{ByPriority: []PriorityCount{{model.PriorityMust, 0}, {model.PriorityShould, 0}, {model.PriorityRecommended, 0}}}}
+	if r := Build(nil, nil, nil, nil, nil, now); !reflect.DeepEqual(r, want) {
 		t.Errorf("empty report = %+v", r)
 	}
 }
@@ -452,19 +444,20 @@ func TestBuildDirectories(t *testing.T) {
 	if len(r.Files) != 3 {
 		t.Fatalf("files = %+v, want the two directories and the file", r.Files)
 	}
-	want := Summary{Files: 1, FilesWithFindings: 1, FileFindings: 2}
-	if r.Summary != want {
+	want := Summary{Files: 1, FilesWithFindings: 1, FileFindings: 2,
+		ByPriority: []PriorityCount{{model.PriorityMust, 0}, {model.PriorityShould, 2}, {model.PriorityRecommended, 0}}}
+	if !reflect.DeepEqual(r.Summary, want) {
 		t.Errorf("summary = %+v, want %+v", r.Summary, want)
 	}
 }
 
 // TestBuildMetadataFinding: a metadata finding is built like a file's,
-// its rules included.
+// its rules included, but its priority is checks.MetadataPriority.
 func TestBuildMetadataFinding(t *testing.T) {
 	ent := &checks.MetaEntity{Kind: "package", Name: "p"}
 	msgs := []model.Message{{Source: ent, TestName: "Required", Content: "missing", Rules: []string{"meta"}}}
 	r := Build(msgs, nil, nil, nil, nil, now)
-	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}}
+	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}, Priority: checks.MetadataPriority}
 	if len(r.Metadata) != 1 || len(r.Metadata[0].Findings) != 1 || !reflect.DeepEqual(r.Metadata[0].Findings[0], want) {
 		t.Errorf("metadata = %+v", r.Metadata)
 	}
@@ -479,8 +472,8 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 	diags := []model.Diagnostic{{Level: model.DiagWarning, Message: "m", File: &member}}
 	r := Build([]model.Message{hit(res, "C", "x"), hit(member, "C", "x")}, diags, []model.File{res}, []model.File{member}, nil, now)
 	want := []Subject{
-		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x"}}},
-		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x"}}},
+		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}},
+		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}},
 	}
 	if !reflect.DeepEqual(r.Files, want) {
 		t.Errorf("files = %+v, want %+v", r.Files, want)
@@ -500,5 +493,62 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 	}
 	if got := r.Errors[0].Name; got != "shadow" {
 		t.Errorf("name-only notice = %q", got)
+	}
+}
+
+// TestBuildPriority: a finding takes the most urgent priority of its rules,
+// whatever their order; without a rule, or with a rule the plan does not
+// know, the default; a metadata finding checks.MetadataPriority. A rule
+// carries its own. Skips have no priority and are not counted.
+func TestBuildPriority(t *testing.T) {
+	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
+	md := &checks.CKANMetadata{}
+	md.Entity("package", "p").Field("author", nil, checks.MetaRequired())
+	msgs := append(checks.RunMetadataChecks(md),
+		model.Message{Content: "strict first", Source: file, TestName: "A", Rules: []string{"strict", "loose"}},
+		model.Message{Content: "loose first", Source: file, TestName: "B", Rules: []string{"loose", "strict"}},
+		model.Message{Content: "loose and nice", Source: file, TestName: "C", Rules: []string{"loose", "nice"}},
+		model.Message{Content: "no rule", Source: file, TestName: "D"},
+		model.Message{Content: "unknown rule", Source: model.Repository{}, TestName: "E", Rules: []string{"gone"}},
+		model.Skip(file, "skipped"),
+		model.Skip(model.Repository{}, "skipped"),
+	)
+	rules := map[string]checks.RuleInfo{
+		"strict": {Priority: model.PriorityMust},
+		"loose":  {Priority: model.PriorityShould},
+		"nice":   {Priority: model.PriorityRecommended},
+	}
+	r := Build(msgs, nil, []model.File{file}, nil, rules, now)
+
+	got := map[string]model.Priority{}
+	for _, f := range append(append(r.Files[0].Findings, r.Repository.Findings...), r.Metadata[0].Findings...) {
+		got[f.Message] = f.Priority
+	}
+	want := map[string]model.Priority{
+		"strict first":   model.PriorityMust,
+		"loose first":    model.PriorityMust,
+		"loose and nice": model.PriorityShould,
+		"no rule":        model.DefaultPriority,
+		"unknown rule":   model.DefaultPriority,
+		`package "p", field "author": required, but not set`: checks.MetadataPriority,
+	}
+	if checks.MetadataPriority != model.PriorityMust {
+		t.Errorf("MetadataPriority = %v, want must", checks.MetadataPriority)
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("finding priorities = %v, want %v", got, want)
+	}
+	wantByPriority := []PriorityCount{{model.PriorityMust, 3}, {model.PriorityShould, 3}, {model.PriorityRecommended, 0}}
+	if !slices.Equal(r.Summary.ByPriority, wantByPriority) {
+		t.Errorf("by priority = %+v, want %+v", r.Summary.ByPriority, wantByPriority)
+	}
+	wantRules := []RuleCount{
+		{"gone", "E", 1, model.DefaultPriority, ""},
+		{"loose", "A", 3, model.PriorityShould, ""},
+		{"nice", "C", 1, model.PriorityRecommended, ""},
+		{"strict", "A", 2, model.PriorityMust, ""},
+	}
+	if !slices.Equal(r.Rules, wantRules) {
+		t.Errorf("rules = %+v, want %+v", r.Rules, wantRules)
 	}
 }

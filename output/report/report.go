@@ -21,8 +21,9 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// Report is one run's result. Every slice in the model is nil when empty;
-// renderers write [] for nil.
+// Report is one run's result. Every slice in the model is nil when empty
+// (Summary.ByPriority, which lists every level, excepted); renderers write []
+// for nil.
 type Report struct {
 	Timestamp  time.Time
 	Summary    Summary
@@ -52,10 +53,12 @@ type Block struct {
 
 // Finding is one failed check. Rules names the rules it matched; it is the
 // report's own copy, shared by all findings of the same rules, and must not
-// be written to.
+// be written to. Priority is the most urgent of those rules' priorities;
+// model.DefaultPriority without a rule, checks.MetadataPriority for metadata.
 type Finding struct {
 	Check, Message string
 	Rules          []string
+	Priority       model.Priority
 }
 
 // Skip is a check that did not run (or not in full) on its subject.
@@ -77,31 +80,18 @@ type Count struct {
 }
 
 // RuleCount is the number of findings that name a rule, with the rule's own
-// data from RuleInfo.
+// data from checks.RuleInfo.
 type RuleCount struct {
 	Rule, Check string
 	Findings    int
+	Priority    model.Priority
 	Message     string
 }
 
-// RuleInfo is a rule's own data from the config, which Build copies onto the
-// rule's RuleCount. Message is the text that explains the rule's findings;
-// empty means none. (A rule's priority will come here later.)
-type RuleInfo struct {
-	Message string
-}
-
-// RulesFrom is the rules argument of Build from each rule's data by rule
-// name (checks.Plan.RuleInfo); nil when there is none.
-func RulesFrom(info map[string]checks.RuleInfo) map[string]RuleInfo {
-	if len(info) == 0 {
-		return nil
-	}
-	rules := make(map[string]RuleInfo, len(info))
-	for name, ri := range info {
-		rules[name] = RuleInfo{Message: ri.Message}
-	}
-	return rules
+// PriorityCount is the number of findings of one priority.
+type PriorityCount struct {
+	Priority model.Priority
+	Findings int
 }
 
 // Ref names a file the way Subject does, without findings.
@@ -130,8 +120,12 @@ type Notice struct {
 // files without directories; FilesWithFindings and FilesSkipped count
 // top-level files, a member counting for its archive, never a directory.
 // FileFindings counts the findings of every subject, directories included.
+// ByPriority counts all findings per priority, every level most urgent first;
+// it adds up to FileFindings + RepositoryFindings + MetadataFindings.
 type Summary struct {
 	Files, FilesWithFindings, FileFindings, RepositoryFindings, MetadataFindings, FilesSkipped int
+
+	ByPriority []PriorityCount
 }
 
 // key identifies a subject while building: a top-level file by its absolute
@@ -192,16 +186,23 @@ type builder struct {
 	archives map[string]*archive // absolute path -> archive; built on first use
 	index    map[key]int
 	entries  []entry
-	rules    map[*string][]string // first element of a message's Rules -> the report's copy
+	info     map[string]checks.RuleInfo // Build's rules argument
+	rules    map[*string]ruleSet        // first element of a message's Rules -> the report's copy
+}
+
+// ruleSet is the report's copy of a message's Rules and their priority.
+type ruleSet struct {
+	names    []string
+	priority model.Priority
 }
 
 // Build makes the report. files is the collected file list; pdfs the PDFs the
-// run saw; rules the rules' own data by rule name (nil: none). Build only
-// reads rules. now is the report's timestamp.
-func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]RuleInfo, now time.Time) *Report {
+// run saw; rules the rules' own data by rule name (checks.Plan.RuleInfo; nil:
+// none). Build only reads rules. now is the report's timestamp.
+func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]checks.RuleInfo, now time.Time) *Report {
 	r := &Report{Timestamp: now}
 	// Most runs have about one subject per file: a hint, not a bound.
-	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files))}
+	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files)), info: rules}
 	var entities map[*checks.MetaEntity]int
 
 	for i := range msgs {
@@ -234,7 +235,9 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 				entities[ent] = idx
 				r.Metadata = append(r.Metadata, Entity{Kind: ent.Kind, Name: ent.Name})
 			}
-			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, b.finding(m))
+			f := b.finding(m)
+			f.Priority = checks.MetadataPriority
+			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, f)
 			r.Summary.MetadataFindings++
 		}
 	}
@@ -247,13 +250,15 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 
 	checks := make(map[string]int)
 	ruleCounts := make(map[string]*RuleCount)
+	byPriority := make(map[model.Priority]int)
 	count := func(fs []Finding) {
 		for _, f := range fs {
 			checks[f.Check]++
+			byPriority[f.Priority]++
 			for _, name := range f.Rules {
 				rc := ruleCounts[name]
 				if rc == nil {
-					rc = &RuleCount{Rule: name, Check: f.Check, Message: rules[name].Message}
+					rc = &RuleCount{Rule: name, Check: f.Check, Priority: b.priority(name), Message: b.info[name].Message}
 					ruleCounts[name] = rc
 				}
 				rc.Findings++
@@ -289,6 +294,15 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 	sortSubject(r.Repository.Findings, r.Repository.Skipped)
 	count(r.Repository.Findings)
 	r.Summary.RepositoryFindings = len(r.Repository.Findings)
+
+	for _, e := range r.Metadata {
+		for _, f := range e.Findings {
+			byPriority[f.Priority]++
+		}
+	}
+	for _, p := range model.Priorities() {
+		r.Summary.ByPriority = append(r.Summary.ByPriority, PriorityCount{Priority: p, Findings: byPriority[p]})
+	}
 
 	for _, f := range files {
 		if !f.IsDir {
@@ -332,21 +346,35 @@ func checkName(m *model.Message) string {
 
 // finding is m as a Finding. Its Rules is a copy: the message's slice belongs
 // to the compiled plan, which the server reuses across analyses. Each
-// distinct slice is copied once, so the findings of one rule share the copy.
+// distinct slice is copied, and its priority worked out, once, so the
+// findings of one rule share the copy.
 func (b *builder) finding(m *model.Message) Finding {
-	f := Finding{Check: checkName(m), Message: m.Content}
+	f := Finding{Check: checkName(m), Message: m.Content, Priority: model.DefaultPriority}
 	if len(m.Rules) > 0 {
 		if b.rules == nil {
-			b.rules = make(map[*string][]string)
+			b.rules = make(map[*string]ruleSet)
 		}
-		rules, ok := b.rules[&m.Rules[0]]
-		if !ok || len(rules) != len(m.Rules) {
-			rules = slices.Clip(slices.Clone(m.Rules))
-			b.rules[&m.Rules[0]] = rules
+		rs, ok := b.rules[&m.Rules[0]]
+		if !ok || len(rs.names) != len(m.Rules) {
+			rs = ruleSet{names: slices.Clip(slices.Clone(m.Rules)), priority: b.priority(m.Rules[0])}
+			for _, name := range m.Rules[1:] {
+				rs.priority = min(rs.priority, b.priority(name))
+			}
+			b.rules[&m.Rules[0]] = rs
 		}
-		f.Rules = rules
+		f.Rules, f.Priority = rs.names, rs.priority
 	}
 	return f
+}
+
+// priority is the rule's priority; model.DefaultPriority for a rule the plan
+// does not know. Plan.RuleInfo gives every declared rule one, so the fallback
+// only serves callers that build the rules argument by hand: tests.
+func (b *builder) priority(rule string) model.Priority {
+	if p := b.info[rule].Priority; p != model.PriorityNone {
+		return p
+	}
+	return model.DefaultPriority
 }
 
 // sortSubject orders a subject's findings by check, keeping each check's own

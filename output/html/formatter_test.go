@@ -12,9 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/outputtest"
 )
 
-// ruleInfo is a fixture rule's data from its message.
-func ruleInfo(message string) report.RuleInfo { return report.RuleInfo{Message: message} }
-
 // generate writes the page for r into a temporary file and returns it.
 func generate(t *testing.T, r *report.Report) string {
 	t.Helper()
@@ -31,7 +28,7 @@ func generate(t *testing.T, r *report.Report) string {
 
 func fixtureReport() *report.Report {
 	f := outputtest.Build()
-	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, outputtest.Rules(f, ruleInfo), time.Time{})
+	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
 }
 
 func TestGenerateReport_Success(t *testing.T) {

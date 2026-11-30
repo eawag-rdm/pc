@@ -8,7 +8,16 @@
 
 package checks
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/eawag-rdm/pc/model"
+)
+
+// MetadataPriority is the priority of every metadata finding: each metadata
+// check is a condition of publication. The checks are not rules yet, so it is
+// fixed here.
+const MetadataPriority = model.PriorityMust
 
 // MetaRule is a named, deferred validator. Fn receives a field's value(s) and
 // returns "" on success or a human-readable problem on failure.

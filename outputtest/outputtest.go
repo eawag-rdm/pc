@@ -32,9 +32,10 @@ type Fixture struct {
 	Files []model.File
 	// PDFs is the run's PDF list: a top-level file and an archive member.
 	PDFs []model.File
-	// RuleMessages is the rules' messages by rule name, as the compiled plan
-	// gives them: every rule of the fixture but "secrets" has one.
-	RuleMessages map[string]string
+	// Rules is the rules' data by rule name, as the compiled plan gives it:
+	// every rule of the fixture but "secrets" has a message; the levels mix,
+	// and one finding names a should and a must rule.
+	Rules map[string]checks.RuleInfo
 }
 
 // The fixture's files. Local files live under /scan, CKAN resources under
@@ -146,24 +147,14 @@ func Build() Fixture {
 			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,
 		},
 		PDFs: []model.File{manualPDF, model.NewMember(zipA, "docs/guide.pdf", 100)},
-		RuleMessages: map[string]string{
-			"keywords":        "Sensitive words were found. Remove or anonymise them before you publish.",
-			"keywords-strict": "These words must never appear in a published file.",
-			"names":           "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.",
-			"readme":          "Every package needs a readme at the top level that explains its files.",
+		Rules: map[string]checks.RuleInfo{
+			"keywords":        {Priority: model.PriorityShould, Message: "Sensitive words were found. Remove or anonymise them before you publish."},
+			"keywords-strict": {Priority: model.PriorityMust, Message: "These words must never appear in a published file."},
+			"names":           {Priority: model.PriorityRecommended, Message: "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv."},
+			"readme":          {Priority: model.PriorityMust, Message: "Every package needs a readme at the top level that explains its files."},
+			"secrets":         {Priority: model.PriorityMust},
 		},
 	}
-}
-
-// Rules is the fixture's rule data in the form of report.Build's rules
-// argument: info makes a rule's value from its message. It takes info because
-// outputtest cannot import report, whose tests import outputtest.
-func Rules[T any](f Fixture, info func(message string) T) map[string]T {
-	rules := make(map[string]T, len(f.RuleMessages))
-	for name, msg := range f.RuleMessages {
-		rules[name] = info(msg)
-	}
-	return rules
 }
 
 // Note names a known flaw in a golden. It is written as its own line, Prefix

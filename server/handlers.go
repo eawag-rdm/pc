@@ -50,7 +50,7 @@ type handler struct {
 	plan *checks.Plan
 	// rules is the plan's rule data for the report, built once with the
 	// handler; Build only reads it.
-	rules map[string]report.RuleInfo
+	rules map[string]checks.RuleInfo
 
 	// limiter is the proxy-aware fixed-window rate limiter applied to /analyze
 	// only (§4). Only a test sets it to nil, to bypass the rate-limit middleware.
@@ -135,7 +135,7 @@ func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan,
 		ckan:        ckan,
 		logger:      logger,
 		plan:        plan,
-		rules:       report.RulesFrom(plan.RuleInfo()),
+		rules:       plan.RuleInfo(),
 		contactMsg:  contact,
 		logClientIP: s.LogClientIP,
 		limiter:     limiter,
