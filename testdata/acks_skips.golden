@@ -23,7 +23,6 @@ member-overrun	SkipOverrun	member	m.txt	77	0	0
 member-pdf-crashed	SkipPDFCrashed	member	a.pdf	579	0	0
 member-pdf-no-text	SkipPDFNoText	member	scan.pdf	828	0	0
 member-pdf-pages	SkipPDFPages	member	two.pdf	834	1	0
-member-pdf-password	SkipPDFPassword	member	locked.pdf	846	0	0
 member-pdf-timeout	SkipPDFTimeout	member	slow.pdf	584	0	0
 member-pdf-too-large	SkipPDFTooLarge	member	big.pdf	579	100	0
 member-pdf-truncated	SkipPDFTruncated	member	dense.pdf	fixture	500	4096

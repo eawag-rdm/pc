@@ -816,8 +816,8 @@ func TestSweepStaleCacheTemps(t *testing.T) {
 
 func TestPDFResultRoundTripsEveryErrorCode(t *testing.T) {
 	// The wire is the only thing between the extraction and the caller's
-	// errors.Is: a code that lost its sentinel would turn a password-protected
-	// document into a parse failure, and a detail that did not travel would
+	// errors.Is: a code that lost its sentinel would turn a timeout or a page
+	// limit into a parse failure, and a detail that did not travel would
 	// drop the only cause an engine failure ever reports.
 	for _, test := range []struct {
 		name     string
@@ -827,7 +827,6 @@ func TestPDFResultRoundTripsEveryErrorCode(t *testing.T) {
 		want     string
 	}{
 		{"ok", pdfErrNone, "", nil, ""},
-		{"password", pdfErrPassword, "", ErrPDFPassword, "pdf is password-protected"},
 		{"timeout", pdfErrTimeout, "", ErrPDFTimeout, "pdf extraction timed out"},
 		{"too many pages", pdfErrTooManyPages, "7 pages", ErrPDFTooManyPages, "pdf has too many pages: 7 pages"},
 		{"runtime", pdfErrRuntime, "wasm init failed", ErrPDFRuntime, "pdf engine unavailable: wasm init failed"},

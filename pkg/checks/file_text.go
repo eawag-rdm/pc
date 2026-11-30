@@ -187,8 +187,6 @@ func extractPDF(ctx context.Context, logger *output.Logger, file structs.File, a
 	case errors.Is(err, readers.ErrPDFRuntime):
 		logger.FileWarningOf(file, "PDF engine unavailable: %v", err)
 		return fileText{}, []readers.Skip{{Kind: readers.SkipPDFEngine, Transient: true}}, true
-	case errors.Is(err, readers.ErrPDFPassword):
-		return fileText{}, skip(readers.SkipPDFPassword, 0), true
 	case errors.Is(err, readers.ErrPDFTimeout):
 		return fileText{}, skip(readers.SkipPDFTimeout, 0), true
 	case errors.Is(err, readers.ErrPDFWorkerCrashed):

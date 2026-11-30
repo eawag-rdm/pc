@@ -698,9 +698,6 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	w.pdfTime += extractTime
 
 	switch {
-	case errors.Is(err, ErrPDFPassword):
-		w.skipMember(SkipPDFPassword, name, declared, 0)
-		return
 	case errors.Is(err, ErrPDFTimeout):
 		w.skipMember(SkipPDFTimeout, name, declared, 0)
 		return

@@ -28,7 +28,6 @@ member-overrun	member:m.txt	cached	Skipped content scan of archive member: conte
 member-pdf-crashed	member:a.pdf	cached	Skipped content scan of archive member: PDF worker crashed on the document.
 member-pdf-no-text	member:scan.pdf	cached	Skipped content scan of archive member: PDF contains no extractable text.
 member-pdf-pages	member:two.pdf	cached	Skipped content scan of archive member: PDF exceeds the maximum page count (1).
-member-pdf-password	member:locked.pdf	cached	Skipped content scan of archive member: PDF is password-protected.
 member-pdf-timeout	member:slow.pdf	cached	Skipped content scan of archive member: PDF extraction timed out.
 member-pdf-too-large	member:big.pdf	cached	Skipped content scan of archive member: PDF exceeds the maximum PDF size (100 bytes).
 member-pdf-truncated	member:dense.pdf	cached	Stopped content scan of archive member: PDF exceeds 500 pages or 4096 extracted bytes; scanned the first part only.
@@ -48,7 +47,6 @@ file-pdf-engine	file	transient	Skipped content scan of file: PDF engine unavaila
 file-pdf-no-text	file	cached	Skipped content scan of file: PDF contains no extractable text.
 file-pdf-pages	file	cached	Skipped content scan of file: PDF exceeds the maximum page count (1).
 file-pdf-timeout	file	cached	Skipped content scan of file: PDF extraction timed out.
-file-pdf-password	file	cached	Skipped content scan of file: PDF is password-protected.
 file-pdf-too-large	file	cached	Skipped content scan of file: PDF exceeds the maximum PDF size (100 bytes).
 file-pdf-truncated	file	cached	Stopped content scan of file: PDF exceeds 5 pages or 10 extracted bytes; scanned the first part only.
 file-pdf-unparsable	file	cached	Skipped content scan of file: PDF could not be parsed.

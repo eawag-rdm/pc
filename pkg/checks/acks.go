@@ -101,8 +101,6 @@ func ackText(noun string, s readers.Skip) string {
 		return skipped(fmt.Sprintf("PDF exceeds the maximum PDF size (%d bytes).", s.Limit))
 	case readers.SkipPDFPages:
 		return skipped(fmt.Sprintf("PDF exceeds the maximum page count (%d).", s.Limit))
-	case readers.SkipPDFPassword:
-		return skipped("PDF is password-protected.")
 	case readers.SkipPDFTimeout:
 		return skipped("PDF extraction timed out.")
 	case readers.SkipPDFCrashed:

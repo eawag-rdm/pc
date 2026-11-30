@@ -110,8 +110,6 @@ const pdfWasmMemoryLimitPages = 16384
 const MaxPDFInputBytes = pdfWasmMemoryLimitPages * 65536 / 2
 
 var (
-	// ErrPDFPassword marks password-protected documents (distinct ack).
-	ErrPDFPassword = errors.New("pdf is password-protected")
 	// ErrPDFTimeout marks extraction hitting the wall-time backstop. No
 	// partial content is returned - partial-on-timeout would make findings
 	// depend on machine speed.

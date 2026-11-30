@@ -15,7 +15,6 @@ import (
 	"time"
 
 	pdfium "github.com/klippa-app/go-pdfium"
-	pdfium_errors "github.com/klippa-app/go-pdfium/errors"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
 	"github.com/tetratelabs/wazero"
@@ -90,7 +89,6 @@ type pdfResult struct {
 // so a worker never sees an oversized document.
 const (
 	pdfErrNone uint8 = iota
-	pdfErrPassword
 	pdfErrTimeout
 	pdfErrTooManyPages
 	pdfErrRuntime
@@ -104,8 +102,6 @@ func pdfErrFromWire(code uint8, detail string) error {
 	switch code {
 	case pdfErrNone:
 		return nil
-	case pdfErrPassword:
-		sentinel = ErrPDFPassword
 	case pdfErrTimeout:
 		sentinel = ErrPDFTimeout
 	case pdfErrTooManyPages:
@@ -342,9 +338,6 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 
 	docRes, err := instance.OpenDocument(&requests.OpenDocument{File: &job.Data})
 	if err != nil {
-		if errors.Is(err, pdfium_errors.ErrPassword) {
-			return nil, false, pdfErrPassword, ""
-		}
 		if expired() {
 			return nil, false, pdfErrTimeout, ""
 		}

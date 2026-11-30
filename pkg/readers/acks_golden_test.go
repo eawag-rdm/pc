@@ -79,14 +79,6 @@ var smallLimits = ArchiveLimits{
 	MaxPDFFileSize: 64 * 1024,
 }
 
-// encryptedPDF is a minimal PDF under the standard security handler whose
-// keys no empty password opens, so PDFium refuses it as password-protected.
-func encryptedPDF() []byte {
-	enc := "trailer << /Encrypt << /Filter /Standard /V 1 /R 2 /O <" + strings.Repeat("ab", 32) + "> /U <" + strings.Repeat("cd", 32) +
-		"> /P -4 >> /ID [<" + strings.Repeat("00", 16) + "> <" + strings.Repeat("00", 16) + ">] "
-	return bytes.Replace(testkit.PDF("secret"), []byte("trailer << "), []byte(enc), 1)
-}
-
 // readerAckProducers produce each acknowledgement the archive iterator builds.
 // Every producer yields exactly one acknowledgement.
 var readerAckProducers = map[string]func(t *testing.T) ackRun{
@@ -229,9 +221,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		limits := testMemberLimits
 		limits.MaxPDFFileSize = 100
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"big.pdf", string(testkit.PDF("text"))}), "a.zip", limits)
-	},
-	"member-pdf-password": func(t *testing.T) ackRun {
-		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"locked.pdf", string(encryptedPDF())}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-timeout": func(t *testing.T) ackRun {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"slow.pdf", string(testkit.PDF("some text"))})

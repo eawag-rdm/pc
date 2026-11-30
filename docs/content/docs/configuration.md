@@ -63,7 +63,7 @@ The defaults are low: 1 MiB and 10 pages. Longer reports are not checked with th
 
 Reading the text of an accepted PDF is capped at `maxArchiveFileSize` bytes of text. Longer text is cut there; the part before the cut is scanned and the cut is reported.
 
-Other PDFs that are skipped with their own reason: password-protected files, files without text (scans), files that cannot be parsed, and files that take more than 30 seconds.
+Other PDFs that are skipped with their own reason: files without text (scans), files that cannot be parsed, and files that take more than 30 seconds.
 
 ### Archive limits
 

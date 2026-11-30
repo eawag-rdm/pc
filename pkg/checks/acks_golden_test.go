@@ -139,14 +139,6 @@ func typedAcks(file structs.File, s readers.Skip) ackRun {
 	return ackRun{msgs: acks(contentScan, file, []readers.Skip{s}), file: file}
 }
 
-// encryptedTestPDF is a minimal PDF under the standard security handler whose
-// keys no empty password opens, so PDFium refuses it as password-protected.
-func encryptedTestPDF() []byte {
-	enc := "trailer << /Encrypt << /Filter /Standard /V 1 /R 2 /O <" + strings.Repeat("ab", 32) + "> /U <" + strings.Repeat("cd", 32) +
-		"> /P -4 >> /ID [<" + strings.Repeat("00", 16) + "> <" + strings.Repeat("00", 16) + ">] "
-	return bytes.Replace(testkit.PDF("secret"), []byte("trailer << "), []byte(enc), 1)
-}
-
 const ackXLSXNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
 
 // partialXLSX has a row the library cannot parse, beside a readable one.
@@ -237,9 +229,6 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		limits := ackLimits
 		limits.MaxPDFPages = 1
 		return extractAcks(t, writeAckFile(t, "two.pdf", testkit.PDF("one", "two")), limits)
-	},
-	"file-pdf-password": func(t *testing.T) ackRun {
-		return extractAcks(t, writeAckFile(t, "locked.pdf", encryptedTestPDF()), ackLimits)
 	},
 	"file-pdf-unparsable": func(t *testing.T) ackRun {
 		return extractAcks(t, writeAckFile(t, "bad.pdf", []byte("%PDF-1.4\nthis is not a pdf body\n")), ackLimits)

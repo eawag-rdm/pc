@@ -44,7 +44,6 @@ const (
 	SkipTextTruncated                          // file, member: Limit, the extracted-text cap
 	SkipPDFTooLarge                            // file, member: Limit, the PDF size limit
 	SkipPDFPages                               // file, member: Limit, the page limit
-	SkipPDFPassword                            // file, member
 	SkipPDFTimeout                             // file, member
 	SkipPDFCrashed                             // file, member
 	SkipPDFUnparsable                          // file, member
@@ -74,7 +73,6 @@ var skipKindNames = [skipKindEnd]string{
 	SkipTextTruncated:      "SkipTextTruncated",
 	SkipPDFTooLarge:        "SkipPDFTooLarge",
 	SkipPDFPages:           "SkipPDFPages",
-	SkipPDFPassword:        "SkipPDFPassword",
 	SkipPDFTimeout:         "SkipPDFTimeout",
 	SkipPDFCrashed:         "SkipPDFCrashed",
 	SkipPDFUnparsable:      "SkipPDFUnparsable",
