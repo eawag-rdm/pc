@@ -47,8 +47,8 @@ func TarGzStreamOpens() int64 {
 	return tarGzStreamOpens.Load()
 }
 
-// ReadZipFileListWithDisplayName reads the file list with archive display name
-func ReadZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
+// readZipFileList reads the file list with archive display name
+func readZipFileList(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, false, err
@@ -156,13 +156,13 @@ func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, ok bool) {
 	return n, true
 }
 
-// ReadTarFileListWithDisplayName reads the file list with archive display name.
+// readTarFileList reads the file list with archive display name.
 // No byte cap here: plain tar decompresses nothing and tar.Next SEEKS over
 // member bodies, so the walk reads at most the on-disk size (wrapping the file
 // would turn every seek into a full read). The member cap bounds entries, not
 // memory: a single tar.Next can still buffer a whole GNU sparse-1.0 map before
 // the cap is consulted.
-func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
+func readTarFileList(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, false, err
@@ -192,10 +192,10 @@ func ReadTarFileListWithDisplayName(filePath string, archiveDisplayName string, 
 	return fileList, false, nil
 }
 
-// ReadTarGzFileListWithDisplayName reads the file list with archive display
+// readTarGzFileList reads the file list with archive display
 // name, bounded by maxMembers and by the same countingReader budget the content
 // walk uses (DeclaredSizeBudgetMultiple x maxTotalMemory).
-func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int, maxTotalMemory int64) ([]model.File, bool, error) {
+func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, maxTotalMemory int64) ([]model.File, bool, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, false, err
@@ -242,9 +242,9 @@ func ReadTarGzFileListWithDisplayName(filePath string, archiveDisplayName string
 	return fileList, false, nil
 }
 
-// Read7ZipFileListWithDisplayName reads the file list with archive display
+// read7ZipFileList reads the file list with archive display
 // name.
-func Read7ZipFileListWithDisplayName(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
+func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, bool, error) {
 	if archiveDisplayName == "" {
 		archiveDisplayName = path.Base(filePath)
 	}
@@ -350,13 +350,13 @@ func ReadArchiveFileList(file model.File, maxMembers int, maxTotalMemory int64) 
 
 	switch archiveKindOf(file.Name) {
 	case archiveZip:
-		return ReadZipFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
+		return readZipFileList(file.Path, archiveDisplayName, maxMembers)
 	case archiveTar:
-		return ReadTarFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
+		return readTarFileList(file.Path, archiveDisplayName, maxMembers)
 	case archive7z:
-		return Read7ZipFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers)
+		return read7ZipFileList(file.Path, archiveDisplayName, maxMembers)
 	case archiveTarGz:
-		return ReadTarGzFileListWithDisplayName(file.Path, archiveDisplayName, maxMembers, maxTotalMemory)
+		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, maxTotalMemory)
 	default:
 		return []model.File{}, false, nil
 	}

@@ -85,7 +85,7 @@ type pdfResult struct {
 // Wire codes for the outcome: an error value does not survive a gob round trip
 // as itself, so every sentinel the worker can report gets a code and keeps its
 // identity on the far side. Everything else travels as text under pdfErrOther.
-// ErrPDFTooLarge has no code: the parent gates on size before shipping bytes,
+// errPDFTooLarge has no code: the parent gates on size before shipping bytes,
 // so a worker never sees an oversized document.
 const (
 	pdfErrNone uint8 = iota
@@ -103,11 +103,11 @@ func pdfErrFromWire(code uint8, detail string) error {
 	case pdfErrNone:
 		return nil
 	case pdfErrTimeout:
-		sentinel = ErrPDFTimeout
+		sentinel = errPDFTimeout
 	case pdfErrTooManyPages:
-		sentinel = ErrPDFTooManyPages
+		sentinel = errPDFTooManyPages
 	case pdfErrRuntime:
-		sentinel = ErrPDFRuntime
+		sentinel = errPDFRuntime
 	default:
 		if detail == "" {
 			return errors.New("pdf worker reported an unspecified error")
@@ -189,8 +189,8 @@ func readPDFJob(r io.Reader, buf *[]byte) (pdfJob, error) {
 	dataLen := int64(binary.LittleEndian.Uint64(hdr[0:]))
 	// A length outside the parent's own admission gate means the stream is not
 	// what this worker thinks it is; answering would be worse than dying.
-	if dataLen < 0 || dataLen > MaxPDFInputBytes {
-		return pdfJob{}, fmt.Errorf("job declares %d bytes, past the %d-byte admission gate", dataLen, int64(MaxPDFInputBytes))
+	if dataLen < 0 || dataLen > maxPDFInputBytes {
+		return pdfJob{}, fmt.Errorf("job declares %d bytes, past the %d-byte admission gate", dataLen, int64(maxPDFInputBytes))
 	}
 	if int64(cap(*buf)) < dataLen {
 		*buf = make([]byte, dataLen)

@@ -389,7 +389,7 @@ func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
 	}
 
 	// The same file for a request that dies mid-scan: the first Err() call is
-	// the gate before the whole-document read, the second ReadPDF's own
+	// the gate before the whole-document read, the second readPDF's own
 	// pre-pool gate, the third the one it makes holding a worker. A cut
 	// after the second leaves the document read, admitted and past every skip
 	// gate, so only the extraction can still report - and it must report

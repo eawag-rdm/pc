@@ -18,7 +18,7 @@ import (
 
 func TestReadDOCXFile(t *testing.T) {
 	xlsxFile := model.File{Path: "../testdata/test.docx", Name: "test.docx", Size: 0, Suffix: ".docx"}
-	content, _, _, err := ReadDOCXFile(xlsxFile, testOOXMLLimits)
+	content, _, _, err := readDOCXFile(xlsxFile, testOOXMLLimits)
 	if err != nil {
 		t.Fatalf("Failed to read XLSX file: %v", err)
 	}
@@ -47,11 +47,11 @@ func docxRels(rels string) string {
 		rels + `</Relationships>`
 }
 
-// readDOCXBytes is ReadDOCX on in-memory data, for tests that expect every
+// readDOCXBytes is readDOCX on in-memory data, for tests that expect every
 // part to be read: an incomplete result fails the test.
 func readDOCXBytes(t testing.TB, data []byte, limits ArchiveLimits) ([][]byte, bool, error) {
 	t.Helper()
-	content, truncated, incomplete, err := ReadDOCX(bytes.NewReader(data), int64(len(data)), limits)
+	content, truncated, incomplete, err := readDOCX(bytes.NewReader(data), int64(len(data)), limits)
 	if incomplete {
 		t.Error("unexpected incomplete result")
 	}
@@ -286,7 +286,7 @@ func TestReadDOCXDamagedParts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data := testkit.Zip(t, tt.members...)
-			content, truncated, incomplete, err := ReadDOCX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+			content, truncated, incomplete, err := readDOCX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 			assert.Equal(t, tt.wantErr, err != nil, err)
 			assert.Equal(t, tt.want, content)
 			assert.False(t, truncated)
@@ -311,7 +311,7 @@ func TestReadDOCXAuxiliaryPartReadErrorIsTransient(t *testing.T) {
 	}
 	hdrOff := dataOff - 30 - int64(len(f.Name)) - int64(len(f.Extra)) // local file header
 
-	content, truncated, incomplete, err := ReadDOCX(failAtReader{bytes.NewReader(data), hdrOff}, int64(len(data)), testOOXMLLimits)
+	content, truncated, incomplete, err := readDOCX(failAtReader{bytes.NewReader(data), hdrOff}, int64(len(data)), testOOXMLLimits)
 	assert.True(t, IsTransientReadError(err), "got %v", err)
 	assert.Nil(t, content)
 	assert.False(t, truncated)

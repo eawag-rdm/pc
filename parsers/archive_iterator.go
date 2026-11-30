@@ -354,7 +354,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 
 		// Every header, before any admission gate: the name checks see the
 		// directories and the zero-size members too. The File is built as
-		// ReadTarGzFileListWithDisplayName builds it, so the fused walk and the
+		// readTarGzFileList builds it, so the fused walk and the
 		// standalone file list hand the name checks identical input - except for
 		// ArchiveName, which is the archive's Name here and its DISPLAY name
 		// there, and which dispatch rewrites on the collected members before
@@ -458,7 +458,7 @@ func passes7zDeclaredSizeGate(files []*sevenzip.File, maxTotalMemory int64) bool
 // overruns get an ack. OOXML and PDF members route by extension BEFORE the
 // sniff (they classify as binary).
 func (w *walker) read(name string, declared int64, r io.Reader) {
-	if kind := OOXMLKind(name); kind != "" {
+	if kind := ooxmlKind(name); kind != "" {
 		w.readOOXML(name, declared, r, kind)
 		return
 	}
@@ -478,7 +478,7 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 		// dropped silently - the extension is the attacker's to choose.
 		// The sniff bytes are reused, so this costs nothing extra; members
 		// that then fail to parse stay silent exactly like binaries today.
-		if prefix := w.sniff[:w.sniffLen]; bytes.Contains(prefix, PDFMagic) {
+		if prefix := w.sniff[:w.sniffLen]; bytes.Contains(prefix, pdfMagic) {
 			w.readPDF(name, declared, r, prefix, false)
 		}
 		return
@@ -569,7 +569,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 			content, truncated, incomplete, err = readDOCXZip(zr, limits)
 		}
 	}
-	if errors.Is(err, ErrOOXMLNotZip) {
+	if errors.Is(err, errOOXMLNotZip) {
 		// Misnamed member: classify the raw bytes like the sniff path would.
 		n := min(len(data), len(w.sniff))
 		if n == 0 || !strings.HasPrefix(http.DetectContentType(data[:n]), "text/") {
@@ -603,7 +603,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 // readPDF extracts the text of a PDF archive member and yields it as ONE
 // concatenated block, as a top-level PDF is scanned: no page is cited. The
 // magic is sniffed from a small prefix BEFORE committing to the full member
-// read, so a binary member merely named .pdf costs at most PDFMagicWindow
+// read, so a binary member merely named .pdf costs at most pdfMagicWindow
 // decompressed bytes, like the generic sniff path. Extracted text is charged
 // to the archive budget and the extraction cap is the remaining budget; a
 // per-archive wall-clock budget (MaxArchivePDFTime) bounds crafted many-PDF
@@ -626,7 +626,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		return
 	}
 
-	prefix := make([]byte, min(declared, PDFMagicWindow))
+	prefix := make([]byte, min(declared, pdfMagicWindow))
 	copy(prefix, consumed)
 	if int64(len(consumed)) < int64(len(prefix)) {
 		pn, err := io.ReadFull(r, prefix[len(consumed):])
@@ -647,7 +647,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		return data
 	}
 
-	if !bytes.Contains(prefix, PDFMagic) {
+	if !bytes.Contains(prefix, pdfMagic) {
 		// Misnamed member: classify the prefix like the sniff path would.
 		n := min(len(prefix), len(w.sniff))
 		if n == 0 || !strings.HasPrefix(http.DetectContentType(prefix[:n]), "text/") {
@@ -682,20 +682,20 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if data == nil {
 		return
 	}
-	limits := PDFLimits{
+	limits := pdfLimits{
 		MaxFileBytes: w.lim.MaxPDFFileSize,
 		MaxPages:     w.lim.MaxPDFPages,
 		MaxTextBytes: min(w.lim.MaxMemberSize, w.lim.MaxTotalMemory-w.used),
 		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
-		// DefaultPDFTimeout.
-		Timeout: min(DefaultPDFTimeout, remainingBudget),
+		// defaultPDFTimeout.
+		Timeout: min(defaultPDFTimeout, remainingBudget),
 	}
 	// Charge extraction only: pool queue time belongs to whoever held the
 	// worker, and charging it here would let a busy pool silently consume
 	// this archive's scan budget. A crash retry's worker wait is the one
 	// exception, bounded like a timed-out document: its timeout plus the grace.
-	pageBlocks, truncated, extractTime, err := readPDF(w.ctx, w.logger, data, limits)
+	pageBlocks, truncated, extractTime, err := readPDFTimed(w.ctx, w.logger, data, limits)
 	w.pdfTime += extractTime
 
 	if err != nil {
@@ -733,7 +733,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	}
 	text := bytes.Join(nonEmpty, []byte("\n"))
 	if int64(len(text)) > limits.MaxTextBytes {
-		// The join separators are not part of the extracted text ReadPDF
+		// The join separators are not part of the extracted text readPDF
 		// capped, so without this the charge could exceed the remaining
 		// budget by one byte per page.
 		text = text[:limits.MaxTextBytes]

@@ -18,7 +18,7 @@ var (
 	errDOCXDuplicatePart = errors.New("docx has a duplicate part")
 )
 
-// ReadDOCX extracts the text of a docx container: word/document.xml, then
+// readDOCX extracts the text of a docx container: word/document.xml, then
 // the headers, footers, footnotes, endnotes and comments in zip order, one
 // block per non-empty paragraph (deleted, moved-from text and field
 // instructions in a separate block after it; a nested paragraph, as in a text
@@ -29,7 +29,7 @@ var (
 // No tree is built: parts are streamed one encoding/xml token at a time. That
 // token and the open paragraph's buffers are bounded by the gate's per-entry
 // limit; the returned text stops at MaxMemberSize, in whole blocks.
-func ReadDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
+func readDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
 		return nil, false, false, err
@@ -37,7 +37,7 @@ func ReadDOCX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 	return readDOCXZip(zr, limits)
 }
 
-// readDOCXZip is ReadDOCX after the declared-size gate, so the archive
+// readDOCXZip is readDOCX after the declared-size gate, so the archive
 // iterator can reuse the container it opened for its own budget.
 func readDOCXZip(zr *zip.Reader, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	var doc *zip.File
@@ -263,10 +263,10 @@ func (t *docxText) readExternalTargets(f *zip.File) error {
 	}
 }
 
-// ReadDOCXFile is the path-based wrapper around ReadDOCX; the *os.File keeps
+// readDOCXFile is the path-based wrapper around readDOCX; the *os.File keeps
 // the container streaming from disk exactly as before. The truncated flag is
 // forwarded so a caller can report a cut-short read.
-func ReadDOCXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
+func readDOCXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
 		return nil, false, false, err
@@ -276,5 +276,5 @@ func ReadDOCXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, 
 	if err != nil {
 		return nil, false, false, err
 	}
-	return ReadDOCX(f, fi.Size(), limits)
+	return readDOCX(f, fi.Size(), limits)
 }

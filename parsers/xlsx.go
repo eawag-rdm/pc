@@ -24,7 +24,7 @@ var bufferPool = sync.Pool{
 	},
 }
 
-// ReadXLSX extracts per-sheet text from an xlsx container. The declared-size
+// readXLSX extracts per-sheet text from an xlsx container. The declared-size
 // gate runs before any parsing; the text this function returns stops at
 // limits.MaxMemberSize, keeping the byte prefix of the crossing cell that
 // fits (truncated = true, the partial content is still returned for
@@ -41,7 +41,7 @@ var bufferPool = sync.Pool{
 // swallows inside a sheet (malformed XML, a failed read between rows) still
 // end that sheet without a signal. A transient read error (see
 // IsTransientReadError) is returned as err instead.
-func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
+func readXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
 		return nil, false, false, err
@@ -49,7 +49,7 @@ func ReadXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 	return readXLSXZip(zr, limits)
 }
 
-// readXLSXZip is ReadXLSX after the declared-size gate, so the archive
+// readXLSXZip is readXLSX after the declared-size gate, so the archive
 // iterator can reuse the container it opened for its own budget.
 func readXLSXZip(zr *zip.Reader, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	if err := checkSharedStringsCount(zr, limits.MaxTotalMemory); err != nil {
@@ -187,7 +187,7 @@ func checkSharedStringsCount(zr *zip.Reader, maxMemory int64) error {
 			return fmt.Errorf("xlsx sharedStrings count %d is negative", count)
 		}
 		if int64(count) > maxMemory/16 {
-			return fmt.Errorf("%w: xlsx sharedStrings count %d would pre-allocate more than the %d-byte memory limit", ErrOOXMLDeclaredSize, count, maxMemory)
+			return fmt.Errorf("%w: xlsx sharedStrings count %d would pre-allocate more than the %d-byte memory limit", errOOXMLDeclaredSize, count, maxMemory)
 		}
 		return nil
 	}
@@ -283,9 +283,9 @@ func (r *pooledFlateReader) Close() error {
 	return err
 }
 
-// ReadXLSXFile is the path-based wrapper around ReadXLSX; the *os.File keeps
+// readXLSXFile is the path-based wrapper around readXLSX; the *os.File keeps
 // the container streaming from disk exactly as before.
-func ReadXLSXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
+func readXLSXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
 		return nil, false, false, err
@@ -295,5 +295,5 @@ func ReadXLSXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, 
 	if err != nil {
 		return nil, false, false, err
 	}
-	return ReadXLSX(f, fi.Size(), limits)
+	return readXLSX(f, fi.Size(), limits)
 }

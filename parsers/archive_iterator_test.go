@@ -776,7 +776,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	pdfHead := append([]byte("%PDF-1.4\n"), text(2*PDFMagicWindow)...)
+	pdfHead := append([]byte("%PDF-1.4\n"), text(2*pdfMagicWindow)...)
 	// Valid documents with a wrong CRC32: only reading to EOF reveals it.
 	readFixture := func(name string) []byte {
 		data, err := os.ReadFile(filepath.Join("../testdata", name))
@@ -784,7 +784,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 		return data
 	}
 	smallPDF := writeFlatePDF(t, "secret keyword")
-	require.Less(t, len(smallPDF), PDFMagicWindow, "the PDF must fit the magic prefix")
+	require.Less(t, len(smallPDF), pdfMagicWindow, "the PDF must fit the magic prefix")
 
 	members := []func(*zip.Writer){
 		func(zw *zip.Writer) {
@@ -798,11 +798,11 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 		corrupt("sheet.xlsx", nil, 4096),
 		corrupt("prefix.pdf", nil, 4096),
 		corrupt("rest.pdf", pdfHead, 8192),
-		corrupt("misnamed.pdf", text(2*PDFMagicWindow), 8192),
+		corrupt("misnamed.pdf", text(2*pdfMagicWindow), 8192),
 		badCRC("crc.xlsx", readFixture("test.xlsx")),
 		badCRC("crc.docx", readFixture("test.docx")),
 		badCRC("crc.pdf", smallPDF),
-		badCRC("crc-misnamed.pdf", text(2*PDFMagicWindow)),
+		badCRC("crc-misnamed.pdf", text(2*pdfMagicWindow)),
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)

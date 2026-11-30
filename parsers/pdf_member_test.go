@@ -188,10 +188,10 @@ func TestPDFMemberCancelledTarGzWalkStops(t *testing.T) {
 func TestPDFMemberTimeoutClampedToRemainingBudget(t *testing.T) {
 	// With almost no budget left the member's own timeout must shrink to
 	// what remains, so MaxArchivePDFTime is a ceiling and not a floor that
-	// the last member overshoots by a full DefaultPDFTimeout. One nanosecond is
+	// the last member overshoots by a full defaultPDFTimeout. One nanosecond is
 	// spent before the worker reaches its first deadline check, so the clamp
 	// shows up as a timed-out member however fast the machine is - where a
-	// member handed the full DefaultPDFTimeout extracts this document.
+	// member handed the full defaultPDFTimeout extracts this document.
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"slow.pdf", string(testkit.PDF("some text"))}}...)
 	// A warm worker first: what the clamp does to the extraction is the
 	// subject, not what starting a process costs.

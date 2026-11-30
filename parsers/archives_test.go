@@ -33,7 +33,7 @@ func TestReadZipFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := ReadZipFileListWithDisplayName(test.filepath, "", 1000)
+		actual, truncated, err := readZipFileList(test.filepath, "", 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -61,7 +61,7 @@ func TestReadTarFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := ReadTarFileListWithDisplayName(test.filepath, "", 1000)
+		actual, truncated, err := readTarFileList(test.filepath, "", 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -89,7 +89,7 @@ func TestReadTarGzFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := ReadTarGzFileListWithDisplayName(test.filepath, "", 1000, 100*1024*1024)
+		actual, truncated, err := readTarGzFileList(test.filepath, "", 1000, 100*1024*1024)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -226,7 +226,7 @@ func TestRead7ZipFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := Read7ZipFileListWithDisplayName(test.filepath, "", 1000)
+		actual, truncated, err := read7ZipFileList(test.filepath, "", 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -430,13 +430,13 @@ func TestReadTarGzFileListWalkCap(t *testing.T) {
 	testkit.WriteTarGz(t, path, members...)
 
 	// Budget 4 x 64 KiB = 256 KiB: the third member's declared size busts it.
-	list, truncated, err := ReadTarGzFileListWithDisplayName(path, "bomb.tar.gz", 1000, 64*1024)
+	list, truncated, err := readTarGzFileList(path, "bomb.tar.gz", 1000, 64*1024)
 	assert.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Nil(t, list)
 
 	// Same archive, honest budget: the walk completes.
-	list, truncated, err = ReadTarGzFileListWithDisplayName(path, "bomb.tar.gz", 1000, 1024*1024)
+	list, truncated, err = readTarGzFileList(path, "bomb.tar.gz", 1000, 1024*1024)
 	assert.NoError(t, err)
 	assert.False(t, truncated)
 	assert.Len(t, list, 4)
@@ -465,7 +465,7 @@ func TestReadTarGzFileListHeaderPreCheck(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "declared.tar.gz")
 	writeTarGzHeaderOnly(t, path, "huge.txt", 8*1024*1024)
 
-	list, truncated, err := ReadTarGzFileListWithDisplayName(path, "declared.tar.gz", 1000, 64*1024)
+	list, truncated, err := readTarGzFileList(path, "declared.tar.gz", 1000, 64*1024)
 	assert.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Nil(t, list)
@@ -482,7 +482,7 @@ func TestReadTarGzFileListWalkCapDuringRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "many.tar.gz")
 	testkit.WriteTarGz(t, path, members...)
 
-	list, truncated, err := ReadTarGzFileListWithDisplayName(path, "many.tar.gz", 1000, 500)
+	list, truncated, err := readTarGzFileList(path, "many.tar.gz", 1000, 500)
 	assert.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Nil(t, list)
@@ -495,7 +495,7 @@ func TestReadTarGzFileListBudgetSaturates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "small.tar.gz")
 	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "hello"}}...)
 
-	list, truncated, err := ReadTarGzFileListWithDisplayName(path, "small.tar.gz", 1000, math.MaxInt64)
+	list, truncated, err := readTarGzFileList(path, "small.tar.gz", 1000, math.MaxInt64)
 	assert.NoError(t, err)
 	assert.False(t, truncated)
 	assert.Len(t, list, 1)

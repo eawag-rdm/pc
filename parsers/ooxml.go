@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// OOXMLKind reports the OOXML container kind for a path or member name
+// ooxmlKind reports the OOXML container kind for a path or member name
 // ("xlsx", "docx", or ""). Case-insensitive.
-func OOXMLKind(path string) string {
+func ooxmlKind(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".xlsx":
 		return "xlsx"
@@ -21,13 +21,13 @@ func OOXMLKind(path string) string {
 	return ""
 }
 
-// ErrOOXMLDeclaredSize rejects a container whose zip index declares more data
+// errOOXMLDeclaredSize rejects a container whose zip index declares more data
 // than the archive limits allow (checked before any decompression).
-var ErrOOXMLDeclaredSize = errors.New("ooxml container declares too much data")
+var errOOXMLDeclaredSize = errors.New("ooxml container declares too much data")
 
-// ErrOOXMLNotZip marks input that does not open as a zip container at all
+// errOOXMLNotZip marks input that does not open as a zip container at all
 // (e.g. a text file misnamed .xlsx); callers fall back to their generic flow.
-var ErrOOXMLNotZip = errors.New("not a zip container")
+var errOOXMLNotZip = errors.New("not a zip container")
 
 // ooxmlZipReader opens the container and enforces the declared-size gate:
 // no single entry may declare more than MaxMemberSize and the summed declared
@@ -37,7 +37,7 @@ var ErrOOXMLNotZip = errors.New("not a zip container")
 func ooxmlZipReader(r io.ReaderAt, size int64, limits ArchiveLimits) (*zip.Reader, error) {
 	zr, err := zip.NewReader(io.NewSectionReader(r, 0, size), size)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrOOXMLNotZip, err)
+		return nil, fmt.Errorf("%w: %v", errOOXMLNotZip, err)
 	}
 	var sum uint64
 	for i := range zr.File {
@@ -46,11 +46,11 @@ func ooxmlZipReader(r io.ReaderAt, size int64, limits ArchiveLimits) (*zip.Reade
 			continue
 		}
 		if limits.MaxMemberSize <= 0 || declared > uint64(limits.MaxMemberSize) {
-			return nil, fmt.Errorf("%w: entry %q declares %d bytes (member limit %d)", ErrOOXMLDeclaredSize, zr.File[i].Name, declared, limits.MaxMemberSize)
+			return nil, fmt.Errorf("%w: entry %q declares %d bytes (member limit %d)", errOOXMLDeclaredSize, zr.File[i].Name, declared, limits.MaxMemberSize)
 		}
 		sum += declared
 		if sum < declared || limits.MaxTotalMemory <= 0 || sum > uint64(limits.MaxTotalMemory) {
-			return nil, fmt.Errorf("%w: declared total exceeds %d bytes", ErrOOXMLDeclaredSize, limits.MaxTotalMemory)
+			return nil, fmt.Errorf("%w: declared total exceeds %d bytes", errOOXMLDeclaredSize, limits.MaxTotalMemory)
 		}
 	}
 	return zr, nil
