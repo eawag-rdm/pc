@@ -47,7 +47,7 @@ var maxResponseBytes int64 = 50 << 20 // 50 MiB
 // Detail string chosen from the unusableDetail* constants below.
 //
 // The discriminators are checked in the fixed order Transport > Unusable >
-// StatusCode (here in CKANError() and in the server's mapping/logging switches);
+// StatusCode (here in Error() and in the server's mapping/logging switches);
 // no constructor sets more than one of them.
 type CKANError struct {
 	StatusCode     int  // HTTP status; for a success:false body this is the effective status (e.g. 404)
