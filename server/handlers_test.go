@@ -949,7 +949,7 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 
 			var mu sync.Mutex
 			runs := 0
-			def := checks.CheckDef{
+			ct := checks.CheckType{
 				Name:   "skipRepo",
 				Scopes: checks.ScopesOf(checks.ScopeRepository),
 				RunRepository: func(_ context.Context, repo model.Repository, _ *checks.Batch, _ []*checks.BoundRule) []model.Message {
@@ -960,7 +960,7 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 				},
 			}
 			plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
-				Def:   &def,
+				Def:   &ct,
 				Batch: &checks.Batch{},
 				Rules: []*checks.BoundRule{{Rule: "skipRepo"}},
 			}}})

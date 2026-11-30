@@ -116,11 +116,11 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 // this is config hygiene, and Compile already validates disabled rules
 // deliberately, so a config the checks cannot honour fails at load rather than
 // on the day someone re-enables it.
-func duplicateRuleErrors(rules []config.RuleSpec, def CheckDef) []error {
+func duplicateRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
 	identities := make([]ruleIdentity, len(rules))
 	resolved := make([]bool, len(rules))
 	for i, rule := range rules {
-		scopes, err := ruleScopes(rule, def)
+		scopes, err := ruleScopes(rule, ct)
 		if err != nil {
 			// A scope list that does not resolve leaves every scope-dependent
 			// reading of the rule undecided, so there is no identity to compare -
@@ -238,10 +238,10 @@ func ruleIdentityOf(spec config.RuleSpec, scopes []Scope) ruleIdentity {
 // check's own, in dispatch order. It is the ONE statement of that default -
 // ruleScopes resolves through it - so the plan and the duplicate refusal cannot
 // come to disagree about what an undeclared scope means.
-func defaultScopes(def CheckDef) []Scope {
+func defaultScopes(ct CheckType) []Scope {
 	var scopes []Scope
 	for scope := Scope(0); scope < numScopes; scope++ {
-		if def.Scopes.has(scope) {
+		if ct.Scopes.has(scope) {
 			scopes = append(scopes, scope)
 		}
 	}
@@ -313,7 +313,7 @@ func declaredSubject(spec config.RuleSpec) string {
 // beside the rule that replaced it: parked with enabled = false or not, if it
 // binds the replacement's parameters at the same scope, the config stops
 // loading.
-func duplicateParamsSiblingErrors(rules []config.RuleSpec, def CheckDef) []error {
+func duplicateParamsSiblingErrors(rules []config.RuleSpec, ct CheckType) []error {
 	gates := make([]ruleGate, len(rules))
 	for i, rule := range rules {
 		// A scope list that does not resolve leaves "do these two meet" with no
@@ -322,7 +322,7 @@ func duplicateParamsSiblingErrors(rules []config.RuleSpec, def CheckDef) []error
 		// gets through, but a genuine duplicate behind that scope typo goes
 		// unreported until the typo is fixed and the load rerun - two cycles
 		// where the rest of this file promises one.
-		scopes, err := ruleScopes(rule, def)
+		scopes, err := ruleScopes(rule, ct)
 		if err != nil {
 			continue
 		}
@@ -337,10 +337,10 @@ func duplicateParamsSiblingErrors(rules []config.RuleSpec, def CheckDef) []error
 			// bindsSameParams pairs a rule declaring no group only with another
 			// one, so one side decides which of the two the message is about.
 			if len(rule.Params) == 0 {
-				errs = append(errs, fmt.Errorf("check %q: rules %q and %q both drive its only scan (no parameters declared); one rule per scope", def.Name, rule.Name, rules[j].Name))
+				errs = append(errs, fmt.Errorf("check %q: rules %q and %q both drive its only scan (no parameters declared); one rule per scope", ct.Name, rule.Name, rules[j].Name))
 				continue
 			}
-			errs = append(errs, fmt.Errorf("check %q: rules %q and %q bind the same parameters at the same scope; one rule per parameter set", def.Name, rule.Name, rules[j].Name))
+			errs = append(errs, fmt.Errorf("check %q: rules %q and %q bind the same parameters at the same scope; one rule per parameter set", ct.Name, rule.Name, rules[j].Name))
 		}
 	}
 	return errs

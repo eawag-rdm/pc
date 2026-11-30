@@ -343,7 +343,7 @@ func TestMatchPatterns(t *testing.T) {
 // every dispatch function takes - so a dispatch test can exercise the dispatch
 // rather than a real check.
 func mockEntry(name string, run func(model.File) []model.Message) PlanEntry {
-	def := CheckDef{
+	ct := CheckType{
 		Name: name,
 		// The dispatch asserts the scope it hands RunFile against these, so a
 		// mock has to declare the phases the dispatch tests drive it through.
@@ -357,7 +357,7 @@ func mockEntry(name string, run func(model.File) []model.Message) PlanEntry {
 		},
 	}
 	return PlanEntry{
-		Def:   &def,
+		Def:   &ct,
 		Batch: &Batch{},
 		Rules: []*BoundRule{{Rule: name}},
 	}

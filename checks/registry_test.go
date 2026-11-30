@@ -43,14 +43,14 @@ import (
 // Pre-existing, and NOT introduced here: a fixture without [general] binds with
 // maxContentScan = 0. Compile rejects only a NIL General, so the zero value
 // fabricated below passes it, exactly as the old helper's did.
-func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (CheckDef, []*BoundRule, *Batch) {
+func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
 	t.Helper()
 	return bindTestRuleIn(t, NewRegistry(), name, cfg, scope)
 }
 
 // bindTestRuleIn is bindTestRule against registry, for a fixture that swaps
 // one check's Bind (the secrets check's scanner).
-func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Config, scope Scope) (CheckDef, []*BoundRule, *Batch) {
+func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
 	t.Helper()
 	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
 	if cfg.General == nil {
@@ -90,7 +90,7 @@ func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Con
 		def, _ := registry.lookup(name)
 		t.Fatalf("no rule of check %q resolves to scope %s; the check serves %v", name, scope, defaultScopes(def))
 	}
-	return CheckDef{}, nil, nil
+	return CheckType{}, nil, nil
 }
 
 // mergedBatch is the batch a plan entry carries, for rules bound BY HAND: the

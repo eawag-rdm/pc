@@ -64,7 +64,7 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 	for i, name := range order {
 		emitDiags := i == 0
 		msgs := byCheck[name]
-		def := &checks.CheckDef{
+		ct := &checks.CheckType{
 			Name:   name,
 			Scopes: checks.ScopesOf(checks.ScopeRepository),
 			RunRepository: func(_ context.Context, _ model.Repository, batch *checks.Batch, _ []*checks.BoundRule) []model.Message {
@@ -82,7 +82,7 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 				return append([]model.Message(nil), msgs...)
 			},
 		}
-		entries = append(entries, checks.PlanEntry{Def: def, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{Rule: name}}})
+		entries = append(entries, checks.PlanEntry{Def: ct, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{Rule: name}}})
 	}
 	return checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: entries})
 }

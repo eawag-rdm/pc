@@ -169,7 +169,7 @@ func TestProgressReturnsDiagnostics(t *testing.T) {
 // repository phase: shadowing its sink used to leave every test green. The
 // panicking check is acknowledged as skipped on the repository.
 func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
-	def := CheckDef{
+	ct := CheckType{
 		Name:   "panickingRepo",
 		Scopes: ScopesOf(ScopeRepository),
 		RunRepository: func(context.Context, model.Repository, *Batch, []*BoundRule) []model.Message {
@@ -177,7 +177,7 @@ func TestRepositoryPhaseReturnsDiagnostics(t *testing.T) {
 		},
 	}
 	plan := NewPlan(map[Scope][]PlanEntry{ScopeRepository: {{
-		Def:   &def,
+		Def:   &ct,
 		Batch: &Batch{},
 		Rules: []*BoundRule{{Rule: "panickingRepo"}},
 	}}})

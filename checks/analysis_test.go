@@ -261,7 +261,7 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 // run is Transient - the flag the server's cache gate reads.
 func TestRun_Transient(t *testing.T) {
 	for _, transient := range []bool{false, true} {
-		def := CheckDef{
+		ct := CheckType{
 			Name:   "skipRepo",
 			Scopes: ScopesOf(ScopeRepository),
 			RunRepository: func(_ context.Context, repo model.Repository, _ *Batch, _ []*BoundRule) []model.Message {
@@ -269,7 +269,7 @@ func TestRun_Transient(t *testing.T) {
 			},
 		}
 		plan := NewPlan(map[Scope][]PlanEntry{ScopeRepository: {{
-			Def:   &def,
+			Def:   &ct,
 			Batch: &Batch{},
 			Rules: []*BoundRule{{Rule: "skipRepo"}},
 		}}})

@@ -48,10 +48,10 @@ func parseScope(name string) (Scope, error) {
 }
 
 // ScopeSet is the set of scopes a check may serve. A rule may name a subset,
-// defaulting to the CheckDef's.
+// defaulting to the CheckType's.
 type ScopeSet uint8
 
-// ScopesOf builds the set of the given scopes. It is exported so a CheckDef
+// ScopesOf builds the set of the given scopes. It is exported so a CheckType
 // literal built outside this package (the dispatch tests) can declare its
 // scopes.
 func ScopesOf(list ...Scope) ScopeSet {
@@ -65,11 +65,12 @@ func ScopesOf(list ...Scope) ScopeSet {
 // has reports whether the set contains scope.
 func (s ScopeSet) has(scope Scope) bool { return s&(1<<scope) != 0 }
 
-// CheckDef is one registered check: its identity, the scopes it may serve, the
-// loader that turns a rule's declared parameters into a bound runner, and the
-// acquisition it performs. Exactly one of RunFile / RunRepository is set,
+// CheckType describes one type of check built into pc, such as
+// IsFreeOfKeywords: its name, the levels it may run at, how a [[rule]] binds
+// its parameters, and the function that runs it. A [[rule]] in pc.toml is a
+// configured use of a CheckType. Exactly one of RunFile / RunRepository is set,
 // matching Scopes, so the dispatcher never inspects which.
-type CheckDef struct {
+type CheckType struct {
 	// Name is rendered verbatim by every renderer; renaming it changes user-facing output.
 	Name   string
 	Scopes ScopeSet
@@ -275,7 +276,7 @@ func (m *mergeNode) active(rules []*BoundRule) uint64 {
 // closures over this rule's concrete typed parameters - its keywords, its
 // matcher, its info string, its disallowed-name set - never a sibling field
 // over an interface value. A file rule carries units and a repository rule
-// applyRepo, matching the CheckDef, never both - and a keyword rule that binds
+// applyRepo, matching the CheckType, never both - and a keyword rule that binds
 // no unit at all (no parameter set, or every set's keyword list empty) carries
 // neither and reports nothing, exactly as its empty matcher list did.
 type BoundRule struct {
@@ -483,15 +484,15 @@ func scanUnits(ctx context.Context, messages []model.Message, file model.File, b
 // runs the checks of one file in, and therefore the order findings are rendered
 // in. lookup is by name; checkDefs preserves the order.
 type Registry struct {
-	defs  []CheckDef
+	defs  []CheckType
 	index map[string]int
 }
 
 // lookup returns one check's definition.
-func (r Registry) lookup(name string) (CheckDef, bool) {
+func (r Registry) lookup(name string) (CheckType, bool) {
 	i, known := r.index[name]
 	if !known {
-		return CheckDef{}, false
+		return CheckType{}, false
 	}
 	return r.defs[i], true
 }
@@ -499,8 +500,8 @@ func (r Registry) lookup(name string) (CheckDef, bool) {
 // checkDefs returns the definitions in declared order, as a copy: the order is
 // load-bearing, so a caller must not be able to reorder the registry's own
 // slice through it.
-func (r Registry) checkDefs() []CheckDef {
-	return append([]CheckDef(nil), r.defs...)
+func (r Registry) checkDefs() []CheckType {
+	return append([]CheckType(nil), r.defs...)
 }
 
 // len returns the number of registered checks.
@@ -515,7 +516,7 @@ func (r Registry) len() int { return len(r.defs) }
 // separate phases, secrets first). Rendered message order follows it, so it is
 // pinned by test, not incidental: do not sort it.
 func NewRegistry() Registry {
-	defs := []CheckDef{
+	defs := []CheckType{
 		{Name: "HasOnlyASCII", Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindNoParams(hasOnlyASCII), RunFile: runNameRules},
 		// Archive members only: CKAN replaces spaces in resource names on download.
 		{Name: "HasNoWhiteSpace", Scopes: ScopesOf(ScopeArchiveFileList), Bind: bindNoParams(hasNoWhiteSpace), RunFile: runNameRules},

@@ -65,7 +65,7 @@ func benchGeneral() *config.GeneralConfig {
 // The binding goes through the REAL Compile, so the batch carries the merge
 // node the dispatch walks: bound by hand, these benchmarks measured a path
 // production never takes.
-func benchKeywordRules(b *testing.B, n int, scope Scope) (CheckDef, *Batch, []*BoundRule) {
+func benchKeywordRules(b *testing.B, n int, scope Scope) (CheckType, *Batch, []*BoundRule) {
 	b.Helper()
 	specs := make([]config.RuleSpec, 0, n)
 	for i := 0; i < n; i++ {
@@ -355,7 +355,7 @@ var benchMergedMemberGates = [...]struct {
 // binding the same parameters is what folds them into a single unit, so a
 // member several of them admit is scanned once and reported once, naming all
 // of them.
-func benchMergedMemberRules(b *testing.B, n int) (CheckDef, *Batch, []*BoundRule) {
+func benchMergedMemberRules(b *testing.B, n int) (CheckType, *Batch, []*BoundRule) {
 	b.Helper()
 	specs := make([]config.RuleSpec, 0, n)
 	for i := 0; i < n; i++ {
@@ -485,7 +485,7 @@ func benchNameFileSet() []model.File {
 // benchNameRules binds the first n rule specs through the REAL Compile, so the
 // fanout runs what a config saying that would dispatch - and n rules of one
 // check reach the plan only because the loader finds them distinct.
-func benchNameRules(b *testing.B, n int) (CheckDef, *Batch, []*BoundRule) {
+func benchNameRules(b *testing.B, n int) (CheckType, *Batch, []*BoundRule) {
 	b.Helper()
 	def, rules, batch := bindTestRule(b, benchNameCheck, config.Config{Rules: benchNameRuleSpecs[:n]}, ScopeFile)
 	if len(rules) != n {

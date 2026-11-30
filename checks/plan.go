@@ -15,10 +15,10 @@ import (
 // PlanEntry pairs one check with bound rules: in the Plan, every rule of that
 // scope which names the check; in a work item, the ones that matched the file.
 // Def and Batch are POINTERS into the Plan, which owns both and outlives every
-// work item - a work item is built per file, and copying a CheckDef into each
+// work item - a work item is built per file, and copying a CheckType into each
 // one costs more than the selection pass it belongs to.
 type PlanEntry struct {
-	Def   *CheckDef
+	Def   *CheckType
 	Batch *Batch
 	Rules []*BoundRule
 }
@@ -97,15 +97,15 @@ func newPlan(general *config.GeneralConfig) *Plan {
 // add files one bound rule under its check, keeping one entry per check so the
 // invocation unit stays (file, check) with that check's rules batched. The
 // entry owns the check definition and the batch its rules share.
-func (p *Plan) add(scope Scope, def CheckDef, rule *BoundRule) {
+func (p *Plan) add(scope Scope, ct CheckType, rule *BoundRule) {
 	entries := p.scopes[scope]
 	for i := range entries {
-		if entries[i].Def.Name == def.Name {
+		if entries[i].Def.Name == ct.Name {
 			entries[i].Rules = append(entries[i].Rules, rule)
 			return
 		}
 	}
-	owned := def
+	owned := ct
 	p.scopes[scope] = append(entries, PlanEntry{
 		Def:   &owned,
 		Batch: &Batch{limits: p.limits, maxContentScan: p.maxContentScan},
@@ -251,9 +251,9 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 // error on one path and a silent omission on the other. A scope the check does
 // not support is a load error, and so is a scope named twice - the rule would
 // be added to that scope's plan twice, doubling its findings.
-func ruleScopes(spec config.RuleSpec, def CheckDef) ([]Scope, error) {
+func ruleScopes(spec config.RuleSpec, ct CheckType) ([]Scope, error) {
 	if len(spec.Scope) == 0 {
-		return defaultScopes(def), nil
+		return defaultScopes(ct), nil
 	}
 	scopes := make([]Scope, 0, len(spec.Scope))
 	for _, name := range spec.Scope {
@@ -261,7 +261,7 @@ func ruleScopes(spec config.RuleSpec, def CheckDef) ([]Scope, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !def.Scopes.has(scope) {
+		if !ct.Scopes.has(scope) {
 			return nil, fmt.Errorf("check %q does not support scope %q", spec.Check, name)
 		}
 		if slices.Contains(scopes, scope) {
