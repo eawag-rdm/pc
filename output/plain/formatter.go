@@ -107,7 +107,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	// Summary footer
 	output.WriteString("=== Summary ===\n")
 	output.WriteString(fmt.Sprintf("Total issues: %d\n", totalIssues))
-	output.WriteString(fmt.Sprintf("By priority: %s\n", pcoutput.PriorityCounts(s.ByPriority, nil)))
+	output.WriteString(fmt.Sprintf("By priority: %s\n", priorityCounts(s.ByPriority)))
 	output.WriteString(fmt.Sprintf("Files with issues: %d/%d\n", s.FilesWithFindings, s.Files))
 	output.WriteString(fmt.Sprintf("File issues: %d\n", s.FileFindings))
 	output.WriteString(fmt.Sprintf("Repository issues: %d\n", s.RepositoryFindings))
@@ -189,6 +189,16 @@ func writeDiagnosticsSection(output *strings.Builder, r *report.Report) {
 // line is a finding as one line: its priority, then its message.
 func line(f report.Finding) string {
 	return "[" + f.Priority.Label() + "] " + pcoutput.TermSafe(f.Message)
+}
+
+// priorityCounts is the findings per level on one line, e.g. "Must fix 0,
+// Should fix 2, Recommended to fix 0".
+func priorityCounts(counts []report.PriorityCount) string {
+	parts := make([]string, len(counts))
+	for i, pc := range counts {
+		parts[i] = fmt.Sprintf("%s %d", pc.Priority.Label(), pc.Findings)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // plural is "<n> <noun>", with an s unless n is 1.
