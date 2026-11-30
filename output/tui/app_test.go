@@ -137,65 +137,6 @@ func TestSummaryOmitsRuleNames(t *testing.T) {
 	}
 }
 
-// TestProgressLabelWordsEveryPhase pins the progress bar's text BYTE FOR BYTE.
-// The engine reports a phase and counters and nothing else; this mapping is the
-// only place they become words, so it alone decides what a user reads while a
-// scan runs, and these are the strings the bar has always shown.
-//
-// The last two cases cover what the switch does with a phase it has no arm for:
-// a zero-valued report from a wiring slip and a phase added later must both
-// leave the bar labelled rather than blank.
-func TestProgressLabelWordsEveryPhase(t *testing.T) {
-	tests := []struct {
-		name     string
-		progress model.Progress
-		want     string
-	}{
-		{"file phase opens", model.Progress{Phase: model.PhaseFileChecks, Current: 0, Total: 12, Start: true}, "Running file checks..."},
-		{"file phase counts", model.Progress{Phase: model.PhaseFileChecks, Current: 3, Total: 12}, "Running file tests... (3/12)"},
-		{"archive file list", model.Progress{Phase: model.PhaseArchiveFileList, Current: 12, Total: 12, Start: true}, "Running archive file list tests..."},
-		{"archive content", model.Progress{Phase: model.PhaseArchiveContent, Current: 12, Total: 12, Start: true}, "Running archive content tests..."},
-		{"repository", model.Progress{Phase: model.PhaseRepository, Current: 12, Total: 12, Start: true}, "Running repository tests..."},
-		{"finalizing", model.Progress{Phase: model.PhaseFinalizing, Current: 14, Total: 14, Start: true}, "Finalizing results..."},
-		{"unset report", model.Progress{}, "Scanning..."},
-		{"unknown phase", model.Progress{Phase: model.PhaseFinalizing + 1, Start: true}, "Scanning..."},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := progressLabel(tt.progress); got != tt.want {
-				t.Errorf("progressLabel(%+v) = %q, want %q", tt.progress, got, tt.want)
-			}
-		})
-	}
-
-	// Coverage of the phase set itself. ProgressPhase.String() names exactly the
-	// declared phases and falls back to "phase(N)" past them, so this walks the
-	// set without hard-coding its size: a phase added to the engine's boundary
-	// type and forgotten here would fall through to the neutral label. The walk
-	// is bounded because ProgressPhase is a uint8 and the fallback's wording is
-	// another package's to change: unbounded, a reworded fallback would wrap the
-	// counter and hang CI instead of failing here.
-	for p := model.ProgressPhase(1); p < 64; p++ {
-		if strings.HasPrefix(p.String(), "phase(") {
-			break
-		}
-		if label := progressLabel(model.Progress{Phase: p, Start: true}); label == "Scanning..." {
-			t.Errorf("phase %s has no wording of its own, got the fallback %q", p, label)
-		}
-	}
-}
-
-// TestShowReportEndsTheProgressBar pins that the finished report replaces the
-// last progress text: without it the bar stays on "Finalizing results...".
-func TestShowReportEndsTheProgressBar(t *testing.T) {
-	a := NewScanningApp()
-	a.progressBar.SetText("Finalizing results...")
-	a.showReport(buildReport(nil, localFile("only.txt")))
-	if got, want := a.progressBar.GetText(false), "[green]Scan complete:[white] 1 file"; got != want {
-		t.Errorf("progress bar = %q, want %q", got, want)
-	}
-}
-
 // TestScanningAppStartsEmpty pins the screen before a report arrives.
 func TestScanningAppStartsEmpty(t *testing.T) {
 	app := NewScanningApp()

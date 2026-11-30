@@ -11,7 +11,7 @@ import (
 )
 
 // TestUpdatesFromScanGoroutineWhileKeysArrive drives the real event loop on a
-// simulation screen and calls UpdateProgress and UpdateData from another
+// simulation screen and calls UpdateScanProgress and UpdateData from another
 // goroutine, as main.go does, while key presses are handled.
 func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	// Guards against a data race: only meaningful under -race (CI runs it that way).
@@ -54,7 +54,7 @@ func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	go func() {
 		defer close(updatesDone)
 		for i := range 20 {
-			a.UpdateProgress(i, 20, "Running file tests...")
+			a.UpdateScanProgress(model.Progress{Phase: model.PhaseFileChecks, Current: i, Total: 20})
 		}
 		a.UpdateData(data)
 	}()

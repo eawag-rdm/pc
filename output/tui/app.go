@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -66,6 +68,13 @@ type App struct {
 	summaryIntroText                 string          // Configurable intro text for summary
 	summaryMaxIssuesBeforeTruncation int             // Number of issues to show before truncating
 	summaryMinGroupSizeForTruncation int             // Minimum group size to trigger truncation
+
+	// The wait animation (progress.go).
+	progress   atomic.Pointer[model.Progress] // the latest report, stored by the scan goroutine
+	started    time.Time
+	frames     int           // frames drawn
+	settled    chan struct{} // closed when the scan has ended or the viewer has closed
+	settleOnce sync.Once
 }
 
 // repoEntry is the repository's entry in App.subjects.
@@ -81,12 +90,14 @@ func NewScanningApp() *App {
 		currentView:       "subjects",
 		selectedSection:   0,
 		selectedLeftPanel: 0, // Start with subjects selected
+		started:           time.Now(),
+		settled:           make(chan struct{}),
 	}
 	app.setupUI()
 
 	// Set initial scanning message
 	app.updateInfo()
-	app.progressBar.SetText("Preparing to scan...")
+	app.frame()
 
 	return app
 }
@@ -989,78 +1000,6 @@ func (a *App) getRulesContent() string {
 	return sb.String()
 }
 
-func (a *App) UpdateProgress(current, total int, message string) {
-	if total == 0 {
-		a.app.QueueUpdateDraw(func() { a.progressBar.SetText("Initializing scan...") })
-		return
-	}
-
-	// Ensure current doesn't exceed total
-	if current > total {
-		current = total
-	}
-
-	percentage := float64(current) / float64(total) * 100
-	barWidth := 40 // Width of the progress bar (shorter to fit more text)
-	filledWidth := int(float64(barWidth) * float64(current) / float64(total))
-
-	// Create progress bar visual
-	bar := ""
-	for i := 0; i < barWidth; i++ {
-		if i < filledWidth {
-			bar += "█"
-		} else {
-			bar += "░"
-		}
-	}
-
-	// Use different colors for completed vs in-progress
-	var progressText string
-	if current == total && current > 0 {
-		// Scan completed - show green
-		progressText = fmt.Sprintf("[yellow]Progress:[white] %d/%d (%.1f%%) [green]%s[white] [green]%s[white]",
-			current, total, percentage, bar, safeText(message))
-	} else {
-		// Scan in progress - normal colors
-		progressText = fmt.Sprintf("[yellow]Progress:[white] %d/%d (%.1f%%) [green]%s[white] %s",
-			current, total, percentage, bar, safeText(message))
-	}
-
-	// Called from the scan goroutine: widgets are touched only on the event loop.
-	a.app.QueueUpdateDraw(func() { a.progressBar.SetText(progressText) })
-}
-
-// UpdateScanProgress draws one progress report from the scan engine. The engine
-// reports which phase it is in and how far along the run is; the wording is the
-// frontend's, and this is where it lives.
-func (a *App) UpdateScanProgress(p model.Progress) {
-	a.UpdateProgress(p.Current, p.Total, progressLabel(p))
-}
-
-// progressLabel words one progress report for the progress bar.
-func progressLabel(p model.Progress) string {
-	switch p.Phase {
-	case model.PhaseFileChecks:
-		// The phase announces itself before anything of it has run, then
-		// reports the files it has behind it.
-		if p.Start {
-			return "Running file checks..."
-		}
-		return fmt.Sprintf("Running file tests... (%d/%d)", p.Current, p.Total)
-	case model.PhaseArchiveFileList:
-		return "Running archive file list tests..."
-	case model.PhaseArchiveContent:
-		return "Running archive content tests..."
-	case model.PhaseRepository:
-		return "Running repository tests..."
-	case model.PhaseFinalizing:
-		return "Finalizing results..."
-	default:
-		// A phase this build does not know still has to leave the bar labelled.
-		return "Scanning..."
-	}
-}
-
 func (a *App) UpdateData(newData *report.Report) {
 	// Called from the scan goroutine: state and widgets are touched only on the event loop.
 	a.app.QueueUpdateDraw(func() { a.showReport(newData) })
@@ -1070,10 +1009,11 @@ func (a *App) UpdateData(newData *report.Report) {
 func (a *App) showReport(newData *report.Report) {
 	a.data = newData
 	a.current = -1
+	a.settle()
 
 	// The last progress report said "Finalizing results..."; the report
 	// replaces it, or the bar would read as still working.
-	a.progressBar.SetText("[green]Scan complete:[white] " + plural(newData.Summary.Files, "file"))
+	a.progressBar.SetText("[green]Scan complete:[-] " + plural(newData.Summary.Files, "file"))
 
 	a.populateSubjectsList()
 	a.populateChecksList()
@@ -1106,15 +1046,16 @@ func (a *App) Stop() {
 	a.app.Stop()
 }
 
+// Run shows the viewer until it is closed. The startup callback and the wait
+// animation share one goroutine.
 func (a *App) Run() error {
-	// Start the startup callback after a brief delay to ensure TUI is ready
-	if a.startupCallback != nil {
-		go func() {
-			// Small delay to ensure TUI event loop is started
-			time.Sleep(50 * time.Millisecond)
+	go func() {
+		if a.startupCallback != nil {
 			a.startupCallback()
-		}()
-	}
+		}
+		a.animate()
+	}()
+	defer a.settle()
 	return a.app.Run()
 }
 

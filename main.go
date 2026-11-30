@@ -244,9 +244,6 @@ func main() {
 					}
 				}()
 
-				// Update progress to show scanning started
-				app.UpdateProgress(0, 1, "Starting scan...")
-
 				// Run scanning with progress updates
 				res := checks.Run(ctx, scanLog, plan, files, metadataResult, app.UpdateScanProgress)
 				if ctx.Err() != nil {
@@ -279,7 +276,7 @@ func main() {
 					app.UpdateData(result)
 				case err := <-scanErrors:
 					outcome <- err
-					app.UpdateProgress(0, 1, fmt.Sprintf("Scan failed: %v", err))
+					app.ScanFailed(err)
 				}
 			}()
 		})
