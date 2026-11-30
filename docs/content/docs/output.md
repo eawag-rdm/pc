@@ -191,7 +191,7 @@ The left side lists what you can look at: files with findings ("Subjects"), chec
 | `X` | Open the summary and copy it to the clipboard. `Esc`, `X` or `Q` closes it. |
 | `Q`, `Esc`, `Ctrl-C` | Quit. |
 
-The summary that `X` opens is a text for the depositor. Three keys in `[general]` shape it: `summaryIntroText`, `summaryMaxIssuesBeforeTruncation` and `summaryMinGroupSizeForTruncation`. See [Configuration](../configuration/#general).
+The summary that `X` opens is a text for the depositor. It has one section per priority, most urgent first, and in each the findings by check. Three keys in `[general]` shape it: `summaryIntroText`, `summaryMaxIssuesBeforeTruncation` and `summaryMinGroupSizeForTruncation`. See [Configuration](../configuration/#general).
 
 If you quit before the scan has finished, pc exits with status 1.
 

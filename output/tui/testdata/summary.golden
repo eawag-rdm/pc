@@ -4,7 +4,7 @@ Intro.
 Location: /scan
 Timestamp: 2024-01-14T10:30:00Z
 
-## Metadata Issues
+## Must fix (5 issues)
 
 ### package: pkg-one (1 issue)
   - package "pkg-one", field "author": required, but not set
@@ -12,22 +12,26 @@ Timestamp: 2024-01-14T10:30:00Z
 ### resource: results.csv (1 issue)
   - resource "results.csv", field "restricted_level": must be "public", got: private
 
-## Issues by Type
-
 ### HasReadme (1 issue)
   - Repository: No ReadMe file found in the package.
 
-### IsFreeOfKeywords (7 issues)
+### IsFreeOfKeywords (1 issue)
+  - b/data.zip > readme.txt: Found keyword 'token' in line 2
+
+### IsFreeOfSecrets (1 issue)
+  - b/data.zip > config/.env: Possible secret detected: generic-api-key (line 1)
+
+## Should fix (6 issues)
+
+### IsFreeOfKeywords (6 issues)
   - a/data.zip > readme.txt: Found keyword 'password' in line 1
   - a/notes.txt: Found keyword 'password' in line 3
-  - b/data.zip > readme.txt: Found keyword 'token' in line 2
   - b/notes.txt: Found keyword 'secret' in line 7
   - readme.txt: Found keyword 'todo' in line 5
   - results.csv: Found keyword 'confidential' in line 4
   - results.csv: Found keyword 'internal' in line 9
 
-### IsFreeOfSecrets (1 issue)
-  - b/data.zip > config/.env: Possible secret detected: generic-api-key (line 1)
+## Recommended to fix (4 issues)
 
 ### IsValidName (4 issues)
   - a/data.zip: File name 'data.zip' is too generic
@@ -37,4 +41,3 @@ Timestamp: 2024-01-14T10:30:00Z
 
 ---
 Total: 12 issues in 8 of 12 files, 1 repository issue, 2 metadata issues
-By priority: Must fix 5, Should fix 6, Recommended to fix 4

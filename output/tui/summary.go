@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
 )
@@ -83,44 +84,44 @@ func (sg *summaryGenerator) generate() string {
 		return sb.String()
 	}
 
-	// Metadata issues first (metadata checks run before file checks)
-	if len(sg.data.Metadata) > 0 {
-		sb.WriteString("## Metadata Issues\n\n")
+	// One section per priority, most urgent first; a level without findings
+	// has none. In each: the metadata issues (metadata checks run before
+	// file checks), then the file and repository issues by check, in the
+	// report's order (checks by name).
+	for _, level := range counts.ByPriority {
+		if level.Findings == 0 {
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("## %s (%s)\n\n", level.Priority.Label(), plural(level.Findings, "issue")))
+
 		for _, ent := range sg.data.Metadata {
-			sb.WriteString(fmt.Sprintf("### %s: %s (%d issue", output.TermSafe(ent.Kind), output.TermSafe(ent.Name), len(ent.Findings)))
-			if len(ent.Findings) != 1 {
-				sb.WriteString("s")
-			}
-			sb.WriteString(")\n")
+			var messages []string
 			for _, issue := range ent.Findings {
-				sb.WriteString("  - " + output.TermSafe(issue.Message) + "\n")
+				if issue.Priority == level.Priority {
+					messages = append(messages, issue.Message)
+				}
+			}
+			if len(messages) == 0 {
+				continue
+			}
+			sb.WriteString(fmt.Sprintf("### %s: %s (%s)\n", output.TermSafe(ent.Kind), output.TermSafe(ent.Name), plural(len(messages), "issue")))
+			for _, msg := range messages {
+				sb.WriteString("  - " + output.TermSafe(msg) + "\n")
 			}
 			sb.WriteString("\n")
 		}
-	}
 
-	// Group file/repository issues by check type, in the report's order
-	// (checks by name).
-	if len(sg.data.Checks) > 0 {
-		sb.WriteString("## Issues by Type\n\n")
-	}
-	byCheck := sg.issuesByCheck()
-
-	for _, check := range sg.data.Checks {
-		issues := byCheck[check.Check]
-		if len(issues) == 0 {
-			continue
+		byCheck := sg.issuesByCheck(level.Priority)
+		for _, check := range sg.data.Checks {
+			issues := byCheck[check.Check]
+			if len(issues) == 0 {
+				continue
+			}
+			sb.WriteString(fmt.Sprintf("### %s (%s)\n", output.TermSafe(check.Check), plural(len(issues), "issue")))
+			// Format issues with smart truncation
+			sb.WriteString(formatIssuesWithTruncation(issues, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))
+			sb.WriteString("\n")
 		}
-
-		sb.WriteString(fmt.Sprintf("### %s (%d issue", output.TermSafe(check.Check), len(issues)))
-		if len(issues) != 1 {
-			sb.WriteString("s")
-		}
-		sb.WriteString(")\n")
-
-		// Format issues with smart truncation
-		sb.WriteString(formatIssuesWithTruncation(issues, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))
-		sb.WriteString("\n")
 	}
 
 	// Summary footer: the report's counts, one per category.
@@ -128,23 +129,26 @@ func (sg *summaryGenerator) generate() string {
 	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s\n",
 		plural(counts.FileFindings, "issue"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),
 		plural(counts.RepositoryFindings, "repository issue"), plural(counts.MetadataFindings, "metadata issue")))
-	sb.WriteString("By priority: " + output.PriorityCounts(counts.ByPriority, nil) + "\n")
 
 	return sb.String()
 }
 
-// issuesByCheck lists each check's findings over the files, the members and
-// the repository, in the report's order.
-func (sg *summaryGenerator) issuesByCheck() map[string][]issueItem {
+// issuesByCheck lists each check's findings of priority p over the files,
+// the members and the repository, in the report's order.
+func (sg *summaryGenerator) issuesByCheck(p model.Priority) map[string][]issueItem {
 	byCheck := make(map[string][]issueItem, len(sg.data.Checks))
 	for i := range sg.data.Files {
 		f := &sg.data.Files[i]
 		for _, finding := range f.Findings {
-			byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: report.Label(f.Archive, f.Path), Message: finding.Message})
+			if finding.Priority == p {
+				byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: report.Label(f.Archive, f.Path), Message: finding.Message})
+			}
 		}
 	}
 	for _, finding := range sg.data.Repository.Findings {
-		byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: repositoryLabel, Message: finding.Message})
+		if finding.Priority == p {
+			byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: repositoryLabel, Message: finding.Message})
+		}
 	}
 	return byCheck
 }
