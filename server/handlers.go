@@ -24,9 +24,6 @@ import (
 // ({"package_id":"..."}); 4 KiB is generous and bounds memory/abuse (spec §2).
 const maxAnalyzeBodyBytes = 4 << 10 // 4 KiB
 
-// serverVersion is reported by /health and /ready.
-const serverVersion = "1.0.0"
-
 // packageIDPattern is CKAN's name grammar; it also matches lowercase UUIDs
 // (spec §2). A package_id that does not match is rejected as
 // invalid_package_name BEFORE any CKAN call.
@@ -165,7 +162,6 @@ type analyzeRequest struct {
 // healthResponse represents the health check response
 type healthResponse struct {
 	Status    string `json:"status"`
-	Version   string `json:"version"`
 	Timestamp string `json:"timestamp"`
 }
 
@@ -175,7 +171,6 @@ type healthResponse struct {
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, healthResponse{
 		Status:    "ok",
-		Version:   serverVersion,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	})
 }
@@ -191,7 +186,6 @@ func (h *handler) ready(w http.ResponseWriter, r *http.Request) {
 	}
 	respondJSON(w, http.StatusOK, healthResponse{
 		Status:    "ready",
-		Version:   serverVersion,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	})
 }

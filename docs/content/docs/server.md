@@ -39,7 +39,7 @@ Every response has an `X-Request-Id` header. Quote this id when you report a pro
 Always answers `200` while the process runs. It does not contact CKAN or the disk. Use it to decide whether to restart the container.
 
 ```json {title="curl http://127.0.0.1:8080/health"}
-{"status":"ok","version":"1.0.0","timestamp":"2026-11-27T12:02:57Z"}
+{"status":"ok","timestamp":"2026-11-27T12:02:57Z"}
 ```
 
 ### GET /ready
@@ -172,6 +172,7 @@ All counters start again at zero at the full hour. A request over a limit gets `
 - Remove `burstFactor`, `cachedRequestLimitFactor` and `trustProxyHeaders` from `[server]`. A leftover key stops the server at start.
 - The limits used to get 50 % extra (`burstFactor = 0.5`). Now `perIPRequestsPerHour` and `globalRequestsPerHour` mean exactly the number you set. To keep the old limits, multiply your values by 1.5 (4 becomes 6, 20 becomes 30), or delete both keys to get the new defaults.
 - `X-Real-IP` is now trusted from the proxies in `trustedProxies` alone. If you had `trustProxyHeaders = false` and a non-empty `trustedProxies`, the header used to be ignored; now it is used. Empty `trustedProxies` to keep ignoring it.
+- `/health` and `/ready` no longer have a `version` field. Adapt monitoring that reads it. Only `pc-server -version` shows the version.
 
 The limits are low on purpose: an analysis reads whole packages and can take minutes. Raise them if your users need more.
 

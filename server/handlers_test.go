@@ -155,9 +155,6 @@ func TestHandler_Health(t *testing.T) {
 	if response.Status != "ok" {
 		t.Errorf("Expected status 'ok', got '%s'", response.Status)
 	}
-	if response.Version != "1.0.0" {
-		t.Errorf("Expected version '1.0.0', got '%s'", response.Version)
-	}
 	if response.Timestamp == "" {
 		t.Error("Expected non-empty timestamp")
 	}
