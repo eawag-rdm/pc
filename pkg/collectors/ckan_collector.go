@@ -230,7 +230,8 @@ func resolveLocalResource(resourceURL, displayLabel, ckanStoragePath string, log
 var errCkanSectionMissing = errors.New("CkanCollector configuration is missing: add a [collector.CkanCollector] section")
 
 // NewCkanClient returns the CKAN client for the [collector.CkanCollector]
-// settings, refusing a section without url, token or verify. The server
+// settings, refusing a section without url, token or verify, or with an empty
+// url. The server
 // refuses an incomplete section at boot (validateCkanCollector), but the CLI
 // path never runs boot validation, so the check has to live here too.
 func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
@@ -244,6 +245,9 @@ func NewCkanClient(cc *config.CKANConfig) (*ckan.Client, error) {
 		case "verify":
 			return nil, fmt.Errorf("verify attribute not found or not a bool")
 		}
+	}
+	if strings.TrimSpace(cc.URL) == "" {
+		return nil, fmt.Errorf("url attribute must be a non-empty string")
 	}
 	return ckan.New(cc.URL, cc.Verify), nil
 }
@@ -265,6 +269,11 @@ func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig, logger *output.Logger
 	}
 	if slices.Contains(cc.Missing, "ckan_storage_path") {
 		return Collected{}, fmt.Errorf("ckan_storage_path attribute not found or not a string")
+	}
+	// Empty, resource paths would resolve against the working directory,
+	// past the containment check.
+	if strings.TrimSpace(cc.StoragePath) == "" {
+		return Collected{}, fmt.Errorf("ckan_storage_path attribute must be a non-empty string")
 	}
 
 	files, err := ckanResources(pkg)

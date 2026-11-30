@@ -307,6 +307,25 @@ func TestCkanCollectorMissingAttrsNoPanic(t *testing.T) {
 	}
 }
 
+// TestCkanCollectorEmptyAttrsRefused: the CLI refuses an empty url and an
+// empty ckan_storage_path, as the server does at boot. An empty storage path
+// would resolve resource files against the working directory, past the
+// containment check.
+func TestCkanCollectorEmptyAttrsRefused(t *testing.T) {
+	for _, url := range []string{"", "  "} {
+		_, err := NewCkanClient(&config.CKANConfig{URL: url, StoragePath: "/srv"})
+		if err == nil || err.Error() != "url attribute must be a non-empty string" {
+			t.Errorf("url %q: err = %v, want the empty url named", url, err)
+		}
+	}
+	for _, root := range []string{"", "  "} {
+		_, err := CollectCkan(&ckan.Package{}, &config.CKANConfig{URL: "http://example.invalid", StoragePath: root}, nil)
+		if err == nil || err.Error() != "ckan_storage_path attribute must be a non-empty string" {
+			t.Errorf("storage path %q: err = %v, want the empty ckan_storage_path named", root, err)
+		}
+	}
+}
+
 // TestCkanCollectorMissingSectionNoPanic asserts that a config without a
 // [collector.CkanCollector] section yields a clean error instead of a nil
 // dereference.
