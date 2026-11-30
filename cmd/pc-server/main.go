@@ -32,6 +32,14 @@ func main() {
 	showVersion := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
 
+	// Parsing stops at the first positional argument, so it and every flag
+	// after it would be dropped silently; refuse it like an unknown flag.
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "unexpected argument %q: pc-server takes no positional arguments\n", flag.Arg(0))
+		printUsage()
+		os.Exit(2)
+	}
+
 	if *help {
 		printUsage()
 		return
