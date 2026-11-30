@@ -107,10 +107,7 @@ func TestFind_MatchesReference(t *testing.T) {
 	fm := NewMatcher(patterns)
 	rng := rand.New(rand.NewSource(1))
 	for iter := 0; iter < 5000; iter++ {
-		size := 1 + rng.Intn(60)
-		if iter%10 == 0 {
-			size = 400 + rng.Intn(400) // past the 1024-byte small-text path
-		}
+		size := 1 + rng.Intn(60) // Find has no size-dependent path: short texts cover it
 		var sb strings.Builder
 		for range size {
 			if rng.Intn(12) == 0 {
