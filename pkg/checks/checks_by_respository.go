@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -125,7 +124,7 @@ func hasReadme(repository structs.Repository, names []string) []structs.Message 
 // readMeContainsTOC reports the package files whose names the top-level readme
 // does not mention; a readme it cannot read is reported to logger. A readme
 // over maxContentScan bytes is not read, like any other content.
-func readMeContainsTOC(repository structs.Repository, names []string, maxContentScan int64, logger *output.Logger) []structs.Message {
+func readMeContainsTOC(repository structs.Repository, names []string, maxContentScan int64, logger *structs.Logger) []structs.Message {
 	// if no readme, the check is not applicable
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {

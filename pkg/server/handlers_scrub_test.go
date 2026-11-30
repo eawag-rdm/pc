@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -16,7 +15,7 @@ import (
 // sources, since analysis.Run hands the handler one merged set: diagnostics the
 // engine returned by value, and diagnostics it drained from the run's logger.
 func TestConvertScanDiagnostics(t *testing.T) {
-	var logger output.Logger
+	var logger structs.Logger
 
 	// Two diagnostics for the SAME file, one for another file, one subject-less.
 	// data.csv's File is named by its name alone, like a name-only diagnostic's.

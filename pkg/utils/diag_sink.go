@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/pkg/helpers"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -34,7 +33,7 @@ type diagSink struct {
 	items  []structs.Diagnostic
 	rules  *ruleReport
 	pdfs   helpers.FileTracker
-	logger output.Logger
+	logger structs.Logger
 }
 
 // newDiagnostic is the single construction site of a structs.Diagnostic in this

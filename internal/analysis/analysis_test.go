@@ -12,7 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -98,7 +97,7 @@ func TestRun_NilMetadata(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
 
-	messages := Run(context.Background(), &output.Logger{}, cfg, planFor(t, cfg), files, nil, nil).Messages
+	messages := Run(context.Background(), &structs.Logger{}, cfg, planFor(t, cfg), files, nil, nil).Messages
 
 	if countFileMessages(messages) == 0 {
 		t.Fatal("no File-sourced messages - the file pipeline did not run")
@@ -122,7 +121,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}
 
-	messages := Run(context.Background(), &output.Logger{}, cfg, planFor(t, cfg), files, md, nil).Messages
+	messages := Run(context.Background(), &structs.Logger{}, cfg, planFor(t, cfg), files, md, nil).Messages
 
 	if len(messages) <= len(want) {
 		t.Fatalf("got %d messages, want more than the %d metadata ones", len(messages), len(want))
@@ -155,7 +154,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	// safe here.
 	var calls []structs.Progress
 
-	messages := Run(context.Background(), &output.Logger{}, cfg, planFor(t, cfg), files, nil, func(p structs.Progress) {
+	messages := Run(context.Background(), &structs.Logger{}, cfg, planFor(t, cfg), files, nil, func(p structs.Progress) {
 		calls = append(calls, p)
 	}).Messages
 
@@ -180,7 +179,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 // in the result's diagnostics of the collector's warning, of the archive walk's
 // (pkg/readers, through the run's Session) and of the engine's own about the
 // archive's file list, -1 for one that is missing.
-func runWithDiagnostics(t *testing.T, logger *output.Logger, collected, name string) (res Result, fromCollector, fromWalk, fromEngine int) {
+func runWithDiagnostics(t *testing.T, logger *structs.Logger, collected, name string) (res Result, fromCollector, fromWalk, fromEngine int) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
 	logger.FileWarningOf(structs.File{Path: "/collected/" + collected, Name: collected}, "planted by a collector")
@@ -209,7 +208,7 @@ func runWithDiagnostics(t *testing.T, logger *output.Logger, collected, name str
 // during the scan and what the engine returns by value all come back in one
 // Result.Diagnostics, in that order, and the logger is left empty.
 func TestRun_MergesDiagnostics(t *testing.T) {
-	var logger output.Logger
+	var logger structs.Logger
 	res, fromCollector, fromWalk, fromEngine := runWithDiagnostics(t, &logger, "data.csv", "broken.zip")
 	if fromCollector < 0 || fromWalk < 0 || fromEngine < 0 {
 		t.Fatalf("collector %d, walk %d, engine %d: one is missing from %v", fromCollector, fromWalk, fromEngine, res.Diagnostics)
@@ -237,7 +236,7 @@ func TestRun_ConcurrentRunsKeepTheirDiagnostics(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			var o outcome
-			o.res, o.fromCollector, o.fromWalk, o.engine = runWithDiagnostics(t, &output.Logger{}, n[0], n[1])
+			o.res, o.fromCollector, o.fromWalk, o.engine = runWithDiagnostics(t, &structs.Logger{}, n[0], n[1])
 			got[i] = o
 		}()
 	}
@@ -265,7 +264,7 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 			{Name: name, Path: "/nowhere/" + name, Suffix: ".pdf"},
 			{Name: "notes.txt", Path: "/nowhere/notes.txt", Suffix: ".txt"},
 		}
-		res := Run(context.Background(), &output.Logger{}, config.Config{}, plan, files, nil, nil)
+		res := Run(context.Background(), &structs.Logger{}, config.Config{}, plan, files, nil, nil)
 		if len(res.PDFFiles) != 1 || res.PDFFiles[0].Name != name {
 			t.Errorf("run over %s: PDFFiles = %+v, want [%q]", name, res.PDFFiles, name)
 		}
@@ -289,7 +288,7 @@ func TestRun_Transient(t *testing.T) {
 			Rules: []*checks.BoundRule{{Rule: "skipRepo"}},
 		}}})
 		files := []structs.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
-		res := Run(context.Background(), &output.Logger{}, config.Config{}, plan, files, buildMetadata(), nil)
+		res := Run(context.Background(), &structs.Logger{}, config.Config{}, plan, files, buildMetadata(), nil)
 		if res.Transient != transient {
 			t.Errorf("a run whose skip has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}

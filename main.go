@@ -20,7 +20,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/output"
 	htmlformatter "github.com/eawag-rdm/pc/pkg/output/html"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	plainformatter "github.com/eawag-rdm/pc/pkg/output/plain"
@@ -140,7 +139,7 @@ func main() {
 		metadataResult *metadata.Metadata
 		// scanLog holds the run's diagnostics, from the collectors on;
 		// analysis.Run drains it into the result.
-		scanLog = &output.Logger{}
+		scanLog = &structs.Logger{}
 	)
 
 	// A missing [operation.main] section leaves a nil *OperationConfig in the

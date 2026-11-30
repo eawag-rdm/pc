@@ -1,7 +1,6 @@
-package output
+package structs
 
 import (
-	"github.com/eawag-rdm/pc/pkg/structs"
 	"sync"
 	"testing"
 	"time"
@@ -11,7 +10,7 @@ import (
 func TestLogger_Nil(t *testing.T) {
 	var logger *Logger
 	logger.Warning("discarded")
-	logger.FileWarningOf(structs.File{Name: "a.txt"}, "discarded too")
+	logger.FileWarningOf(File{Name: "a.txt"}, "discarded too")
 }
 
 func TestLogger_Warning_JSONMode(t *testing.T) {
@@ -48,7 +47,7 @@ func TestLogger_MultipleMessages(t *testing.T) {
 	logger := &Logger{}
 
 	logger.Warning("Warning 1")
-	logger.FileWarningOf(structs.File{Name: "a.txt"}, "Warning 2")
+	logger.FileWarningOf(File{Name: "a.txt"}, "Warning 2")
 	logger.Warning("Warning 3")
 
 	if len(logger.messages) != 3 {
@@ -73,7 +72,7 @@ func TestLogger_ConcurrentAccess(t *testing.T) {
 		go func(id int) {
 			defer wg.Done()
 			logger.Warning("Warning from %d", id)
-			logger.FileWarningOf(structs.File{Name: "a.txt"}, "File warning from %d", id)
+			logger.FileWarningOf(File{Name: "a.txt"}, "File warning from %d", id)
 		}(i)
 	}
 
@@ -91,7 +90,7 @@ func TestLogger_ConcurrentAccess(t *testing.T) {
 func TestFileWarning_SubjectTagging(t *testing.T) {
 	logger := &Logger{}
 
-	logger.FileWarningOf(structs.File{Path: "/some/path", Name: "data.csv"}, "Error reading file '%s': %v", "/some/path", "boom")
+	logger.FileWarningOf(File{Path: "/some/path", Name: "data.csv"}, "Error reading file '%s': %v", "/some/path", "boom")
 	logger.Warning("plain warning")
 
 	msgs := logger.Drain()
@@ -137,9 +136,9 @@ func TestDrain_TakesAndClearsAtomically(t *testing.T) {
 // as the subject and carries a copy of the File without its MemberNames.
 func TestFileWarningOf_CarriesFile(t *testing.T) {
 	logger := &Logger{}
-	file := structs.File{Path: "/scan/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
+	file := File{Path: "/scan/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
 	withNames := file
-	withNames.MemberNames = structs.NewArchiveNameCollector(1)
+	withNames.MemberNames = NewArchiveNameCollector(1)
 
 	logger.FileWarningOf(withNames, "Error reading file '%s'", file.Path)
 
@@ -147,7 +146,7 @@ func TestFileWarningOf_CarriesFile(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(msgs))
 	}
-	if m := msgs[0]; m.Level != structs.DiagWarning || m.Subject != "notes.txt" || m.File == nil || *m.File != file {
+	if m := msgs[0]; m.Level != DiagWarning || m.Subject != "notes.txt" || m.File == nil || *m.File != file {
 		t.Errorf("mis-buffered: %+v (file %+v)", m, m.File)
 	}
 }

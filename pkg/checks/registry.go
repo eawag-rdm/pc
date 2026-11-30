@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -139,7 +138,7 @@ type Batch struct {
 
 	// logger is the diagnostics of the run the batch serves: every batch copy
 	// a Session serves carries it. It is nil in the Plan, which discards.
-	logger *output.Logger
+	logger *structs.Logger
 }
 
 // Logger returns the diagnostics of the run the batch serves; nil (which
@@ -147,7 +146,7 @@ type Batch struct {
 // is exported only for a check defined outside the package, which has no other
 // way to reach the run's logger: today that is the fixture check of
 // pkg/server's contract test, which reports the fixture's diagnostics.
-func (b *Batch) Logger() *output.Logger { return b.logger }
+func (b *Batch) Logger() *structs.Logger { return b.logger }
 
 // newBatch resolves the scan bounds every rule of one plan entry shares.
 func newBatch(general *config.GeneralConfig) *Batch {

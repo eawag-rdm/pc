@@ -17,7 +17,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/collectors"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/output"
 	jsonformatter "github.com/eawag-rdm/pc/pkg/output/json"
 	"github.com/eawag-rdm/pc/pkg/output/report"
 	"github.com/eawag-rdm/pc/pkg/structs"
@@ -427,7 +426,7 @@ func (h *Handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// The run's diagnostics. The CKAN calls report to none: logCKANOutcome
 	// logs package_show's outcome, and the freshness probe logs its own
 	// probe_result.
-	scanLog := &output.Logger{}
+	scanLog := &structs.Logger{}
 
 	// The package data comes from ONE call: package_show. Its outcome (a
 	// MalformedResourceError, a structured ckan.Error, the

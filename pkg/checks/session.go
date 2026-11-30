@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sync/atomic"
 
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -32,7 +31,7 @@ type Session struct {
 // Otherwise it creates the run's one temp directory, and the batches point at
 // the run too. Every secrets rule of the run writes to that one directory.
 // Each Begin must be paired with an End.
-func (p *Plan) Begin(logger *output.Logger) *Session {
+func (p *Plan) Begin(logger *structs.Logger) *Session {
 	s := &Session{scopes: p.scopes}
 	spools := p.spools()
 	if spools {

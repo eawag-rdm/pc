@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -32,7 +31,7 @@ func write7z(t *testing.T, body, next []byte) structs.File {
 func runOne(t *testing.T, f structs.File) map[string]bool {
 	t.Helper()
 	cfg := testConfig(t)
-	res := Run(context.Background(), &output.Logger{}, cfg, planFor(t, cfg), []structs.File{f}, nil, nil)
+	res := Run(context.Background(), &structs.Logger{}, cfg, planFor(t, cfg), []structs.File{f}, nil, nil)
 	reasons := map[string]bool{}
 	for _, m := range res.Messages {
 		if m.TestName == "HasReadme" { // the package has no readme

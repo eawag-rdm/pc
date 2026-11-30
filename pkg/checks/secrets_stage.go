@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"sync"
 
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/readers"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -473,10 +472,10 @@ func (a *archiveStage) end(ctx context.Context, skips []readers.Skip) {
 // copies written to the run's spool, in the order the scan staged them.
 type scanInput struct {
 	run    *Session
-	logger *output.Logger // the run's diagnostics
-	files  []structs.File // the rule's files, in repository order: stagedItem.file indexes them
-	inputs []stagedItem   // what the scanner is handed, in order
-	index  map[string]int // the path of each input -> its position in inputs
+	logger *structs.Logger // the run's diagnostics
+	files  []structs.File  // the rule's files, in repository order: stagedItem.file indexes them
+	inputs []stagedItem    // what the scanner is handed, in order
+	index  map[string]int  // the path of each input -> its position in inputs
 
 	// lost counts what the spool's failure left unscanned, one per file:
 	// each top-level file whose copy was not written, or that was not

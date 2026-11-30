@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -13,7 +12,7 @@ import (
 func TestIteratorDiagnosticCarriesArchive(t *testing.T) {
 	archive := structs.File{Path: "/scan/a/x.rar", Name: "x.rar", RelPath: "a/x.rar", DisplayName: "x.rar"}
 
-	var logger output.Logger
+	var logger structs.Logger
 	WalkArchive(context.Background(), &logger, archive, testMemberLimits, nil, nil, func(Member) bool { return true })
 
 	diags := logger.Drain()

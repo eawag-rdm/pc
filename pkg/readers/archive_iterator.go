@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/bodgit/sevenzip"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -94,7 +93,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // ends the walk before the next PDF or OOXML member is extracted, while the
 // member walk at large is the caller's to stop. The walk's diagnostics go to
 // logger.
-func WalkArchive(ctx context.Context, logger *output.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector, names *structs.ArchiveNameCollector, yield func(Member) bool) []Skip {
+func WalkArchive(ctx context.Context, logger *structs.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector, names *structs.ArchiveNameCollector, yield func(Member) bool) []Skip {
 	w := newWalker(ctx, logger, archive, lim, admit)
 	w.walk(names, yield)
 	return w.skips
@@ -103,8 +102,8 @@ func WalkArchive(ctx context.Context, logger *output.Logger, archive structs.Fil
 // walker is one walk over one archive, on one goroutine.
 type walker struct {
 	ctx     context.Context
-	logger  *output.Logger // the run's diagnostics
-	archive structs.File   // as collected; the walk's diagnostics name it
+	logger  *structs.Logger // the run's diagnostics
+	archive structs.File    // as collected; the walk's diagnostics name it
 	lim     ArchiveLimits
 	yield   func(Member) bool
 	stop    bool // yield returned false, or a cancelled ctx was seen
@@ -144,7 +143,7 @@ type walker struct {
 	sniffLen int
 }
 
-func newWalker(ctx context.Context, logger *output.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector) *walker {
+func newWalker(ctx context.Context, logger *structs.Logger, archive structs.File, lim ArchiveLimits, admit *selector.Selector) *walker {
 	if admit != nil && admit.Unfiltered() {
 		admit = nil
 	}

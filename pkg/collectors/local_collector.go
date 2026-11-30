@@ -7,13 +7,12 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // LocalCollector reads all files from a local directory; what it cannot read
 // it reports to logger.
-func LocalCollector(path string, attrs config.LocalConfig, logger *output.Logger) ([]structs.File, error) {
+func LocalCollector(path string, attrs config.LocalConfig, logger *structs.Logger) ([]structs.File, error) {
 	// Clean the path
 	cleanPath := filepath.Clean(path)
 

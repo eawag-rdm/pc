@@ -14,7 +14,6 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
@@ -687,7 +686,7 @@ func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	defer os.Remove(content)
 	file := structs.File{Path: content, Name: "data.txt", Size: 8}
 	fake := &goScanner{err: fmt.Errorf("betterleaks: exit status 2 (stderr: open %s: permission denied)", serverPath)}
-	var logger output.Logger
+	var logger structs.Logger
 	runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake), "IsFreeOfSecrets", secretsTestConfig(nil), structs.Repository{Files: []structs.File{file}}, &logger)
 
 	logged := false
@@ -1632,7 +1631,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	zipFile := structs.File{Path: zipPath, Name: "data.zip", Size: structs.GetFileSize(zipPath), IsArchive: true}
 	plainFile := structs.File{Path: plain, Name: "plain.txt", Size: 8}
 
-	var logger output.Logger
+	var logger structs.Logger
 
 	tests := []struct {
 		name     string

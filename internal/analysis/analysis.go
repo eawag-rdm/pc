@@ -12,7 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/pkg/checks"
 	"github.com/eawag-rdm/pc/pkg/config"
 	"github.com/eawag-rdm/pc/pkg/metadata"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/structs"
 	"github.com/eawag-rdm/pc/pkg/utils"
 )
@@ -57,7 +56,7 @@ type Result struct {
 // reassemble nothing. Runs with loggers of their own share no diagnostics and
 // may run concurrently; the PDF worker pool, and its once-per-process startup
 // note, stay process-wide.
-func Run(ctx context.Context, logger *output.Logger, cfg config.Config, plan *checks.Plan, files []structs.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
+func Run(ctx context.Context, logger *structs.Logger, cfg config.Config, plan *checks.Plan, files []structs.File, md *metadata.Metadata, progress utils.ProgressCallback) Result {
 	messages := metadata.RunChecks(md)
 	fileMessages, diagnostics, pdfs := utils.ApplyAllChecks(ctx, cfg, plan, files, progress)
 	messages = append(messages, fileMessages...)

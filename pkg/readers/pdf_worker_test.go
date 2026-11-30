@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eawag-rdm/pc/internal/testkit"
-	"github.com/eawag-rdm/pc/pkg/output"
+	"github.com/eawag-rdm/pc/pkg/structs"
 )
 
 // pdfStubEnv selects a worker that misbehaves on purpose. The pool always
@@ -381,7 +381,7 @@ func TestPDFWorkerReportingEngineFailureIsDiscarded(t *testing.T) {
 	pool := stubWorkerPool(t, stubEngineFailure)
 	// The one warning a discarded worker leaves is the only place a failure
 	// inside a child process is ever visible: it goes to the job's run.
-	var logger output.Logger
+	var logger structs.Logger
 
 	pages, _, err := ReadPDF(context.Background(), &logger, testkit.PDF("engine failure page"), testPDFLimits)
 	assert.ErrorIs(t, err, ErrPDFRuntime)

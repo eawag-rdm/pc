@@ -10,7 +10,6 @@ import (
 
 	"github.com/eawag-rdm/pc/internal/testkit"
 	"github.com/eawag-rdm/pc/pkg/config"
-	"github.com/eawag-rdm/pc/pkg/output"
 	"github.com/eawag-rdm/pc/pkg/selector"
 	"github.com/eawag-rdm/pc/pkg/structs"
 )
@@ -127,7 +126,7 @@ func runRepoRule(t testing.TB, name string, cfg config.Config, repository struct
 // runRepoRuleIn is runRepoRule against registry and under ctx, in a run of
 // its own - Begin before, End after - as the engine runs it: the secrets
 // check runs only in one.
-func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository structs.Repository, logger *output.Logger) []structs.Message {
+func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository structs.Repository, logger *structs.Logger) []structs.Message {
 	t.Helper()
 	bindTestRuleIn(t, registry, name, cfg, ScopeRepository) // fails a fixture that plans no such rule, naming why
 	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
