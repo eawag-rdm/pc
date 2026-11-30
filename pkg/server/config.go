@@ -237,6 +237,11 @@ func validateCkanCollector(pcConfig *config.Config) error {
 	if strings.TrimSpace(cc.StoragePath) == "" {
 		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path is required and must be a non-empty string (the mounted CKAN storage root)")
 	}
+	// A relative root resolves against the working directory, and the
+	// filesystem root contains every path: neither confines resource paths.
+	if root := filepath.Clean(cc.StoragePath); !filepath.IsAbs(root) || filepath.Dir(root) == root {
+		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path must be an absolute path below the filesystem root, got %q", cc.StoragePath)
+	}
 
 	return nil
 }

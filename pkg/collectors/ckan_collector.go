@@ -126,7 +126,8 @@ func ckanResources(pkg *ckan.Package) ([]structs.File, []string, error) {
 // caller refuses it as unreadable).
 // It returns a non-nil error wrapping ErrResourceUnreadable when the resolved
 // path escapes the configured storage root (path containment, spec §5) so the
-// caller cannot read a file outside the mounted share.
+// caller cannot read a file outside the mounted share, and a configuration
+// error for a storage root checkStorageRoot refuses.
 func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	parsedURL, err := neturl.Parse(resourceURL)
@@ -151,37 +152,44 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, e
 
 	localResourcePath := fmt.Sprintf("%s/%s/%s", rsc1, rsc2, rsc3)
 
-	// If ckanStoragePath ends with "/", remove the slash
-	ckanStoragePath = strings.TrimSuffix(ckanStoragePath, "/")
-
-	// If ckanStoragePath is not empty, ensure it ends with "resources/"
-	if ckanStoragePath != "" {
-		if !strings.HasSuffix(ckanStoragePath, "resources") {
-			ckanStoragePath += "/resources"
-		}
-		ckanStoragePath += "/"
+	// Checked here as well as in CollectCkan: an empty, relative or filesystem
+	// root would let resource paths resolve outside any mounted share.
+	if err := checkStorageRoot(ckanStoragePath); err != nil {
+		return "", err
 	}
-
-	resolved := ckanStoragePath + localResourcePath
-
-	// Path containment (spec §5): when a storage root is configured, clean the
-	// resolved path and verify it stays under that root. The resource id is
-	// attacker-influenceable (it comes from the CKAN response), so a crafted id
-	// containing "../" or an absolute injection must never let us read outside
-	// the mounted share.
-	if ckanStoragePath != "" {
-		clean, ok := containWithinRoot(ckanStoragePath, resolved)
-		if !ok {
-			//lint:ignore ST1005 user-facing message shown verbatim to the end user
-			return "", fmt.Errorf(
-				"Resource path '%s' escapes the configured storage root '%s' and was rejected: %w",
-				filepath.Clean(resolved), filepath.Clean(ckanStoragePath), ErrResourceUnreadable,
-			)
-		}
-		return clean, nil
+	root := filepath.Clean(ckanStoragePath)
+	if !strings.HasSuffix(root, "resources") {
+		root = filepath.Join(root, "resources")
 	}
+	resolved := root + "/" + localResourcePath
 
-	return resolved, nil
+	// Path containment (spec §5): clean the resolved path and verify it stays
+	// under the storage root. The resource id is attacker-influenceable (it
+	// comes from the CKAN response), so a crafted id containing "../" or an
+	// absolute injection must never let us read outside the mounted share.
+	clean, ok := containWithinRoot(root, resolved)
+	if !ok {
+		//lint:ignore ST1005 user-facing message shown verbatim to the end user
+		return "", fmt.Errorf(
+			"Resource path '%s' escapes the configured storage root '%s' and was rejected: %w",
+			clean, root, ErrResourceUnreadable,
+		)
+	}
+	return clean, nil
+}
+
+// checkStorageRoot refuses a ckan_storage_path that cannot confine resource
+// paths: an empty or relative one resolves against the working directory, and
+// the filesystem root contains every path.
+func checkStorageRoot(storagePath string) error {
+	if strings.TrimSpace(storagePath) == "" {
+		return fmt.Errorf("ckan_storage_path attribute must be a non-empty string")
+	}
+	root := filepath.Clean(storagePath)
+	if !filepath.IsAbs(root) || filepath.Dir(root) == root {
+		return fmt.Errorf("ckan_storage_path attribute must be an absolute path below the filesystem root, got %q", storagePath)
+	}
+	return nil
 }
 
 // containWithinRoot cleans resolved and reports whether it stays inside root
@@ -278,10 +286,9 @@ func CollectCkan(pkg *ckan.Package, cc *config.CKANConfig, _ *output.Logger) (Co
 	if slices.Contains(cc.Missing, "ckan_storage_path") {
 		return Collected{}, fmt.Errorf("ckan_storage_path attribute not found or not a string")
 	}
-	// Empty, resource paths would resolve against the working directory,
-	// past the containment check.
-	if strings.TrimSpace(cc.StoragePath) == "" {
-		return Collected{}, fmt.Errorf("ckan_storage_path attribute must be a non-empty string")
+	// Refused up front, even for a package without uploads.
+	if err := checkStorageRoot(cc.StoragePath); err != nil {
+		return Collected{}, err
 	}
 
 	files, ids, err := ckanResources(pkg)

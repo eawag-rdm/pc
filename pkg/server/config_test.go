@@ -47,6 +47,10 @@ func TestValidateCkanCollector_FailFast(t *testing.T) {
 		{"missing verify", func(c *config.CKANConfig) { c.Missing = []string{"verify"} }, "verify"},
 		{"missing storage path", func(c *config.CKANConfig) { c.StoragePath = ""; c.Missing = []string{"ckan_storage_path"} }, "ckan_storage_path"},
 		{"empty storage path", func(c *config.CKANConfig) { c.StoragePath = "  " }, "ckan_storage_path"},
+		// The root below cannot confine resource paths.
+		{"filesystem root", func(c *config.CKANConfig) { c.StoragePath = "/" }, "absolute path below the filesystem root"},
+		{"filesystem root, doubled", func(c *config.CKANConfig) { c.StoragePath = "//" }, "absolute path below the filesystem root"},
+		{"relative storage path", func(c *config.CKANConfig) { c.StoragePath = "srv/ckan" }, "absolute path below the filesystem root"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

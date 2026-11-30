@@ -354,12 +354,6 @@ func TestGetLocalResourcePath(t *testing.T) {
 			expectedPath:    "/var/lib/ckan/resources/f46/e74/be-1c61-4866-81da-9282c37c0c42",
 		},
 		{
-			name:            "URL with no storage path",
-			resourceURL:     "https://opendata.eawag.ch/dataset/d4b2fee5-74f4-4513-8cd3-cfb957d84eb1/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md",
-			ckanStoragePath: "",
-			expectedPath:    "f46/e74/be-1c61-4866-81da-9282c37c0c42",
-		},
-		{
 			name:            "Storage path with trailing slash",
 			resourceURL:     "https://opendata.eawag.ch/dataset/d4b2fee5-74f4-4513-8cd3-cfb957d84eb1/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md",
 			ckanStoragePath: "/var/lib/ckan/",
@@ -389,6 +383,43 @@ func TestGetLocalResourcePath(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestStorageRootRefused: a storage root that cannot confine resource paths -
+// the filesystem root, however spelled, or a relative path - is refused both
+// when the CLI collects a package and when a resource is resolved, so no
+// resource resolves to a path outside a mounted share. An absolute root below
+// "/" resolves as before.
+func TestStorageRootRefused(t *testing.T) {
+	const url = "https://opendata.eawag.ch/dataset/d/resource/abcdef123/download/readme.md"
+	for _, tt := range []struct {
+		root string
+		want string // "" = accepted, resolving to this path
+	}{
+		{"/", ""},
+		{"//", ""},
+		{"srv/ckan", ""},
+		{"/srv/ckan", "/srv/ckan/resources/abc/def/123"},
+		{"/srv/ckan/", "/srv/ckan/resources/abc/def/123"},
+	} {
+		got, err := getLocalResourcePath(url, tt.root)
+		_, collectErr := CollectCkan(&ckan.Package{}, &config.CKANConfig{StoragePath: tt.root}, nil)
+		if tt.want == "" {
+			if err == nil || !strings.Contains(err.Error(), "absolute path below the filesystem root") {
+				t.Errorf("root %q: resolved %q, err %v; want the root refused", tt.root, got, err)
+			}
+			if collectErr == nil || !strings.Contains(collectErr.Error(), "absolute path below the filesystem root") {
+				t.Errorf("root %q: CollectCkan err = %v, want the root refused", tt.root, collectErr)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("root %q: resolved %q, err %v; want %q", tt.root, got, err, tt.want)
+		}
+		if collectErr != nil {
+			t.Errorf("root %q: CollectCkan err = %v, want none", tt.root, collectErr)
+		}
 	}
 }
 
