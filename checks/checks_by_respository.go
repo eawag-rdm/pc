@@ -158,17 +158,24 @@ func readMeContainsTOC(repository model.Repository, names []string, maxContentSc
 		}
 	}
 	if len(missing_files) > 0 {
-		shown := missing_files
-		extra := 0
-		if len(missing_files) > tocMaxMissingShown {
-			shown = missing_files[:tocMaxMissingShown]
-			extra = len(missing_files) - tocMaxMissingShown
-		}
-		message := "ReadMe file is missing a complete table of contents for this repository. Missing files are: '" + strings.Join(shown, "', '") + "'"
-		if extra > 0 {
-			message += fmt.Sprintf(" +%d more", extra)
-		}
-		return []model.Message{{Content: message, Source: repository}}
+		return []model.Message{{Content: tocIncomplete(missing_files), Source: repository}}
 	}
 	return nil
+}
+
+// tocIncomplete words the files and folders a readme does not list: their
+// count, then at most tocMaxMissingShown of their names and how many more
+// there are.
+func tocIncomplete(missing []string) string {
+	count := "1 file or folder is"
+	if len(missing) != 1 {
+		count = fmt.Sprintf("%d files and folders are", len(missing))
+	}
+	shown, more := missing, ""
+	if len(missing) > tocMaxMissingShown {
+		shown = missing[:tocMaxMissingShown]
+		more = fmt.Sprintf(" and %d more", len(missing)-tocMaxMissingShown)
+	}
+	return fmt.Sprintf("The ReadMe's table of contents is incomplete; %s not listed: '%s'%s.",
+		count, strings.Join(shown, "', '"), more)
 }

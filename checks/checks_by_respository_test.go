@@ -70,16 +70,16 @@ func TestHasReadme_ConfiguredNames(t *testing.T) {
 // TestReadMeContainsTOC pins which files a readme's table of contents covers:
 // a file counts as listed by its name with or without its suffix.
 func TestReadMeContainsTOC(t *testing.T) {
-	const missing = "ReadMe file is missing a complete table of contents for this repository. Missing files are: "
+	const missing = "The ReadMe's table of contents is incomplete; 1 file or folder is not listed: "
 	tests := []struct {
 		name   string
 		readme string // "" for a repository without a readme
 		want   []string
 	}{
 		{"Test with complete TOC", "# Table of Contents\n\n- file1.txt\n- file2.txt\n", nil},
-		{"Test incomplete missing TOC", "# Table of Contents\n\n- file1.txt\n", []string{missing + "'file2.txt'"}},
+		{"Test incomplete missing TOC", "# Table of Contents\n\n- file1.txt\n", []string{missing + "'file2.txt'."}},
 		{"Test with no readme file", "", nil},
-		{"Test TOC with files without suffix", "# Table of Contents\n\n- file1\n", []string{missing + "'file2.txt'"}},
+		{"Test TOC with files without suffix", "# Table of Contents\n\n- file1\n", []string{missing + "'file2.txt'."}},
 	}
 
 	for _, tt := range tests {
@@ -115,9 +115,9 @@ func TestReadMeContainsTOCMissingList(t *testing.T) {
 				"missing09.txt", "missing10.txt", "missing11.txt", "missing12.txt",
 				"missing13.txt",
 			},
-			"ReadMe file is missing a complete table of contents for this repository. Missing files are: " +
+			"The ReadMe's table of contents is incomplete; 13 files and folders are not listed: " +
 				"'missing01.txt', 'missing02.txt', 'missing03.txt', 'missing04.txt', 'missing05.txt', " +
-				"'missing06.txt', 'missing07.txt', 'missing08.txt', 'missing09.txt', 'missing10.txt' +3 more",
+				"'missing06.txt', 'missing07.txt', 'missing08.txt', 'missing09.txt', 'missing10.txt' and 3 more.",
 		},
 		{
 			"a remainder of zero prints nothing",
@@ -126,9 +126,9 @@ func TestReadMeContainsTOCMissingList(t *testing.T) {
 				"missing05.txt", "missing06.txt", "missing07.txt", "missing08.txt",
 				"missing09.txt", "missing10.txt",
 			},
-			"ReadMe file is missing a complete table of contents for this repository. Missing files are: " +
+			"The ReadMe's table of contents is incomplete; 10 files and folders are not listed: " +
 				"'missing01.txt', 'missing02.txt', 'missing03.txt', 'missing04.txt', 'missing05.txt', " +
-				"'missing06.txt', 'missing07.txt', 'missing08.txt', 'missing09.txt', 'missing10.txt'",
+				"'missing06.txt', 'missing07.txt', 'missing08.txt', 'missing09.txt', 'missing10.txt'.",
 		},
 	}
 
@@ -162,7 +162,7 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 		name, readme string
 		want         []string
 	}{
-		{"not listed", "# Table of Contents\n", []string{"ReadMe file is missing a complete table of contents for this repository. Missing files are: '.gitignore'"}},
+		{"not listed", "# Table of Contents\n", []string{"The ReadMe's table of contents is incomplete; 1 file or folder is not listed: '.gitignore'."}},
 		{"listed", "# Table of Contents\n- .gitignore\n", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -326,10 +326,10 @@ Reports files that the readme does not mention. It takes no parameters and uses 
 For each collected file and folder, pc takes the name without its extension and looks for that text in the readme. `profiles_2024.csv` counts as mentioned when the readme contains `profiles_2024`. The comparison is exact: upper and lower case matter. Only the name is compared, not the folder a file is in.
 
 ```text {title="finding"}
-ReadMe file is missing a complete table of contents for this repository. Missing files are: 'notes.txt', 'raw.zip'
+The ReadMe's table of contents is incomplete; 2 files and folders are not listed: 'notes.txt', 'raw.zip'.
 ```
 
-The finding lists up to 10 files and then the number of further ones.
+The finding gives the number of files and folders not listed and names up to 10 of them, then says how many more there are: `… 'notes.txt' and 75 more.`
 
 - If the package has no readme, this check reports nothing. `HasReadme` reports the missing readme.
 - Members of archives are not compared.
