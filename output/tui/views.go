@@ -3,14 +3,12 @@ package tui
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/rivo/tview"
 )
 
 // The tabs with a list come first; App.sel is indexed by them.
@@ -28,7 +26,7 @@ var tabs = [...]struct {
 	count func(*App) int
 	write func(*App, *page)
 }{
-	tabFiles:  {"Files", func(a *App) int { return len(a.files) }, (*App).writeFile},
+	tabFiles:  {"Files", (*App).listedFiles, (*App).writeFile},
 	tabChecks: {"Checks", func(a *App) int { return len(a.data.Checks) }, (*App).writeCheck},
 	{"Rules", func(a *App) int { return len(a.data.Rules) }, (*App).writeRules},
 	{"Metadata", func(a *App) int { return len(a.data.Metadata) }, (*App).writeMetadata},
@@ -72,56 +70,6 @@ func (a *App) row() int {
 	return a.sel[a.tab]
 }
 
-// rows is the list's content: the open tab's rows, read from the report when
-// a row is drawn. Nothing is kept per row.
-type rows struct {
-	tview.TableContentReadOnly
-	a *App
-}
-
-func (r rows) GetRowCount() int {
-	if r.a.tab == tabChecks {
-		return len(r.a.data.Checks)
-	}
-	return len(r.a.files)
-}
-
-func (r rows) GetColumnCount() int { return 2 }
-
-// GetCell is a row's number of findings, then its label: a long label is cut
-// off, the number never. A file with skips alone says so.
-func (r rows) GetCell(row, column int) *tview.TableCell {
-	var (
-		label    string
-		findings int
-		priority model.Priority
-	)
-	if r.a.tab == tabChecks {
-		check := r.a.data.Checks[row]
-		label, findings = check.Check, check.Findings
-	} else {
-		f, fs, _ := r.a.file(row)
-		label, findings, priority = subjectLabel(f), len(fs), mostUrgent(fs)
-	}
-	if column == 0 {
-		if findings == 0 && r.a.tab == tabFiles {
-			return tview.NewTableCell(none("skip")).SetAlign(tview.AlignRight)
-		}
-		return tview.NewTableCell(priorityText(priority, strconv.Itoa(findings))).SetAlign(tview.AlignRight)
-	}
-	return tview.NewTableCell(safeText(label)).SetExpansion(1)
-}
-
-// file is a row of the Files list: the file, its findings and its skips;
-// a nil file with the repository's for the repository.
-func (a *App) file(row int) (*report.Subject, []report.Finding, []report.Skip) {
-	if e := a.files[row]; e != repoEntry {
-		f := &a.data.Files[e]
-		return f, f.Findings, f.Skipped
-	}
-	return nil, a.data.Repository.Findings, a.data.Repository.Skipped
-}
-
 // repositoryLabel names the repository wherever a subject's label stands.
 const repositoryLabel = "Repository"
 
@@ -131,17 +79,6 @@ func subjectLabel(f *report.Subject) string {
 		return repositoryLabel
 	}
 	return report.Label(f.Archive, f.Path)
-}
-
-// mostUrgent is the most urgent priority among findings, none without one.
-func mostUrgent(findings []report.Finding) model.Priority {
-	p := model.PriorityNone
-	for _, f := range findings {
-		if p == model.PriorityNone || f.Priority != model.PriorityNone && f.Priority < p {
-			p = f.Priority
-		}
-	}
-	return p
 }
 
 // priorityColors colours the levels by position, most urgent first; the
@@ -188,59 +125,6 @@ func writeHeading(p *page, text string) {
 // display: the check in a file's details, the file in a check's.
 func writeFinding(p *page, n int, head string, f report.Finding) {
 	fmt.Fprintf(p, "\n[aqua]%d.[-] %s %s\n   %s\n", n, badge(f.Priority, f.Priority.Label()), head, safeText(f.Message))
-}
-
-// writeFile writes what pc found in the selected file: its findings, then
-// the checks that skipped it.
-func (a *App) writeFile(p *page) {
-	row := a.row()
-	if row < 0 {
-		if a.data.Timestamp.IsZero() {
-			p.WriteString(none("No results yet."))
-		} else {
-			p.WriteString(none("No file has a finding or a skip."))
-		}
-		return
-	}
-	f, findings, skips := a.file(row)
-	writeHeading(p, safeText(subjectLabel(f)))
-	if f != nil {
-		p.WriteString("Name: " + safeText(f.Name) + "\n")
-		p.WriteString("Path: " + safeText(f.Path) + "\n")
-		if f.Archive != "" {
-			p.WriteString("Archive: " + safeText(f.Archive) + "\n")
-		}
-	}
-	fmt.Fprintf(p, "\n[green]Findings (%d)[-]\n", len(findings))
-
-	// A rule's message is shown under the first finding that names the rule.
-	var shown map[string]bool
-	for i, finding := range findings {
-		if !p.next() {
-			continue
-		}
-		writeFinding(p, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
-		for _, rule := range finding.Rules {
-			msg := a.ruleMessage(rule)
-			if msg == "" || shown[rule] {
-				continue
-			}
-			if shown == nil {
-				shown = make(map[string]bool)
-			}
-			shown[rule] = true
-			p.WriteString("   [::d]" + safeText(rule+": "+msg) + "[::-]\n")
-		}
-	}
-
-	if len(skips) > 0 {
-		fmt.Fprintf(p, "\n[green]Skipped (%d)[-]\n", len(skips))
-	}
-	for i, skip := range skips {
-		if p.next() {
-			fmt.Fprintf(p, "\n[aqua]%d. %s[-]\n   %s\n", i+1, safeText(skip.Check), safeText(skip.Reason))
-		}
-	}
 }
 
 // ruleMessage is the message of the rule named name, "" when it has none.

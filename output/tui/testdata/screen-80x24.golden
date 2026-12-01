@@ -5,20 +5,20 @@
 └──────────────────────────────────────────────────────────────────────────────┘
 Files 14  Checks 4  Rules 5  Metadata 2  Skipped 4  PDFs 2  Warnings 3  Errors 2
 ╔ Files ═══════════════════════╗┌ Details ─────────────────────────────────────┐
-║   1 a/data.zip               ║│a/data.zip                                    │
-║   1 a/data.zip > readme.txt  ║│Name: data.zip                                │
-║skip a/data.zip > secret.txt  ║│Path: a/data.zip                              │
-║   2 a/notes.txt              ║│                                              │
-║   1 b/data.zip               ║│Findings (1)                                  │
-║   1 b/data.zip > config/.env ║│                                              │
-║   1 b/data.zip > readme.txt  ║│1.  Recommended to fix  IsValidName           │
-║   1 b/notes.txt              ║│   File name 'data.zip' is too generic        │
-║   1 readme.txt               ║│   names: Use descriptive file names, e.g.    │
-║   1 repository               ║│2024_lake_temperature.csv instead of data.csv.│
-║   1 results.csv              ║│                                              │
-║   1 results.csv              ║│                                              │
-║skip tables/big.xlsx          ║│                                              │
-║   1 Repository               ║│                                              │
+║▾ a/data.zip                2 ║│a/data.zip                                    │
+║  └ readme.txt              1 ║│Name: data.zip                                │
+║  └ secret.txt           skip ║│Path: a/data.zip                              │
+║a/notes.txt                 2 ║│                                              │
+║▸ b/data.zip                3 ║│Findings (1)                                  │
+║b/notes.txt                 1 ║│                                              │
+║readme.txt                  1 ║│1.  Recommended to fix  IsValidName           │
+║repository                  1 ║│   File name 'data.zip' is too generic        │
+║results.csv                 1 ║│   names: Use descriptive file names, e.g.    │
+║results.csv                 1 ║│2024_lake_temperature.csv instead of data.csv.│
+║tables/big.xlsx          skip ║│                                              │
+║Repository                  1 ║│Members with findings or skips (2)            │
+║                              ║│                                              │
+║                              ║│1. readme.txt  1 finding                      │
 ╚══════════════════════════════╝└──────────────────────────────────────────────┘
 Scan complete: 12 files
 Tab pane  Enter details  ←→ view  ↑↓ move  F files  C checks  X summary  Q quit

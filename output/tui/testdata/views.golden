@@ -9,22 +9,20 @@ Metadata findings [::b]2[::-]  Skipped files [::b]4[::-]  Warnings [::b]3[::-]  
 == keys ==
 [yellow]Tab[-] pane  [yellow]Enter[-] details  [yellow]←→[-] view  [yellow]↑↓[-] move  [yellow]F[-] files  [yellow]C[-] checks  [yellow]X[-] summary  [yellow]Q[-] quit
 == list Files ==
-1 a/data.zip
-1 a/data.zip > readme.txt
-skip a/data.zip > secret.txt
-2 a/notes.txt
-1 b/data.zip
-1 b/data.zip > config/.env
-1 b/data.zip > readme.txt
-1 b/notes.txt
-1 readme.txt
-1 repository
->>> KNOWN FLAW: two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart.
-1 results.csv
-1 results.csv
-skip tables/big.xlsx
-1 Repository
-== Files 0: 1 a/data.zip ==
+▾ a/data.zip: 2
+  └ readme.txt: 1
+  └ secret.txt: skip
+a/notes.txt: 2
+▸ b/data.zip: 3
+b/notes.txt: 1
+readme.txt: 1
+repository: 1
+>>> KNOWN FLAW: two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart. Were both archives, and the second without a finding of its own, its members would be listed under the first: the report names a member's archive by its label.
+results.csv: 1
+results.csv: 1
+tables/big.xlsx: skip
+Repository: 1
+== Files 0: ▾ a/data.zip: 2 ==
 [yellow::b]a/data.zip[-::-]
 Name: data.zip
 Path: a/data.zip
@@ -34,7 +32,12 @@ Path: a/data.zip
 [aqua]1.[-] [black:aqua] Recommended to fix [-:-] [aqua]IsValidName[-]
    File name 'data.zip' is too generic
    [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
-== Files 1: 1 a/data.zip > readme.txt ==
+
+[green]Members with findings or skips (2)[-]
+
+[aqua]1.[-] readme.txt  [yellow]1 finding[-]
+[aqua]2.[-] secret.txt  [::d]skipped[::-]
+== Files 1:   └ readme.txt: 1 ==
 [yellow::b]a/data.zip > readme.txt[-::-]
 Name: readme.txt
 Path: readme.txt
@@ -45,7 +48,7 @@ Archive: a/data.zip
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'password' in line 1
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
-== Files 2: skip a/data.zip > secret.txt ==
+== Files 2:   └ secret.txt: skip ==
 [yellow::b]a/data.zip > secret.txt[-::-]
 Name: secret.txt
 Path: secret.txt
@@ -57,7 +60,7 @@ Archive: a/data.zip
 
 [aqua]1. IsFreeOfKeywords[-]
    Skipped content scan of archive member: member could not be read.
-== Files 3: 2 a/notes.txt ==
+== Files 3: a/notes.txt: 2 ==
 [yellow::b]a/notes.txt[-::-]
 Name: notes.txt
 Path: a/notes.txt
@@ -71,7 +74,7 @@ Path: a/notes.txt
 [aqua]2.[-] [black:aqua] Recommended to fix [-:-] [aqua]IsValidName[-]
    File name 'notes.txt' does not follow the naming convention
    [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
-== Files 4: 1 b/data.zip ==
+== Files 4: ▾ b/data.zip: 3 ==
 [yellow::b]b/data.zip[-::-]
 Name: data.zip
 Path: b/data.zip
@@ -81,7 +84,12 @@ Path: b/data.zip
 [aqua]1.[-] [black:aqua] Recommended to fix [-:-] [aqua]IsValidName[-]
    File name 'data.zip' is too generic
    [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
-== Files 5: 1 b/data.zip > config/.env ==
+
+[green]Members with findings or skips (2)[-]
+
+[aqua]1.[-] config/.env  [red]1 finding[-]
+[aqua]2.[-] readme.txt  [red]1 finding[-]
+== Files 5:   └ config/.env: 1 ==
 [yellow::b]b/data.zip > config/.env[-::-]
 Name: .env
 Path: config/.env
@@ -91,7 +99,7 @@ Archive: b/data.zip
 
 [aqua]1.[-] [black:red] Must fix [-:-] [aqua]IsFreeOfSecrets[-]
    Possible secret detected: generic-api-key (line 1)
-== Files 6: 1 b/data.zip > readme.txt ==
+== Files 6:   └ readme.txt: 1 ==
 [yellow::b]b/data.zip > readme.txt[-::-]
 Name: readme.txt
 Path: readme.txt
@@ -103,7 +111,7 @@ Archive: b/data.zip
    Found keyword 'token' in line 2
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
    [::d]keywords-strict: These words must never appear in a published file.[::-]
-== Files 7: 1 b/notes.txt ==
+== Files 7: b/notes.txt: 1 ==
 [yellow::b]b/notes.txt[-::-]
 Name: notes.txt
 Path: b/notes.txt
@@ -118,7 +126,7 @@ Path: b/notes.txt
 
 [aqua]1. IsFreeOfKeywords[-]
    Skipped content scan of file: file could not be read.
-== Files 8: 1 readme.txt ==
+== Files 8: readme.txt: 1 ==
 [yellow::b]readme.txt[-::-]
 Name: readme.txt
 Path: readme.txt
@@ -128,7 +136,7 @@ Path: readme.txt
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'todo' in line 5
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
-== Files 9: 1 repository ==
+== Files 9: repository: 1 ==
 [yellow::b]repository[-::-]
 Name: repository
 Path: repository
@@ -143,7 +151,7 @@ Path: repository
 
 [aqua]1. IsFreeOfKeywords[-]
    Binary file detected
-== Files 10: 1 results.csv ==
+== Files 10: results.csv: 1 ==
 [yellow::b]results.csv[-::-]
 Name: results.csv
 Path: results.csv
@@ -153,7 +161,7 @@ Path: results.csv
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'confidential' in line 4
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
-== Files 11: 1 results.csv ==
+== Files 11: results.csv: 1 ==
 [yellow::b]results.csv[-::-]
 Name: results.csv
 Path: results.csv
@@ -163,7 +171,7 @@ Path: results.csv
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'internal' in line 9
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
-== Files 12: skip tables/big.xlsx ==
+== Files 12: tables/big.xlsx: skip ==
 [yellow::b]tables/big.xlsx[-::-]
 Name: big.xlsx
 Path: tables/big.xlsx
@@ -177,7 +185,7 @@ Path: tables/big.xlsx
 
 [aqua]2. IsFreeOfSecrets[-]
    Skipped secrets scan of file: container could not be parsed.
-== Files 13: 1 Repository ==
+== Files 13: Repository: 1 ==
 [yellow::b]Repository[-::-]
 
 [green]Findings (1)[-]
@@ -191,18 +199,18 @@ Path: tables/big.xlsx
 [aqua]1. IsFreeOfSecrets[-]
    Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).
 == list Checks ==
-1 HasReadme
-7 IsFreeOfKeywords
-1 IsFreeOfSecrets
-4 IsValidName
-== Checks 0: 1 HasReadme ==
+HasReadme: 1
+IsFreeOfKeywords: 7
+IsFreeOfSecrets: 1
+IsValidName: 4
+== Checks 0: HasReadme: 1 ==
 [yellow::b]HasReadme[-::-]
 
 [green]Findings (1)[-]
 
 [aqua]1.[-] [black:red] Must fix [-:-] [aqua]Repository[-]
    No ReadMe file found in the package.
-== Checks 1: 7 IsFreeOfKeywords ==
+== Checks 1: IsFreeOfKeywords: 7 ==
 [yellow::b]IsFreeOfKeywords[-::-]
 
 [green]Findings (7)[-]
@@ -227,14 +235,14 @@ Path: tables/big.xlsx
 
 [aqua]7.[-] [black:yellow] Should fix [-:-] [aqua]results.csv[-]
    Found keyword 'internal' in line 9
-== Checks 2: 1 IsFreeOfSecrets ==
+== Checks 2: IsFreeOfSecrets: 1 ==
 [yellow::b]IsFreeOfSecrets[-::-]
 
 [green]Findings (1)[-]
 
 [aqua]1.[-] [black:red] Must fix [-:-] [aqua]b/data.zip > config/.env[-]
    Possible secret detected: generic-api-key (line 1)
-== Checks 3: 4 IsValidName ==
+== Checks 3: IsValidName: 4 ==
 [yellow::b]IsValidName[-::-]
 
 [green]Findings (4)[-]

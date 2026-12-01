@@ -1,0 +1,342 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+
+	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/output/report"
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+)
+
+// The Files list is the overview of the scan, after the step-by-step view on
+// the documentation's home page: one row per file with its number of
+// findings, the repository last. An archive's members are rows under it while
+// the cursor is on the archive or on one of them; every other archive is
+// folded to one row that counts its members' findings with its own.
+//
+// The report lists the files and members that have a finding or a skip, an
+// archive's members right after it. The list keeps one topRow per top-level
+// row and reads everything else from the report when a row is drawn.
+//
+// rows, the table's content, is here too; it also serves the Checks list.
+
+// topRow is a top-level row of the Files list: a file, or an archive with
+// its members.
+type topRow struct {
+	start    int32          // where its file, or its first member, is in data.Files
+	findings int32          // its findings and its members'
+	urgent   model.Priority // the most urgent of them
+}
+
+// startsRow reports whether files[i] starts a top-level row: a file does,
+// and a member after anything but its archive or another member of it. The
+// second is the first member of an archive with no finding of its own.
+func startsRow(files []report.Subject, i int) bool {
+	f := &files[i]
+	if f.Archive == "" || i == 0 {
+		return true
+	}
+	before := &files[i-1]
+	if before.Archive == "" {
+		return f.Archive != before.Path
+	}
+	return f.Archive != before.Archive
+}
+
+// indexLists finds the top-level rows of the report's files and the widest
+// count of both lists.
+func (a *App) indexLists() {
+	r := a.data
+	n := 0
+	for i := range r.Files {
+		if startsRow(r.Files, i) {
+			n++
+		}
+	}
+	a.tops = slices.Grow(a.tops[:0], n)
+	for i := range r.Files {
+		if startsRow(r.Files, i) {
+			a.tops = append(a.tops, topRow{start: int32(i)})
+		}
+		top := &a.tops[len(a.tops)-1]
+		top.findings += int32(len(r.Files[i].Findings))
+		top.urgent = mostUrgent(top.urgent, r.Files[i].Findings)
+	}
+	most := len(r.Repository.Findings)
+	for _, top := range a.tops {
+		most = max(most, int(top.findings))
+	}
+	a.digits[tabFiles] = len(strconv.Itoa(most))
+
+	most = 0
+	for _, check := range r.Checks {
+		most = max(most, check.Findings)
+	}
+	a.digits[tabChecks] = len(strconv.Itoa(most))
+}
+
+// listedFiles is the number of files, members and the repository in the
+// Files list, unfolded or not.
+func (a *App) listedFiles() int {
+	return len(a.data.Files) + a.repositoryRows()
+}
+
+// repositoryRows is the number of rows the repository has in the Files list:
+// one, the last, when it has a finding or a skip.
+func (a *App) repositoryRows() int {
+	if r := &a.data.Repository; len(r.Findings)+len(r.Skipped) > 0 {
+		return 1
+	}
+	return 0
+}
+
+// top is the top-level row g: its file, nil for an archive with no finding
+// of its own, and the archive's members.
+func (a *App) top(g int) (file *report.Subject, members []report.Subject) {
+	end := len(a.data.Files)
+	if g+1 < len(a.tops) {
+		end = int(a.tops[g+1].start)
+	}
+	members = a.data.Files[a.tops[g].start:end]
+	if members[0].Archive != "" {
+		return nil, members
+	}
+	return &members[0], members[1:]
+}
+
+// locate is the top-level row a list row belongs to, and which of its
+// members the row is: -1 for the top-level row itself.
+func (a *App) locate(row int) (g, member int) {
+	switch {
+	case a.archive < 0 || row <= a.archive:
+		return row, -1
+	case row <= a.archive+a.members:
+		return a.archive, row - a.archive - 1
+	default:
+		return row - a.members, -1
+	}
+}
+
+// unfold moves the cursor to row: the archive the row belongs to is unfolded,
+// the one unfolded before is folded. It returns where the row is afterwards.
+func (a *App) unfold(row int) int {
+	g, member := a.locate(row)
+	a.archive, a.members = -1, 0
+	if g < len(a.tops) {
+		if _, members := a.top(g); len(members) > 0 {
+			a.archive, a.members = g, len(members)
+		}
+	}
+	return g + member + 1
+}
+
+// fileRow is a row of the Files list: a file, an archive, a member or the
+// repository.
+type fileRow struct {
+	label    string
+	file     *report.Subject  // nil for the repository and an archive with no finding of its own
+	findings []report.Finding // its own
+	skips    []report.Skip
+	members  []report.Subject // an archive's
+	unfolded bool             // an archive's members are listed
+}
+
+// fileRow is the row of the Files list at row.
+func (a *App) fileRow(row int) fileRow {
+	g, member := a.locate(row)
+	if g == len(a.tops) {
+		return fileRow{label: repositoryLabel, findings: a.data.Repository.Findings, skips: a.data.Repository.Skipped}
+	}
+	file, members := a.top(g)
+	if member >= 0 {
+		file = &members[member]
+		return fileRow{label: report.Label(file.Archive, file.Path), file: file, findings: file.Findings, skips: file.Skipped}
+	}
+	if file == nil {
+		return fileRow{label: members[0].Archive, members: members, unfolded: g == a.archive}
+	}
+	return fileRow{label: file.Path, file: file, findings: file.Findings, skips: file.Skipped, members: members, unfolded: g == a.archive}
+}
+
+// listLabel is the row's label in the list: an archive with the mark of its
+// fold, a member under its archive by its path inside it.
+func (r *fileRow) listLabel() string {
+	switch {
+	case r.unfolded:
+		return "▾ " + safeText(r.label)
+	case len(r.members) > 0:
+		return "▸ " + safeText(r.label)
+	case r.file != nil && r.file.Archive != "":
+		return "  └ " + safeText(r.file.Path)
+	}
+	return safeText(r.label)
+}
+
+// count is the number of findings of the Files list's row and the most
+// urgent of their priorities; an archive's row counts its members' findings
+// too. A top-level row has both in its topRow: a draw does not walk the
+// members of the archives it shows.
+func (a *App) count(row int) (int, model.Priority) {
+	g, member := a.locate(row)
+	findings := a.data.Repository.Findings
+	switch {
+	case g == len(a.tops):
+	case member < 0:
+		return int(a.tops[g].findings), a.tops[g].urgent
+	default:
+		_, members := a.top(g)
+		findings = members[member].Findings
+	}
+	return len(findings), mostUrgent(model.PriorityNone, findings)
+}
+
+// mostUrgent is the most urgent priority of p and findings, none without
+// one.
+func mostUrgent(p model.Priority, findings []report.Finding) model.Priority {
+	for _, f := range findings {
+		if p == model.PriorityNone || f.Priority != model.PriorityNone && f.Priority < p {
+			p = f.Priority
+		}
+	}
+	return p
+}
+
+// rows is the list's content: the open tab's rows, read from the report when
+// a row is drawn. Nothing is kept per row.
+type rows struct {
+	tview.TableContentReadOnly
+	a *App
+}
+
+func (r rows) GetRowCount() int {
+	if r.a.tab == tabChecks {
+		return len(r.a.data.Checks)
+	}
+	return len(r.a.tops) + r.a.members + r.a.repositoryRows()
+}
+
+func (r rows) GetColumnCount() int { return 2 }
+
+// GetCell is a row's label, then its number of findings: a long label is cut
+// off, the number never. A file with skips alone says so.
+func (r rows) GetCell(row, column int) *tview.TableCell {
+	_, _, width, _ := r.a.list.GetInnerRect()
+	wordy := width >= wordyWidth
+	// The widest count the list can show: "skip" or the digits; with words
+	// " findings" after the digits, which is wider than "skipped".
+	countWidth := max(r.a.digits[r.a.tab], len("skip"))
+	if wordy {
+		countWidth = r.a.digits[r.a.tab] + len(" findings")
+	}
+
+	var (
+		label    string
+		findings int
+		priority model.Priority
+	)
+	if r.a.tab == tabChecks {
+		check := r.a.data.Checks[row]
+		label, findings = safeText(check.Check), check.Findings
+	} else {
+		if column == 0 {
+			f := r.a.fileRow(row)
+			label = f.listLabel()
+		} else {
+			findings, priority = r.a.count(row)
+		}
+	}
+	if column == 0 {
+		// The label leaves room for a blank, the count and the blank the
+		// table keeps after its last column.
+		return tview.NewTableCell(label).SetExpansion(1).SetMaxWidth(max(1, width-2-countWidth))
+	}
+	// The colour and the dimming are the cell's, not tags in its text: the
+	// table measures and parses every visible cell at every draw.
+	cell := tview.NewTableCell(strconv.Itoa(findings)).SetAlign(tview.AlignRight)
+	switch {
+	case findings == 0 && wordy:
+		return cell.SetText("skipped").SetAttributes(tcell.AttrDim)
+	case findings == 0:
+		return cell.SetText("skip").SetAttributes(tcell.AttrDim)
+	case findings == 1 && wordy:
+		cell.Text += " finding"
+	case wordy:
+		cell.Text += " findings"
+	}
+	if color := priorityColor(priority); color != "" {
+		cell.SetTextColor(tcell.GetColor(color))
+	}
+	return cell
+}
+
+// writeFile writes what pc found in the selected row of the Files list: its
+// findings, the checks that skipped it, and an archive's members. They are
+// the entries of one page: its cap counts them together.
+func (a *App) writeFile(p *page) {
+	row := a.row()
+	if row < 0 {
+		if a.data.Timestamp.IsZero() {
+			p.WriteString(none("No results yet."))
+		} else {
+			p.WriteString(none("No file has a finding or a skip."))
+		}
+		return
+	}
+	r := a.fileRow(row)
+	writeHeading(p, safeText(r.label))
+	if f := r.file; f != nil {
+		p.WriteString("Name: " + safeText(f.Name) + "\n")
+		p.WriteString("Path: " + safeText(f.Path) + "\n")
+		if f.Archive != "" {
+			p.WriteString("Archive: " + safeText(f.Archive) + "\n")
+		}
+	}
+	fmt.Fprintf(p, "\n[green]Findings (%d)[-]\n", len(r.findings))
+
+	// A rule's message is shown under the first finding that names the rule.
+	var shown map[string]bool
+	for i, finding := range r.findings {
+		if !p.next() {
+			continue
+		}
+		writeFinding(p, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
+		for _, rule := range finding.Rules {
+			msg := a.ruleMessage(rule)
+			if msg == "" || shown[rule] {
+				continue
+			}
+			if shown == nil {
+				shown = make(map[string]bool)
+			}
+			shown[rule] = true
+			p.WriteString("   [::d]" + safeText(rule+": "+msg) + "[::-]\n")
+		}
+	}
+
+	if len(r.skips) > 0 {
+		fmt.Fprintf(p, "\n[green]Skipped (%d)[-]\n", len(r.skips))
+	}
+	for i, skip := range r.skips {
+		if p.next() {
+			fmt.Fprintf(p, "\n[aqua]%d. %s[-]\n   %s\n", i+1, safeText(skip.Check), safeText(skip.Reason))
+		}
+	}
+
+	if len(r.members) > 0 {
+		fmt.Fprintf(p, "\n[green]Members with findings or skips (%d)[-]\n\n", len(r.members))
+	}
+	for i := range r.members {
+		if !p.next() {
+			continue
+		}
+		m := &r.members[i]
+		count := none("skipped")
+		if n := len(m.Findings); n > 0 {
+			count = priorityText(mostUrgent(model.PriorityNone, m.Findings), plural(n, "finding"))
+		}
+		fmt.Fprintf(p, "[aqua]%d.[-] %s  %s\n", i+1, safeText(m.Path), count)
+	}
+}

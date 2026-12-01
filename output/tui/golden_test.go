@@ -7,6 +7,7 @@ import (
 
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/outputtest"
+	"github.com/gdamore/tcell/v2"
 )
 
 // The TUI's texts for the shared fixture. Rewrite the goldens with
@@ -14,8 +15,9 @@ import (
 
 // tuiNotes name today's known flaws where the views golden shows them.
 var tuiNotes = []outputtest.Note{
-	{After: "== list Files ==", Contains: "1 results.csv",
-		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart."},
+	{After: "== list Files ==", Contains: "results.csv: 1",
+		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart. " +
+			"Were both archives, and the second without a finding of its own, its members would be listed under the first: the report names a member's archive by its label."},
 }
 
 // fixtureReport is what main.go hands the TUI: the fixture's report.
@@ -26,7 +28,8 @@ func fixtureReport() *report.Report {
 
 // TestViewsGolden pins the texts the view shows for the fixture at 80x24:
 // the progress line, the counts, the tab bar, the key hints, both lists, the
-// details of every row and every other tab. Texts keep their tview tags.
+// details of every row (every archive unfolded in turn) and every other tab.
+// Texts keep their tview tags.
 func TestViewsGolden(t *testing.T) {
 	a := newTestApp(fixtureReport())
 	var sb strings.Builder
@@ -45,11 +48,13 @@ func TestViewsGolden(t *testing.T) {
 			section("tab "+name, a.details.GetText(false))
 			continue
 		}
-		list := listRows(a)
-		section("list "+name, strings.Join(list, "\n"))
-		for i, row := range list {
-			a.list.Select(i, 0)
-			section(fmt.Sprintf("%s %d: %s", name, i, row), a.details.GetText(false))
+		section("list "+name, strings.Join(listRows(a), "\n"))
+		// Down the list: the Files list unfolds each archive the walk comes
+		// to and folds the one it leaves.
+		for i, row := 0, -1; row != a.sel[tab]; i++ {
+			row = a.sel[tab]
+			section(fmt.Sprintf("%s %d: %s", name, i, listRows(a)[row]), a.details.GetText(false))
+			press(a, tcell.KeyDown, 0)
 		}
 	}
 	outputtest.Golden(t, "testdata/views.golden", sb.String(), tuiNotes)

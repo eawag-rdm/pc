@@ -41,14 +41,20 @@ func view(t *testing.T, a *App, name string) string {
 	return a.details.GetText(true)
 }
 
-// listRows is the open list as shown, each row as "<count> <label>".
+// listRows is the open list as shown, each row as "<label>: <count>".
 func listRows(a *App) []string {
 	content := rows{a: a}
 	lines := make([]string, content.GetRowCount())
 	for i := range lines {
-		lines[i] = plain(content.GetCell(i, 0).Text) + " " + plain(content.GetCell(i, 1).Text)
+		lines[i] = plain(content.GetCell(i, 0).Text) + ": " + plain(content.GetCell(i, 1).Text)
 	}
 	return lines
+}
+
+// cellColor is the colour of a list cell's text.
+func cellColor(cell *tview.TableCell) tcell.Color {
+	color, _, _ := cell.Style.Decompose()
+	return color
 }
 
 // press sends the app one key the way the event loop does: to the app's own
@@ -360,7 +366,7 @@ func TestSkipsInTheFilesTab(t *testing.T) {
 		skipped(localFile("b.pdf"), "IsFreeOfSecrets", "no text"),
 		skipped(model.Repository{}, "IsFreeOfSecrets", "unnamed"),
 	}))
-	if got, want := strings.Join(listRows(app), "\n"), "1 a.pdf\nskip b.pdf\nskip Repository"; got != want {
+	if got, want := strings.Join(listRows(app), "\n"), "a.pdf: 1\nb.pdf: skip\nRepository: skip"; got != want {
 		t.Fatalf("list:\n%s\nwant:\n%s", got, want)
 	}
 	for row, want := range []string{
@@ -425,8 +431,8 @@ func TestCounts(t *testing.T) {
 }
 
 // TestSameNamedMembersStaySeparate pins the identity by path: two archives of
-// one name, each with a member of one name, give two entries, and each opens
-// its own findings.
+// one name, each with a member of one name, give two archives, and each
+// member opens its own findings.
 func TestSameNamedMembersStaySeparate(t *testing.T) {
 	zipA, zipB := localFile("a/data.zip"), localFile("b/data.zip")
 	app := newTestApp(buildReport([]model.Message{
@@ -434,23 +440,19 @@ func TestSameNamedMembersStaySeparate(t *testing.T) {
 		found(memberOf(zipB, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'token' in line 2"),
 	}, zipA, zipB))
 
-	want := []struct{ label, archive, has, hasNot string }{
-		{"1 a/data.zip > readme.txt", "a/data.zip", "'password'", "'token'"},
-		{"1 b/data.zip > readme.txt", "b/data.zip", "'token'", "'password'"},
-	}
-	list := listRows(app)
-	if len(list) != len(want) {
-		t.Fatalf("the list has %d rows, want %d", len(list), len(want))
-	}
-	for i, w := range want {
-		if list[i] != w.label {
-			t.Errorf("row %d is %q, want %q", i, list[i], w.label)
+	for _, w := range []struct{ list, archive, has, hasNot string }{
+		{"▾ a/data.zip: 1\n  └ readme.txt: 1\n▸ b/data.zip: 1", "a/data.zip", "'password'", "'token'"},
+		{"▸ a/data.zip: 1\n▾ b/data.zip: 1\n  └ readme.txt: 1", "b/data.zip", "'token'", "'password'"},
+	} {
+		if got := strings.Join(listRows(app), "\n"); got != w.list {
+			t.Errorf("list:\n%s\nwant:\n%s", got, w.list)
 		}
-		app.list.Select(i, 0)
+		press(app, tcell.KeyDown, 0) // to the member
 		got := app.details.GetText(true)
 		if !strings.Contains(got, "Archive: "+w.archive+"\n") || !strings.Contains(got, w.has) || strings.Contains(got, w.hasNot) {
-			t.Errorf("row %d shows the wrong findings:\n%s", i, got)
+			t.Errorf("the member of %s shows the wrong findings:\n%s", w.archive, got)
 		}
+		press(app, tcell.KeyDown, 0) // to the next archive
 	}
 }
 
@@ -463,8 +465,8 @@ func TestRepositoryApartFromFileNamedRepository(t *testing.T) {
 	}))
 	list := listRows(app)
 	for i, w := range []struct{ label, has, hasNot string }{
-		{"1 repository", "IsValidName", "HasReadme"},
-		{"1 Repository", "HasReadme", "IsValidName"},
+		{"repository: 1", "IsValidName", "HasReadme"},
+		{"Repository: 1", "HasReadme", "IsValidName"},
 	} {
 		if list[i] != w.label {
 			t.Errorf("row %d is %q, want %q", i, list[i], w.label)
@@ -476,7 +478,7 @@ func TestRepositoryApartFromFileNamedRepository(t *testing.T) {
 	}
 }
 
-// TestListCountInTheMostUrgentColour pins the list's first column: a file's
+// TestListCountInTheMostUrgentColour pins the list's count column: a file's
 // number of findings in the colour of its most urgent one.
 func TestListCountInTheMostUrgentColour(t *testing.T) {
 	file := localFile("notes.txt")
@@ -487,12 +489,12 @@ func TestListCountInTheMostUrgentColour(t *testing.T) {
 		"words": {Priority: model.PriorityRecommended},
 		"names": {Priority: model.PriorityMust},
 	}, testTime))
-	if got, want := (rows{a: app}).GetCell(0, 0).Text, "[red]2[-]"; got != want {
-		t.Errorf("count cell %q, want %q", got, want)
+	if cell := (rows{a: app}).GetCell(0, 1); cell.Text != "2" || cellColor(cell) != tcell.ColorRed {
+		t.Errorf("count cell %q in %v, want 2 in red", cell.Text, cellColor(cell))
 	}
 	app.open(tabChecks)
-	if got, want := (rows{a: app}).GetCell(0, 0).Text, "1"; got != want {
-		t.Errorf("a check's count cell %q, want %q", got, want)
+	if cell := (rows{a: app}).GetCell(0, 1); cell.Text != "1" || cellColor(cell) != tview.Styles.PrimaryTextColor {
+		t.Errorf("a check's count cell %q in %v, want 1 in the plain colour", cell.Text, cellColor(cell))
 	}
 }
 
@@ -519,6 +521,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 		{Level: model.DiagWarning, Message: taggedName, Timestamp: testStamp},
 	}
 	app := newTestApp(report.Build(msgs, diags, []model.File{archive}, []model.File{member}, nil, testTime))
+	app.list.Select(1, 0) // the member, under its archive
 
 	for name, want := range map[string]int{ // occurrences of taggedName on screen
 		"Files":    6, // label, path, archive, message, skip reason
@@ -563,8 +566,8 @@ func TestTaggedFileNameResolves(t *testing.T) {
 		found(localFile(taggedName), "IsValidName", "bad name"),
 	}))
 
-	if row := unbreak(listRows(app)[1]); row != "1 "+taggedName {
-		t.Errorf("list row shown as %q, want %q", row, "1 "+taggedName)
+	if row := unbreak(listRows(app)[1]); row != taggedName+": 1" {
+		t.Errorf("list row shown as %q, want %q", row, taggedName+": 1")
 	}
 
 	app.list.Select(1, 0)
@@ -579,7 +582,7 @@ func TestTaggedFileNameResolves(t *testing.T) {
 func TestTaggedCheckNameListed(t *testing.T) {
 	app := newTestApp(buildReport([]model.Message{found(localFile("x.txt"), taggedName, "m")}))
 	app.open(tabChecks)
-	if row := unbreak(listRows(app)[0]); row != "1 "+taggedName {
-		t.Errorf("checks list row shown as %q, want %q", row, "1 "+taggedName)
+	if row := unbreak(listRows(app)[0]); row != taggedName+": 1" {
+		t.Errorf("checks list row shown as %q, want %q", row, taggedName+": 1")
 	}
 }

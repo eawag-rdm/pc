@@ -132,7 +132,7 @@ func TestLayoutSizes(t *testing.T) {
 
 	t.Run("59 columns: one pane, the focused one", func(t *testing.T) {
 		lines := draw(t, a, 59, 24)
-		if panes := lineWith(lines, "╔ Files "); panes == "" || strings.Contains(panes, " Details ") || lineWith(lines, "1 a/data.zip") == "" {
+		if panes := lineWith(lines, "╔ Files "); panes == "" || strings.Contains(panes, " Details ") || lineWith(lines, "▾ a/data.zip") == "" {
 			t.Errorf("want the list alone, with its selected row:\n%s", strings.Join(lines, "\n"))
 		}
 		a.focus(true)

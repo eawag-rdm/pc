@@ -1,6 +1,7 @@
 // Package tui is pc's interactive terminal view. Its layout follows the HTML
-// report: the counts on top, then the views as tabs (the files first), a list
-// beside the details of the selected entry, and the progress line.
+// report: the counts on top, then the views as tabs, a list beside the details
+// of the selected entry, and the progress line. The first tab is the overview
+// of the files (files.go).
 package tui
 
 import (
@@ -24,9 +25,15 @@ import (
 // App is the terminal view of one scan. Its fields and widgets are touched
 // only on the event loop; the wait animation's fields say where they differ.
 type App struct {
-	app   *tview.Application
-	data  *report.Report
-	files []int // the Files list's rows: an index into data.Files, or repoEntry
+	app  *tview.Application
+	data *report.Report
+
+	// The Files list (files.go): the top-level rows, each where its file
+	// starts in data.Files, and the archive the cursor has unfolded.
+	tops    []topRow
+	archive int    // the unfolded archive, an index into tops; -1 without one
+	members int    // the number of its member rows
+	digits  [2]int // the digits of the largest count in the Files and the Checks list
 
 	// The widgets, top to bottom.
 	root        *tview.Flex
@@ -63,13 +70,11 @@ type App struct {
 	settleOnce sync.Once
 }
 
-// repoEntry is the repository's entry in App.files.
-const repoEntry = -1
-
 // The sizes the layout changes at.
 const (
 	twoPaneWidth  = 60 // narrower: one pane at a time, the focused one
 	maxListWidth  = 60
+	wordyWidth    = 40 // a list this wide says "2 findings", a narrower one "2"
 	roomyHeight   = 20 // lower: no border around the counts, no key hints
 	minInfoHeight = 12 // lower: no counts, a one-line tab bar
 )
@@ -79,6 +84,7 @@ func NewScanningApp() *App {
 	a := &App{
 		app:     tview.NewApplication(),
 		data:    &report.Report{}, // its zero timestamp reads "Scanning..."
+		archive: -1,
 		w:       80,
 		h:       24,
 		copy:    copyText,
@@ -90,11 +96,22 @@ func NewScanningApp() *App {
 	a.tabBar = tview.NewTextView().SetDynamicColors(true)
 	a.list = tview.NewTable().SetContent(rows{a: a}).SetSelectable(true, false)
 	a.list.SetSelectionChangedFunc(func(row, _ int) {
-		if row != a.sel[a.tab] {
-			a.sel[a.tab] = row
-			a.all = false
-			a.show()
+		if row == a.sel[a.tab] {
+			return
 		}
+		if a.tab == tabFiles {
+			asked := row
+			if row = a.unfold(asked); row != asked {
+				// An archive has folded above the row: the row keeps its
+				// place on screen.
+				offset, _ := a.list.GetOffset()
+				a.list.SetOffset(max(0, offset-(asked-row)), 0)
+			}
+		}
+		a.sel[a.tab] = row
+		a.all = false
+		a.show()
+		a.list.Select(row, 0) // where folding has moved the row
 	})
 	a.list.SetBorder(true).SetTitleAlign(tview.AlignLeft)
 	a.details = tview.NewTextView().SetDynamicColors(true)
@@ -425,17 +442,9 @@ func (a *App) showReport(r *report.Report) {
 	// The last frame said "Finalizing results..."; the report replaces it.
 	a.progressBar.SetText("[green]Scan complete:[-] " + plural(r.Summary.Files, "file"))
 
-	a.files = a.files[:0]
-	// As in the HTML report: what has a finding or a skip.
-	for i := range r.Files {
-		if f := &r.Files[i]; len(f.Findings)+len(f.Skipped) > 0 {
-			a.files = append(a.files, i)
-		}
-	}
-	if len(r.Repository.Findings)+len(r.Repository.Skipped) > 0 {
-		a.files = append(a.files, repoEntry)
-	}
+	a.indexLists()
 	a.sel = [2]int{}
+	a.unfold(0)
 	a.open(tabFiles)
 }
 
