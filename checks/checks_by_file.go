@@ -445,7 +445,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every
 	// caller but the one dispatch routine that fuses the two walks.
-	skips := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames}, func(m parsers.Member) bool {
+	skips := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk}, func(m parsers.Member) bool {
 		// Cancellation is observed per MEMBER: the member in progress finishes,
 		// the walk stops, and the messages (plus the walk's acknowledgements
 		// below) stand as partial results.
@@ -697,11 +697,13 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 		return nil, err
 	}
 	units := make([]unit, 0, len(sets))
+	var junkNames []string
 	for i, set := range sets {
 		disallowed, err := stringList(set, "disallowed_names", i)
 		if err != nil {
 			return nil, err
 		}
+		junkNames = append(junkNames, disallowed...)
 		units = append(units, unit{
 			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
 				return isValidNameCore(file, disallowed)
@@ -714,42 +716,35 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 		})
 	}
 	return &BoundRule{
-		Rule:  spec.Name,
-		Rules: []string{spec.Name},
-		units: units,
+		Rule:      spec.Name,
+		Rules:     []string{spec.Name},
+		units:     units,
+		junkNames: junkNames,
 	}, nil
 }
 
+// isValidNameCore judges a file or a folder by its own name, the last element
+// of its path; the folders above it are the junk test's (junk.go). A folder -
+// a collected directory, or an archive member named with its trailing
+// separator - gets one finding when its name equals or ends with a disallowed
+// name, and that finding says what the junk test did: the folder's contents
+// were left out. A file gets one finding per disallowed name it equals or
+// ends with.
 func isValidNameCore(file model.File, invalidFileNames []string) []model.Message {
-
-	var folders []string
-	var name string
-	var messages []model.Message
-
-	// A folder's own name is checked as a file's is (folderName).
-	name = folderName(file.Name)
-	// Check if the file name is a path and if it is, split it on either
-	// separator: an archive written on Windows may use '\'.
-	if strings.ContainsAny(name, "/\\") {
-		folders = strings.Split(strings.ReplaceAll(name, "\\", "/"), "/")
-		name = folders[len(folders)-1]
-		// remove the file name from the path
-		folders = folders[:len(folders)-1]
+	name := ownName(file.Name)
+	if file.IsDir || len(folderName(file.Name)) < len(file.Name) {
+		if !disallowedName(name, invalidFileNames) {
+			return nil
+		}
+		return []model.Message{{Content: "Folder has an invalid name: " + file.Name + ". Its contents were not checked.", Source: file}}
 	}
-
+	var messages []model.Message
 	for _, invalidFileName := range invalidFileNames {
 		// Check 'exact' match, then the suffix; both ignore case
 		if strings.EqualFold(name, invalidFileName) {
 			messages = append(messages, model.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
 		} else if parsers.HasSuffixFold(name, invalidFileName) {
 			messages = append(messages, model.Message{Content: "File has an invalid suffix: " + file.Name, Source: file})
-		}
-		if len(folders) > 0 {
-			for _, folder := range folders {
-				if strings.EqualFold(folder, invalidFileName) {
-					messages = append(messages, model.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
-				}
-			}
 		}
 	}
 	return messages

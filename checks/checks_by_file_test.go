@@ -534,8 +534,15 @@ func TestIsValidNameExtended(t *testing.T) {
 			expectedMessageCount: 1,
 		},
 		{
-			name:                 "Folder after a backslash",
+			// The folders above a file are the junk test's, not the file's.
+			name:                 "Folder above the file, after a backslash",
 			file:                 model.File{Name: `__pycache__\invalidfile.txt`},
+			disallowedNames:      []string{"__pycache__"},
+			expectedMessageCount: 0,
+		},
+		{
+			name:                 "Folder entry after a backslash",
+			file:                 model.File{Name: `src\__pycache__\`},
 			disallowedNames:      []string{"__pycache__"},
 			expectedMessageCount: 1,
 		},
@@ -543,7 +550,14 @@ func TestIsValidNameExtended(t *testing.T) {
 			name:                 "Folder in the file name",
 			file:                 model.File{Name: "__pycache__/invalidfile.txt"},
 			disallowedNames:      []string{"__pycache__", "invalidfile.txt", ".txt"},
-			expectedMessageCount: 3,
+			expectedMessageCount: 2,
+		},
+		{
+			// One finding however many names the folder matches.
+			name:                 "Folder entry matching twice",
+			file:                 model.File{Name: "proj/mypkg.egg-info/"},
+			disallowedNames:      []string{"mypkg.egg-info", ".egg-info"},
+			expectedMessageCount: 1,
 		},
 	}
 

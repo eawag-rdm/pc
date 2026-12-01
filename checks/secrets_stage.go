@@ -713,6 +713,9 @@ type scanInput struct {
 	// linkErr is the first error making the run's folder or linking an input
 	// in it, for the log: it is not the spool's failure.
 	linkErr error
+
+	// junk is the junk test the archive walks ask (Batch.junk); nil for none.
+	junk func(folder string) bool
 }
 
 // markLost counts in.files[i] as left unscanned by the temp directory's

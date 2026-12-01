@@ -171,7 +171,7 @@ func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAt
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
-	in := scanInput{run: batch.run, rs: batch.run.scanFor(attrs), logger: batch.logger}
+	in := scanInput{run: batch.run, rs: batch.run.scanFor(attrs), logger: batch.logger, junk: batch.junk}
 	return runSecretsScan(ctx, &in, repo, batch.limits, memberFilter)
 }
 
@@ -399,7 +399,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits
 	} else {
 		in.run.walks.Add(1)
 		a := in.run.newArchiveStage(&rec)
-		skips := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter}, func(m parsers.Member) bool {
+		skips := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk}, func(m parsers.Member) bool {
 			if ctx.Err() != nil {
 				return false
 			}

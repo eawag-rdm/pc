@@ -70,6 +70,12 @@ type Plan struct {
 	// rules is each enabled declared rule's own data, by rule name.
 	rules map[string]RuleInfo
 
+	// junkFiles and junkMembers decide which folders are junk - at the top
+	// level and inside archives - from the IsValidName rules of the file and
+	// the archive-file-list scope: what lies below a junk folder is left out
+	// of every check. nil finds no junk.
+	junkFiles, junkMembers *junkTest
+
 	// onBegin, when set, is handed every Session Begin starts: a test seam
 	// (export_test.go), set before the plan's first run.
 	onBegin func(*Session)
@@ -253,7 +259,21 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 		return nil, errors.Join(errs...)
 	}
 	plan.buildMemberAdmission()
+	plan.buildJunkTests()
 	return plan, nil
+}
+
+// buildJunkTests records the junk tests of the plan, and hands the archive
+// one to every entry's batch: every archive walk asks it.
+func (p *Plan) buildJunkTests() {
+	p.junkFiles = newJunkTest(p.scopes[ScopeFile])
+	p.junkMembers = newJunkTest(p.scopes[ScopeArchiveFileList])
+	junk := p.junkMembers.walkTest()
+	for _, entries := range p.scopes {
+		for i := range entries {
+			entries[i].Batch.junk = junk
+		}
+	}
 }
 
 // ruleScopes resolves the scopes a rule serves: the ones it names, or - through

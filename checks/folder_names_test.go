@@ -109,9 +109,15 @@ func TestNameChecksSeeFolderNames(t *testing.T) {
 		case strings.HasPrefix(a.Name, "backslash."):
 			folder = longFolder + "\\"
 		}
+		// A folder named with its separator is reported as a folder, its
+		// contents dropped; one stored without it reads as a file name.
+		valid := "Folder has an invalid name: " + folder + ". Its contents were not checked."
+		if !strings.HasSuffix(folder, "/") && !strings.HasSuffix(folder, "\\") {
+			valid = "File has an invalid suffix: " + folder
+		}
 		want := []string{
 			"IsFileNameTooLong " + folder + ": File name is too long.",
-			"IsValidName " + folder + ": File has an invalid suffix: " + folder,
+			"IsValidName " + folder + ": " + valid,
 		}
 		slices.Sort(got[a.Name])
 		if !slices.Equal(got[a.Name], want) {

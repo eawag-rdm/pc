@@ -529,7 +529,7 @@ func TestBindKeywordsMultipleParamSets(t *testing.T) {
 
 // TestBindValidNameMultipleParamSets is the same pin for the check that reads
 // no content: ONE rule carries N disallowed-name lists, and the file is matched
-// against every one of them. Only the first list forbids the folder and only
+// against every one of them. Only the first list forbids the name and only
 // the second the suffix, so a run that stops after one list reports one finding
 // instead of two.
 func TestBindValidNameMultipleParamSets(t *testing.T) {
@@ -538,14 +538,14 @@ func TestBindValidNameMultipleParamSets(t *testing.T) {
 	rule, err := def.Bind(config.RuleSpec{
 		Name: "multi", Check: "IsValidName", Enabled: true,
 		Params: []map[string]interface{}{
-			{"disallowed_names": []string{"__pycache__"}},
+			{"disallowed_names": []string{"notes.Rhistory"}},
 			{"disallowed_names": []string{".Rhistory"}},
 		},
 	}, general)
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
-	file := model.File{Name: "__pycache__/notes.Rhistory", Path: "__pycache__/notes.Rhistory"}
+	file := model.File{Name: "notes.Rhistory", Path: "notes.Rhistory"}
 	rules := []*BoundRule{rule}
 	msgs := def.RunFile(context.Background(), file, ScopeFile, mergedBatch(t, general, rules...), rules)
 	if len(msgs) != 2 {

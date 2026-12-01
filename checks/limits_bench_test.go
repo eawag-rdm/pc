@@ -165,13 +165,14 @@ func benchVenvZip(b *testing.B) model.File {
 // BenchmarkArchiveVenvZip runs the engine over benchVenvZip with the shipped
 // junk rule (IsValidName forbidding "venv") and the keyword rule.
 //
-//   - default: the default limits. The 20,101 entries exceed
-//     maxArchiveMemberCount (1000), so names and content are refused (the
-//     assertion pins both refusals); a junk-folder test that drops the venv/
-//     entries first changes that.
-//   - all-members: maxArchiveMemberCount raised over the entry count, so
-//     every entry is walked, name-checked and content-scanned - what
-//     dropping the folder would save.
+//   - default: the default limits. The junk test drops the 20,000 entries
+//     below venv/ before anything counts them, so the 101 left fit
+//     maxArchiveMemberCount (1000): the folder is reported once and nothing
+//     below it is listed or read (the assertion pins that).
+//   - no-junk: the same rule with venv excluded from its selector and
+//     maxArchiveMemberCount raised over the entry count, so nothing is junk
+//     and every entry is walked, name-checked and content-scanned - what
+//     dropping the folder saves.
 func BenchmarkArchiveVenvZip(b *testing.B) {
 	files := []model.File{benchVenvZip(b)}
 	junk := config.RuleSpec{Name: "IsValidName", Check: "IsValidName", Enabled: true, Params: []map[string]interface{}{
@@ -181,29 +182,26 @@ func BenchmarkArchiveVenvZip(b *testing.B) {
 	b.Run("default", func(b *testing.B) {
 		plan := benchLimitsPlan(b, config.GeneralConfig{}, true, junk, benchKeywordSpec())
 		res := benchRun(b, plan, files)
-		// Exactly the two refusals, and no finding of either rule.
-		var refused []string
+		requireNoSkips(b, res.Messages)
+		var found []string
 		for _, m := range res.Messages {
-			switch {
-			case m.Skipped && strings.Contains(m.Content, "member count exceeds maximum (1000)"):
-				refused = append(refused, m.TestName)
-			case m.Skipped:
-				b.Fatalf("unexpected skip: %s", m.Content)
-			case m.TestName == "IsValidName" || m.TestName == "IsFreeOfKeywords":
-				b.Fatalf("unexpected %s finding: %s", m.TestName, m.Content)
+			if m.TestName == "IsValidName" || m.TestName == "IsFreeOfKeywords" {
+				found = append(found, m.Content)
 			}
 		}
-		if want := []string{"ArchiveFileList", "IsFreeOfKeywords"}; !slices.Equal(refused, want) {
-			b.Fatalf("refusals by %v, want %v", refused, want)
+		if want := []string{"Folder has an invalid name: venv/. Its contents were not checked."}; !slices.Equal(found, want) {
+			b.Fatalf("findings %q, want %q - the junk test did not drop venv/", found, want)
 		}
 	})
-	b.Run("all-members", func(b *testing.B) {
-		plan := benchLimitsPlan(b, config.GeneralConfig{MaxArchiveMemberCount: 2 * benchVenvFiles}, true, junk, benchKeywordSpec())
+	b.Run("no-junk", func(b *testing.B) {
+		kept := junk
+		kept.Exclude = []string{`^venv$`}
+		plan := benchLimitsPlan(b, config.GeneralConfig{MaxArchiveMemberCount: 2 * benchVenvFiles}, true, kept, benchKeywordSpec())
 		res := benchRun(b, plan, files)
 		requireNoSkips(b, res.Messages)
-		// The venv/ entry and every file below it.
-		if got, want := countFindings(res.Messages, "IsValidName"), benchVenvFiles+1; got != want {
-			b.Fatalf("%d IsValidName findings, want %d - the junk rule did not see venv/", got, want)
+		// A file is judged by its own name: none below venv/ is junk.
+		if got := countFindings(res.Messages, "IsValidName"); got != 0 {
+			b.Fatalf("%d IsValidName findings, want 0 - venv/ was not excluded", got)
 		}
 	})
 }

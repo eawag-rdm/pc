@@ -25,7 +25,7 @@ The example findings on this page are the texts pc prints. Most come from the [d
 
 **Names in archives.** At `archive-file-list` scope a check sees the member's whole path inside the archive, for example `ctd/cast 02 copy.csv`. The character checks read the whole path, so a space in a folder name inside the archive is reported too. `IsFileNameTooLong` measures only the last part.
 
-**Folders.** When the local collector enters subfolders (`maxFolderDepth` of 1 or more), it also lists the folders themselves. The name checks run on them like on files.
+**Folders.** When the local collector enters subfolders (`maxFolderDepth` of 1 or more), it also lists the folders themselves. The name checks run on them like on files. A folder that [`IsValidName`](#isvalidname) reports is a junk folder: nothing below it is checked.
 
 ## HasOnlyASCII
 
@@ -97,11 +97,16 @@ This check needs a rule. A rule without `disallowed_names` loads but reports not
 |---|---|---|
 | `disallowed_names` | list of strings | Names that are not allowed. Literal strings, not patterns. |
 
-An entry is compared in three ways:
+A file or folder is judged by its own name, the last part of its path. An entry matches when:
 
-- The name **equals** the entry, without regard to case. `.rhistory` matches the entry `.Rhistory`.
-- The name **ends with** the entry, without regard to case. The entry `.pyc` matches `module.pyc` and `MODULE.PYC`, and the entry `.xls` matches `table.xls` but not `table.xlsx`.
-- For an archive member, a **folder in its path** equals the entry, without regard to case. The entry `__pycache__` matches the member `src/__pycache__/x.bin`. Both `/` and `\` separate folders.
+- the name **equals** the entry, without regard to case. `.rhistory` matches the entry `.Rhistory`.
+- the name **ends with** the entry, without regard to case. The entry `.pyc` matches `module.pyc` and `MODULE.PYC`, the entry `.xls` matches `table.xls` but not `table.xlsx`, and the entry `.egg-info` matches the folder `mypkg.egg-info/`.
+
+**Junk folders.** A folder that a rule reports, at the top level or inside an archive, is reported once, and nothing below it is checked: no name checks, no content scan, no secrets scan, and an archive in it is not opened. Its files do not count toward `maxArchiveMemberCount`; at the top level they still count toward the collector's `maxFileCount`. The folder has to be deleted anyway, and checking its contents would waste time. A junk folder inside a junk folder is not reported on its own.
+
+Only an enabled rule whose selector matches the folder does this. A rule that is switched off, excludes the folder, or runs only at the other scope (`file` for the top level, `archive-file-list` for archives) reports nothing for the folder and leaves its contents to the other checks. An `include` pattern written for file names, such as `\.py$`, does not match a folder.
+
+Inside an archive, a folder is a member whose name ends with `/` (or `\`). When an archive stores no entry for a junk folder, pc reports the folder at its first member. A file called `venv` is a file: it gets a normal finding and nothing is left out.
 
 ```toml
 [[rule]]
@@ -117,6 +122,8 @@ scripts/.Rhistory
   File or Folder has an invalid name: .Rhistory
 module.pyc
   File has an invalid suffix: module.pyc
+proj/__pycache__/
+  Folder has an invalid name: proj/__pycache__/. Its contents were not checked.
 ```
 
 ## IsFreeOfKeywords

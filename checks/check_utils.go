@@ -321,7 +321,7 @@ func archivePanicSkips(archiveFile model.File, entryLists ...[]PlanEntry) []mode
 func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, archiveFile model.File) []model.Message {
 	var messages []model.Message
 
-	fileList, stop, err := parsers.ReadArchiveFileList(archiveFile, lim, nil)
+	fileList, stop, err := parsers.ReadArchiveFileList(archiveFile, lim, junkOf(entries))
 	if err != nil {
 		sink.logger.FileWarningOf(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err))
@@ -630,6 +630,10 @@ func applyAllChecks(ctx context.Context, logger *model.Logger, plan *Plan, files
 	listChecks := sess.scope(ScopeArchiveFileList)
 	memberChecks := sess.scope(ScopeArchiveMember)
 	repositoryChecks := sess.scope(ScopeRepository)
+
+	// What lies below a junk folder is left out of every check, before
+	// anything else: the folder's own finding is all that is reported of it.
+	files = dropJunk(files, plan.junkFiles)
 
 	// The archives the two archive passes may not open, taken away from them
 	// once: both have to refuse the same ones, and one message stands for both.
