@@ -21,6 +21,9 @@ type Session struct {
 	scans  []*ruleScan  // one per secrets rule: scans[i] is the stage's gates[i]
 	logger *model.Logger
 	pool   *parsers.MemoryPool // the run's RAM pool for file content (design-limits 3.1)
+	// refused holds the archives over their type's package total, keyed by path:
+	// written by archiveTotals before any worker starts, read-only after.
+	refused map[string]bool
 
 	// extractions and walks count the top-level containers the run's checks
 	// extracted and the archives they walked, while the run has a secrets

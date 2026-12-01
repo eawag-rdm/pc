@@ -67,6 +67,7 @@ type sharedOpts struct {
 	secrets        bool
 	secretsExclude []string
 	maxFileSize    int64 // the secrets rule's own size cap; 0 = none
+	maxSizeZip     int64 // [general] maxSizeZip; 0 = default
 }
 
 func (o sharedOpts) String() string {
@@ -90,13 +91,15 @@ func sharedConfig(o sharedOpts) config.Config {
 	rules = append(rules,
 		config.RuleSpec{Name: "IsValidName", Check: "IsValidName", Enabled: true},
 		config.RuleSpec{Name: "HasReadme", Check: "HasReadme", Enabled: true})
-	return config.Config{General: sharedGeneral(), Rules: rules}
+	general := sharedGeneral()
+	general.MaxSizeZip = o.maxSizeZip
+	return config.Config{General: general, Rules: rules}
 }
 
 // sharedResult is what one run reported, per check, and its counters.
 type sharedResult struct {
-	keywords, secrets  []string
-	extractions, walks int64
+	keywords, secrets, totals []string
+	extractions, walks        int64
 }
 
 // render is one message as a comparable line: content, source, flags.
@@ -134,6 +137,8 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 			res.keywords = append(res.keywords, render(m))
 		case "IsFreeOfSecrets":
 			res.secrets = append(res.secrets, render(m))
+		case "ArchiveTotals":
+			res.totals = append(res.totals, render(m))
 		}
 	}
 	slices.Sort(res.keywords) // the file phase reports in completion order
@@ -159,6 +164,23 @@ func TestSharedArchiveWalks(t *testing.T) {
 	filtered := runShared(t, sharedOpts{keywords: true, keywordMember: []string{"inner"}, secrets: true}, files)
 	if filtered.walks != 4 {
 		t.Errorf("want 4 walks with a keyword member filter, got %d", filtered.walks)
+	}
+}
+
+// TestSharedPackageTotals: a zip over maxSizeZip is walked by neither content
+// check, with the keyword check or without, and one note says so.
+func TestSharedPackageTotals(t *testing.T) {
+	files := sharedFiles(t)
+	for _, o := range []sharedOpts{{secrets: true, maxSizeZip: 1}, {keywords: true, secrets: true, maxSizeZip: 1}} {
+		res := runShared(t, o, files)
+		if res.walks != 1 || len(res.totals) != 1 || !strings.Contains(res.totals[0], "| >data.zip |") {
+			t.Errorf("%v: want only tree.tar.gz walked and one note on data.zip, got %d walks, notes %q", o, res.walks, res.totals)
+		}
+		for _, line := range append(res.secrets, res.keywords...) {
+			if strings.Contains(line, "data.zip>") {
+				t.Errorf("%v: a member of the refused zip was scanned: %s", o, line)
+			}
+		}
 	}
 }
 

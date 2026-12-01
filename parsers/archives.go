@@ -331,6 +331,12 @@ func archiveKindOf(name string) archiveKind {
 	return archiveNone
 }
 
+// ArchiveKind names the archive format of a file name: "zip", "tar", "tar.gz",
+// "7z", or "" for none.
+func ArchiveKind(name string) string {
+	return [...]string{"", "zip", "tar", "tar.gz", "7z"}[archiveKindOf(name)]
+}
+
 func IsSupportedArchive(filePath string) bool {
 	return archiveKindOf(filePath) != archiveNone
 }

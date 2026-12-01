@@ -11,6 +11,9 @@ const (
 	defaultMaxArchiveMemberCount = 1000        // unpack candidates per archive
 	defaultMaxPDFFileSize        = 1024 * 1024 // PDF admission gate (bytes); larger PDFs are not read at all
 	defaultMaxPDFPages           = 10          // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
+
+	defaultMaxSizeZip, defaultMaxSize7z    = 5 << 30, 1 << 30 // package totals per archive type (bytes)
+	defaultMaxSizeTar, defaultMaxSizeTarGz = 5 << 30, 500 << 20
 )
 
 // Limits is the scan limits of [general], every default applied. Checks and
@@ -18,12 +21,15 @@ const (
 // verbatim and fails closed: a non-positive one admits nothing, never
 // "unlimited" (the zero Limits{} scans nothing).
 type Limits struct {
-	MaxFileSize           int64 // largest file, archive or member whose content is read (bytes)
+	MaxFileSize           int64 // largest file or member whose content is read (bytes)
 	MaxUnpackedSize       int64 // data unpacked from one archive (bytes)
 	MaxMemory             int64 // RAM pool for file content held at once, whole run (bytes)
 	MaxArchiveMemberCount int   // members per archive: unpack candidates for content, all entries for names
 	MaxPDFFileSize        int64 // largest PDF that is read (bytes)
 	MaxPDFPages           int   // longest PDF that is read (pages)
+
+	// Package totals: on-disk size of the archives of one type whose content is scanned (bytes).
+	MaxSizeZip, MaxSize7z, MaxSizeTar, MaxSizeTarGz int64
 }
 
 // Limits returns the scan limits with the documented defaults applied to every
@@ -38,6 +44,10 @@ func (g *GeneralConfig) Limits() Limits {
 		MaxArchiveMemberCount: orDefault(g.MaxArchiveMemberCount, defaultMaxArchiveMemberCount),
 		MaxPDFFileSize:        orDefault(g.MaxPDFFileSize, defaultMaxPDFFileSize),
 		MaxPDFPages:           orDefault(g.MaxPDFPages, defaultMaxPDFPages),
+		MaxSizeZip:            orDefault(g.MaxSizeZip, defaultMaxSizeZip),
+		MaxSize7z:             orDefault(g.MaxSize7z, defaultMaxSize7z),
+		MaxSizeTar:            orDefault(g.MaxSizeTar, defaultMaxSizeTar),
+		MaxSizeTarGz:          orDefault(g.MaxSizeTarGz, defaultMaxSizeTarGz),
 	}
 }
 

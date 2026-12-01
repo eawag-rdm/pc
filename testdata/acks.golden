@@ -79,11 +79,16 @@ names-corrupt	archive	cached	Skipped name checks of archive members: archive is 
 names-member-count	archive	cached	Skipped name checks of archive members: member count exceeds maximum (7).
 names-member-count-tar-gz	archive	cached	Skipped name checks of archive members: member count exceeds maximum (7).
 names-unpack-limit	archive	cached	Skipped name checks of archive members: unpacked data exceeds maxUnpackedSize (3000 bytes).
-names-oversize	archive	cached	Skipped name checks of archive members: archive larger than maxFileSize (1000 bytes).
 names-unreadable	archive	transient	Skipped name checks of archive members: archive could not be read.
 names-member-count-stopped	archive	cached	Stopped name checks of archive members: member count exceeds maximum (7); the names after that point were not checked.
 names-stopped	archive	cached	Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.
 names-stopped-transient	archive	transient	Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.
+
+# The package totals per archive type.
+totals-zip	archive	cached	Skipped content scan of archive: the zip archives of this package exceed maxSizeZip (1000 bytes) in total; member names were checked.
+totals-zip-no-names	archive	cached	Skipped content scan of archive: the zip archives of this package exceed maxSizeZip (1000 bytes) in total.
+totals-tar-gz	archive	cached	Skipped archive checks (member-name checks and content scan): the tar.gz archives of this package exceed maxSizeTarGz (1000 bytes) in total.
+totals-tar-gz-no-names	archive	cached	Skipped content scan of archive: the tar.gz archives of this package exceed maxSizeTarGz (1000 bytes) in total.
 
 # The table-of-contents check.
 readme-unreadable	file	cached	Skipped table-of-contents check: the ReadMe could not be read.

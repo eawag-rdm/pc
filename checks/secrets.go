@@ -193,9 +193,9 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	// Its last batch runs here: no later flush scans for it.
 	defer func() { rs.done = true }()
 
-	// The files the scan reads: oversized ones are acknowledged in one
-	// aggregate skip. The excluded paths are already gone - the rule's
-	// selector narrowed the file set before the check ran.
+	// The files the scan reads: oversized ones get one aggregate skip, an archive
+	// over its type's package total none (that step's note stands for it). The
+	// rule's selector already narrowed the file set.
 	//
 	// The size limit is measured on the archive CONTAINER as on any other file,
 	// before anything is extracted from it.
@@ -206,7 +206,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	for i, f := range repo.Files {
 		// A directory entry has no content of its own; handed to the scanner,
 		// it would scan the folder recursively, past pc's gates.
-		if f.IsDir {
+		if f.IsDir || in.run.refused[f.Path] {
 			continue
 		}
 		// The size on disk: a CKAN File.Size is resource metadata.

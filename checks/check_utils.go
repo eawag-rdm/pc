@@ -1,10 +1,11 @@
 package checks
 
 import (
+	"cmp"
 	"context"
-	"os"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
@@ -198,63 +199,52 @@ func applyFileChecks(ctx context.Context, sink *diagSink, entries []PlanEntry, f
 	return runItems(ctx, sink, workItems, max(2, runtime.GOMAXPROCS(0)), tick)
 }
 
-// refuseStreamListArchives takes the archives the two archive passes may not
-// open away from them: a stream-list archive over the content-scan cap, whose
-// member list cannot be had without decompressing its stream. It returns the
-// acknowledgements dispatch owes for them and the file set both passes run on -
-// files itself when nothing is refused, so the common case copies nothing. It
-// runs once, before either pass, because the two have to refuse the same
-// archives and only one message stands for both.
-//
-// The size comes from os.Stat, like the checks' content gates: a CKAN
-// File.Size is metadata. A stat error leaves the archive to the passes, whose
-// own reads report it. A cancelled run refuses nothing: the passes stop at their
-// own cancellation points.
-func refuseStreamListArchives(ctx context.Context, limit int64, listEntries, memberEntries []PlanEntry, files []model.File) ([]model.Message, []model.File) {
-	if ctx.Err() != nil {
-		return nil, files
-	}
-	var refusals []model.Message
-	var remaining []model.File // nil until the first refusal: no refusal, no copy
-	var scratch matchScratch
-	for i, file := range files {
-		refused := false
-		if file.IsArchive && parsers.IsStreamListArchive(file.Name) {
-			if info, err := os.Stat(file.Path); err == nil && info.Size() > limit {
-				refused = true
-			}
+// archiveTotals decides once, before any worker starts, which archives with
+// content work stay out: per type, first fit in RelPath order against the
+// type's package total, sizes from os.Stat (a stat error counts as 0).
+func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEntries []PlanEntry, files []model.File) ([]model.Message, map[string]bool) {
+	var counted []model.File
+	scratch := newMatchScratch(memberEntries, nil)
+	for _, f := range files {
+		kind := parsers.ArchiveKind(f.Name)
+		if f.IsArchive && kind != "" && (len(scratch.match(memberEntries, f)) > 0 ||
+			stage != nil && stage.admits(f) != nil || kind == "tar.gz" && len(listEntries) > 0) {
+			counted = append(counted, f)
 		}
-		if !refused {
-			if remaining != nil {
-				remaining = append(remaining, file)
-			}
+	}
+	slices.SortFunc(counted, func(a, b model.File) int {
+		return cmp.Or(strings.Compare(a.RelPath, b.RelPath), strings.Compare(a.Path, b.Path))
+	})
+	var notes []model.Message
+	var refused map[string]bool
+	sums := map[string]int64{}
+	for _, f := range counted {
+		kind := parsers.ArchiveKind(f.Name)
+		limit, key := packageTotal(lim, kind)
+		if size := model.FileSize(f.Path); sums[kind]+size <= limit {
+			sums[kind] += size
 			continue
 		}
-		if remaining == nil {
-			remaining = append(make([]model.File, 0, len(files)), files[:i]...)
-			// The container gate of the member pass: the refusal matches the
-			// container against the member-scope entries with the same rule
-			// matching that pass applies to it, so the two agree on the verdict
-			// and the message cannot claim a content scan the pass would never
-			// have scheduled.
-			scratch = newMatchScratch(memberEntries, nil)
+		if refused == nil {
+			refused = map[string]bool{}
 		}
-		// The same notes as for any other archive over the cap: the content
-		// scan's, from each member check that would have read it, and the name
-		// checks' of their own, as they lose the archive too.
-		for _, entry := range scratch.match(memberEntries, file) {
-			skip := oversizeSkip(file, "archive", limit)
-			skip.TestName = entry.Def.Name
-			refusals = append(refusals, skip)
-		}
-		if len(listEntries) > 0 {
-			refusals = append(refusals, archiveSizeSkipMessage(file, limit))
-		}
+		refused[f.Path] = true
+		notes = append(notes, archiveTotalSkip(f, kind, key, limit, len(listEntries) > 0))
 	}
-	if remaining == nil {
-		remaining = files
+	return notes, refused
+}
+
+// packageTotal is the package total of an archive kind and its key.
+func packageTotal(lim config.Limits, kind string) (int64, string) {
+	switch kind {
+	case "zip":
+		return lim.MaxSizeZip, "maxSizeZip"
+	case "7z":
+		return lim.MaxSize7z, "maxSize7z"
+	case "tar":
+		return lim.MaxSizeTar, "maxSizeTar"
 	}
-	return refusals, remaining
+	return lim.MaxSizeTarGz, "maxSizeTarGz"
 }
 
 func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, files []model.File) []model.Message {
@@ -645,9 +635,14 @@ func applyAllChecks(ctx context.Context, logger *model.Logger, plan *Plan, files
 	// anything else: the folder's own finding is all that is reported of it.
 	files = dropJunk(files, plan.junkFiles)
 
-	// The archives the two archive passes may not open, taken away from them
-	// once: both have to refuse the same ones, and one message stands for both.
-	refusals, remaining := refuseStreamListArchives(ctx, plan.limits.MaxFileSize, listChecks, memberChecks, files)
+	// The archives over their type's package total, decided before any worker
+	// starts: the member pass and the secrets scan leave them out.
+	refusals, refused := archiveTotals(plan.limits, sess.stage, listChecks, memberChecks, files)
+	sess.refused = refused
+	remaining := files
+	if refused != nil {
+		remaining = slices.DeleteFunc(slices.Clone(files), func(f model.File) bool { return refused[f.Path] })
+	}
 
 	// Progress counters, counted only when someone listens. Total is completed
 	// by begin below: the file phase's term counts WORK ITEMS (one per file)
@@ -690,7 +685,7 @@ func applyAllChecks(ctx context.Context, logger *model.Logger, plan *Plan, files
 		progress(model.Progress{Phase: model.PhaseArchiveFileList, Current: testsRun, Total: totalTests, Start: true})
 	}
 	messages = append(messages, refusals...)
-	messages = append(messages, applyChecksFilteredByFileOnArchiveFileList(ctx, sink, plan.limits, listChecks, remaining)...)
+	messages = append(messages, applyChecksFilteredByFileOnArchiveFileList(ctx, sink, plan.limits, listChecks, files)...)
 	testsRun += archives * len(listChecks)
 
 	if progress != nil {

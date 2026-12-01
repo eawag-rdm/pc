@@ -119,6 +119,8 @@ type GeneralConfig struct {
 	SummaryIntroText                 string // Introductory text shown at the top of the summary
 	SummaryMaxIssuesBeforeTruncation int    // Number of issues to show before truncating
 	SummaryMinGroupSizeForTruncation int    // Minimum group size to trigger truncation
+
+	MaxSizeZip, MaxSize7z, MaxSizeTar, MaxSizeTarGz int64 // Package totals per archive type (bytes)
 }
 
 // EffectiveMaxCores applies the documented default to non-positive values
@@ -277,6 +279,10 @@ func parseConfig(filename string) (*Config, error) {
 		add(tomlCount(s, generalData, "maxPDFPages", &c.General.MaxPDFPages))
 		add(tomlSize(s, generalData, "maxPDFFileSize", &c.General.MaxPDFFileSize))
 		add(tomlCount(s, generalData, "maxCores", &c.General.MaxCores))
+		add(tomlSize(s, generalData, "maxSizeZip", &c.General.MaxSizeZip))
+		add(tomlSize(s, generalData, "maxSize7z", &c.General.MaxSize7z))
+		add(tomlSize(s, generalData, "maxSizeTar", &c.General.MaxSizeTar))
+		add(tomlSize(s, generalData, "maxSizeTarGz", &c.General.MaxSizeTarGz))
 		add(tomlString(s, generalData, "summaryIntroText", &c.General.SummaryIntroText))
 		add(tomlCount(s, generalData, "summaryMaxIssuesBeforeTruncation", &c.General.SummaryMaxIssuesBeforeTruncation))
 		add(tomlCount(s, generalData, "summaryMinGroupSizeForTruncation", &c.General.SummaryMinGroupSizeForTruncation))
@@ -418,7 +424,7 @@ func parseConfig(filename string) (*Config, error) {
 var (
 	generalKeys = []string{
 		"maxFileSize", "maxUnpackedSize", "maxMemory", "maxArchiveMemberCount",
-		"maxPDFPages", "maxPDFFileSize", "maxCores",
+		"maxPDFPages", "maxPDFFileSize", "maxCores", "maxSizeZip", "maxSize7z", "maxSizeTar", "maxSizeTarGz",
 		"summaryIntroText", "summaryMaxIssuesBeforeTruncation", "summaryMinGroupSizeForTruncation",
 	}
 	serverKeys = []string{

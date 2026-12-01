@@ -313,6 +313,10 @@ func TestParseGeneralLimitKeys(t *testing.T) {
 			func(g *GeneralConfig) int64 { return g.Limits().MaxPDFFileSize }},
 		{"maxCores", 2, defaultMaxCores,
 			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxCores()) }},
+		{"maxSizeZip", 7, defaultMaxSizeZip, func(g *GeneralConfig) int64 { return g.Limits().MaxSizeZip }},
+		{"maxSize7z", 7, defaultMaxSize7z, func(g *GeneralConfig) int64 { return g.Limits().MaxSize7z }},
+		{"maxSizeTar", 7, defaultMaxSizeTar, func(g *GeneralConfig) int64 { return g.Limits().MaxSizeTar }},
+		{"maxSizeTarGz", 7, defaultMaxSizeTarGz, func(g *GeneralConfig) int64 { return g.Limits().MaxSizeTarGz }},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			load := func(line string) (*Config, error) {

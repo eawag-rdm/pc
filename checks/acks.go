@@ -129,6 +129,7 @@ func unpackLimit(limit int64) string {
 // archive's member list or an empty file set, and the server's.
 const (
 	archiveFileListCheck = "ArchiveFileList"
+	archiveTotalsCheck   = "ArchiveTotals"
 	filesPresentCheck    = "FilesPresent"
 	readabilityCheck     = "Readability"
 )
@@ -207,16 +208,19 @@ func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
 	return skip
 }
 
-// archiveSizeSkipMessage acknowledges the name checks of a stream-list archive
-// over the content-scan cap, whose member list cannot be had without
-// decompressing it. The content scan's note beside it is the one every
-// archive over the cap gets (oversizeSkip). It shares archiveWalkSkipMessage's
-// TestName: both are dispatch's word about one archive's member list, and
-// renderers group by it.
-func archiveSizeSkipMessage(archiveFile model.File, limit int64) model.Message {
-	reason := fmt.Sprintf("Skipped name checks of archive members: archive larger than maxFileSize (%d bytes).", limit)
-	skip := model.Skip(archiveFile, reason)
-	skip.TestName = archiveFileListCheck
+// archiveTotalSkip acknowledges an archive over its type's package total (archiveTotals);
+// names says name checks run. A tar.gz loses them too: listing it costs a decompression.
+func archiveTotalSkip(f model.File, kind, key string, limit int64, names bool) model.Message {
+	over := fmt.Sprintf("the %s archives of this package exceed %s (%d bytes) in total", kind, key, limit)
+	reason := "Skipped content scan of archive: " + over + "."
+	switch {
+	case names && kind == "tar.gz":
+		reason = "Skipped archive checks (member-name checks and content scan): " + over + "."
+	case names:
+		reason = "Skipped content scan of archive: " + over + "; member names were checked."
+	}
+	skip := model.Skip(f, reason)
+	skip.TestName = archiveTotalsCheck
 	return skip
 }
 

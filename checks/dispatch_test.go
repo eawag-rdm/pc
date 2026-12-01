@@ -2,6 +2,7 @@ package checks
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -402,23 +403,16 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 	}
 }
 
-// TestOversizedFileAcknowledgedOnce pins the content-scan size gates against
-// the dispatch that decides which of them a file meets: the file pass
-// acknowledges an over-cap plain file, the archive-member pass an over-cap
-// archive it may list cheaply, and dispatch itself the over-cap .tar.gz it
-// hands to neither archive pass - and no gate acknowledges a file twice. Only the
-// whole pipeline can pin it: the gates sit in three places, and which files
-// reach which is the dispatch's decision (IsArchive, and the listing cost of the
-// format), not the check's. A zip or tar that is no valid container also draws
-// the file-list pass's one corrupt-archive ack, cached.
+// TestOversizedFileAcknowledgedOnce pins the size gates against the dispatch
+// that decides which of them a file meets: the file pass acknowledges an
+// over-cap plain file, the package totals an archive - and no gate
+// acknowledges a file twice. A zip, tar or 7z over its total is still listed:
+// being no valid container, it draws the file-list pass's corrupt-archive ack.
 func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	dir := t.TempDir()
 	var files []model.File
-	for _, name := range []string{"data.zip", "data.tar", "data.tar.gz", "data.gz", "data.txt"} {
+	for _, name := range []string{"data.zip", "data.tar", "data.7z", "data.tar.gz", "data.gz", "data.txt"} {
 		path := filepath.Join(dir, name)
-		// Both gates read os.Stat before any reader opens the file, so the
-		// archives reach them without being valid containers. The file-list pass
-		// does open a zip or tar, so those two draw its corrupt-archive ack too.
 		testkit.WriteFile(t, path, []byte("password"))
 		files = append(files, model.ToFile(path, name, -1, ""))
 	}
@@ -429,16 +423,15 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 			{"keywords": []string{"password"}, "info": "found"},
 		},
 	}})
-	// A one-byte cap puts every fixture over the gate.
-	cfg.General.MaxFileSize = 1
+	// One-byte caps put every fixture over its gate.
+	g := cfg.General
+	g.MaxFileSize, g.MaxSizeZip, g.MaxSize7z, g.MaxSizeTar, g.MaxSizeTarGz = 1, 1, 1, 1, 1
 	plan := compilePlan(t, cfg)
 
 	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
 
 	// The unreadable archives draw unrelated findings and diagnostics; only the
-	// skip acknowledgements are this test's business - all three wordings of
-	// them, the content gates', dispatch's refusal of a tar.gz and the file-list
-	// pass's corrupt archive.
+	// skip acknowledgements are this test's business.
 	const corruptListAck = "Skipped name checks of archive members: archive is corrupt or not a valid archive."
 	acknowledged := map[string][]string{}
 	for _, m := range messages {
@@ -455,12 +448,11 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		acknowledged[src.Name] = append(acknowledged[src.Name], m.Content)
 	}
 	want := map[string][]string{
-		"data.zip": {"Skipped content scan of archive:", corruptListAck},
-		"data.tar": {"Skipped content scan of archive:", corruptListAck},
-		// Listing a tar.gz costs a decompression, so over the cap dispatch refuses
-		// the archive outright: the content scan's note is every archive's, and
-		// the member-name checks get one of their own.
-		"data.tar.gz": {"Skipped content scan of archive:", "Skipped name checks of archive members: archive larger"},
+		"data.zip": {"Skipped content scan of archive: the zip archives", corruptListAck},
+		"data.tar": {"Skipped content scan of archive: the tar archives", corruptListAck},
+		"data.7z":  {"Skipped content scan of archive: the 7z archives", corruptListAck},
+		// Listing a tar.gz costs a decompression: it loses its name checks too.
+		"data.tar.gz": {"Skipped archive checks (member-name checks and content scan): the tar.gz"},
 		// A bare .gz is no format the archive passes take: file scope owns it.
 		"data.gz":  {"Skipped content scan of file:"},
 		"data.txt": {"Skipped content scan of file:"},
@@ -501,30 +493,17 @@ func tarGzFixture(t *testing.T) model.File {
 }
 
 // TestOverCapTarGzRefusedByBothArchivePasses pins the refusal end to end: a
-// .tar.gz over the content-scan cap is opened by NEITHER archive pass - its
-// member list costs a decompression - so its member draws no finding and its
-// bytes no diagnostic, and it says so once per check: the content scan's note,
-// worded as for any archive over the cap, and the member-name checks' own. The
-// content note is there only when a member-scope rule had admitted the
-// container, the only case where a content scan was ever scheduled. The
-// refusal reaches no further than those two passes: the file and repository
-// passes keep the full file set (the repository-scope secret scan has its own
-// size gate).
+// .tar.gz over maxSizeTarGz is opened by NEITHER archive pass - its member
+// list costs a decompression - so its member draws no finding and its bytes no
+// diagnostic, and one note says so, whether a content scan or only the name
+// checks were scheduled.
 func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 	cases := []struct {
-		name    string
-		scope   []string
-		content bool
+		name  string
+		scope []string
 	}{
-		{
-			name:    "a member rule admits the container",
-			scope:   nil, // the keyword check's own scopes: file and archive-member
-			content: true,
-		},
-		{
-			name:  "the only keyword rule is file-scoped",
-			scope: []string{"file"},
-		},
+		{name: "a member rule admits the container"}, // the keyword check's own scopes: file and archive-member
+		{name: "the only keyword rule is file-scoped", scope: []string{"file"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -535,8 +514,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 					{"keywords": []string{"password"}, "info": "found"},
 				},
 			}})
-			// A one-byte cap puts the fixture over the gate.
-			cfg.General.MaxFileSize = 1
+			cfg.General.MaxSizeTarGz = 1
 			plan := compilePlan(t, cfg)
 
 			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
@@ -563,10 +541,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 					t.Errorf("neither archive pass may read it, yet a diagnostic reports on it: %s", d.Message)
 				}
 			}
-			want := []string{"ArchiveFileList: Skipped name checks of archive members: archive larger than maxFileSize (1 bytes)."}
-			if tc.content {
-				want = append([]string{"IsFreeOfKeywords: Skipped content scan of archive: larger than maxFileSize (1 bytes)."}, want...)
-			}
+			want := []string{"ArchiveTotals: Skipped archive checks (member-name checks and content scan): the tar.gz archives of this package exceed maxSizeTarGz (1 bytes) in total."}
 			var notes []string
 			for _, m := range got {
 				if !m.Skipped {
@@ -581,21 +556,51 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 	}
 }
 
-// TestRefuseStreamListArchivesNothingScheduled pins the third case of the
-// refusal, the one the end-to-end test cannot reach: when neither archive pass
-// had scheduled anything for the over-cap archive, no acknowledgement is owed
-// and none is emitted - and the archive is withheld from both passes all the
-// same.
-func TestRefuseStreamListArchivesNothingScheduled(t *testing.T) {
-	general := &config.GeneralConfig{MaxFileSize: 1}
-
-	refusals, remaining := refuseStreamListArchives(context.Background(), general.Limits().MaxFileSize, nil, nil, []model.File{tarGzFixture(t)})
-
-	if len(refusals) != 0 {
-		t.Errorf("nothing was scheduled for the archive, so nothing is owed an acknowledgement, got: %v", refusals)
+// TestArchiveTotals pins the package totals: per type, first fit in RelPath
+// order, a stat error counting 0; only archives with content work count, a
+// tar.gz also with name checks alone.
+func TestArchiveTotals(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string, size int) model.File {
+		path := filepath.Join(dir, name)
+		testkit.WriteFile(t, path, bytes.Repeat([]byte("x"), size))
+		return model.ToFile(path, name, -1, "")
 	}
-	if len(remaining) != 0 {
-		t.Errorf("the refused archive must be withheld from the archive passes even without a message, got: %v", remaining)
+	// c.zip is listed first but sorts after a and b; d.zip still fits after it.
+	files := []model.File{file("c.zip", 6), file("a.zip", 6), file("b.zip", 3), file("d.zip", 1), file("e.7z", 6),
+		file("f.tar.gz", 11), file("g.tar", 4), file("big.txt", 20), model.ToFile(filepath.Join(dir, "gone.zip"), "gone.zip", 0, "")}
+	lim := config.Limits{MaxSizeZip: 10, MaxSize7z: 5, MaxSizeTar: 3, MaxSizeTarGz: 10}
+	plan := compilePlan(t, fusedWalkConfig())
+	list, members := plan.scope(ScopeArchiveFileList), plan.scope(ScopeArchiveMember)
+	refusedNotes := func(notes []model.Message, refused map[string]bool) []string {
+		var got []string
+		for _, n := range notes {
+			src := n.Source.(model.File)
+			if !refused[src.Path] || n.TestName != "ArchiveTotals" {
+				t.Errorf("note %+v does not match the verdicts %v", n, refused)
+			}
+			got = append(got, src.Name+": "+strings.SplitN(n.Content, " exceed ", 2)[1])
+		}
+		if len(refused) != len(got) {
+			t.Errorf("%d verdicts, %d notes", len(refused), len(got))
+		}
+		return got
+	}
+
+	want := []string{"c.zip: maxSizeZip (10 bytes) in total; member names were checked.", "e.7z: maxSize7z (5 bytes) in total; member names were checked.",
+		"f.tar.gz: maxSizeTarGz (10 bytes) in total.", "g.tar: maxSizeTar (3 bytes) in total; member names were checked."}
+	if got := refusedNotes(archiveTotals(lim, nil, list, members, files)); !slices.Equal(got, want) {
+		t.Errorf("refused %q, want %q", got, want)
+	}
+	noNames := []string{"c.zip: maxSizeZip (10 bytes) in total.", "e.7z: maxSize7z (5 bytes) in total.", want[2], "g.tar: maxSizeTar (3 bytes) in total."}
+	if got := refusedNotes(archiveTotals(lim, nil, nil, members, files)); !slices.Equal(got, noNames) {
+		t.Errorf("no name checks: refused %q, want %q", got, noNames)
+	}
+	if got := refusedNotes(archiveTotals(lim, nil, list, nil, files)); !slices.Equal(got, want[2:3]) {
+		t.Errorf("name checks alone: refused %q, want %q", got, want[2:3])
+	}
+	if got := refusedNotes(archiveTotals(lim, nil, nil, nil, files)); got != nil {
+		t.Errorf("nothing scheduled: refused %q, want none", got)
 	}
 }
 
@@ -638,10 +643,8 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	}
 
 	cfg := fusedWalkConfig()
-	// At exactly the cap the archive is still walked: the refusal gate is
-	// strictly greater-than, in step with the content gate in
-	// checks/checks_by_file.go (fileInfo.Size() > cap).
-	cfg.General.MaxFileSize = info.Size()
+	// At exactly the package total the archive is still walked.
+	cfg.General.MaxSizeTarGz = info.Size()
 
 	messages, opens := runPipeline(t, cfg, []model.File{archive})
 
@@ -1256,7 +1259,7 @@ func TestFusedWalkRunsSeveralArchivesOnThePool(t *testing.T) {
 func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 	cfg := planConfig(nil)
 	cfg.Rules = []config.RuleSpec{asciiRule("list-dead", []string{"archive-file-list"}, "zzz-no-such-member")}
-	cfg.General.MaxFileSize = 1
+	cfg.General.MaxSizeTarGz, cfg.General.MaxSizeZip = 1, 1
 	plan := compilePlan(t, cfg)
 
 	run := func(file model.File) []model.Diagnostic {
@@ -1266,8 +1269,7 @@ func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 
 	// The refused archive leaves the scope unexercised: no verdict on its rules.
 	assertRuleDiags(t, run(tarGzFixture(t)), model.DiagWarning, 0, "list-dead")
-	// A zip of the same size is listed without decompressing anything, so it IS
-	// walked past the cap - and the very same rule is then reported dead.
+	// A zip over its total is still listed - and the very same rule is then reported dead.
 	zip := model.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "data.zip", -1, "")
 	assertRuleDiags(t, run(zip), model.DiagWarning, 1, "list-dead")
 }
