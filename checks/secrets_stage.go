@@ -57,12 +57,18 @@ func scanFileName(name string, extracted bool) string {
 // reach it on a forced exit.
 //
 // write is called from many workers at once. mu guards the bookkeeping only -
-// closed, werr, seq - and is never held across file I/O, so the workers do not
-// queue on one another's disk writes: a write takes its number and joins
-// writing under mu, then creates, fills and closes its own file outside it.
-// remove sets closed under mu, so no write starts after it, and waits for the
-// writes already started before it removes the directory: no file can appear
-// in it afterwards.
+// closed, werr, seq, the batch - and is never held across file I/O, so the
+// workers do not queue on one another's disk writes: a write takes its number
+// and joins writing under mu, then creates, fills and closes its own file
+// outside it. remove sets closed under mu, so no write starts after it, and
+// waits for the writes already started before it removes the directory: no
+// file can appear in it afterwards.
+//
+// The copies are kept in batches of at most budget bytes. A write that would
+// pass the budget first flushes: it waits for the writes in flight, hands the
+// copies written so far to flush, which scans them, and deletes them. The
+// writes that come meanwhile wait for the flush; the flush waits only for the
+// writes in flight, which wait for nothing but their file I/O.
 type spool struct {
 	mu     sync.Mutex // held for the bookkeeping of write, remove, failed and removed
 	closed bool       // set by remove: no write starts after it
@@ -72,12 +78,34 @@ type spool struct {
 	dir string // created by newSpool, 0o700; "" when it was not. Fixed after newSpool
 	err error  // why the directory could not be created. Fixed after newSpool
 
+	// The batch, under mu. budget and flush are fixed after newSpool.
+	budget   int64                                         // most bytes of copies kept at once; 0: no bound
+	flush    func(ctx context.Context, copies []spoolCopy) // scans a full batch; set with budget
+	used     int64                                         // bytes of the copies kept and of the writes in flight
+	inflight int                                           // writes counted in used and not yet ended
+	flushing bool                                          // a flush runs: no write starts
+	idle     sync.Cond                                     // on mu: inflight fell to 0, or a flush ended
+	live     map[string]spoolCopy                          // the copies kept, by path
+
 	writing    sync.WaitGroup // the writes started and not yet ended; remove waits for them
 	removeOnce sync.Once      // remove's work, once; a concurrent second remove waits for it
 	bufs       sync.Pool      // *bufio.Writer: one per write in flight, reused across writes
 
 	opened func() // a test hook: run by each write once its file is open
 }
+
+// spoolCopy is one copy the spool keeps: where, how large, and which secrets
+// rules of the run read it - wants[i] for the Session's scans[i]. Copies of one
+// file share one wants.
+type spoolCopy struct {
+	path  string
+	size  int64
+	wants []bool
+}
+
+// errCopyTooLarge refuses a copy larger than the spool's whole budget: it
+// could never be kept. Unlike a failed write it does not stop the spool.
+var errCopyTooLarge = errors.New("copy exceeds the temporary space")
 
 // errSpoolRemoved refuses a write after remove.
 var errSpoolRemoved = errors.New("temporary directory already removed")
@@ -94,12 +122,15 @@ var liveSpools struct {
 }
 
 // newSpool creates the directory, pc-secrets-* under $TMPDIR, and registers
-// it. A failure stays in the spool, which then refuses every write; the run
-// reports it. Once RemoveScanTempDirs has run it creates nothing and returns
-// a removed spool. The directory is created under liveSpools.mu, so none can
-// appear after RemoveScanTempDirs has looked.
-func newSpool() *spool {
-	s := &spool{}
+// it. budget bounds the bytes of the copies kept at once, and flush scans a
+// batch that reached it (see spool); a budget of 0 sets no bound. A failure
+// stays in the spool, which then refuses every write; the run reports it.
+// Once RemoveScanTempDirs has run it creates nothing and returns a removed
+// spool. The directory is created under liveSpools.mu, so none can appear
+// after RemoveScanTempDirs has looked.
+func newSpool(budget int64, flush func(context.Context, []spoolCopy)) *spool {
+	s := &spool{budget: budget, flush: flush}
+	s.idle.L = &s.mu
 	liveSpools.mu.Lock()
 	defer liveSpools.mu.Unlock()
 	if liveSpools.removed {
@@ -162,32 +193,42 @@ func (s *spool) removed() bool {
 
 // write is THE one writer of a temp file: it writes parts, separated by "\n",
 // to a new file named by the sequence number and name (a scanFileName), and
-// returns its path. The parts are written through a pooled buffer, never
-// joined into one copy. A file that could not be written in full is removed,
-// and the spool then refuses every later write with the first such error: the
-// cause - a full disk, most likely - would only fail them one by one. After
-// remove it writes nothing and returns errSpoolRemoved. Safe for concurrent
-// use; see spool.
-func (s *spool) write(name string, parts [][]byte) (string, error) {
+// returns its path. wants says which secrets rules read the copy. The parts
+// are written through a pooled buffer, never joined into one copy. A copy
+// larger than the budget is not written: errCopyTooLarge. One that would pass
+// the budget flushes the batch first (see spool), under ctx. A file that could
+// not be written in full is removed, and the spool then refuses every later
+// write with the first such error: the cause - a full disk, most likely - would
+// only fail them one by one. After remove it writes nothing and returns
+// errSpoolRemoved. Safe for concurrent use; see spool.
+func (s *spool) write(ctx context.Context, name string, parts [][]byte, wants []bool) (string, error) {
+	size := copySize(parts)
 	s.mu.Lock()
-	switch {
-	case s.closed:
-		s.mu.Unlock()
-		return "", errSpoolRemoved
-	case s.err != nil:
-		s.mu.Unlock()
-		return "", s.err
-	case s.werr != nil:
-		err := s.werr
-		s.mu.Unlock()
-		return "", err
-	case s.dir == "":
-		// Never a path relative to the working directory.
-		s.mu.Unlock()
-		return "", errors.New("no temporary directory")
+	for {
+		if err := s.refusal(); err != nil {
+			s.mu.Unlock()
+			return "", err
+		}
+		if s.budget <= 0 {
+			break
+		}
+		if size > s.budget {
+			s.mu.Unlock()
+			return "", errCopyTooLarge
+		}
+		if s.flushing {
+			s.idle.Wait()
+			continue
+		}
+		if s.used+size <= s.budget {
+			break
+		}
+		s.flushBatch(ctx)
 	}
 	n := s.seq
 	s.seq++
+	s.used += size
+	s.inflight++
 	s.writing.Add(1)
 	s.mu.Unlock()
 	defer s.writing.Done()
@@ -206,15 +247,103 @@ func (s *spool) write(name string, parts [][]byte) (string, error) {
 			os.Remove(p)
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inflight--; s.inflight == 0 {
+		s.idle.Broadcast()
+	}
 	if err != nil {
-		s.mu.Lock()
+		s.used -= size
 		if s.werr == nil {
 			s.werr = err
 		}
-		s.mu.Unlock()
 		return "", err
 	}
+	if s.live == nil {
+		s.live = make(map[string]spoolCopy)
+	}
+	s.live[p] = spoolCopy{path: p, size: size, wants: wants}
 	return p, nil
+}
+
+// copySize is the size of the copy write makes of parts.
+func copySize(parts [][]byte) int64 {
+	size := int64(max(len(parts)-1, 0)) // the separators
+	for _, part := range parts {
+		size += int64(len(part))
+	}
+	return size
+}
+
+// refusal is why the spool takes no write now, or nil. Called with mu held.
+func (s *spool) refusal() error {
+	switch {
+	case s.closed:
+		return errSpoolRemoved
+	case s.err != nil:
+		return s.err
+	case s.werr != nil:
+		return s.werr
+	case s.dir == "":
+		// Never a path relative to the working directory.
+		return errors.New("no temporary directory")
+	}
+	return nil
+}
+
+// flushBatch flushes, with mu held, released while flush runs: it waits for
+// the writes in flight, hands every copy kept to flush, deletes them and
+// counts their bytes free. No write starts while it runs. A copy that cannot
+// be deleted, tried twice, stops the spool, as a failed write does: its space
+// stays taken, so the budget could not be kept.
+func (s *spool) flushBatch(ctx context.Context) {
+	s.flushing = true
+	for s.inflight > 0 {
+		s.idle.Wait()
+	}
+	copies := make([]spoolCopy, 0, len(s.live))
+	for _, c := range s.live {
+		copies = append(copies, c)
+	}
+	clear(s.live)
+	s.mu.Unlock()
+	defer func() {
+		var freed int64
+		var rerr error
+		for _, c := range copies {
+			err := removeCopy(c.path)
+			if err != nil {
+				err = removeCopy(c.path)
+			}
+			if err == nil {
+				freed += c.size
+			} else if rerr == nil {
+				rerr = err
+			}
+		}
+		s.mu.Lock()
+		s.used -= freed
+		if rerr != nil && s.werr == nil {
+			s.werr = rerr
+		}
+		s.flushing = false
+		s.idle.Broadcast()
+		// A panic in the scan must not leave the spool locked or flushing:
+		// every write would wait for it for good.
+		if r := recover(); r != nil {
+			s.mu.Unlock()
+			panic(r)
+		}
+	}()
+	s.flush(ctx, copies)
+}
+
+// kept reports whether the copy at path is still kept: not yet flushed.
+func (s *spool) kept(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.live[path]
+	return ok
 }
 
 // scanDir creates a new, empty folder in the spool's directory for one
@@ -311,10 +440,19 @@ type stagedItem struct {
 // copies, and what reading it could not read in full, for the secrets check
 // to word as its own acknowledgements.
 type stagedFile struct {
-	items []stagedItem
-	skips []parsers.Skip
-	lost  bool // the spool's failure left it, or part of it, unscanned
-	done  bool // its walk or extraction finished, uncancelled; an unfinished record is not used
+	wants    []bool // the secrets rules that read it: a rule reads no other's record
+	items    []stagedItem
+	skips    []parsers.Skip
+	tooLarge []tooLarge // the copies not written for their size, in walk order
+	lost     bool       // the spool's failure left it, or part of it, unscanned
+	done     bool       // its walk or extraction finished, uncancelled; an unfinished record is not used
+}
+
+// tooLarge is a copy larger than the spool's budget, which was not written:
+// the member's, or the file's own text when member is "".
+type tooLarge struct {
+	member string
+	size   int64
 }
 
 // secretStage indexes the copies the run's checks staged for the secrets
@@ -344,23 +482,26 @@ type secretGate struct {
 	limit int64      // secretSizeLimit of the rule
 }
 
-// admits reports whether some secrets rule reads f, by the predicate its
-// repository phase applies before it stages a file: not a directory, admitted
-// by the rule's selector, and within its size limit - measured on disk, as
-// that phase measures it.
-func (st *secretStage) admits(f model.File) bool {
+// admits returns which secrets rules read f - wants[i] for gate i - by the
+// predicate its repository phase applies before it stages a file: not a
+// directory, admitted by the rule's selector, and within its size limit -
+// measured on disk, as that phase measures it. nil when none does.
+func (st *secretStage) admits(f model.File) (wants []bool) {
 	if f.IsDir || len(st.gates) == 0 {
-		return false
+		return nil
 	}
 	size := model.FileSize(f.Path)
 	var subjects gateSubjects
 	subjects.set(f)
 	for i := range st.gates {
 		if size <= st.gates[i].limit && st.gates[i].rule.match(&subjects) {
-			return true
+			if wants == nil {
+				wants = make([]bool, len(st.gates))
+			}
+			wants[i] = true
 		}
 	}
-	return false
+	return wants
 }
 
 // reserve inserts an empty record for path in index and returns it, for the
@@ -385,29 +526,39 @@ func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stage
 func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []parsers.Skip) {
 	s.extractions.Add(1)
 	st := s.stage
-	if batch.limits != st.limits || !st.admits(f) {
+	if batch.limits != st.limits {
+		return
+	}
+	wants := st.admits(f)
+	if wants == nil {
 		return
 	}
 	rec := st.reserve(st.files, f.Path)
 	if rec == nil {
 		return
 	}
-	s.writeText(rec, f, text, skips)
+	rec.wants = wants
+	s.writeText(ctx, rec, f, text, skips)
 	rec.done = ctx.Err() == nil
 }
 
-// writeText stages the text extracted from the top-level file f in rec: the
-// copy with the extraction's skips, the skips alone when there is no text,
-// and nothing but the loss when the spool has failed or the write fails - the
-// skips then speak of a scan that never happened.
-func (s *Session) writeText(rec *stagedFile, f model.File, text [][]byte, skips []parsers.Skip) {
+// writeText stages the text extracted from the top-level file f in rec, for
+// the secrets rules rec.wants names: the copy with the extraction's skips, the
+// skips alone when there is no text, and nothing but the loss when the spool
+// has failed or the write fails, or the copy's size when it is too large to be
+// written - the skips then speak of a scan that never happened.
+func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, skips []parsers.Skip) {
 	switch {
 	case s.spool.failed():
 		rec.lost = true
 	case len(text) == 0:
 		rec.skips = skips
 	default:
-		p, err := s.spool.write(scanFileName(f.Name, true), text)
+		p, err := s.spool.write(ctx, scanFileName(f.Name, true), text, rec.wants)
+		if errors.Is(err, errCopyTooLarge) {
+			rec.tooLarge = []tooLarge{{size: copySize(text)}}
+			return
+		}
 		if err != nil {
 			rec.lost = true
 			return
@@ -446,7 +597,8 @@ type archiveStage struct {
 	failSkips int
 }
 
-// newArchiveStage stages a walk into rec; it is called before the walk.
+// newArchiveStage stages a walk into rec, for the secrets rules rec.wants
+// names; it is called before the walk.
 func (s *Session) newArchiveStage(rec *stagedFile) *archiveStage {
 	return &archiveStage{run: s, rec: rec}
 }
@@ -460,13 +612,18 @@ func (s *Session) newArchiveStage(rec *stagedFile) *archiveStage {
 func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
 	s.walks.Add(1)
 	st := s.stage
-	if batch.limits != st.limits || !st.wantsAllMembers || (batch.admit != nil && !batch.admit.Unfiltered()) || !st.admits(f) {
+	if batch.limits != st.limits || !st.wantsAllMembers || (batch.admit != nil && !batch.admit.Unfiltered()) {
+		return nil
+	}
+	wants := st.admits(f)
+	if wants == nil {
 		return nil
 	}
 	rec := st.reserve(st.archives, f.Path)
 	if rec == nil {
 		return nil
 	}
+	rec.wants = wants
 	a := s.newArchiveStage(rec)
 	if s.spool.failed() {
 		rec.lost, a.stopped, a.whole = true, true, true
@@ -474,15 +631,20 @@ func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
 	return a
 }
 
-// add writes the member the walk has just handed over.
-func (a *archiveStage) add(m parsers.Member) {
+// add writes the member the walk has just handed over. A member too large
+// for the spool is passed over, and the staging goes on.
+func (a *archiveStage) add(ctx context.Context, m parsers.Member) {
 	if a.stopped {
 		return
 	}
 	if hook := a.run.stage.onMember; hook != nil {
 		hook()
 	}
-	p, err := a.run.spool.write(scanFileName(m.Name, m.Extracted), [][]byte{m.Content})
+	p, err := a.run.spool.write(ctx, scanFileName(m.Name, m.Extracted), [][]byte{m.Content}, a.rec.wants)
+	if errors.Is(err, errCopyTooLarge) {
+		a.rec.tooLarge = append(a.rec.tooLarge, tooLarge{member: m.Name, size: int64(len(m.Content))})
+		return
+	}
 	if err != nil {
 		a.stopped, a.rec.lost = true, true
 		a.failed, a.failSkips = m.Name, m.Skips
@@ -509,18 +671,35 @@ func (a *archiveStage) end(ctx context.Context, skips []parsers.Skip) {
 	default:
 		a.rec.skips = skips
 	}
+	if len(a.rec.tooLarge) > 0 {
+		// Their notes speak of a scan that never happened.
+		a.rec.skips = slices.DeleteFunc(slices.Clone(a.rec.skips), func(s parsers.Skip) bool {
+			return s.Level == parsers.SkipMember && slices.ContainsFunc(a.rec.tooLarge, func(t tooLarge) bool { return t.member == s.Member })
+		})
+	}
 	a.rec.done = ctx.Err() == nil
 }
 
-// scanInput is what one scanner run sees: files scanned where they are, and
-// copies written to the run's spool, in the order the scan staged them.
+// scanInput is what one rule's scan sees: files scanned where they are, and
+// copies written to the run's spool, in the order the scan staged them. The
+// copies an earlier batch scanned are gone from the spool; what that batch
+// found on them is taken over (takeEarlier), and the rest goes to the rule's
+// last batch, its scanner run in the repository phase.
 type scanInput struct {
 	run    *Session
+	rs     *ruleScan      // the rule's share of the run's batches
 	logger *model.Logger  // the run's diagnostics
 	files  []model.File   // the rule's files, in repository order: stagedItem.file indexes them
 	inputs []stagedItem   // what the scanner reads, in order
 	index  map[string]int // the path of each input -> its position in inputs
 	links  map[string]int // the path of each input's link in the run's folder -> its position in inputs
+
+	// found holds what the earlier batches found on the inputs, each finding
+	// naming the copy's path (in index).
+	found []secretFinding
+	// failed and timedOut hold the files a batch left unscanned because the
+	// scanner failed or its time ran out, by position in files.
+	failed, timedOut map[int32]struct{}
 
 	// lost holds what the temp directory's failure, or a failure making the
 	// run's folder or a link in it, left unscanned, by position in files:
@@ -545,15 +724,22 @@ func (in *scanInput) markLost(i int) {
 	in.lost[int32(i)] = struct{}{}
 }
 
-// lostMessage is the ONE acknowledgement of what in.lost holds; ok is false
-// when it holds nothing. It names one cause: the temp directory's that could
+// lostMessage is the ONE acknowledgement of what in.lost holds but in.failed
+// does not - a file counts once, for one cause; ok is false when that is
+// nothing. It names one cause: the temp directory's that could
 // not be created, else a failed copy write, else a failure making the run's
 // folder or a link in it, where nothing was copied. It is about the
 // repository and Transient: a retry may find the disk writable again, so the
 // result must not be cached. Its log line names no file, so the server adds
 // no per-file note.
 func (in *scanInput) lostMessage() (model.Message, bool) {
-	if len(in.lost) == 0 {
+	n := 0
+	for i := range in.lost {
+		if _, failed := in.failed[i]; !failed {
+			n++
+		}
+	}
+	if n == 0 {
 		return model.Message{}, false
 	}
 	sp := in.run.spool
@@ -567,16 +753,20 @@ func (in *scanInput) lostMessage() (model.Message, bool) {
 	default:
 		cause, err = "a temporary link could not be made", in.linkErr
 	}
-	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(len(in.lost)), err)
-	return secretsLostSkip(cause, len(in.lost)), true
+	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(n), err)
+	return secretsLostSkip(cause, n), true
 }
 
 // addStaged hands the scanner what the stage holds of in.files[i], a
 // top-level file or an archive, and returns its acknowledgements worded for
-// the secrets scan. ok is false when a copy of it is already in this input:
-// the file then shares its path with one staged before it, and is staged on
-// its own.
+// the secrets scan. ok is false when the record is not this rule's - the
+// earlier batches did not scan its copies for it - or a copy of it is already
+// in this input: the file then shares its path with one staged before it.
+// Either way it is staged on its own.
 func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok bool) {
+	if !in.rs.reads(rec.wants) {
+		return nil, false
+	}
 	for _, item := range rec.items {
 		if _, seen := in.index[item.path]; seen {
 			return nil, false
@@ -589,7 +779,11 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 		item.file = int32(i)
 		in.add(item)
 	}
-	return acks(secretsScan, in.files[i], rec.skips), true
+	msgs = acks(secretsScan, in.files[i], rec.skips)
+	for _, t := range rec.tooLarge {
+		msgs = append(msgs, secretsCopyTooLargeSkip(in.files[i], t.member, t.size, in.run.spool.budget))
+	}
+	return msgs, true
 }
 
 // addFile hands in.files[i] to the scanner where it is, by its absolute,
@@ -623,16 +817,28 @@ func (in *scanInput) add(item stagedItem) {
 }
 
 // folder makes the run's own folder, the one path the scanner is handed. It
-// holds a link to each input (linkInput). The spool's directory holds the
+// holds a link to each input not scanned yet (linkInput): a file scanned where
+// it is, and a copy the spool still keeps. The spool's directory holds the
 // copies of every secrets rule of the run, so it is never handed on itself: a
 // rule must not see the files of another. An input that cannot be linked -
 // a name clash, a path too long - is left out, and its file counted in
 // in.lost; the rest is scanned. When the folder itself cannot be made, every
-// file with an input is counted, and folder returns "".
+// file with an input to link is counted, and folder returns "". With nothing
+// to link it makes no folder and returns "".
 func (in *scanInput) folder() string {
+	var scan []int // positions in inputs
+	for pos, item := range in.inputs {
+		if item.inPlace || in.run.spool.kept(item.path) {
+			scan = append(scan, pos)
+		}
+	}
+	if len(scan) == 0 {
+		return ""
+	}
 	dir, err := in.run.spool.scanDir(func(dir string) {
-		in.links = make(map[string]int, len(in.inputs))
-		for pos, item := range in.inputs {
+		in.links = make(map[string]int, len(scan))
+		for _, pos := range scan {
+			item := in.inputs[pos]
 			link, err := linkInput(dir, item)
 			if err != nil {
 				in.linkFailed(int(item.file), err)
@@ -643,8 +849,8 @@ func (in *scanInput) folder() string {
 	})
 	if err != nil {
 		in.links = nil
-		for _, item := range in.inputs {
-			in.linkFailed(int(item.file), err)
+		for _, pos := range scan {
+			in.linkFailed(int(in.inputs[pos].file), err)
 		}
 		return ""
 	}
@@ -662,6 +868,8 @@ func (in *scanInput) linkFailed(i int, err error) {
 // Where the run's folder puts its inputs. Package variables, so a test can
 // take the other branch of each.
 var (
+	// removeCopy deletes a copy once a batch has scanned it.
+	removeCopy = os.Remove
 	// hardLink links a copy into the run's folder.
 	hardLink = os.Link
 	// linkInPlace links a file scanned where it is into the run's folder: a

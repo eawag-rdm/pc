@@ -176,7 +176,8 @@ func secretsAcks(t *testing.T, files []model.File, maxFileSize, maxContentScan i
 	attrs := &secretAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: maxFileSize, scanner: failingScanner{scanErr}}
 	limits := ackLimits
 	limits.MaxContentScanFileSize = maxContentScan
-	batch := &Batch{limits: limits, run: testRun(t, newSpool())}
+	batch := &Batch{limits: limits, run: testRun(t, newSpool(0, nil))}
+	batch.run.addScan(attrs)
 	msgs := isFreeOfSecrets(context.Background(), model.Repository{Files: files}, attrs, batch, nil)
 	return ackRun{msgs: msgs}
 }
@@ -187,7 +188,7 @@ func secretsAcksUnwritable(t *testing.T, files []model.File) ackRun {
 	t.Helper()
 	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(t.TempDir(), "missing")})}
 	attrs := &secretAttrs{timeoutSeconds: 5, maxProcs: 1, scanner: failingScanner{}}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, attrs, ackLimits, nil)
+	msgs := runScan(context.Background(), &in, model.Repository{Files: files}, attrs, ackLimits, nil)
 	return ackRun{msgs: msgs}
 }
 
@@ -340,7 +341,8 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		// timeoutSeconds is whole seconds, at least 1: this row takes a second.
 		file := writeAckFile(t, "a.txt", []byte("text\n"))
 		attrs := &secretAttrs{binary: "unused", timeoutSeconds: 1, maxProcs: 1, scanner: ctxScanner{}}
-		batch := &Batch{limits: ackLimits, run: testRun(t, newSpool())}
+		batch := &Batch{limits: ackLimits, run: testRun(t, newSpool(0, nil))}
+		batch.run.addScan(attrs)
 		return ackRun{msgs: isFreeOfSecrets(context.Background(), model.Repository{Files: []model.File{file}}, attrs, batch, nil)}
 	},
 	// What the parsers could not read, as the secrets check words it.
@@ -562,7 +564,7 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 	binary := []parsers.Skip{{Kind: parsers.SkipBinary, Level: parsers.SkipMember, Member: "raw/blob.bin"}}
 	for _, stopped := range []bool{false, true} {
 		var rec stagedFile
-		a := testRun(t, newSpool()).newArchiveStage(&rec)
+		a := testRun(t, newSpool(0, nil)).newArchiveStage(&rec)
 		if stopped {
 			a.stopped, a.failed, a.failSkips = true, "later.txt", 1
 		}

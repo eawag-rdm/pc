@@ -452,7 +452,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		if ctx.Err() != nil {
 			return false
 		}
-		batch.run.addMember(staging, m) // before any rule's gate: the scan wants every member
+		batch.run.addMember(ctx, staging, m) // before any rule's gate: the scan wants every member
 		fileName, fileContent := m.Name, m.Content
 
 		// The rules whose own gate admits THIS member: a unit runs when one of

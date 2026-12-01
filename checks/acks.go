@@ -281,6 +281,18 @@ func secretsLostSkip(cause string, lost int) model.Message {
 	return m
 }
 
+// secretsCopyTooLargeSkip acknowledges the top-level file f, or its archive
+// member when member is not "", whose copy for the secrets scan, size bytes,
+// exceeds the scan's temporary space, budget bytes: it was not written, so
+// not scanned. A verdict on the size alone, so not Transient.
+func secretsCopyTooLargeSkip(f model.File, member string, size, budget int64) model.Message {
+	subject, of := f, "file"
+	if member != "" {
+		subject, of = model.NewMember(f, member, size), "archive member"
+	}
+	return model.Skip(subject, fmt.Sprintf("Skipped secrets scan of %s: its copy (%d bytes) exceeds the temporary space of the secrets scan (%d bytes).", of, size, budget))
+}
+
 // tocOversizeSkip acknowledges a readme the table-of-contents check does not
 // read for its size, over limit.
 func tocOversizeSkip(readme model.File, size, limit int64) model.Message {

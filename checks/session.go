@@ -11,13 +11,15 @@ import (
 
 // Session is one analysis run over a Plan. It owns what a run creates and
 // must remove when it ends: the temp directory the secrets scan writes its
-// copies to, and the stage index of what is in it. Its batches carry the run's
-// diagnostics. The Plan stays immutable and shared; a Session is the run's
-// own.
+// copies to, the stage index of what is in it, and what the scans of its
+// batches found (secrets_batch.go). Its batches carry the run's diagnostics.
+// The Plan stays immutable and shared; a Session is the run's own.
 type Session struct {
 	scopes [numScopes][]PlanEntry
 	spool  *spool       // nil when no enabled rule writes temp copies
 	stage  *secretStage // likewise
+	scans  []*ruleScan  // one per secrets rule: scans[i] is the stage's gates[i]
+	logger *model.Logger
 
 	// extractions and walks count the top-level containers the run's checks
 	// extracted and the archives they walked, while the run has a secrets
@@ -32,11 +34,14 @@ type Session struct {
 // the run too. Every secrets rule of the run writes to that one directory.
 // Each Begin must be paired with an End.
 func (p *Plan) Begin(logger *model.Logger) *Session {
-	s := &Session{scopes: p.scopes}
+	s := &Session{scopes: p.scopes, logger: logger}
 	spools := p.spools()
 	if spools {
-		s.spool = newSpool()
 		s.stage = p.newSecretStage()
+		for _, g := range s.stage.gates {
+			s.addScan(g.rule.secrets)
+		}
+		s.spool = newSpool(p.spoolBudget(), s.flushBatch)
 	}
 	for sc, entries := range p.scopes {
 		if len(entries) == 0 {
@@ -120,12 +125,13 @@ func (s *Session) beginArchive(batch *Batch, f model.File) *archiveStage {
 	return s.stageArchive(batch, f)
 }
 
-// addMember stages the member the walk has just handed over.
-func (s *Session) addMember(a *archiveStage, m parsers.Member) {
+// addMember stages the member the walk has just handed over. A write that
+// fills the spool's budget scans the batch first, under ctx.
+func (s *Session) addMember(ctx context.Context, a *archiveStage, m parsers.Member) {
 	if a == nil {
 		return
 	}
-	a.add(m)
+	a.add(ctx, m)
 }
 
 // endArchive ends the staging when the walk stops, for whatever reason, with

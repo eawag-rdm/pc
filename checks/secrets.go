@@ -6,7 +6,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
@@ -29,7 +28,7 @@ type secretAttrs struct {
 	maxProcs       int
 	maxFileSize    int64 // the rule's own size cap; 0 = none, the [general] limits alone
 
-	scanner secretScanner // built at bind
+	scanner secretScanner // built at bind: what the run's batches scan with
 }
 
 // secretAttrsFrom reads the knobs and clamps maxProcs to general's maxCores: the
@@ -108,6 +107,7 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 		Rules:   []string{spec.Name},
 		secrets: &bound,
 		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message {
+			// &bound is the rule's secrets: the run finds the rule's batches by it.
 			return isFreeOfSecrets(ctx, repository, &bound, batch, sel)
 		},
 	}, nil
@@ -148,8 +148,10 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 }
 
 // isFreeOfSecrets scans file contents for secrets with the rule's scanner. It is
-// repository-scoped so the whole file set goes to one scanner invocation (the
-// scanner's startup cost is paid once, not per file).
+// repository-scoped so the file set goes to few scanner invocations (the
+// scanner's startup cost is paid once per batch, not per file): the copies
+// are scanned in batches that fit the run's temporary space, the rest in
+// this rule's last batch (secrets_batch.go).
 //
 // Size gating follows pc.toml exactly, enforced by pc rather than scanner
 // flags: top-level files larger than general.maxContentScanFileSize - or than
@@ -169,8 +171,8 @@ func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAt
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
-	in := scanInput{run: batch.run, logger: batch.logger}
-	return runSecretsScan(ctx, &in, repo, attrs, batch.limits, memberFilter)
+	in := scanInput{run: batch.run, rs: batch.run.scanFor(attrs), logger: batch.logger}
+	return runSecretsScan(ctx, &in, repo, batch.limits, memberFilter)
 }
 
 // secretSizeLimit is the size a file the secrets scan reads may have: the
@@ -183,9 +185,13 @@ func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
 	return maxContentScan, "maximum"
 }
 
-// runSecretsScan is isFreeOfSecrets over the scanner input in.
-func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, attrs *secretAttrs, limits config.Limits, memberFilter *config.Selector) []model.Message {
+// runSecretsScan is isFreeOfSecrets over the scanner input in, for the rule
+// in.rs.
+func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	var messages []model.Message
+	rs := in.rs
+	// Its last batch runs here: no later flush scans for it.
+	defer func() { rs.done = true }()
 
 	// The files the scan reads: oversized ones are acknowledged in one
 	// aggregate skip. The excluded paths are already gone - the rule's
@@ -193,7 +199,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, a
 	//
 	// The size limit is measured on the archive CONTAINER as on any other file,
 	// before anything is extracted from it.
-	sizeLimit, limitName := secretSizeLimit(*attrs, limits.MaxContentScanFileSize)
+	sizeLimit, limitName := secretSizeLimit(*rs.attrs, limits.MaxContentScanFileSize)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
 	oversized := 0
@@ -255,52 +261,72 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, a
 	}
 	var dir string
 	if len(in.inputs) > 0 && ctx.Err() == nil {
+		in.takeEarlier()
 		dir = in.folder()
 		if in.run.spool.removed() {
 			// As above.
 			return messages
 		}
 	}
-	if m, ok := in.lostMessage(); ok {
-		messages = append(messages, m)
+	if dir != "" {
+		defer os.RemoveAll(dir) // its links keep the copies' space taken
 	}
-
-	if dir == "" || ctx.Err() != nil {
+	// lost is the note on what the temp directory left unscanned, once the
+	// scans have said which files they failed: a file counts once.
+	lost := func() []model.Message {
+		if m, ok := in.lostMessage(); ok {
+			return []model.Message{m}
+		}
+		return nil
+	}
+	if ctx.Err() != nil {
 		return messages
 	}
 
-	// The scan's own timeout nests under the caller's ctx, so a cancelled
-	// request also cancels a running scanner; the timeout semantics stand.
-	scanCtx, cancel := context.WithTimeout(ctx, time.Duration(attrs.timeoutSeconds)*time.Second)
-	defer cancel()
-
-	findings, err := attrs.scanner.Scan(scanCtx, dir)
-	if err != nil {
-		if ctx.Err() != nil {
-			// The CALLER cancelled (not the scan's own timeout, which is still
-			// acknowledged below): a scan the caller stopped did not fail, so
-			// the messages collected so far stand, like every other ctx exit.
-			return messages
+	// The last batch: what the spool still keeps, and the files scanned where
+	// they are.
+	var findings []secretFinding
+	if dir != "" {
+		var timedOut bool
+		var err error
+		findings, timedOut, err = rs.scan(ctx, dir)
+		if err != nil {
+			if ctx.Err() != nil {
+				// The CALLER cancelled (not the scan's own timeout, which is
+				// still acknowledged below): a scan the caller stopped did not
+				// fail, so the messages collected so far stand, like every
+				// other ctx exit.
+				return messages
+			}
+			if in.run.spool.removed() {
+				// RemoveScanTempDirs took the folder from under the scanner:
+				// the process is on its way out, as above.
+				return messages
+			}
+			// The error can carry the scanner's stderr, which names server
+			// paths: it goes to the log, and the acknowledgement gets a fixed
+			// text.
+			rs.warn(in.logger, err)
+			reason, why := scannerFailedReason, lossFailed
+			if timedOut {
+				reason, why = scannerTimedOutReason, lossTimedOut
+			}
+			if !rs.flushed {
+				// The one batch: nothing was scanned. Transient for every
+				// failure - a timeout, a crash, a bad exit: a run that
+				// scanned nothing must not be cached as clean.
+				return append(append(messages, lost()...), unreadableSkip(model.Repository{}, reason, true))
+			}
+			findings = nil
+			for _, pos := range in.links {
+				in.leftUnscanned(why, in.inputs[pos].file)
+			}
 		}
-		if in.run.spool.removed() {
-			// RemoveScanTempDirs took the folder from under the scanner: the
-			// process is on its way out, as above.
-			return messages
-		}
-		// The error can carry the scanner's stderr, which names server paths:
-		// it goes to the log, and the acknowledgement gets a fixed text.
-		in.logger.Warning("IsFreeOfSecrets: %v", err)
-		reason := scannerFailedReason
-		if scanCtx.Err() == context.DeadlineExceeded {
-			reason = scannerTimedOutReason
-		}
-		// Transient for every failure - a timeout, a crash, a bad exit: a run
-		// that scanned nothing must not be cached as clean.
-		return append(messages, unreadableSkip(model.Repository{}, reason, true))
 	}
 
-	messages = append(messages, condenseSecretFindings(findings, in)...)
-	return messages
+	messages = append(messages, lost()...)
+	messages = append(messages, condenseSecretFindings(append(in.found, findings...), in)...)
+	return append(messages, in.unscannedMessages()...)
 }
 
 // stageFile hands the top-level file in.files[i] to the scanner and returns
@@ -343,8 +369,8 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 		return nil
 	}
 	in.run.extractions.Add(1)
-	var rec stagedFile
-	in.run.writeText(&rec, f, text, skips)
+	rec := stagedFile{wants: in.rs.own}
+	in.run.writeText(ctx, &rec, f, text, skips)
 	msgs, _ := in.addStaged(i, &rec) // its copy is new: never in the input yet
 	return msgs
 }
@@ -367,7 +393,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 // the top-level files were narrowed with.
 func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	archive := in.files[i]
-	var rec stagedFile
+	rec := stagedFile{wants: in.rs.own}
 	if in.run.spool.failed() {
 		rec.lost = true
 	} else {
@@ -377,7 +403,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits
 			if ctx.Err() != nil {
 				return false
 			}
-			a.add(m)
+			a.add(ctx, m)
 			return !a.stopped
 		})
 		a.end(ctx, skips)
@@ -422,6 +448,9 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Mes
 		if hits == nil {
 			hits = &fileHits{path: fd.Path, rules: map[string][]int{}}
 			if pos, ok := in.links[fd.Path]; ok {
+				hits.pos, hits.source = pos, in.source(pos)
+			} else if pos, ok := in.index[fd.Path]; ok {
+				// A copy an earlier batch scanned, named by its own path.
 				hits.pos, hits.source = pos, in.source(pos)
 			} else {
 				// Never name the path: it may be a temp copy, which means

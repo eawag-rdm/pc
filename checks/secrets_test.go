@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,30 +25,52 @@ import (
 // file. The orchestration tests run the secrets check through it, so they need
 // neither a scanner binary nor a shell.
 type goScanner struct {
-	report func(path string) []secretFinding // nil: no finding
-	err    error                             // returned by every run
+	report func(path string) []secretFinding        // nil: no finding
+	err    error                                    // returned by every run
+	hook   func(ctx context.Context, run int) error // when set, ends each run, numbered from 0, and may fail it
+	// perRule has the factory build a goScanner of its own for each rule,
+	// in rules by binary, with this one's report and hook.
+	perRule bool
 
 	// What bind built it with.
 	binary   string
 	maxProcs int
+	rules    map[string]*goScanner
 
-	// What the runs were handed.
+	// spool, when set, is measured at each run: the bytes of the copies its
+	// directory holds, in peaks, and its scan folders, in folders.
+	spool    *spool
+	peaks    []int64
+	folders  []int
+	mu       sync.Mutex // guards what the runs record
 	runs     int
 	dirs     []string          // each run's folder
 	paths    []string          // the files the runs read: a symlink's target for a symlink
 	contents map[string]string // the files among paths, read during the run
+	names    [][]string        // per run: the names of the files read, sorted, a copy's number cut
 }
+
+// copyNumber is the sequence number the spool puts before a copy's name.
+var copyNumber = regexp.MustCompile(`^[0-9]+_`)
 
 // Scan walks dir as betterleaks does: every regular file, and every symlink
 // to one, is read - its target for a symlink - and handed to report by the
 // path it is read at. A finding report returns for that path is named, as
 // betterleaks names it, by the path in dir the file was found through.
-func (s *goScanner) Scan(_ context.Context, dir string) ([]secretFinding, error) {
+func (s *goScanner) Scan(ctx context.Context, dir string) ([]secretFinding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := s.runs
 	s.runs++
 	s.dirs = append(s.dirs, dir)
 	if s.contents == nil {
 		s.contents = map[string]string{}
 	}
+	if s.spool != nil {
+		used, folders := spoolUsage(s.spool.dir)
+		s.peaks, s.folders = append(s.peaks, used), append(s.folders, folders)
+	}
+	var names []string
 	var out []secretFinding
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -63,6 +86,7 @@ func (s *goScanner) Scan(_ context.Context, dir string) ([]secretFinding, error)
 			return nil
 		}
 		s.paths = append(s.paths, read)
+		names = append(names, copyNumber.ReplaceAllString(filepath.Base(p), ""))
 		// Read now: a temp copy is gone once the check returns.
 		data, err := os.ReadFile(read)
 		if err != nil {
@@ -79,15 +103,32 @@ func (s *goScanner) Scan(_ context.Context, dir string) ([]secretFinding, error)
 		}
 		return nil
 	})
+	slices.Sort(names)
+	s.names = append(s.names, names)
 	if err != nil {
 		return nil, err
+	}
+	if s.hook != nil {
+		if err := s.hook(ctx, run); err != nil {
+			return nil, err
+		}
 	}
 	return out, s.err
 }
 
 // factory is the scannerFactory bind is handed: it records the binary and the
-// cap and returns the fake itself.
+// cap and returns the fake itself, or with perRule a new one for the rule.
 func (s *goScanner) factory(binary string, maxProcs int, _ bool) (secretScanner, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.perRule {
+		if s.rules == nil {
+			s.rules = map[string]*goScanner{}
+		}
+		r := &goScanner{report: s.report, hook: s.hook, binary: binary, maxProcs: maxProcs}
+		s.rules[binary] = r
+		return r, nil
+	}
 	s.binary, s.maxProcs = binary, maxProcs
 	return s, nil
 }
@@ -132,6 +173,21 @@ func testRun(t *testing.T, sp *spool) *Session {
 	s := &Session{spool: sp, stage: testStage()}
 	t.Cleanup(s.End)
 	return s
+}
+
+// testInput is the scanner input of a rule of its own over files, in a
+// testRun of sp.
+func testInput(t *testing.T, sp *spool, files ...model.File) scanInput {
+	t.Helper()
+	run := testRun(t, sp)
+	return scanInput{run: run, rs: run.addScan(&secretAttrs{}), files: files}
+}
+
+// runScan runs the secrets scan of the rule with attrs over repo in in's run,
+// with the rule added to the run first, as Begin adds the plan's.
+func runScan(ctx context.Context, in *scanInput, repo model.Repository, attrs *secretAttrs, limits config.Limits, memberFilter *config.Selector) []model.Message {
+	in.rs = in.run.addScan(attrs)
+	return runSecretsScan(ctx, in, repo, limits, memberFilter)
 }
 
 // testStage is an empty stage with gates, on a secrets side that wants every
@@ -416,7 +472,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 
 	// A temp dir that does not exist makes every write of a member fail.
-	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []model.File{archive}}
+	in := testInput(t, &spool{dir: filepath.Join(dir, "missing")}, archive)
 	// No lists in this config, so the scan's selector filters nothing.
 	messages := walkArchive(context.Background(), &in, 0, cfg.General.Limits(), nil)
 
@@ -611,7 +667,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 
 	// Cancelled once a member is staged: the walk stops there.
 	t.Run("mid-walk", func(t *testing.T) {
-		in := scanInput{run: testRun(t, newSpool()), files: []model.File{archive}}
+		in := testInput(t, newSpool(0, nil), archive)
 		copied := func() bool {
 			in.run.spool.mu.Lock()
 			defer in.run.spool.mu.Unlock()
@@ -740,13 +796,13 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	limits := secretsTestConfig(nil).General.Limits()
 	limits.MaxArchiveFileSize = 1000
 
-	written := scanInput{run: testRun(t, newSpool()), files: []model.File{file}}
+	written := testInput(t, newSpool(0, nil), file)
 	if msgs := stageFile(context.Background(), &written, 0, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
 		t.Fatalf("the fixture must note the truncation when the copy is written, got %v", msgs)
 	}
 
 	// A temp dir that does not exist makes the write of the copy fail.
-	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []model.File{file}}
+	in := testInput(t, &spool{dir: filepath.Join(dir, "missing")}, file)
 	if msgs := stageFile(context.Background(), &in, 0, limits); len(msgs) != 0 {
 		t.Errorf("no note may speak of text never scanned, got %v", msgs)
 	}
@@ -1374,11 +1430,11 @@ func TestIsFreeOfSecretsLinkFailure(t *testing.T) {
 		return os.Symlink(target, link)
 	}, os.Link)
 	t.Setenv("TMPDIR", t.TempDir())
-	sp := newSpool()
+	sp := newSpool(0, nil)
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
+	msgs := runScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 
 	want := "Secrets scan incomplete: a temporary link could not be made; 1 file was not scanned."
 	var got []string
@@ -1418,7 +1474,7 @@ func TestIsFreeOfSecretsRemovedWhileLinking(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	plain := filepath.Join(t.TempDir(), "plain.txt")
 	testkit.WriteFile(t, plain, []byte("token = abc\n"))
-	sp := newSpool()
+	sp := newSpool(0, nil)
 	removed := make(chan struct{})
 	setLinkers(t, func(target, link string) error {
 		// remove waits for the folder: it runs alongside, and the link fails
@@ -1432,7 +1488,7 @@ func TestIsFreeOfSecretsRemovedWhileLinking(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{model.ToFile(plain, "", -1, "")}}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
+	msgs := runScan(context.Background(), &in, model.Repository{Files: []model.File{model.ToFile(plain, "", -1, "")}}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 	<-removed
 	if len(msgs) != 0 || fake.runs != 0 {
 		t.Errorf("want no message and no scanner run, got %v over %v", msgs, fake.dirs)
@@ -1705,10 +1761,10 @@ func TestScanFileName(t *testing.T) {
 // the buffer is shared; the directory goes with remove.
 func TestSpoolWrite(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	s := newSpool()
+	s := newSpool(0, nil)
 	defer s.remove()
 	parts := [][]byte{[]byte("first"), nil, []byte(strings.Repeat("x", 100<<10)), []byte("last")}
-	p, err := s.write(scanFileName(strings.Repeat("n", 400), true), parts)
+	p, err := s.write(context.Background(), scanFileName(strings.Repeat("n", 400), true), parts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1719,7 +1775,7 @@ func TestSpoolWrite(t *testing.T) {
 	if want := strings.Join([]string{"first", "", strings.Repeat("x", 100<<10), "last"}, "\n"); string(got) != want {
 		t.Errorf("written %d bytes, want the %d of the joined parts", len(got), len(want))
 	}
-	q, err := s.write("same", [][]byte{[]byte("second")})
+	q, err := s.write(context.Background(), "same", [][]byte{[]byte("second")}, nil)
 	if err != nil || q == p {
 		t.Fatalf("a second write must get its own file: %q, %v", q, err)
 	}
@@ -1738,7 +1794,7 @@ func TestSpoolWrite(t *testing.T) {
 // are removed with the directory, and those after it are refused.
 func TestSpoolConcurrentWriters(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	s := newSpool()
+	s := newSpool(0, nil)
 	if s.err != nil {
 		t.Fatal(s.err)
 	}
@@ -1749,7 +1805,7 @@ func TestSpoolConcurrentWriters(t *testing.T) {
 		wg.Go(func() {
 			for i := range each {
 				body := fmt.Sprintf("worker %d write %d", w, i)
-				p, err := s.write("same.txt", [][]byte{[]byte(body), []byte("end")})
+				p, err := s.write(context.Background(), "same.txt", [][]byte{[]byte(body), []byte("end")}, nil)
 				if err != nil {
 					t.Errorf("write: %v", err)
 					return
@@ -1781,7 +1837,7 @@ func TestSpoolConcurrentWriters(t *testing.T) {
 		wg.Go(func() {
 			<-start
 			for {
-				if _, err := s.write("late.txt", [][]byte{[]byte("x")}); err != nil {
+				if _, err := s.write(context.Background(), "late.txt", [][]byte{[]byte("x")}, nil); err != nil {
 					if err != errSpoolRemoved {
 						t.Errorf("want errSpoolRemoved after remove, got %v", err)
 					}
@@ -1844,13 +1900,13 @@ func TestIsFreeOfSecretsFolderFailure(t *testing.T) {
 	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"a.txt", "token = a\n"}, {"b.txt", "token = b\n"}}...)
 	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(plain, "", -1, "")}
 
-	sp := newSpool()
+	sp := newSpool(0, nil)
 	// The two copies take numbers 0 and 1: the folder would be scan-2.
 	testkit.WriteFile(t, filepath.Join(sp.dir, "scan-2"), nil)
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
+	msgs := runScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 
 	if fake.runs != 0 {
 		t.Errorf("the scanner ran without its folder: %v", fake.dirs)
@@ -1895,13 +1951,13 @@ func TestIsFreeOfSecretsOneWriteFails(t *testing.T) {
 	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"a.txt", "token = a\n"}, {"b.txt", "token = b\n"}}...)
 	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(plain, "", -1, "")}
 
-	sp := newSpool()
+	sp := newSpool(0, nil)
 	// b.txt's copy takes number 1: a file of its name is in the way.
 	testkit.WriteFile(t, filepath.Join(sp.dir, "00001_b.txt"), nil)
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
+	msgs := runScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 
 	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned."
 	var got []string
@@ -1978,7 +2034,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			fake := &goScanner{}
 			limits := ackLimits
 			limits.MaxTotalArchiveMemory = 1 << 20 // room for the docx members under the OOXML budget
-			msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: tt.files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, limits, nil)
+			msgs := runScan(context.Background(), &in, model.Repository{Files: tt.files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, limits, nil)
 
 			if fake.runs != 0 {
 				t.Errorf("nothing was staged, yet the scanner ran over %v", fake.dirs)
@@ -2022,7 +2078,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 // it again.
 func TestSpoolStopsAfterFailedWrite(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	s := newSpool()
+	s := newSpool(0, nil)
 	if s.err != nil {
 		t.Fatal(s.err)
 	}
@@ -2030,14 +2086,14 @@ func TestSpoolStopsAfterFailedWrite(t *testing.T) {
 	if err := os.Remove(s.dir); err != nil {
 		t.Fatal(err)
 	}
-	_, first := s.write("a.txt", [][]byte{[]byte("a")})
+	_, first := s.write(context.Background(), "a.txt", [][]byte{[]byte("a")}, nil)
 	if first == nil || !s.failed() {
 		t.Fatalf("a write into a removed dir must fail, got %v", first)
 	}
 	if err := os.Mkdir(s.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.write("b.txt", [][]byte{[]byte("b")}); err != first {
+	if _, err := s.write(context.Background(), "b.txt", [][]byte{[]byte("b")}, nil); err != first {
 		t.Errorf("the next write must be refused with the first error, got %v", err)
 	}
 	if entries, _ := os.ReadDir(s.dir); len(entries) != 0 {
@@ -2050,12 +2106,12 @@ func TestSpoolStopsAfterFailedWrite(t *testing.T) {
 // nor a file, and a second remove is a no-op.
 func TestSpoolWriteAfterRemove(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	s := newSpool()
+	s := newSpool(0, nil)
 	if s.err != nil {
 		t.Fatal(s.err)
 	}
 	s.remove()
-	if _, err := s.write("a.txt", [][]byte{[]byte("a")}); err != errSpoolRemoved {
+	if _, err := s.write(context.Background(), "a.txt", [][]byte{[]byte("a")}, nil); err != errSpoolRemoved {
 		t.Errorf("want errSpoolRemoved, got %v", err)
 	}
 	if dirExists(s.dir) {
@@ -2088,7 +2144,7 @@ func TestCondenseSecretFindingsUnknownPath(t *testing.T) {
 // directory is left.
 func TestSpoolRemoveWaitsForWriteInFlight(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	s := newSpool()
+	s := newSpool(0, nil)
 	if s.err != nil {
 		t.Fatal(s.err)
 	}
@@ -2096,7 +2152,7 @@ func TestSpoolRemoveWaitsForWriteInFlight(t *testing.T) {
 	s.opened = func() { close(opened); <-release }
 	written := make(chan string)
 	go func() {
-		p, _ := s.write("a.txt", [][]byte{[]byte("a")})
+		p, _ := s.write(context.Background(), "a.txt", [][]byte{[]byte("a")}, nil)
 		written <- p
 	}()
 	<-opened
@@ -2158,7 +2214,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 			keywords = def.RunFile(context.Background(), zipFile, ScopeArchiveMember, &b, rules)
 		}
 		in := scanInput{run: sess}
-		secrets = runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{zipFile}}, &secretAttrs{timeoutSeconds: 5, scanner: &goScanner{}}, limits, nil)
+		secrets = runScan(context.Background(), &in, model.Repository{Files: []model.File{zipFile}}, &secretAttrs{timeoutSeconds: 5, scanner: &goScanner{}}, limits, nil)
 		if walks := sess.walks.Load(); walks != 1 {
 			t.Errorf("shared=%v: want the archive walked once, got %d walks", shared, walks)
 		}
