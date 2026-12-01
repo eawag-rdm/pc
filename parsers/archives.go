@@ -334,7 +334,17 @@ func archiveKindOf(name string) archiveKind {
 // ArchiveKind names the archive format of a file name: "zip", "tar", "tar.gz",
 // "7z", or "" for none.
 func ArchiveKind(name string) string {
-	return [...]string{"", "zip", "tar", "tar.gz", "7z"}[archiveKindOf(name)]
+	switch archiveKindOf(name) {
+	case archiveZip:
+		return "zip"
+	case archiveTar:
+		return "tar"
+	case archiveTarGz:
+		return "tar.gz"
+	case archive7z:
+		return "7z"
+	}
+	return ""
 }
 
 func IsSupportedArchive(filePath string) bool {
