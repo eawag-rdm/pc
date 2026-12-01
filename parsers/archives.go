@@ -34,7 +34,7 @@ func TarGzStreamOpens() int64 {
 }
 
 // readZipFileList reads the file list with archive display name
-func readZipFileList(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, SkipKind, error) {
+func readZipFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, SkipKind, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -45,8 +45,10 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int)
 		return nil, 0, err
 	}
 	// The end record's count first: archive/zip reads the whole central
-	// directory, O(entries) in memory, before len(reader.File) is known.
-	if n, ok := zipDeclaredEntries(f, info.Size()); ok && (maxMembers < 0 || n > uint64(maxMembers)) {
+	// directory, O(entries) in memory, before len(reader.File) is known. With
+	// a junk test the count is known only once the junk is left out, so the
+	// directory is read: the content walk reads it whole all the same.
+	if n, ok := zipDeclaredEntries(f, info.Size()); junk == nil && ok && (maxMembers < 0 || n > uint64(maxMembers)) {
 		return nil, SkipMemberCount, nil
 	}
 	reader, err := zip.NewReader(f, info.Size())
@@ -56,7 +58,7 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int)
 
 	// Still needed: the end record's count is only a lower bound (it may
 	// hold just the low 16 bits of the real count).
-	if len(reader.File) > maxMembers {
+	if junk == nil && len(reader.File) > maxMembers {
 		return nil, SkipMemberCount, nil
 	}
 
@@ -64,7 +66,10 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int)
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	fileList := make([]model.File, 0, len(reader.File))
 	for _, file := range reader.File {
-		fileList = append(fileList, model.NewMember(container, file.Name, file.FileInfo().Size()))
+		info := file.FileInfo()
+		if fileList = listMember(fileList, junk, container, file.Name, info.Size(), info.IsDir()); len(fileList) > maxMembers {
+			return nil, SkipMemberCount, nil
+		}
 	}
 	return fileList, 0, nil
 
@@ -143,7 +148,7 @@ func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, ok bool) {
 // would turn every seek into a full read). The member cap bounds entries, not
 // memory: a single tar.Next can still buffer a whole GNU sparse-1.0 map before
 // the cap is consulted.
-func readTarFileList(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, SkipKind, error) {
+func readTarFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, SkipKind, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -161,10 +166,9 @@ func readTarFileList(filePath string, archiveDisplayName string, maxMembers int)
 		if err != nil {
 			return nil, 0, err
 		}
-		if len(fileList) >= maxMembers {
+		if fileList = listMember(fileList, junk, container, header.Name, header.Size, header.Typeflag == tar.TypeDir); len(fileList) > maxMembers {
 			return nil, SkipMemberCount, nil
 		}
-		fileList = append(fileList, model.NewMember(container, header.Name, header.Size))
 	}
 	return fileList, 0, nil
 }
@@ -172,7 +176,7 @@ func readTarFileList(filePath string, archiveDisplayName string, maxMembers int)
 // readTarGzFileList reads the file list with archive display name, bounded by
 // maxMembers and, as the content walk is, by maxUnpacked
 // (config.Limits.MaxUnpackedSize).
-func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, maxUnpacked int64) ([]model.File, SkipKind, error) {
+func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, maxUnpacked int64, junk *junkFolders) ([]model.File, SkipKind, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -207,17 +211,16 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 		if !unpacked.fits(uint64(max(header.Size, 0))) {
 			return nil, SkipUnpackLimit, nil
 		}
-		if len(fileList) >= maxMembers {
+		if fileList = listMember(fileList, junk, container, header.Name, header.Size, header.Typeflag == tar.TypeDir); len(fileList) > maxMembers {
 			return nil, SkipMemberCount, nil
 		}
-		fileList = append(fileList, model.NewMember(container, header.Name, header.Size))
 	}
 	return fileList, 0, nil
 }
 
 // read7ZipFileList reads the file list with archive display
 // name.
-func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int) ([]model.File, SkipKind, error) {
+func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, SkipKind, error) {
 	r, err := open7z(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -225,17 +228,35 @@ func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int
 	defer r.Close()
 
 	// Header is already parsed: the count is one field read.
-	if len(r.File) > maxMembers {
+	if junk == nil && len(r.File) > maxMembers {
 		return nil, SkipMemberCount, nil
 	}
 
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	fileList := make([]model.File, 0, len(r.File))
 	for _, f := range r.File {
-		fileList = append(fileList, model.NewMember(container, f.Name, f.FileInfo().Size()))
+		info := f.FileInfo()
+		if fileList = listMember(fileList, junk, container, f.Name, info.Size(), info.IsDir()); len(fileList) > maxMembers {
+			return nil, SkipMemberCount, nil
+		}
 	}
 
 	return fileList, 0, nil
+}
+
+// listMember appends one member to an archive's list, through the junk test:
+// a member below a junk folder is left out, and the outermost junk folder is
+// listed once, at its first member where the archive stores no entry for it
+// before its contents.
+func listMember(list []model.File, junk *junkFolders, container model.File, name string, size int64, isDir bool) []model.File {
+	drop, folder := junk.visit(name, isDir)
+	if folder != "" {
+		list = append(list, model.NewMember(container, folder, 0))
+	}
+	if !drop {
+		list = append(list, model.NewMember(container, name, size))
+	}
+	return list
 }
 
 // open7z opens a 7z archive.
@@ -299,7 +320,7 @@ func IsStreamListArchive(filePath string) bool {
 
 // ReadArchiveFileList lists an archive's members for the name checks, under
 // lim; non-positive limits fail closed, never "unlimited". Every reader stops
-// at lim.MaxArchiveMemberCount counting ALL entries (directories included,
+// at lim.MaxArchiveMemberCount counting ALL listed entries (directories included,
 // unlike the content scan's unpack candidates), and tar.gz additionally bounds
 // decompressed bytes by lim.MaxUnpackedSize (tar.Next decompresses THROUGH
 // member bodies, so a member cap alone never stops a gzip bomb).
@@ -309,12 +330,17 @@ func IsStreamListArchive(filePath string) bool {
 // already scanned, this walk discards everything on purpose, so a partial
 // list can never be mistaken for a complete one. The caller must skip the
 // archive.
+// junk, when not nil, is the junk test of the walk (WalkRequest.Junk): the
+// members below a junk folder are not listed and do not count; the outermost
+// junk folder is listed once, at its first member where the archive stores
+// no entry for it before its contents. With a junk test a zip's member count
+// is known only after its central directory is read.
 // Every listed member carries the member path VERBATIM in Name and in RelPath -
 // a directory member keeps its trailing slash, and no reader normalizes it, so
 // one selector never sees two conventions. Every member is built by
 // model.NewMember, so the nameless member a crafted archive can hold is
 // listed with an empty Name and RelPath, never under the archive's own name.
-func ReadArchiveFileList(file model.File, lim config.Limits) ([]model.File, SkipKind, error) {
+func ReadArchiveFileList(file model.File, lim config.Limits, junk func(folder string) bool) ([]model.File, SkipKind, error) {
 	maxMembers := lim.MaxArchiveMemberCount
 	// Use DisplayName for archive reference (CKAN resource name or filename)
 	archiveDisplayName := file.GetDisplayName()
@@ -322,15 +348,16 @@ func ReadArchiveFileList(file model.File, lim config.Limits) ([]model.File, Skip
 		archiveDisplayName = path.Base(file.Path)
 	}
 
+	jf := newJunkFolders(junk)
 	switch archiveKindOf(file.Name) {
 	case archiveZip:
-		return readZipFileList(file.Path, archiveDisplayName, maxMembers)
+		return readZipFileList(file.Path, archiveDisplayName, maxMembers, jf)
 	case archiveTar:
-		return readTarFileList(file.Path, archiveDisplayName, maxMembers)
+		return readTarFileList(file.Path, archiveDisplayName, maxMembers, jf)
 	case archive7z:
-		return read7ZipFileList(file.Path, archiveDisplayName, maxMembers)
+		return read7ZipFileList(file.Path, archiveDisplayName, maxMembers, jf)
 	case archiveTarGz:
-		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, lim.MaxUnpackedSize)
+		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, lim.MaxUnpackedSize, jf)
 	default:
 		return []model.File{}, 0, nil
 	}

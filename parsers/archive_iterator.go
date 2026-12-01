@@ -106,6 +106,14 @@ type WalkRequest struct {
 	// name checks. Only the tar.gz walk fills it; nil - the hot path -
 	// collects nothing.
 	Names *model.ArchiveNameCollector
+
+	// Junk reports whether a folder, named by its member path up to and
+	// including its separator ("proj/venv/"), is junk: every member below it
+	// is left out before any other test - not listed, not counted, not read.
+	// The name collector gets the outermost junk folder once instead, as
+	// ReadArchiveFileList lists it. nil leaves every member in. It must be
+	// safe for concurrent use.
+	Junk func(folder string) bool
 }
 
 // WalkArchive hands the scannable members of one archive to yield, once each
@@ -140,6 +148,8 @@ type walker struct {
 	admit    *config.Selector
 	scratch  config.Scratch
 	baseName bool
+
+	junk *junkFolders // nil for no junk test
 
 	candidates int // tar family: unpack candidates (regular, size > 0, admitted) so far
 
@@ -176,7 +186,7 @@ func newWalker(ctx context.Context, logger *model.Logger, archive model.File, re
 	}
 	return &walker{ctx: ctx, logger: logger, archive: archive, lim: req.Limits, admit: admit,
 		baseName: admit != nil && admit.Subject() == config.SubjectName,
-		unpacked: unpackCount{limit: req.Limits.MaxUnpackedSize}}
+		unpacked: unpackCount{limit: req.Limits.MaxUnpackedSize}, junk: newJunkFolders(req.Junk)}
 }
 
 func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool) {
@@ -312,6 +322,13 @@ func (w *walker) admitMember(memberPath string) bool {
 	return w.admit.MatchScratch(&w.scratch)
 }
 
+// isJunk reports whether a member lies below a junk folder. A folder's own
+// entry is not junk, but no walk reads a folder.
+func (w *walker) isJunk(name string) bool {
+	junk, _ := w.junk.visit(name, false)
+	return junk
+}
+
 // gate runs an admitted candidate through the nameless and size gates, in
 // that order, and records the skip of a member it turns away. A member with
 // an empty name is not scanned: a finding in it could not say where it is.
@@ -407,15 +424,22 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		}
 		headerSeen = true
 
-		// Every header, before any admission gate: the name checks see the
-		// directories and the zero-size members too. The File is built as
-		// readTarGzFileList builds it, so the fused walk and the
+		// Every header but the junk, before any admission gate: the name
+		// checks see the directories and the zero-size members too. The File is
+		// built as readTarGzFileList builds it, so the fused walk and the
 		// standalone file list hand the name checks identical input - except for
 		// ArchiveName, which is the archive's Name here and its DISPLAY name
 		// there, and which dispatch rewrites on the collected members before
 		// running any check over them.
+		junk, folder := w.junk.visit(header.Name, header.Typeflag == tar.TypeDir)
 		if w.names != nil {
-			w.names.Note(model.NewMember(model.File{Path: w.archive.Path, Name: w.archive.Name}, header.Name, header.Size))
+			container := model.File{Path: w.archive.Path, Name: w.archive.Name}
+			if folder != "" {
+				w.names.Note(model.NewMember(container, folder, 0))
+			}
+			if !junk {
+				w.names.Note(model.NewMember(container, header.Name, header.Size))
+			}
 		}
 
 		// tar.gz: stop before decompressing a member that would pass
@@ -429,9 +453,10 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 			return
 		}
 
-		// Ack precedence: name filter (silent) -> nameless -> size -> unpack limit.
-		// Members the check excludes by name get no acknowledgements at all.
-		if header.Typeflag == tar.TypeDir || header.Size <= 0 || !w.admitMember(header.Name) {
+		// Ack precedence: junk, name filter (both silent) -> nameless -> size
+		// -> unpack limit. Members the check excludes by name get no
+		// acknowledgements at all.
+		if junk || header.Typeflag == tar.TypeDir || header.Size <= 0 || !w.admitMember(header.Name) {
 			continue
 		}
 		// Candidates count toward the member limit whether or not they end up
@@ -476,7 +501,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 	count := 0
 	for _, f := range files {
 		name, size := meta(f)
-		if size == 0 || strings.HasSuffix(name, "/") || !w.admitMember(name) {
+		if w.isJunk(name) || size == 0 || strings.HasSuffix(name, "/") || !w.admitMember(name) {
 			continue
 		}
 		if count++; count > w.lim.MaxArchiveMemberCount {
@@ -492,8 +517,10 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 		if w.stop {
 			return
 		}
-		// Ack precedence: name filter (silent) -> nameless -> size -> unpack limit.
-		// Members the check excludes by name get no acknowledgements at all.
+		// Ack precedence: junk, name filter (both silent) -> nameless -> size
+		// -> unpack limit. Members the check excludes by name get no
+		// acknowledgements at all. A 7z still decodes a junk member on the
+		// way to the next one opened in its folder: it counts as passed.
 		name, size := meta(f)
 		if size == 0 {
 			continue
@@ -503,7 +530,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 			folder = folderOf(f)
 			passed[folder] = addSat(passed[folder], size)
 		}
-		if f.FileInfo().IsDir() || !w.admitMember(name) || !w.gate(name, size) {
+		if w.isJunk(name) || f.FileInfo().IsDir() || !w.admitMember(name) || !w.gate(name, size) {
 			continue
 		}
 		if folderOf != nil {

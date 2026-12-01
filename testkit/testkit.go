@@ -108,7 +108,11 @@ func writeTar(t testing.TB, out io.Writer, members []Member) {
 	t.Helper()
 	tw := tar.NewWriter(out)
 	for _, m := range members {
-		if err := tw.WriteHeader(&tar.Header{Name: m[0], Mode: 0o600, Size: int64(len(m[1])), Typeflag: tar.TypeReg}); err != nil {
+		typ := byte(tar.TypeReg)
+		if strings.HasSuffix(m[0], "/") {
+			typ = tar.TypeDir // a folder entry; archive/tar refuses a file named so
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: m[0], Mode: 0o600, Size: int64(len(m[1])), Typeflag: typ}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := io.WriteString(tw, m[1]); err != nil {
