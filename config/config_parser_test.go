@@ -305,6 +305,8 @@ func TestParseGeneralLimitKeys(t *testing.T) {
 			func(g *GeneralConfig) int64 { return g.Limits().MaxArchiveFileSize }},
 		{"maxUnpackedSize", 3 << 30, defaultMaxUnpackedSize,
 			func(g *GeneralConfig) int64 { return g.Limits().MaxUnpackedSize }},
+		{"maxMemory", 128 << 20, defaultMaxMemory,
+			func(g *GeneralConfig) int64 { return g.Limits().MaxMemory }},
 		{"maxArchiveMemberCount", 250, defaultMaxArchiveMemberCount,
 			func(g *GeneralConfig) int64 { return int64(g.Limits().MaxArchiveMemberCount) }},
 		{"maxPDFPages", 42, defaultMaxPDFPages,

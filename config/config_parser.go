@@ -111,6 +111,7 @@ const defaultMaxCores = 4
 type GeneralConfig struct {
 	MaxArchiveFileSize               int64  // Maximum size for individual files in archives (bytes)
 	MaxUnpackedSize                  int64  // Most data unpacked from one archive (bytes)
+	MaxMemory                        int64  // RAM pool for file content held at once, whole run (bytes)
 	MaxArchiveMemberCount            int    // Max members per archive: content scan counts unpack candidates, name walk counts all entries (0 = default, not unlimited)
 	MaxPDFPages                      int    // Page ceiling per PDF; over it nothing is extracted (0 = default, not unlimited)
 	MaxPDFFileSize                   int64  // PDF admission gate in bytes; over it nothing is read (0 = default, not unlimited)
@@ -272,6 +273,7 @@ func parseConfig(filename string) (*Config, error) {
 		const s = "[general]"
 		add(tomlSize(s, generalData, "maxArchiveFileSize", &c.General.MaxArchiveFileSize))
 		add(tomlSize(s, generalData, "maxUnpackedSize", &c.General.MaxUnpackedSize))
+		add(tomlSize(s, generalData, "maxMemory", &c.General.MaxMemory))
 		add(tomlSize(s, generalData, "maxContentScanFileSize", &c.General.MaxContentScanFileSize))
 		add(tomlCount(s, generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
 		add(tomlCount(s, generalData, "maxPDFPages", &c.General.MaxPDFPages))
@@ -334,6 +336,7 @@ func parseConfig(filename string) (*Config, error) {
 			c.Rules = append(c.Rules, spec)
 		}
 	}
+	add(c.General.Limits().validateMemory(secretsEnabled(c.Rules)))
 
 	// checkKnownKeys has refused unknown collectors and attrs. The attrs are
 	// read in key order, so joined faults are reported in that order.
@@ -416,7 +419,7 @@ func parseConfig(filename string) (*Config, error) {
 // [[rule]] tables are checked by parseRuleSpec.
 var (
 	generalKeys = []string{
-		"maxArchiveFileSize", "maxUnpackedSize", "maxArchiveMemberCount",
+		"maxArchiveFileSize", "maxUnpackedSize", "maxMemory", "maxArchiveMemberCount",
 		"maxPDFPages", "maxPDFFileSize", "maxContentScanFileSize", "maxCores",
 		"summaryIntroText", "summaryMaxIssuesBeforeTruncation", "summaryMinGroupSizeForTruncation",
 	}
