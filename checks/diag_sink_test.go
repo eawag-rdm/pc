@@ -249,6 +249,61 @@ func TestArchiveFileListPanicSkipsOncePerCheck(t *testing.T) {
 	}
 }
 
+// TestArchiveFileListPanicDropsOnlyThatCheck pins D9: a check that panics on
+// ONE member loses its findings on every member of the archive - its note says
+// it was skipped there - while every other check keeps all of its own.
+func TestArchiveFileListPanicDropsOnlyThatCheck(t *testing.T) {
+	calls := 0
+	flaky := mockEntry("flaky", func(file model.File) []model.Message {
+		if calls++; calls == 5 {
+			panic("boom: simulated check bug")
+		}
+		return []model.Message{{Content: "flaky ran", Source: file}}
+	})
+	healthy := mockEntry("healthy", func(file model.File) []model.Message {
+		return []model.Message{{Content: "healthy ran", Source: file}}
+	})
+	archive := model.File{Path: "../testdata/archives/ten_valid_files.zip", Name: "ten_valid_files.zip", IsArchive: true}
+
+	sink := &diagSink{logger: &model.Logger{}}
+	messages := applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, limitsOf(config.Config{}),
+		[]PlanEntry{flaky, healthy}, []model.File{archive})
+	assertPanicDiagnostic(t, sink.logger.Drain())
+
+	count := map[string]int{}
+	for _, m := range messages {
+		count[m.Content]++
+	}
+	if count["flaky ran"] != 0 || count["healthy ran"] != 10 || count[archivePanicReason] != 1 || len(messages) != 11 {
+		t.Errorf("want the healthy check on all 10 members and one note for flaky, got %v", count)
+	}
+}
+
+// TestStreamListMemberPanicKeepsNameChecks is D9 on the fused tar.gz walk: the
+// member check that panics gets its one note, the name checks keep theirs.
+func TestStreamListMemberPanicKeepsNameChecks(t *testing.T) {
+	panicking := mockEntry("panicking", func(model.File) []model.Message {
+		panic("boom: simulated check bug")
+	})
+	healthy := mockEntry("healthy", func(file model.File) []model.Message {
+		return []model.Message{{Content: "healthy ran", Source: file}}
+	})
+	archive := model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", IsArchive: true}
+
+	sink := &diagSink{logger: &model.Logger{}}
+	messages := applyChecksFilteredByFileOnArchive(context.Background(), sink, limitsOf(config.Config{}),
+		[]PlanEntry{healthy}, []PlanEntry{panicking}, []model.File{archive})
+	assertPanicDiagnostic(t, sink.logger.Drain())
+
+	count := map[string]int{}
+	for _, m := range messages {
+		count[m.TestName+": "+m.Content]++
+	}
+	if count["healthy: healthy ran"] != 3 || count["panicking: "+checkPanicReason] != 1 || len(messages) != 4 {
+		t.Errorf("want the name check on all 3 members and one note for the member check, got %v", count)
+	}
+}
+
 // TestArchiveFileListPanicSkipSurvivesCancel pins that a cancel arriving with
 // the panic still leaves the folded skip: the member walk stops, it does not
 // drop what it has collected.

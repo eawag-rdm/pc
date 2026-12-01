@@ -341,7 +341,9 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 	defer func() { sink.rules.fold(ScopeArchiveFileList, marks, walked) }()
 
 	// A check that panics on one member likely panics on all of them: its
-	// member skips are folded into one per check on the archive.
+	// member skips are folded into one per check on the archive, and its
+	// findings on the other members are dropped with them - the note says the
+	// check was skipped on this archive. Every other check keeps its findings.
 	var panicked []PlanEntry
 	scratch := newMatchScratch(entries, marks)
 	for _, archivedFile := range fileList {
@@ -366,6 +368,9 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 		}
 	}
 	if panicked != nil {
+		messages = slices.DeleteFunc(messages, func(m model.Message) bool {
+			return slices.ContainsFunc(panicked, func(p PlanEntry) bool { return p.Def.Name == m.TestName })
+		})
 		messages = append(messages, archivePanicSkips(archiveFile, panicked)...)
 	}
 	return messages
