@@ -1984,8 +1984,7 @@ func TestIsFreeOfSecretsOneWriteFails(t *testing.T) {
 // as one.
 func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	dir := t.TempDir()
-	long := docxXML(strings.Repeat("words ", 100))
-	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", long}, testkit.Member{"word/header1.xml", long}, testkit.Member{"word/footer1.xml", long})
+	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("words")})
 	write := func(name string, data []byte) string {
 		p := filepath.Join(dir, name)
 		testkit.WriteFile(t, p, data)
@@ -2182,8 +2181,7 @@ func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
 // while the keyword check still scans every member.
 func TestSharedWalkWriteFailure(t *testing.T) {
 	dir := t.TempDir()
-	long := docxXML(strings.Repeat("words ", 100))
-	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", long}, testkit.Member{"word/header1.xml", long}, testkit.Member{"word/footer1.xml", long})
+	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("words")})
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
 		{"big.txt", strings.Repeat("y", 6000)}, // never read: its note stays
 		{"report.docx", string(docxBytes)},     // its copy fails

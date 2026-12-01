@@ -842,6 +842,24 @@ func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 	}
 }
 
+// TestTopLevelGatesAtTheLimit: a file of exactly maxFileSize bytes is read, one byte more
+// is not, by the keyword scan and by the table-of-contents check alike.
+func TestTopLevelGatesAtTheLimit(t *testing.T) {
+	body := []byte("password; see file1.txt\n")
+	for _, over := range []int64{0, 1} {
+		path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "readme.md"), body)
+		cfg := readmeTestConfig()
+		cfg.General = &config.GeneralConfig{MaxFileSize: int64(len(body)) - over}
+		keywords := runRule(t, "IsFreeOfKeywords", newKeywordConfig(int64(len(body))-over, 0), ScopeFile, model.ToFile(path, "readme.md", -1, ""))
+		toc := runRepoRule(t, "ReadMeContainsTOC", cfg, model.Repository{Files: []model.File{{Name: "readme.md", Path: path}, {Name: "file1.txt"}, {Name: "file2.txt"}}})
+		for name, msgs := range map[string][]model.Message{"keywords": keywords, "toc": toc} {
+			if len(msgs) != 1 || msgs[0].Skipped != (over == 1) {
+				t.Errorf("%s, %d byte(s) over the limit: want one message, skipped %v; got %+v", name, over, over == 1, msgs)
+			}
+		}
+	}
+}
+
 func TestOOXMLGateEmitsSkipAck(t *testing.T) {
 	// A container whose zip index declares far more than the limits allow is
 	// rejected before parsing, with an acknowledgement.
