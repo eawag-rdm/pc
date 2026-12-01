@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,22 +73,58 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 	check("a tab opened again", true)
 }
 
-// BenchmarkLargeReport shows a report of 100 000 findings in 50 000 files,
-// draws it, and walks the list and the tabs: what the view costs in time and
-// memory once the scan is done.
+// BenchmarkLargeReport shows a report of 100 000 findings, draws it, and
+// walks the list and the tabs: what the view costs in time and memory once
+// the scan is done. "files" has the findings in 50 000 files; "archives" has
+// a fifth of them in archive members, half of those in one archive that the
+// walk unfolds, leaves and comes back to; "one archive" has them all in the
+// members of one archive, whose row is drawn with every frame of the walk.
 func BenchmarkLargeReport(b *testing.B) {
 	const files = 50_000
-	msgs := make([]model.Message, 0, 2*files)
-	collected := make([]model.File, 0, files)
-	for i := range files {
-		file := localFile(fmt.Sprintf("dir%03d/file%05d.csv", i%500, i))
-		collected = append(collected, file)
-		msgs = append(msgs,
-			found(file, "IsValidName", "File name does not follow the naming convention", "names"),
-			found(file, "IsFreeOfKeywords", "Found keyword 'password' in line 12", "keywords"),
-		)
+	plainFiles := func(n int) ([]model.Message, []model.File) {
+		msgs := make([]model.Message, 0, 2*n)
+		collected := make([]model.File, 0, n)
+		for i := range n {
+			file := localFile(fmt.Sprintf("dir%03d/file%05d.csv", i%500, i))
+			collected = append(collected, file)
+			msgs = append(msgs,
+				found(file, "IsValidName", "File name does not follow the naming convention", "names"),
+				found(file, "IsFreeOfKeywords", "Found keyword 'password' in line 12", "keywords"),
+			)
+		}
+		return msgs, collected
 	}
-	r := report.Build(msgs, nil, collected, nil, nil, testTime)
+	b.Run("files", func(b *testing.B) {
+		msgs, collected := plainFiles(files)
+		benchmarkReport(b, report.Build(msgs, nil, collected, nil, nil, testTime))
+	})
+	b.Run("archives", func(b *testing.B) {
+		msgs, collected := plainFiles(files * 4 / 5)
+		members := func(archive model.File, n int) {
+			collected = append(collected, archive)
+			for i := range n {
+				member := memberOf(archive, fmt.Sprintf("data/member%05d.csv", i))
+				msgs = append(msgs, found(member, "IsFreeOfKeywords", "Found keyword 'password' in line 12", "keywords"))
+			}
+		}
+		members(localFile("dir000/big.zip"), files/5) // the first row
+		for i := range 1000 {
+			members(localFile(fmt.Sprintf("dir%03d/small%04d.zip", i%500, i)), files/5000)
+		}
+		benchmarkReport(b, report.Build(msgs, nil, collected, nil, nil, testTime))
+	})
+	b.Run("one archive", func(b *testing.B) {
+		archive := localFile("big.zip")
+		msgs := make([]model.Message, 2*files)
+		for i := range msgs {
+			member := memberOf(archive, fmt.Sprintf("data/member%06d.csv", i))
+			msgs[i] = found(member, "IsFreeOfKeywords", "Found keyword 'password' in line 12", "keywords")
+		}
+		benchmarkReport(b, report.Build(msgs, nil, []model.File{archive}, nil, nil, testTime))
+	})
+}
+
+func benchmarkReport(b *testing.B, r *report.Report) {
 	// One screen for the whole run: the draw helper builds a new one per call,
 	// which would measure the simulation screen instead of the view.
 	scr := tcell.NewSimulationScreen("UTF-8")
@@ -104,12 +141,11 @@ func BenchmarkLargeReport(b *testing.B) {
 		a.resize(160, 48)
 		a.root.SetRect(0, 0, 160, 48)
 		a.root.Draw(scr)
-		for range 20 {
-			press(a, tcell.KeyDown, 0)
-			a.root.Draw(scr)
-		}
-		for range len(tabs) {
-			press(a, tcell.KeyRight, 0)
+		keys := slices.Repeat([]tcell.Key{tcell.KeyDown}, 20)
+		keys = append(keys, tcell.KeyEnd, tcell.KeyHome)
+		keys = append(keys, slices.Repeat([]tcell.Key{tcell.KeyRight}, len(tabs))...)
+		for _, key := range keys {
+			press(a, key, 0)
 			a.root.Draw(scr)
 		}
 	}
