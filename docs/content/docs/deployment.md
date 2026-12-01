@@ -85,7 +85,7 @@ What else the compose file sets, and why:
 
 - pc uses up to `maxCores` cores (default 4). The secrets scanner and the PDF workers are separate processes, so the container can briefly use up to twice that.
 - PDF text is read in up to `min(4, maxCores)` worker processes. You see them in `ps` as `pc-server __pc-pdf-worker`. Each one needs memory of its own.
-- The tmpfs counts as memory. Size it for the largest package: the number of archives in one analysis times `maxTotalArchiveMemory`, plus the extracted text of its PDF, xlsx and docx files.
+- The tmpfs counts as memory. The secrets scan keeps at most 256 MiB of copies there at once: when that is full, it scans the copies and deletes them.
 
 ### PDF worker processes
 

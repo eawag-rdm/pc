@@ -498,7 +498,7 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Lim
 			}
 		}
 
-		// A walk that stopped early - on the walk budget, on damage, on a read
+		// A walk that stopped early - on the unpack limit, on damage, on a read
 		// error, on a panic - still saw the names before that point, and one
 		// that saw more members than the cap kept the first ones: they are
 		// checked, and one note says the rest were not, rather than

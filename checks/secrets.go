@@ -158,7 +158,7 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // the rule's own maxFileSize, where it sets one - are skipped, archives among
 // them, and the members of the rest are extracted through the same size-gated
 // walk as the keyword checks (general.maxArchiveFileSize per member,
-// general.maxTotalArchiveMemory per archive) into the run's temp directory.
+// general.maxUnpackedSize per archive) into the run's temp directory.
 // Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
 // them, as their archive-member twins are. The scanner itself never unpacks
 // anything (--max-archive-depth 0).
@@ -377,7 +377,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 
 // walkArchive hands the size-gated text members of the archive in.files[i]
 // to the scanner input and returns the walk's skip acknowledgements
-// (member too large / memory budget reached), worded for the secrets scan. It
+// (member too large / unpack limit reached), worded for the secrets scan. It
 // is the scan's own walk, for an archive the keyword check's walk did not
 // stage, and stages through the same archiveStage. A failed write of a
 // member's copy ends the walk, and the archive counts as one file in in.lost,

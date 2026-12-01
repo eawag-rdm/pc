@@ -69,7 +69,7 @@ var peakConfigs = []struct {
 	name    string
 	general config.GeneralConfig
 }{
-	{"unlimited", config.GeneralConfig{MaxTotalArchiveMemory: 1 << 30, MaxContentScanFileSize: 1 << 30}},
+	{"unlimited", config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxContentScanFileSize: 1 << 30}},
 }
 
 // peakForms write the workload in one form into dir and return the files a

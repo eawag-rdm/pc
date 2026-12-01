@@ -8,19 +8,17 @@
 # The archive iterator: the archive as a whole.
 archive-corrupt	archive	cached	Skipped content scan of archive: archive is corrupt or not a valid archive.
 archive-damaged	archive	cached	Stopped content scan of archive: archive is corrupt or truncated; scanned only the members before the damage.
-archive-declared-size	archive	cached	Skipped content scan of archive: the declared size of its members exceeds the archive's decompression budget of 80 bytes (4x the total archive memory limit).
 archive-member-count	archive	cached	Skipped content scan of archive: scannable member count exceeds maximum (7).
-archive-ooxml-budget	archive	cached	Stopped content scan of OOXML members in archive: they exceed their budget of 14000 bytes (4x the total archive memory limit); the remaining OOXML members were not scanned.
 archive-pdf-engine	archive	transient	Stopped PDF extraction for archive: PDF engine unavailable; PDF members not scanned.
 archive-pdf-time	archive	cached	Stopped PDF extraction for archive: cumulative PDF extraction time exceeds 2m0s; remaining PDF members not scanned.
+archive-unpack-limit	archive	cached	Stopped content scan of archive: unpacked data exceeds maxUnpackedSize (3000 bytes); the remaining members were not scanned.
+archive-unpack-limit-tar-gz	archive	cached	Stopped content scan of archive: unpacked data exceeds maxUnpackedSize (3000 bytes); the remaining members were not scanned.
 archive-unreadable	archive	transient	Skipped content scan of archive: archive could not be read.
-archive-walk-cap	archive	cached	Stopped content scan of archive: decompressed data exceeds the archive's decompression budget of 12000 bytes (4x the total archive memory limit); members after that point were not scanned.
 
 # The archive iterator: one member.
 member-binary	member:raw/blob.bin	cached	Skipped content scan of archive member: member is binary.
-member-memory	member:d.txt	cached	Skipped content scan of archive member: would exceed total archive memory limit (3000 bytes).
 member-nameless	archive	cached	Skipped content scan of archive member: member has no name.
-member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (member limit 1000 bytes, total limit 3000 bytes).
+member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (member limit 1000 bytes, total limit 104857600 bytes).
 member-ooxml-incomplete-document	member:report.docx	cached	Content scan of archive member incomplete: parts of the document could not be read; scanned the rest.
 member-ooxml-incomplete-workbook	member:bad.xlsx	cached	Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest.
 member-ooxml-truncated	member:big.xlsx	cached	Stopped content scan of archive member: extracted text exceeds 16384 bytes; scanned the first part only.
@@ -38,7 +36,7 @@ member-unreadable	member:a.txt	cached	Skipped content scan of archive member: me
 member-unreadable-transient	member:m.txt	transient	Skipped content scan of archive member: member could not be read.
 
 # Top-level pdf, xlsx and docx text extraction (both content checks).
-file-ooxml-declared	file	cached	Skipped content scan of file: container declares more data than allowed (member limit 1000 bytes, total limit 3000 bytes).
+file-ooxml-declared	file	cached	Skipped content scan of file: container declares more data than allowed (member limit 1000 bytes, total limit 104857600 bytes).
 file-ooxml-incomplete-document	file	cached	Content scan of file incomplete: parts of the document could not be read; scanned the rest.
 file-ooxml-incomplete-workbook	file	cached	Content scan of file incomplete: parts of the workbook could not be read; scanned the rest.
 file-ooxml-truncated	file	cached	Stopped content scan of file: extracted text exceeds 1000 bytes; scanned the first part only.
@@ -78,7 +76,7 @@ secrets-timed-out	repository	transient	Secrets scan did not finish: the scanner 
 names-corrupt	archive	cached	Skipped name checks of archive members: archive is corrupt or not a valid archive.
 names-member-count	archive	cached	Skipped name checks of archive members: member count exceeds maximum (7).
 names-member-count-tar-gz	archive	cached	Skipped name checks of archive members: member count exceeds maximum (7).
-names-walk-cap	archive	cached	Skipped name checks of archive members: decompressed data exceeds the archive's decompression budget of 12000 bytes (4x the total archive memory limit).
+names-unpack-limit	archive	cached	Skipped name checks of archive members: unpacked data exceeds maxUnpackedSize (3000 bytes).
 names-oversize	archive	cached	Skipped name checks of archive members: file size (2000 bytes) exceeds maximum (1000 bytes).
 names-unreadable	archive	transient	Skipped name checks of archive members: archive could not be read.
 names-member-count-stopped	archive	cached	Stopped name checks of archive members: member count exceeds maximum (7); the names after that point were not checked.

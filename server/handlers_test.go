@@ -365,7 +365,7 @@ func ckanPCConfig(ckanURL string) *config.Config {
 	return &config.Config{
 		General: &config.GeneralConfig{
 			MaxArchiveFileSize:     10 * 1024 * 1024,
-			MaxTotalArchiveMemory:  100 * 1024 * 1024,
+			MaxUnpackedSize:        100 * 1024 * 1024,
 			MaxContentScanFileSize: 20 * 1024 * 1024,
 		},
 		Server: &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true},

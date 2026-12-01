@@ -58,13 +58,13 @@ func TestArchiveMemberOpenErrorIsTransient(t *testing.T) {
 				require.NoError(t, err)
 				defer r.Close()
 				failReads(t, path)
-				walkIndexed(u, r.File, zipMeta)
+				walkIndexed(u, r.File, zipMeta, nil)
 			} else {
 				r, err := sevenzip.OpenReader(path)
 				require.NoError(t, err)
 				defer r.Close()
 				failReads(t, path)
-				walkIndexed(u, r.File, sevenZipMeta)
+				walkIndexed(u, r.File, sevenZipMeta, func(f *sevenzip.File) int { return f.Stream })
 			}
 
 			assert.Zero(t, yielded)

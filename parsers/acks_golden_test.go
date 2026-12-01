@@ -74,7 +74,7 @@ func walkMember(t *testing.T, name string, data []byte, limits config.Limits) ac
 // shows which field it came from.
 var smallLimits = config.Limits{
 	MaxArchiveFileSize:    1000,
-	MaxTotalArchiveMemory: 3000,
+	MaxUnpackedSize:       3000,
 	MaxArchiveMemberCount: 7,
 	MaxPDFPages:           5,
 	MaxPDFFileSize:        64 * 1024,
@@ -105,14 +105,18 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		require.NoError(t, os.WriteFile(path, buf.Bytes()[:1024+256], 0o600))
 		return walkAcks(path, "cut.tar", smallLimits)
 	},
-	"archive-declared-size": func(t *testing.T) ackRun {
-		limits := smallLimits
-		limits.MaxTotalArchiveMemory = 20 // 4 x 20 < 380 declared
-		return walkAcks(lzma2Archive(t), "big.7z", limits)
+	// One unpack limit, one sentence, for every archive type.
+	"archive-unpack-limit": func(t *testing.T) ackRun {
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), // over 3000 at d.txt
+			testkit.Member{"a.txt", strings.Repeat("a", 900)},
+			testkit.Member{"b.txt", strings.Repeat("b", 900)},
+			testkit.Member{"c.txt", strings.Repeat("c", 900)},
+			testkit.Member{"d.txt", strings.Repeat("d", 900)},
+		), "a.zip", smallLimits)
 	},
-	"archive-walk-cap": func(t *testing.T) ackRun {
+	"archive-unpack-limit-tar-gz": func(t *testing.T) ackRun {
 		path := filepath.Join(t.TempDir(), "flood.tar.gz")
-		testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", strings.Repeat("x", 13000)}}...) // over 4 x 3000
+		testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", strings.Repeat("x", 13000)}}...) // over 3000
 		return walkAcks(path, "flood.tar.gz", smallLimits)
 	},
 	"archive-member-count": func(t *testing.T) ackRun {
@@ -121,15 +125,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 			members = append(members, testkit.Member{n + ".txt", string([]byte("text " + n + "\n"))})
 		}
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), members...), "many.zip", smallLimits)
-	},
-	"archive-ooxml-budget": func(t *testing.T) ackRun {
-		// Every inner entry is charged at least 4 KiB: four or more are over
-		// 4 x 3500, while the workbook itself fits the memory budget.
-		xlsx := buildXLSX(t, zip.Deflate, "", []string{`<row/>`}, 1)
-		limits := testMemberLimits
-		limits.MaxTotalArchiveMemory = 3500
-		require.Less(t, len(xlsx), 3500, "the member itself must fit the memory budget")
-		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.xlsx", string(xlsx)}), "books.zip", limits)
 	},
 	"archive-pdf-time": func(t *testing.T) ackRun {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))})
@@ -148,14 +143,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 
 	"member-size": func(t *testing.T) ackRun {
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}), "a.zip", smallLimits)
-	},
-	"member-memory": func(t *testing.T) ackRun {
-		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"),
-			testkit.Member{"a.txt", strings.Repeat("a", 900)},
-			testkit.Member{"b.txt", strings.Repeat("b", 900)},
-			testkit.Member{"c.txt", strings.Repeat("c", 900)},
-			testkit.Member{"d.txt", strings.Repeat("d", 900)},
-		), "a.zip", smallLimits)
 	},
 	"member-binary": func(t *testing.T) ackRun {
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"),

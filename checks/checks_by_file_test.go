@@ -850,12 +850,12 @@ func TestIsArchiveFreeOfKeywordsWithRealArchives(t *testing.T) {
 
 // newKeywordConfig returns a minimal config with an IsFreeOfKeywords rule
 // configured so content scanning is actually attempted (when not size-skipped).
-func newKeywordConfig(maxContentScan, maxArchiveFile, maxTotalArchiveMem int64) config.Config {
+func newKeywordConfig(maxContentScan, maxArchiveFile, maxUnpacked int64) config.Config {
 	return config.Config{
 		General: &config.GeneralConfig{
 			MaxContentScanFileSize: maxContentScan,
 			MaxArchiveFileSize:     maxArchiveFile,
-			MaxTotalArchiveMemory:  maxTotalArchiveMem,
+			MaxUnpackedSize:        maxUnpacked,
 		},
 		Rules: []config.RuleSpec{{
 			Name: "IsFreeOfKeywords", Check: "IsFreeOfKeywords", Enabled: true,
@@ -1274,8 +1274,8 @@ func TestIsArchiveFreeOfKeywords_MemberSkipsEmitMessages(t *testing.T) {
 
 	file := model.File{Path: archivePath, Name: "complex_archive.zip", DisplayName: "complex_archive.zip", IsArchive: true}
 
-	// Tiny per-member size limit and tiny total-memory budget force member skips
-	// while the archive itself is still under MaxContentScanFileSize.
+	// A tiny per-member size limit forces member skips while the archive
+	// itself is still under MaxContentScanFileSize.
 	cfg := newKeywordConfig(1024*1024*1024, 4, 16)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)

@@ -43,7 +43,7 @@ func (c *ArchiveNameCollector) BeginFill() bool {
 //
 // The first max headers are kept and every later one only marks the list
 // truncated: a crafted ~4.7 MB tar.gz holds ~3.9M zero-size members within the
-// walk budget, so the collector's memory is bounded by max, never by the
+// unpack limit, so the collector's memory is bounded by max, never by the
 // archive.
 func (c *ArchiveNameCollector) Note(f File) {
 	if len(c.names) >= c.max {
@@ -60,7 +60,7 @@ func (c *ArchiveNameCollector) Note(f File) {
 }
 
 // Finish marks the walk as having reached a clean end of archive. A walk that
-// stopped anywhere else (walk budget, member cap, context cancellation, read
+// stopped anywhere else (unpack limit, member cap, context cancellation, read
 // error) simply never calls it, so what it collected stays partial.
 func (c *ArchiveNameCollector) Finish() {
 	c.finished = true

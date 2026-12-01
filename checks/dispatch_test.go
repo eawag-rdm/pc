@@ -746,18 +746,18 @@ func tarGzTree(t *testing.T, dirs, members int) model.File {
 	return model.ToFile(path, "tree.tar.gz", -1, "")
 }
 
-// TestFusedWalkStoppedByBudgetChecksNamesSoFar: a tar.gz walk the decompression
-// budget stops part-way has seen the names before that point. They are checked,
+// TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar: a tar.gz walk the unpack
+// limit stops part-way has seen the names before that point. They are checked,
 // one note says the rest were not, and the archive is decompressed ONCE - no
 // listing walk runs to find the names the content walk never reached.
-func TestFusedWalkStoppedByBudgetChecksNamesSoFar(t *testing.T) {
+func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 	const members = 20
 	archive := tarGzTree(t, 0, members)
 
 	cfg := fusedWalkConfig()
-	// Each member costs ~1 KiB of tar stream: the 4 KiB budget stops the walk
+	// Each member costs ~1 KiB of tar stream: the 4 KiB limit stops the walk
 	// after a few of them.
-	cfg.General.MaxTotalArchiveMemory = 1024
+	cfg.General.MaxUnpackedSize = 4096
 	cfg.General.MaxArchiveFileSize = 1024
 
 	messages, opens := runPipeline(t, cfg, []model.File{archive})
@@ -780,7 +780,7 @@ func TestFusedWalkStoppedByBudgetChecksNamesSoFar(t *testing.T) {
 		t.Errorf("the names before the stop must be checked and none after it, got %d of %d", names, members)
 	}
 	want := []string{
-		"IsFreeOfKeywords: Stopped content scan of archive: decompressed data exceeds the archive's decompression budget of 4096 bytes (4x the total archive memory limit); members after that point were not scanned.",
+		"IsFreeOfKeywords: Stopped content scan of archive: unpacked data exceeds maxUnpackedSize (4096 bytes); the remaining members were not scanned.",
 		"ArchiveFileList: Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.",
 	}
 	if !slices.Equal(notes, want) {

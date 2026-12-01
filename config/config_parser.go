@@ -110,7 +110,7 @@ const defaultMaxCores = 4
 // here. The scan limits are read through Limits, which applies the defaults.
 type GeneralConfig struct {
 	MaxArchiveFileSize               int64  // Maximum size for individual files in archives (bytes)
-	MaxTotalArchiveMemory            int64  // Maximum total memory for archive processing (bytes)
+	MaxUnpackedSize                  int64  // Most data unpacked from one archive (bytes)
 	MaxArchiveMemberCount            int    // Max members per archive: content scan counts unpack candidates, name walk counts all entries (0 = default, not unlimited)
 	MaxPDFPages                      int    // Page ceiling per PDF; over it nothing is extracted (0 = default, not unlimited)
 	MaxPDFFileSize                   int64  // PDF admission gate in bytes; over it nothing is read (0 = default, not unlimited)
@@ -271,7 +271,7 @@ func parseConfig(filename string) (*Config, error) {
 	} else if generalData != nil {
 		const s = "[general]"
 		add(tomlSize(s, generalData, "maxArchiveFileSize", &c.General.MaxArchiveFileSize))
-		add(tomlSize(s, generalData, "maxTotalArchiveMemory", &c.General.MaxTotalArchiveMemory))
+		add(tomlSize(s, generalData, "maxUnpackedSize", &c.General.MaxUnpackedSize))
 		add(tomlSize(s, generalData, "maxContentScanFileSize", &c.General.MaxContentScanFileSize))
 		add(tomlCount(s, generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
 		add(tomlCount(s, generalData, "maxPDFPages", &c.General.MaxPDFPages))
@@ -416,7 +416,7 @@ func parseConfig(filename string) (*Config, error) {
 // [[rule]] tables are checked by parseRuleSpec.
 var (
 	generalKeys = []string{
-		"maxArchiveFileSize", "maxTotalArchiveMemory", "maxArchiveMemberCount",
+		"maxArchiveFileSize", "maxUnpackedSize", "maxArchiveMemberCount",
 		"maxPDFPages", "maxPDFFileSize", "maxContentScanFileSize", "maxCores",
 		"summaryIntroText", "summaryMaxIssuesBeforeTruncation", "summaryMinGroupSizeForTruncation",
 	}

@@ -502,9 +502,9 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 }
 
 // TestArchiveFileListChecks_BudgetSkipsTarGz: a tar.gz listing that runs out
-// of decompression budget is acknowledged for the budget alone, never "member
-// count ... or budget" in one sentence.
-func TestArchiveFileListChecks_BudgetSkipsTarGz(t *testing.T) {
+// of unpacked data is acknowledged for the unpack limit alone, never "member
+// count ... or limit" in one sentence.
+func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "members.tar.gz")
 	body := strings.Repeat("A", 4096)
 	testkit.WriteTarGz(t, path, testkit.Member{"a file.txt", body}, testkit.Member{"b file.txt", body}, testkit.Member{"c file.txt", body})
@@ -516,11 +516,11 @@ func TestArchiveFileListChecks_BudgetSkipsTarGz(t *testing.T) {
 		}
 	}
 
-	lim := limitsOf(config.Config{General: &config.GeneralConfig{MaxTotalArchiveMemory: 2048}}) // budget 8192: the third member busts it
+	lim := limitsOf(config.Config{General: &config.GeneralConfig{MaxUnpackedSize: 8192}}) // the third member passes it
 	msgs := archiveFileListChecks(context.Background(), &diagSink{}, lim, nameChecks, archive)
-	want := "Skipped name checks of archive members: decompressed data exceeds the archive's decompression budget of 8192 bytes (4x the total archive memory limit)."
+	want := "Skipped name checks of archive members: unpacked data exceeds maxUnpackedSize (8192 bytes)."
 	if len(msgs) != 1 || msgs[0].Content != want {
-		t.Fatalf("want the one budget note\n %q\ngot %v", want, msgs)
+		t.Fatalf("want the one unpack-limit note\n %q\ngot %v", want, msgs)
 	}
 }
 

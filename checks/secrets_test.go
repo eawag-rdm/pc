@@ -201,7 +201,7 @@ func testStage(gates ...secretGate) *secretStage {
 func secretsTestConfig(generalOverride *config.GeneralConfig) config.Config {
 	general := &config.GeneralConfig{
 		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxTotalArchiveMemory:  100 * 1024 * 1024,
+		MaxUnpackedSize:        100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024 * 1024,
 	}
 	if generalOverride != nil {
@@ -320,7 +320,7 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := secretsTestConfig(&config.GeneralConfig{
 				MaxArchiveFileSize:     10 * 1024 * 1024,
-				MaxTotalArchiveMemory:  100 * 1024 * 1024,
+				MaxUnpackedSize:        100 * 1024 * 1024,
 				MaxContentScanFileSize: tt.maxContentScan,
 			})
 			if tt.maxFileSize > 0 {
@@ -355,7 +355,7 @@ func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
 	testkit.WriteFile(t, big, []byte(strings.Repeat("x", 2048)))
 	cfg := secretsTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxTotalArchiveMemory:  100 * 1024 * 1024,
+		MaxUnpackedSize:        100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024,
 	})
 	files := []model.File{{Path: big, Name: "big.txt", Size: 5}} // the record understates it
@@ -409,7 +409,7 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 
 	general := &config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big member exceeds this
-		MaxTotalArchiveMemory:  100 * 1024 * 1024,
+		MaxUnpackedSize:        100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
 	}
 	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
@@ -466,7 +466,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 
 	cfg := secretsTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     1024, // big.txt exceeds this -> ack recorded
-		MaxTotalArchiveMemory:  100 * 1024 * 1024,
+		MaxUnpackedSize:        100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024,
 	})
 	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
@@ -650,7 +650,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	broken := filepath.Join(dir, "broken.zip")
 	testkit.WriteFile(t, broken, []byte("not a zip"))
 	brokenArchive := model.File{Path: broken, Name: "broken.zip", Size: 9, IsArchive: true}
-	general := &config.GeneralConfig{MaxArchiveFileSize: 1024, MaxTotalArchiveMemory: 1 << 20, MaxContentScanFileSize: 1 << 20}
+	general := &config.GeneralConfig{MaxArchiveFileSize: 1024, MaxUnpackedSize: 1 << 20, MaxContentScanFileSize: 1 << 20}
 
 	// Cancelled up front: the missing file is not stat'ed and the broken
 	// archive not opened, so neither is acknowledged, and nothing is scanned.
@@ -1057,7 +1057,7 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 
 	cfg := secretsTestConfig(&config.GeneralConfig{
 		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxTotalArchiveMemory:  100 * 1024 * 1024,
+		MaxUnpackedSize:        100 * 1024 * 1024,
 		MaxContentScanFileSize: 1024 * 1024 * 1024,
 		MaxCores:               2,
 	})
@@ -2033,7 +2033,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), logger: &logger}
 			fake := &goScanner{}
 			limits := ackLimits
-			limits.MaxTotalArchiveMemory = 1 << 20 // room for the docx members under the OOXML budget
+			limits.MaxUnpackedSize = 1 << 20 // room for the docx members and their inner parts
 			msgs := runScan(context.Background(), &in, model.Repository{Files: tt.files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, limits, nil)
 
 			if fake.runs != 0 {
@@ -2201,7 +2201,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 
 	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	limits := ackLimits
-	limits.MaxTotalArchiveMemory = 1 << 20
+	limits.MaxUnpackedSize = 1 << 20
 
 	run := func(shared bool) (secrets, keywords []model.Message) {
 		sess := testRun(t, &spool{dir: filepath.Join(dir, "missing")})

@@ -169,10 +169,10 @@ func readTarFileList(filePath string, archiveDisplayName string, maxMembers int)
 	return fileList, 0, nil
 }
 
-// readTarGzFileList reads the file list with archive display
-// name, bounded by maxMembers and by the same countingReader budget the content
-// walk uses (config.Limits.DecompressionBudget).
-func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, budget int64) ([]model.File, SkipKind, error) {
+// readTarGzFileList reads the file list with archive display name, bounded by
+// maxMembers and, as the content walk is, by maxUnpacked
+// (config.Limits.MaxUnpackedSize).
+func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, maxUnpacked int64) ([]model.File, SkipKind, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -186,8 +186,8 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 	defer gzipReader.Close()
 	tarGzStreamOpens.Add(1)
 
-	counter := &countingReader{r: gzipReader, limit: budget}
-	tarReader := tar.NewReader(counter)
+	unpacked := &unpackCount{limit: maxUnpacked}
+	tarReader := tar.NewReader(&countingReader{r: gzipReader, count: unpacked, slack: headerSlack})
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	var fileList []model.File
 	for {
@@ -195,17 +195,17 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 		if err == io.EOF {
 			break
 		}
+		if errors.Is(err, errUnpackLimit) {
+			return nil, SkipUnpackLimit, nil
+		}
 		if err != nil {
-			if errors.Is(err, errWalkCapExceeded) {
-				return nil, SkipWalkCap, nil
-			}
 			return nil, 0, err
 		}
-		// Stop before decompressing a member body that would bust the budget.
-		// Subtraction, not addition: a PAX header size of MaxInt64 wraps the sum
-		// negative and would slip past the stop.
-		if header.Size > counter.limit-counter.count {
-			return nil, SkipWalkCap, nil
+		// Stop before decompressing a member body that would pass the limit;
+		// headers and padding count but stop the list only past headerSlack.
+		// A header-only entry may carry a negative size: it unpacks nothing.
+		if !unpacked.fits(uint64(max(header.Size, 0))) {
+			return nil, SkipUnpackLimit, nil
 		}
 		if len(fileList) >= maxMembers {
 			return nil, SkipMemberCount, nil
@@ -301,10 +301,10 @@ func IsStreamListArchive(filePath string) bool {
 // lim; non-positive limits fail closed, never "unlimited". Every reader stops
 // at lim.MaxArchiveMemberCount counting ALL entries (directories included,
 // unlike the content scan's unpack candidates), and tar.gz additionally bounds
-// decompressed bytes by lim.DecompressionBudget (tar.Next decompresses THROUGH
+// decompressed bytes by lim.MaxUnpackedSize (tar.Next decompresses THROUGH
 // member bodies, so a member cap alone never stops a gzip bomb).
-// stop names the bound a list busted - SkipMemberCount, or SkipWalkCap for
-// the decompression budget of a tar.gz - and is 0 for a complete list. A
+// stop names the bound a list busted - SkipMemberCount, or SkipUnpackLimit
+// for the unpacked data of a tar.gz - and is 0 for a complete list. A
 // busted list is nil: unlike the content scan, which keeps the members it
 // already scanned, this walk discards everything on purpose, so a partial
 // list can never be mistaken for a complete one. The caller must skip the
@@ -330,7 +330,7 @@ func ReadArchiveFileList(file model.File, lim config.Limits) ([]model.File, Skip
 	case archive7z:
 		return read7ZipFileList(file.Path, archiveDisplayName, maxMembers)
 	case archiveTarGz:
-		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, lim.DecompressionBudget())
+		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, lim.MaxUnpackedSize)
 	default:
 		return []model.File{}, 0, nil
 	}

@@ -67,12 +67,8 @@ func ackText(noun string, s parsers.Skip) string {
 		return skipped("archive is corrupt or not a valid archive.")
 	case parsers.SkipDamaged:
 		return stopped("archive is corrupt or truncated; scanned only the members before the damage.")
-	case parsers.SkipDeclaredSize:
-		return skipped("the declared size of its members " + walkBudget(s.Limit) + ".")
-	case parsers.SkipWalkCap:
-		return stopped("decompressed data " + walkBudget(s.Limit) + "; members after that point were not scanned.")
-	case parsers.SkipOOXMLBudget:
-		return fmt.Sprintf("Stopped %s of OOXML members in archive: they exceed their budget of %d bytes (%dx the total archive memory limit); the remaining OOXML members were not scanned.", noun, s.Limit, config.DecompressionBudgetFactor)
+	case parsers.SkipUnpackLimit:
+		return stopped(unpackLimit(s.Limit) + "; the remaining members were not scanned.")
 	case parsers.SkipMemberCount:
 		// The maximum, not the count: for the tar family the exact total is
 		// unknowable without decompressing the whole stream.
@@ -86,8 +82,6 @@ func ackText(noun string, s parsers.Skip) string {
 		return skipped("PDF engine unavailable.")
 	case parsers.SkipSize:
 		return skipped(fmt.Sprintf("size (%d bytes) exceeds maximum archive member size (%d bytes).", s.Size, s.Limit))
-	case parsers.SkipMemory:
-		return skipped(fmt.Sprintf("would exceed total archive memory limit (%d bytes).", s.Limit))
 	case parsers.SkipOverrun:
 		return skipped(fmt.Sprintf("content exceeds declared size (%d bytes).", s.Size))
 	case parsers.SkipNameless:
@@ -120,11 +114,10 @@ func ackText(noun string, s parsers.Skip) string {
 	return skipped("not read.")
 }
 
-// walkBudget words what bounds the decompression of one archive, the same for
-// every format: the declared sizes of a 7z, the data a tar.gz unpacks. budget
-// is config.Limits.DecompressionBudget, as the skip carries it.
-func walkBudget(budget int64) string {
-	return fmt.Sprintf("exceeds the archive's decompression budget of %d bytes (%dx the total archive memory limit)", budget, config.DecompressionBudgetFactor)
+// unpackLimit words the bound on the data unpacked from one archive, the same
+// for every format. limit is config.Limits.MaxUnpackedSize.
+func unpackLimit(limit int64) string {
+	return fmt.Sprintf("unpacked data exceeds maxUnpackedSize (%d bytes)", limit)
 }
 
 // The check names of the skips no check reports: the engine's, about an
@@ -154,13 +147,13 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 
 // archiveWalkSkipMessage acknowledges an archive whose member list busts the
 // walk bound stop names: the member count, the same words for every archive
-// type, or the decompression budget of a tar.gz, in the content scan's words.
+// type, or the unpacked data of a tar.gz, in the content scan's words.
 // It must be a Message, not a logger warning: warnings collapse into the
 // generic unscanned acknowledgement in server responses, hiding the reason.
 func archiveWalkSkipMessage(archiveFile model.File, stop parsers.SkipKind, lim config.Limits) model.Message {
 	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", lim.MaxArchiveMemberCount)
-	if stop == parsers.SkipWalkCap {
-		reason = "Skipped name checks of archive members: decompressed data " + walkBudget(lim.DecompressionBudget()) + "."
+	if stop == parsers.SkipUnpackLimit {
+		reason = "Skipped name checks of archive members: " + unpackLimit(lim.MaxUnpackedSize) + "."
 	}
 	skip := model.Skip(archiveFile, reason)
 	skip.TestName = archiveFileListCheck

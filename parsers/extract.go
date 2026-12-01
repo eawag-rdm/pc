@@ -30,7 +30,7 @@ import (
 // through to the caller's ordinary flow.
 func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits) (text [][]byte, skips []Skip, ok bool) {
 	if kind := ooxmlKind(file.Name); kind != "" {
-		ol := ooxmlLimits{MaxPartBytes: limits.MaxArchiveFileSize, MaxTotalBytes: limits.MaxTotalArchiveMemory}
+		ol := ooxmlLimits{MaxPartBytes: limits.MaxArchiveFileSize, MaxTotalBytes: ooxmlMaxDeclared}
 		if text, skips, ok := extractOOXMLFile(logger, file, ol, kind); ok {
 			return text, skips, true
 		}

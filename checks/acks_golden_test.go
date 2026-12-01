@@ -53,7 +53,7 @@ func skipsOnly(msgs []model.Message) []model.Message {
 var ackLimits = config.Limits{
 	MaxContentScanFileSize: 1 << 30,
 	MaxArchiveFileSize:     1000,
-	MaxTotalArchiveMemory:  3000,
+	MaxUnpackedSize:        3000,
 	MaxArchiveMemberCount:  7,
 	MaxPDFPages:            5,
 	MaxPDFFileSize:         64 * 1024,
@@ -65,7 +65,7 @@ func ackGeneral() *config.GeneralConfig {
 	return &config.GeneralConfig{
 		MaxContentScanFileSize: ackLimits.MaxContentScanFileSize,
 		MaxArchiveFileSize:     ackLimits.MaxArchiveFileSize,
-		MaxTotalArchiveMemory:  ackLimits.MaxTotalArchiveMemory,
+		MaxUnpackedSize:        ackLimits.MaxUnpackedSize,
 		MaxArchiveMemberCount:  ackLimits.MaxArchiveMemberCount,
 		MaxPDFPages:            ackLimits.MaxPDFPages,
 		MaxPDFFileSize:         ackLimits.MaxPDFFileSize,
@@ -385,8 +385,8 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"names-member-count-tar-gz": nameAck("a.tar.gz", func(f model.File) model.Message {
 		return archiveWalkSkipMessage(f, parsers.SkipMemberCount, ackLimits)
 	}),
-	"names-walk-cap": nameAck("a.tar.gz", func(f model.File) model.Message {
-		return archiveWalkSkipMessage(f, parsers.SkipWalkCap, ackLimits)
+	"names-unpack-limit": nameAck("a.tar.gz", func(f model.File) model.Message {
+		return archiveWalkSkipMessage(f, parsers.SkipUnpackLimit, ackLimits)
 	}),
 	"names-oversize": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveSizeSkipMessage(f, 2000, 1000) }),
 	"names-corrupt": nameAck("a.zip", func(f model.File) model.Message {

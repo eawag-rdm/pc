@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -304,8 +303,8 @@ func TestParseGeneralLimitKeys(t *testing.T) {
 			func(g *GeneralConfig) int64 { return g.Limits().MaxContentScanFileSize }},
 		{"maxArchiveFileSize", 5 << 20, defaultMaxArchiveFileSize,
 			func(g *GeneralConfig) int64 { return g.Limits().MaxArchiveFileSize }},
-		{"maxTotalArchiveMemory", 50 << 20, defaultMaxTotalArchiveMemory,
-			func(g *GeneralConfig) int64 { return g.Limits().MaxTotalArchiveMemory }},
+		{"maxUnpackedSize", 3 << 30, defaultMaxUnpackedSize,
+			func(g *GeneralConfig) int64 { return g.Limits().MaxUnpackedSize }},
 		{"maxArchiveMemberCount", 250, defaultMaxArchiveMemberCount,
 			func(g *GeneralConfig) int64 { return int64(g.Limits().MaxArchiveMemberCount) }},
 		{"maxPDFPages", 42, defaultMaxPDFPages,
@@ -358,19 +357,6 @@ func TestLimitsDefaultEveryField(t *testing.T) {
 				t.Errorf("[general] set to %d: Limits.%s = %d, want its default", v, lv.Type().Field(i).Name, got)
 			}
 		}
-	}
-}
-
-// TestDecompressionBudget pins the factor, the saturation of a huge limit and
-// the fail-closed zero.
-func TestDecompressionBudget(t *testing.T) {
-	for limit, want := range map[int64]int64{
-		1000:    4000,
-		1 << 62: math.MaxInt64,
-		0:       0,
-		-1:      0,
-	} {
-		assert.Equal(t, want, Limits{MaxTotalArchiveMemory: limit}.DecompressionBudget(), limit)
 	}
 }
 
@@ -631,11 +617,11 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 	}{
 		{"size type", "[general]\nmaxArchiveFileSize = \"10MB\"\n", "[general] maxArchiveFileSize must be an integer, got string"},
 		{"size float", "[general]\nmaxContentScanFileSize = 1.5\n", "[general] maxContentScanFileSize must be an integer, got float64"},
-		{"memory type", "[general]\nmaxTotalArchiveMemory = \"1\"\n", "[general] maxTotalArchiveMemory must be an integer"},
+		{"unpacked type", "[general]\nmaxUnpackedSize = \"1\"\n", "[general] maxUnpackedSize must be an integer"},
 		{"intro text type", "[general]\nsummaryIntroText = 5\n", "[general] summaryIntroText must be a string, got int64"},
 		{"summary count type", "[general]\nsummaryMaxIssuesBeforeTruncation = \"5\"\n", "[general] summaryMaxIssuesBeforeTruncation must be an integer"},
 		{"size negative", "[general]\nmaxArchiveFileSize = -5\n", "[general] maxArchiveFileSize must be >= 0, got -5"},
-		{"memory negative", "[general]\nmaxTotalArchiveMemory = -5\n", "[general] maxTotalArchiveMemory must be >= 0, got -5"},
+		{"unpacked negative", "[general]\nmaxUnpackedSize = -5\n", "[general] maxUnpackedSize must be >= 0, got -5"},
 		{"content scan negative", "[general]\nmaxContentScanFileSize = -5\n", "[general] maxContentScanFileSize must be >= 0, got -5"},
 		{"summary negative", "[general]\nsummaryMaxIssuesBeforeTruncation = -5\n", "[general] summaryMaxIssuesBeforeTruncation must be >= 0, got -5"},
 		{"group negative", "[general]\nsummaryMinGroupSizeForTruncation = -5\n", "[general] summaryMinGroupSizeForTruncation must be >= 0, got -5"},

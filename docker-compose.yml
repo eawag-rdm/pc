@@ -67,8 +67,8 @@ services:
 
     # RAM-backed /tmp: the IsFreeOfSecrets check writes archive members and the
     # extracted text of top-level pdf/xlsx/docx files here before scanning, so
-    # plaintext copies never touch disk. Size it to at least
-    # the worst-case extraction (archives per analysis x maxTotalArchiveMemory).
+    # plaintext copies never touch disk. The scan keeps at most 256 MiB of
+    # copies there at once (scanned batches are deleted).
     tmpfs:
       - /tmp:size=2g,mode=1777
 

@@ -28,14 +28,11 @@ const (
 	SkipUnreadable         SkipKind = iota + 1 // file, archive, member: could not be opened or read
 	SkipCorrupt                                // archive: not a valid archive, or its first header is bad
 	SkipDamaged                                // archive: a tar stream failed after a header was read
-	SkipDeclaredSize                           // archive: Limit, the decompression budget
-	SkipWalkCap                                // archive: Limit, the decompression budget
-	SkipOOXMLBudget                            // archive: Limit, the decompression budget
+	SkipUnpackLimit                            // archive: Limit, MaxUnpackedSize
 	SkipMemberCount                            // archive: Limit, the member count limit
 	SkipPDFTime                                // archive: MaxArchivePDFTime was spent
 	SkipPDFEngine                              // file, archive: the PDF engine is unavailable
 	SkipSize                                   // member: Size; Limit, the member size limit
-	SkipMemory                                 // member: Limit, total archive memory
 	SkipOverrun                                // member: Size, which the stream outgrew
 	SkipNameless                               // member: Size; no Member, the name is empty
 	SkipOOXMLDeclared                          // file, member: Limit, member limit; Limit2, total limit
@@ -58,14 +55,11 @@ var skipKindNames = [skipKindEnd]string{
 	SkipUnreadable:         "SkipUnreadable",
 	SkipCorrupt:            "SkipCorrupt",
 	SkipDamaged:            "SkipDamaged",
-	SkipDeclaredSize:       "SkipDeclaredSize",
-	SkipWalkCap:            "SkipWalkCap",
-	SkipOOXMLBudget:        "SkipOOXMLBudget",
+	SkipUnpackLimit:        "SkipUnpackLimit",
 	SkipMemberCount:        "SkipMemberCount",
 	SkipPDFTime:            "SkipPDFTime",
 	SkipPDFEngine:          "SkipPDFEngine",
 	SkipSize:               "SkipSize",
-	SkipMemory:             "SkipMemory",
 	SkipOverrun:            "SkipOverrun",
 	SkipNameless:           "SkipNameless",
 	SkipOOXMLDeclared:      "SkipOOXMLDeclared",

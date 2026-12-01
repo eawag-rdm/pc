@@ -48,7 +48,7 @@ func benchGeneral() *config.GeneralConfig {
 	return &config.GeneralConfig{
 		MaxContentScanFileSize: 1024 * 1024 * 1024,
 		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxTotalArchiveMemory:  100 * 1024 * 1024,
+		MaxUnpackedSize:        100 * 1024 * 1024,
 		MaxArchiveMemberCount:  2000,
 		MaxPDFPages:            10,
 		MaxPDFFileSize:         1024 * 1024,
@@ -526,7 +526,7 @@ func BenchmarkNameRules3(b *testing.B) { benchmarkNameRules(b, 3) }
 
 // TestArchiveBudgetIndependentOfRuleCount is the acceptance criterion the
 // benchmarks cannot state: an archive is opened and walked ONCE per (file,
-// check), so its member and memory budgets are charged once however many rules
+// check), so its member cap and unpack limit are counted once however many rules
 // match. A per-rule iterator would repeat every skip acknowledgement.
 func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "budget.zip"),

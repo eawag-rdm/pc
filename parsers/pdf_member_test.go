@@ -24,7 +24,7 @@ import (
 
 var testMemberLimits = config.Limits{
 	MaxArchiveFileSize:    10 * 1024 * 1024,
-	MaxTotalArchiveMemory: 100 * 1024 * 1024,
+	MaxUnpackedSize:       100 * 1024 * 1024,
 	MaxArchiveMemberCount: 1000,
 	MaxPDFPages:           500,
 	MaxPDFFileSize:        5 * 1024 * 1024,
@@ -89,9 +89,8 @@ func TestPDFMemberExtractedInZip(t *testing.T) {
 	assert.Contains(t, string(got["docs/report.pdf"]), "archived secret token")
 	assert.Contains(t, got, "readme.txt")
 	assert.Empty(t, u.skips)
-	// Extracted text is what gets charged, alongside the text member.
-	expected := int64(len(got["docs/report.pdf"]) + len(got["readme.txt"]))
-	assert.Equal(t, expected, u.used)
+	// Each member counts its bytes, and the PDF also the text extracted from it.
+	assert.Equal(t, int64(len(pdf)+len(got["docs/report.pdf"])+len("plain text\n")), u.unpacked.used)
 }
 
 // TestPDFMemberSizeLimitIsInclusive pins MaxPDFFileSize as the largest PDF
@@ -153,17 +152,18 @@ func TestPDFMemberCancelledScanStaysSilent(t *testing.T) {
 
 func TestPDFMemberCancelledZipWalkStops(t *testing.T) {
 	// The index loop has to leave when the member handler ended the walk, or
-	// it opens, decompresses, charges and yields the member behind it for
+	// it opens, decompresses, counts and yields the member behind it for
 	// nobody.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	pdf := testkit.PDF("archived secret token here")
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
-		{"doc.pdf", string(testkit.PDF("archived secret token here"))},
+		{"doc.pdf", string(pdf)},
 		{"readme.txt", "plain text\n"}}...)
 
 	u := newWalker(ctx, nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
 	assert.Empty(t, drainMembers(u), "the member behind the cancellation point must not be yielded")
-	assert.Zero(t, u.used, "nor charged against the archive memory budget")
+	assert.Equal(t, int64(len(pdf)), u.unpacked.used, "nor counted toward the unpack limit")
 }
 
 func TestPDFMemberCancelledTarGzWalkStops(t *testing.T) {
@@ -182,7 +182,7 @@ func TestPDFMemberCancelledTarGzWalkStops(t *testing.T) {
 	got := drainMembers(u)
 	assert.Len(t, got, 1, "the member behind the cancellation point must not be yielded")
 	assert.Contains(t, got, "a.txt", "the member before the cancellation point stays scanned")
-	assert.Less(t, u.counter.count, int64(64*1024), "nor decompressed")
+	assert.Less(t, u.unpacked.used, int64(64*1024), "nor decompressed")
 	assert.Empty(t, u.skips, "an extractable PDF member skipped for cancellation adds no ack")
 }
 
@@ -275,7 +275,6 @@ func TestPDFMemberImageOnlyNotYielded(t *testing.T) {
 	got := drainMembers(u)
 	assert.NotContains(t, got, "scan.pdf")
 	assert.Contains(t, got, "readme.txt")
-	assert.Equal(t, int64(len(got["readme.txt"])), u.used, "empty PDF must charge nothing")
 
 	// Must be acknowledged, not silently dropped: an unscanned scan is not
 	// the same report as a scanned-and-clean document.
@@ -373,22 +372,21 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 	assert.Equal(t, SkipPDFTruncated, msgs[0].Kind)
 }
 
-func TestPDFMemberChargeAffectsNextMember(t *testing.T) {
+// TestPDFMemberCountsTowardUnpackLimit: a PDF member counts its own
+// declared size, so the member behind it may pass the limit.
+func TestPDFMemberCountsTowardUnpackLimit(t *testing.T) {
 	pdf := testkit.PDF("member secret text")
-	bigText := bytes.Repeat([]byte("x"), len(pdf)+64)
+	bigText := bytes.Repeat([]byte("x"), 64)
 	limits := testMemberLimits
-	limits.MaxTotalArchiveMemory = int64(len(pdf) + 64)
+	limits.MaxUnpackedSize = int64(len(pdf) + 63)
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
 		{"doc.pdf", string(pdf)},
 		{"big.txt", string(bigText)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
 	got := drainMembers(u)
 	assert.Contains(t, got, "doc.pdf")
-	assert.NotContains(t, got, "big.txt", "charged PDF text must shrink the remaining budget")
-
-	msgs := u.skips
-	assert.Len(t, msgs, 1)
-	assert.Equal(t, SkipMemory, msgs[0].Kind)
+	assert.NotContains(t, got, "big.txt", "the PDF's bytes must shrink what is left")
+	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limits.MaxUnpackedSize}}, u.skips)
 }
 
 // writeLyingZip stores members whose header over-declares the uncompressed

@@ -28,6 +28,13 @@ type ooxmlLimits struct {
 	MaxTotalBytes int64 // declared size of all inner parts together
 }
 
+// ooxmlMaxDeclared is the most data the inner parts of one xlsx/docx may
+// declare, at top level and in archives alike; it also bounds what an xlsx's
+// sharedStrings count may pre-allocate. It is the code default of the retired
+// maxTotalArchiveMemory, which bounded it before, until a memory limit
+// replaces it.
+const ooxmlMaxDeclared = 100 << 20
+
 // errOOXMLDeclaredSize rejects a container whose zip index declares more data
 // than its limits allow (checked before any decompression).
 var errOOXMLDeclaredSize = errors.New("ooxml container declares too much data")

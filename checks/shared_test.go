@@ -53,7 +53,7 @@ func sharedFiles(t *testing.T) []model.File {
 func sharedGeneral() *config.GeneralConfig {
 	return &config.GeneralConfig{
 		MaxArchiveFileSize:     4 << 10,
-		MaxTotalArchiveMemory:  1 << 20,
+		MaxUnpackedSize:        1 << 20,
 		MaxContentScanFileSize: 1 << 20,
 		MaxPDFFileSize:         1 << 20,
 		MaxPDFPages:            10,

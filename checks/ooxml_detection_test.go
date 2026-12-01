@@ -18,7 +18,7 @@ func keywordConfig(keywords []string) config.Config {
 		General: &config.GeneralConfig{
 			MaxContentScanFileSize: 1024 * 1024 * 1024,
 			MaxArchiveFileSize:     10 * 1024 * 1024,
-			MaxTotalArchiveMemory:  100 * 1024 * 1024,
+			MaxUnpackedSize:        100 * 1024 * 1024,
 			MaxArchiveMemberCount:  1000,
 		},
 		Rules: []config.RuleSpec{{
