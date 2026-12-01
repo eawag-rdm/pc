@@ -101,7 +101,7 @@ attrs = {includeFolders = false, maxFolderDepth = 0, maxFileCount = 10000}
 
 | Key | Meaning |
 |---|---|
-| `maxFolderDepth` | How many levels of subfolders pc enters. With `0`, pc looks at the files at the top level only and ignores subfolders. With `1` or more, pc enters subfolders down to that level. A folder one level further down is still listed, so its name is checked, but pc does not enter it. |
+| `maxFolderDepth` | How many levels of subfolders pc enters. With `0`, pc looks at the files at the top level only and ignores subfolders. With `1` or more, pc enters subfolders down to that level. A folder one level further down is still listed, so its name is checked, but pc does not enter it. The CLI flag `-depth N` overrides it for one run. |
 | `maxFileCount` | pc stops collecting after this many entries. `0` means no limit. |
 | `includeFolders` | Old switch. `true` means unlimited depth. If `maxFolderDepth` is set, it wins. |
 

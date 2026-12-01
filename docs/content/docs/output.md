@@ -251,5 +251,6 @@ pc -config demo.toml -location demo-package -no-tui -html report.html
 The report shows the same findings, skips, counts, priorities and rule messages as the other outputs. [Open the report for the demo package](../../demo/report.html).
 
 - `-html` can be combined with every other output. With `-no-tui` pc writes the file and prints nothing to stdout.
+- `-json-file FILE` and `-plain-file FILE` write the JSON document and the text summary to files in the same way. All outputs of one run come from one scan. See [The outputs](../cli/#the-outputs).
 - The line `HTML report generated: report.html` goes to stderr.
 - pc overwrites an existing file of that name.

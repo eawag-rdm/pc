@@ -10,6 +10,8 @@ lede: "`pc` is the command-line tool. It scans one folder or one CKAN package an
 pc                                   # scan the current folder with ./pc.toml, terminal view
 pc -config pc.toml -location DIR     # scan a local folder
 pc -location my-ckan-package         # scan a CKAN package (needs the CkanCollector)
+pc -location DIR -no-tui -json-file r.json -html r.html   # one scan, two files
+pc -location DIR -depth 1 -plain     # top level and one level of subfolders
 ```
 
 pc takes flags only. A word without a flag, as in `pc ./my-data`, is refused with exit status 2. Set the location with `-location`.
@@ -23,6 +25,9 @@ pc takes flags only. A word without a flag, as in `pc ./my-data`, is refused wit
 | `-plain` | off | Print a text summary to stdout. Turns the terminal view off. |
 | `-json` | off | Print the result as JSON to stdout. Turns the terminal view off. |
 | `-html FILE` | none | Write an HTML report to `FILE`. Can be combined with any other output. |
+| `-json-file FILE` | none | Write the JSON document that `-json` prints to `FILE`. Can be combined with any other output. |
+| `-plain-file FILE` | none | Write the text summary that `-plain` prints to `FILE`. Can be combined with any other output. |
+| `-depth N` | from the config | How deep a local scan goes into subfolders, for this run: `0` top level only, `N` levels down, `-1` unlimited. Overrides `maxFolderDepth` and `includeFolders`. Refused for a CKAN package. |
 | `-no-tui` | off | Do not open the terminal view. |
 | `-cpuprofile FILE` | none | Write a CPU profile, for developers. |
 | `-memprofile FILE` | none | Write a memory profile, for developers. |
@@ -40,12 +45,12 @@ The configuration decides where pc gets the files from:
 collector = "LocalCollector"   # or "CkanCollector"
 ```
 
-- With `LocalCollector`, `-location` is a folder on your machine. How deep pc goes into subfolders is set by `maxFolderDepth`; see [Collectors](../configuration/#collectors).
-- With `CkanCollector`, `-location` is the name of a CKAN package. pc asks the CKAN API for the list of resources and then reads the files from the CKAN file store on the local disk. For a CKAN package pc also checks the package metadata.
+- With `LocalCollector`, `-location` is a folder on your machine. How deep pc goes into subfolders is set by `maxFolderDepth`; see [Collectors](../configuration/#collectors). `-depth N` overrides it for one run.
+- With `CkanCollector`, `-location` is the name of a CKAN package. pc asks the CKAN API for the list of resources and then reads the files from the CKAN file store on the local disk. For a CKAN package pc also checks the package metadata. `-depth` is refused here with a `collector_error`.
 
-## The four outputs
+## The outputs
 
-One scan gives one result. The flags choose how you see it.
+One scan gives one result. The flags choose how you see it. All outputs of one run come from the same scan, so they show the same findings.
 
 | You run | You get |
 |---|---|
@@ -53,13 +58,14 @@ One scan gives one result. The flags choose how you see it.
 | `pc -location DIR -plain` | A text summary on stdout. |
 | `pc -location DIR -json` | The result as one JSON document on stdout. |
 | `pc -location DIR -no-tui -html report.html` | An HTML report in `report.html`, and nothing on stdout. |
+| `pc -location DIR -no-tui -json-file r.json -plain-file r.txt` | The JSON document in `r.json`, the text summary in `r.txt`, and nothing on stdout. |
 
 Rules for combining them:
 
 - `-plain` and `-json` cannot be used together. pc prints an error on stderr and exits with status 1.
-- `-html` works with all others. `pc -json -html report.html` prints JSON and writes the report. The line `HTML report generated: report.html` goes to stderr, so stdout still holds only the JSON.
-- `-html` without `-no-tui`, `-plain` or `-json` opens the terminal view and also writes the report.
-- `-no-tui` alone prints nothing. It exists for runs that only write an HTML report.
+- The file outputs `-html`, `-json-file` and `-plain-file` work with each other and with all others. `pc -json -html report.html` prints JSON and writes the report. For each file a line such as `HTML report generated: report.html` goes to stderr, so stdout still holds only the JSON.
+- File outputs without `-no-tui`, `-plain` or `-json` open the terminal view and also write the files.
+- `-no-tui` alone prints nothing. It exists for runs that only write files.
 
 [Output format](../output/) describes each output in detail.
 
@@ -68,8 +74,8 @@ Rules for combining them:
 | Status | When |
 |---|---|
 | 0 | The scan completed. This says nothing about findings: a package with 50 findings also exits 0. |
-| 1 | Any error: the configuration does not load, a rule is faulty, the collector is unknown, the location cannot be read, the result cannot be written, or the scan was interrupted. Also `-json` together with `-plain`. |
-| 2 | Wrong usage: an unknown flag or a word without a flag. |
+| 1 | Any error: the configuration does not load, a rule is faulty, the collector is unknown, the location cannot be read, the result cannot be written, or the scan was interrupted. Also `-json` together with `-plain`, and `-depth` for a CKAN package. |
+| 2 | Wrong usage: an unknown flag, a word without a flag, or a `-depth` below `-1` or not a number. |
 
 To find out whether a package has problems, read the output, for example `summary` in the JSON. Do not use the exit status for this.
 
@@ -88,9 +94,11 @@ On an error with status 1, pc prints a JSON object to stdout that names the caus
 | `type` | Cause |
 |---|---|
 | `config_error` | The configuration file cannot be read, or a rule is faulty. |
-| `collector_error` | No or an unknown collector, a location that cannot be read, or a CKAN error. |
-| `scan_error` | The scan failed or was interrupted. With the terminal view also: you closed the view before the scan had finished, or the HTML report could not be written (message `HTML generation error: …`). |
+| `collector_error` | No or an unknown collector, a location that cannot be read, a CKAN error, or `-depth` for a CKAN package. |
+| `scan_error` | The scan failed or was interrupted. With the terminal view also: you closed the view before the scan had finished, or a file output could not be written (message `HTML generation error: …`, `JSON generation error: …` or `plain text generation error: …`). |
 | `html_error` | The HTML report could not be written, in a run without the terminal view. |
+| `json_error` | The `-json-file` file could not be written, in a run without the terminal view. |
+| `plain_error` | The `-plain-file` file could not be written, in a run without the terminal view. |
 | `formatting_error` | The JSON could not be produced. |
 | `tui_error` | The terminal view could not start, for example without a terminal. |
 
