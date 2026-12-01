@@ -46,8 +46,10 @@ func ooxmlZipReader(r io.ReaderAt, size int64, kind string, limits ooxmlLimits) 
 	}
 	var sum uint64
 	for _, f := range zr.File {
-		if _, read := docxPart(f.Name); kind == "docx" && !read {
-			continue
+		if kind == "docx" {
+			if _, read := docxPart(f.Name); !read {
+				continue
+			}
 		}
 		declared := f.UncompressedSize64
 		sum += declared
