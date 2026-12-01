@@ -27,7 +27,7 @@ import (
 func isFreeOfKeywordsCoreList(file model.File, keywordList []string, info string, body [][]byte) []model.Message {
 	set := keywordSet{matcher: newMatcher(keywordList), info: info}
 	var src model.Source
-	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body), reportJoined))
+	return sourceAll(&src, file, scanKeywords(context.Background(), set, body, lowerAll(body)))
 }
 
 // tempFile writes content to a file in the test's temporary directory and
@@ -1311,10 +1311,10 @@ func streamTestFileNamed(t *testing.T, name string, size int, plants map[int]str
 }
 
 // TestIsFreeOfKeywords_StreamedLargeFile pins the streamed acquisition for text
-// files past the streaming threshold: the chunk/overlap loop must not lose a keyword
-// on a chunk boundary, the cross-chunk dedup must collapse repeats of the SAME
-// finding without collapsing DISTINCT ones, and findings must carry the FILE's
-// casing, matching the whole-file path.
+// files past the streaming threshold: the chunk/overlap loop must not lose a
+// keyword on a chunk boundary, a keyword repeated across chunks is named once,
+// keywords found in different chunks are one finding, and findings carry the
+// FILE's casing - exactly what the whole-file path reports.
 func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 	// 512KB past the streaming threshold, read as two chunks.
 	const fileSize = streamChunkSize + 512*1024
@@ -1339,21 +1339,19 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
-			// Dedup keys on rule + lowered content: the same keyword in two
-			// chunks is ONE finding, reported once.
+			// The same keyword in two chunks is named once.
 			name:     "same keyword in two chunks deduplicates to one message",
 			keywords: []string{"password"},
 			plants:   map[int]string{1000: "password", streamChunkSize + 200*1024: "password"},
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
-			// Distinct keywords are distinct dedup keys; both survive. The
-			// whole-file path would join these into one message, so two
-			// messages also prove the streamed path ran.
-			name:     "two different keywords are both reported",
-			keywords: []string{"password", "secretkey"},
-			plants:   map[int]string{1000: "password", streamChunkSize + 200*1024: "secretkey"},
-			expect:   []string{"Keywords found: 'password'", "Keywords found: 'secretkey'"},
+			// Keywords found in different chunks are one finding, joined
+			// and sorted, exactly as the whole-file path reports them.
+			name:     "two different keywords in two chunks are one finding",
+			keywords: []string{"secretkey", "password"},
+			plants:   map[int]string{1000: "secretkey", streamChunkSize + 200*1024: "password"},
+			expect:   []string{"Keywords found: 'password', 'secretkey'"},
 		},
 		{
 			// Matching is case-insensitive and the message carries the file's
@@ -1364,12 +1362,14 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			expect:   []string{"Keywords found: 'PASSWORD'"},
 		},
 		{
-			// Casings of one keyword share a lowered dedup key: one finding,
-			// reported with the casing of the chunk it was first found in.
+			// Casings of one keyword are one keyword, named with the casing
+			// of the chunk it was first found in. The second keyword keeps
+			// the set searched in the later chunk, where the first one
+			// repeats.
 			name:     "differently cased repeats collapse to the first chunk's casing",
-			keywords: []string{"admin"},
-			plants:   map[int]string{1000: "Admin", streamChunkSize + 200*1024: "ADMIN"},
-			expect:   []string{"Keywords found: 'Admin'"},
+			keywords: []string{"admin", "root"},
+			plants:   map[int]string{1000: "Admin", streamChunkSize + 200*1024: "ADMIN root"},
+			expect:   []string{"Keywords found: 'Admin', 'root'"},
 		},
 		{
 			name:     "large file without keywords yields no message",
@@ -1411,6 +1411,20 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 				if got[i] != want[i] {
 					t.Errorf("expected message %v, got %v", want[i], got[i])
 				}
+			}
+
+			// A file reports the same whatever its size: the whole-file scan
+			// of the same bytes gives the same findings.
+			content, err := os.ReadFile(file.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var whole []string
+			for _, m := range isFreeOfKeywordsCoreList(file, tt.keywords, "Keywords found:", [][]byte{content}) {
+				whole = append(whole, m.Content)
+			}
+			if !slices.Equal(got, whole) {
+				t.Errorf("streamed %v, whole-file %v", got, whole)
 			}
 		})
 	}
@@ -1496,12 +1510,12 @@ func TestStreamGateAcknowledgesBareGzip(t *testing.T) {
 	}
 }
 
-// TestStreamedDedupIsPerUnit pins the unit half of the streamed dedup key. Two
-// units that report the SAME content on one streamed file are two findings, one
-// each: the whole-file acquisition reports both, and a file must not lose a
-// unit's verdict - or its rule's name off the finding - by growing past the
-// streaming threshold. The dedup collapses what the CHUNKS repeat, never what
-// two units say about one file.
+// TestStreamedDedupIsPerUnit pins that the streamed scan collects matches per
+// unit. Two units that report the SAME content on one streamed file are two
+// findings, one each: the whole-file acquisition reports both, and a file must
+// not lose a unit's verdict - or its rule's name off the finding - by growing
+// past the streaming threshold. What the CHUNKS repeat is named once, never
+// what two units say about one file.
 func TestStreamedDedupIsPerUnit(t *testing.T) {
 	// The keyword sits in both chunks, so the counts below also prove the dedup
 	// still spans the file: one finding per unit, not one per unit per chunk.

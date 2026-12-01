@@ -148,16 +148,6 @@ type Batch struct {
 // server's contract test, which reports the fixture's diagnostics.
 func (b *Batch) Logger() *model.Logger { return b.logger }
 
-// reporting says how a rule reports the findings of one body entry: joined into
-// one message, or one message per keyword (a streamed file, whose chunks the
-// caller deduplicates).
-type reporting uint8
-
-const (
-	reportJoined reporting = iota
-	reportEach
-)
-
 // unit is one bound parameter set of one rule: the scan of that set alone,
 // closed over what the set binds - its matcher and info string, its
 // disallowed-name list. A rule's sets are its units, so the set loop is the
@@ -166,10 +156,10 @@ const (
 // file-scope bind emits exactly one unit, a check that reads no parameters
 // included.
 type unit struct {
-	// scan scans one acquisition: its entries, their shared lowercase copies -
-	// lowered once per acquisition, never once per rule - and how a finding is
-	// reported. Both slices are nil for checks that read no content. ctx is
-	// observed per body entry at most; the name checks ignore it.
+	// scan scans one acquisition: its entries and their shared lowercase copies -
+	// lowered once per acquisition, never once per rule. Both slices are nil
+	// for checks that read no content. ctx is observed per body entry at most;
+	// the name checks ignore it.
 	//
 	// file is the file the acquisition read - the name checks report on it, the
 	// keyword scan ignores it. The archive-member acquisition hands over the
@@ -180,7 +170,12 @@ type unit struct {
 	// implementation may read them but must never retain them (the archive
 	// acquisition reuses one pair of slices for every member, and the streamed
 	// one hands out the chunk buffer itself).
-	scan func(ctx context.Context, file model.File, body, lowered [][]byte, report reporting) []model.Message
+	scan func(ctx context.Context, file model.File, body, lowered [][]byte) []model.Message
+
+	// keywords is the set a keyword unit binds, zero for every other check:
+	// the streamed acquisition collects its matches across chunks and reports
+	// them once, as the whole-file scan does.
+	keywords keywordSet
 
 	// key is what makes two units of one (check, scope) entry the SAME unit:
 	// the parameters they bound, compared ONCE at graph build and never at scan
@@ -456,13 +451,13 @@ func tag(names []string, messages []model.Message) []model.Message {
 // It serves the acquisitions that hold a whole body at once - the small-file,
 // OOXML and PDF reads, and the two ends IsNotPublisherPDF reads. The other
 // three walk the units themselves, each for a reason of its own: the
-// archive-member walk gates per member, the streamed one deduplicates per
-// message, and the name checks cannot spare this call's frame.
+// archive-member walk gates per member, the streamed one collects each unit's
+// matches across chunks, and the name checks cannot spare this call's frame.
 //
 // src, when non-nil, stamps the file the acquisition read onto every finding,
 // boxing it once for the whole acquisition. The checks that read a file's NAME
 // pass nil: their findings carry the file already.
-func scanUnits(ctx context.Context, messages []model.Message, file model.File, batch *Batch, rules []*BoundRule, body, lowered [][]byte, report reporting, src *model.Source) []model.Message {
+func scanUnits(ctx context.Context, messages []model.Message, file model.File, batch *Batch, rules []*BoundRule, body, lowered [][]byte, src *model.Source) []model.Message {
 	merged := batch.merged
 	active := merged.active(rules)
 	for i := range merged.units {
@@ -471,7 +466,7 @@ func scanUnits(ctx context.Context, messages []model.Message, file model.File, b
 		if hit == 0 {
 			continue
 		}
-		found := u.scan(ctx, file, body, lowered, report)
+		found := u.scan(ctx, file, body, lowered)
 		if src != nil {
 			found = sourceAll(src, file, found)
 		}
@@ -559,7 +554,7 @@ func runNameRules(ctx context.Context, file model.File, _ Scope, batch *Batch, r
 		if hit == 0 {
 			continue
 		}
-		messages = append(messages, tag(u.attribution(hit), u.scan(ctx, file, nil, nil, reportJoined))...)
+		messages = append(messages, tag(u.attribution(hit), u.scan(ctx, file, nil, nil))...)
 	}
 	return messages
 }
@@ -591,7 +586,7 @@ func bindNoParams(check func(model.File) []model.Message) func(config.RuleSpec, 
 			Rule:  spec.Name,
 			Rules: []string{spec.Name},
 			units: []unit{{
-				scan: func(_ context.Context, file model.File, _, _ [][]byte, _ reporting) []model.Message {
+				scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
 					return check(file)
 				},
 				key: unitKeyOf(noParams{}),

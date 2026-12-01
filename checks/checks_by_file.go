@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -107,7 +108,7 @@ func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundR
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		units: []unit{{
-			scan: func(_ context.Context, file model.File, _, _ [][]byte, _ reporting) []model.Message {
+			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
 				return isFileNameTooLong(file, maxLength)
 			},
 			// Two rules with the same limit are one scan. The loader's
@@ -356,10 +357,11 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 		}
 		bound := keywordSet{matcher: newMatcher(keywords), info: info}
 		units = append(units, unit{
-			scan: func(ctx context.Context, _ model.File, body, lowered [][]byte, report reporting) []model.Message {
-				return scanKeywords(ctx, bound, body, lowered, report)
+			scan: func(ctx context.Context, _ model.File, body, lowered [][]byte) []model.Message {
+				return scanKeywords(ctx, bound, body, lowered)
 			},
-			key: unitKeyOf(keywordKey{strings.Join(keywords, "\x00"), info}),
+			key:      unitKeyOf(keywordKey{strings.Join(keywords, "\x00"), info}),
+			keywords: bound,
 		})
 	}
 	return &BoundRule{
@@ -369,15 +371,15 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 	}, nil
 }
 
-// scanKeywords matches one bound set against every body entry and reports each
-// finding the way the acquisition demands. ctx is observed per body entry -
-// never inside the byte scan - and a fired ctx returns the findings collected
-// so far.
+// scanKeywords matches one bound set against every body entry and reports one
+// finding per entry, naming every keyword found in it. ctx is observed per
+// body entry - never inside the byte scan - and a fired ctx returns the
+// findings collected so far.
 //
 // The findings carry NO Source: boxing a File into one costs an allocation, so
 // the caller stamps it through sourceAll and the acquisition pays for one box
 // however many units report on it.
-func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, report reporting) []model.Message {
+func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte) []model.Message {
 	var messages []model.Message
 	for idx, entry := range body {
 		if ctx.Err() != nil {
@@ -386,19 +388,17 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte, r
 		if len(entry) == 0 {
 			continue
 		}
-		matches := set.matcher.find(entry, lowered[idx])
-		if len(matches) == 0 {
-			continue
+		if matches := set.matcher.find(entry, lowered[idx]); len(matches) > 0 {
+			messages = append(messages, set.finding(matches))
 		}
-		if report == reportEach {
-			for _, match := range matches {
-				messages = append(messages, model.Message{Content: set.info + " '" + match + "'"})
-			}
-			continue
-		}
-		messages = append(messages, model.Message{Content: set.info + " '" + joinMatches(matches) + "'"})
 	}
 	return messages
+}
+
+// finding words the keywords one subject matched, sorted: one message for the
+// set, however many of its keywords were found.
+func (set keywordSet) finding(matches []string) model.Message {
+	return model.Message{Content: set.info + " '" + joinMatches(matches) + "'"}
 }
 
 // sourceAll stamps the file one acquisition scanned onto its findings, boxing
@@ -553,7 +553,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 			if hit == 0 {
 				continue
 			}
-			found := u.scan(ctx, model.File{}, body, lowered, reportJoined)
+			found := u.scan(ctx, model.File{}, body, lowered)
 			if len(found) == 0 {
 				continue
 			}
@@ -627,7 +627,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		body := [][]byte{bytes.Join(text, []byte("\n"))}
 		lowered := lowerAll(body)
 		var src model.Source // the file boxed once, shared by every finding
-		return scanUnits(ctx, notes, file, batch, rules, body, lowered, reportJoined, &src)
+		return scanUnits(ctx, notes, file, batch, rules, body, lowered, &src)
 	}
 
 	isText, err := isTextFile(file.Path, file.Name)
@@ -650,7 +650,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		body := [][]byte{content}
 		lowered := lowerAll(body)
 		var src model.Source // the file boxed once, shared by every finding
-		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, reportJoined, &src)
+		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
 	} else {
 		// Handle binary files
 		body, skipMsg := tryReadBinary(file)
@@ -660,61 +660,29 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		lowered := lowerAll(body)
 		// tryReadBinary hands over an empty body, so no unit can report here and
 		// there is nothing to stamp.
-		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, reportJoined, nil)
+		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, nil)
 	}
 	return messages
 }
 
-// streamKey identifies one finding of a streamed file across its chunks: the
-// unit that reported it - its position in this file's walk - and its lowered
-// content. The pair IS the key, as a comparable struct - joining the two into
-// one string allocated per finding per chunk, and every chunk re-finds what the
-// chunks before it already reported. Keying on the unit keeps two units'
-// verdicts on one file two findings, the way every acquisition that does not
-// deduplicate at all reports them; two rules that bound the SAME unit report
-// once, naming both.
-type streamKey struct {
-	unit    int
-	content string
-}
-
-// keepNew appends the findings one unit reported that the chunks before it did
-// not already carry.
-func keepNew(messages []model.Message, seen map[streamKey]struct{}, unit int, found []model.Message) []model.Message {
-	for _, message := range found {
-		// The content half is the LOWERED message: findings carry the original
-		// case of the chunk they were found in, so "Admin" in one chunk and
-		// "ADMIN" in another are one finding, once.
-		key := streamKey{unit: unit, content: strings.ToLower(message.Content)}
-		if _, duplicate := seen[key]; duplicate {
-			continue
-		}
-		seen[key] = struct{}{}
-		messages = append(messages, message)
-	}
-	return messages
-}
-
-// streamUnit is one unit of a streamed file's walk, resolved before the first
-// chunk: which units run, and the names their findings carry, are properties of
-// the FILE - and a partially matched unit's names are BUILT, so resolving them
-// per chunk would rebuild them for every chunk of a multi-gigabyte file.
+// streamUnit is one keyword unit of a streamed file's walk, resolved before
+// the first chunk: which units run, and the names their findings carry, are
+// properties of the FILE - and a partially matched unit's names are BUILT, so
+// resolving them per chunk would rebuild them for every chunk of a
+// multi-gigabyte file. found collects the keywords the chunks matched, each in
+// the spelling of its first match, and seen their lowered forms.
 type streamUnit struct {
-	unit  *unit
+	set   keywordSet
 	names []string
+	found []string
+	seen  map[string]struct{}
 }
 
 // streamKeywords scans a text file too large to hold: it is read ONCE, chunk by
-// chunk, and every unit sees every chunk. Findings are deduplicated across
-// chunks, so a keyword on every line is still reported once. It walks the units
-// itself rather than through scanUnits, because the dedup happens per message.
+// chunk, and every unit sees every chunk. A unit reports once for the file,
+// naming every keyword any chunk matched, exactly as the whole-file scan does:
+// a file reports the same way whatever its size.
 func streamKeywords(ctx context.Context, file model.File, size int64, batch *Batch, rules []*BoundRule) []model.Message {
-	var messages []model.Message
-	var src model.Source // the file boxed once, shared by every finding
-	seen := make(map[streamKey]struct{})
-	// One wrapper pair for the whole file, not one per chunk: a scan borrows
-	// both and never retains them.
-	body, loweredBody := make([][]byte, 1), make([][]byte, 1)
 	merged := batch.merged
 	active := merged.active(rules)
 	scans := make([]streamUnit, 0, len(merged.units))
@@ -724,15 +692,40 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 		if hit == 0 {
 			continue
 		}
-		scans = append(scans, streamUnit{unit: u, names: u.attribution(hit)})
+		scans = append(scans, streamUnit{set: u.keywords, names: u.attribution(hit)})
 	}
 	err := streamChunks(ctx, file.Path, func(chunk, lowered []byte) {
-		body[0], loweredBody[0] = chunk, lowered
-		for i, s := range scans {
-			found := sourceAll(&src, file, s.unit.scan(ctx, file, body, loweredBody, reportEach))
-			messages = keepNew(messages, seen, i, tag(s.names, found))
+		for i := range scans {
+			s := &scans[i]
+			if len(s.found) == len(s.set.matcher.patterns) {
+				continue // every keyword of the set is found: later chunks add nothing
+			}
+			for _, match := range s.set.matcher.find(chunk, lowered) {
+				// Keyed on the LOWERED match: "Admin" in one chunk and "ADMIN"
+				// in a later one are one keyword, kept as first found - the
+				// spelling the whole-file scan quotes.
+				key := strings.ToLower(match)
+				if _, dup := s.seen[key]; dup {
+					continue
+				}
+				if s.seen == nil {
+					s.seen = make(map[string]struct{})
+				}
+				s.seen[key] = struct{}{}
+				s.found = append(s.found, match)
+			}
 		}
 	})
+	var messages []model.Message
+	var src model.Source // the file boxed once, shared by every finding
+	for _, s := range scans {
+		if len(s.found) == 0 {
+			continue
+		}
+		slices.Sort(s.found)
+		found := sourceAll(&src, file, []model.Message{s.set.finding(s.found)})
+		messages = append(messages, tag(s.names, found)...)
+	}
 	if err != nil {
 		batch.logger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
 		if errors.Is(err, errStreamTooLarge) {
@@ -795,7 +788,7 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 			return nil, err
 		}
 		units = append(units, unit{
-			scan: func(_ context.Context, file model.File, _, _ [][]byte, _ reporting) []model.Message {
+			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
 				return isValidNameCore(file, disallowed)
 			},
 			// The list itself, quoted at load: two rules forbidding the same

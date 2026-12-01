@@ -83,7 +83,7 @@ func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *B
 		}
 	}
 	var src model.Source // the file boxed once, shared by every finding
-	return scanUnits(ctx, nil, file, batch, rules, ends, nil, reportJoined, &src)
+	return scanUnits(ctx, nil, file, batch, rules, ends, nil, &src)
 }
 
 // readEnds reads into buf, 2*pdfWindow bytes long, the first and the last
@@ -123,7 +123,7 @@ const licenceAdvice = " Check its licence before republishing; otherwise use the
 // scanPublisherPDF is the unit of IsNotPublisherPDF: one finding when the
 // PDF's own metadata names a DOI of a listed publisher, or else when its name
 // is a publisher's download name.
-func scanPublisherPDF(_ context.Context, file model.File, ends, _ [][]byte, _ reporting) []model.Message {
+func scanPublisherPDF(_ context.Context, file model.File, ends, _ [][]byte) []model.Message {
 	if doi := publisherDOI(ends); doi != "" {
 		publisher := publishers[doi[:strings.IndexByte(doi, '/')]]
 		return []model.Message{{Content: "Looks like the publisher's version of an article (" + publisher + ", DOI " + doi + ")." + licenceAdvice}}

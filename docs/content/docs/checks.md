@@ -182,7 +182,7 @@ Every file gets the same form, whatever its type:
 ```
 
 - A keyword is listed once, however often it occurs.
-- A text file larger than 1 MiB is read in pieces. It gets one finding per keyword instead of one per group.
+- A text file larger than 1 MiB is read in pieces, but reported the same way: one finding per group for the whole file.
 - An `.xlsx`, `.docx` or `.pdf` gets one finding per group for the whole file, like a text file, however many sheets, paragraphs or pages hold the keywords. No sheet, paragraph or page is named.
 
 When a file cannot be read, or only in part, the check reports a skip with the reason:
