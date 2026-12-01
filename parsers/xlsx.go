@@ -37,7 +37,7 @@ func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncate
 	// NOTE: *XlsxFile has no Close; each ReadRows spawns a producer goroutine
 	// whose only exit is draining its channel to EOF. Never break out of the
 	// row loop - on cap hit we stop APPENDING but keep DRAINING the current
-	// sheet (bounded by the per-entry gate), and open no further sheets.
+	// sheet (bounded by the declared-size gate), and open no further sheets.
 	textCap := limits.MaxText
 	var total int64
 	var opened int
@@ -113,11 +113,10 @@ func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncate
 	return content, truncated, incomplete, nil
 }
 
-// checkSharedStringsCount rejects a sharedStrings count attribute that would
-// make xlsxreader pre-allocate past maxMemory: negative, or above
-// maxMemory/16. Part lookup and attribute parsing mirror the library;
-// anything it tolerates (no part, no attribute, unparsable value) passes.
-func checkSharedStringsCount(zr *zip.Reader, maxMemory int64) error {
+// checkSharedStringsCount rejects a sharedStrings count that would make xlsxreader pre-allocate
+// past maxDeclared: negative, or above maxDeclared/16. Part lookup and attribute parsing mirror
+// the library; anything it tolerates (no part, no attribute, unparsable value) passes.
+func checkSharedStringsCount(zr *zip.Reader, maxDeclared int64) error {
 	var part *zip.File
 	for _, f := range zr.File {
 		if f.Name == "xl/sharedStrings.xml" || f.Name == "xl/SharedStrings.xml" {
@@ -160,8 +159,8 @@ func checkSharedStringsCount(zr *zip.Reader, maxMemory int64) error {
 		if count < 0 {
 			return fmt.Errorf("xlsx sharedStrings count %d is negative", count)
 		}
-		if int64(count) > maxMemory/16 {
-			return fmt.Errorf("%w: xlsx sharedStrings count %d would pre-allocate more than the %d-byte memory limit", errOOXMLDeclaredSize, count, maxMemory)
+		if int64(count) > maxDeclared/16 {
+			return fmt.Errorf("%w: xlsx sharedStrings count %d would pre-allocate more than the %d-byte declared-size limit", errOOXMLDeclaredSize, count, maxDeclared)
 		}
 		return nil
 	}

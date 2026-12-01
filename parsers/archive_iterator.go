@@ -655,9 +655,9 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 	return data, nil
 }
 
-// readOOXML yields an xlsx/docx member's text as ONE block (no per-sheet index), capped
-// at the declared size of the parts its reader decompresses, so shared strings cannot
-// blow past it. That size, text or not, and the text count toward MaxUnpackedSize.
+// readOOXML yields an xlsx/docx member's text as ONE block (no per-sheet index), capped at
+// the declared size of its parts (xlsx: every entry, docx: the parts read), so shared strings
+// cannot blow past it. That size, text or not, and the text count toward MaxUnpackedSize.
 func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string) {
 	// Text-less members never reach yield, so a cancelled caller is only seen
 	// here: end the walk silently, as the PDF path does.

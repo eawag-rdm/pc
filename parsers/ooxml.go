@@ -24,7 +24,7 @@ func ooxmlKind(path string) string {
 // ooxmlLimits bounds xlsx/docx extraction. Like pdfLimits it fails closed:
 // non-positive limits mean nothing is extracted.
 type ooxmlLimits struct {
-	MaxDeclared int64 // declared size of the parts the reader decompresses; ContainerBudget/3 in a scan
+	MaxDeclared int64 // declared size of the parts (xlsx: every entry, docx: the parts read); ContainerBudget/3 in a scan
 	MaxText     int64 // extracted text; that declared size in a scan
 }
 
@@ -36,9 +36,9 @@ var errOOXMLDeclaredSize = errors.New("ooxml container declares too much data")
 // (e.g. a text file misnamed .xlsx); callers fall back to their generic flow.
 var errOOXMLNotZip = errors.New("not a zip container")
 
-// ooxmlZipReader opens the container and returns the declared size of the parts
-// its reader decompresses, refused over MaxDeclared before any decompression;
-// sound because archive/zip hard-stops at declared sizes.
+// ooxmlZipReader opens the container and returns the declared size of its parts (every
+// entry of an xlsx, the parts a docx reader reads), refused over MaxDeclared before any
+// decompression; sound because archive/zip hard-stops at declared sizes.
 func ooxmlZipReader(r io.ReaderAt, size int64, kind string, limits ooxmlLimits) (*zip.Reader, int64, error) {
 	zr, err := zip.NewReader(io.NewSectionReader(r, 0, size), size)
 	if err != nil {

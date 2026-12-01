@@ -95,7 +95,7 @@ func TestReadXLSXCrossingCellPrefix(t *testing.T) {
 }
 
 func TestReadXLSXSharedStringsCount(t *testing.T) {
-	// A 1600-byte memory limit admits this ~640-byte container and bounds
+	// A 1600-byte declared-size limit admits this ~640-byte container and bounds
 	// count at 1600/16 = 100, so nothing large is allocated either way.
 	small := ooxmlLimits{MaxDeclared: 1600, MaxText: 1600}
 	rows := []string{`<row r="1"><c t="s"><v>0</v></c></row><row r="2"><c t="s"><v>1</v></c></row>`}
