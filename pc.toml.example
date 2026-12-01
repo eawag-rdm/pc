@@ -43,8 +43,8 @@
 #####################################################################################
 
 [general]
-# Maximum size for individual files in archives (bytes) - 10MB
-maxArchiveFileSize = 10485760
+# Largest file whose content is read, at top level and in archives (bytes) - 1GB (0 = default 20MB, not unlimited)
+maxFileSize = 1073741824
 # Most data unpacked from one archive (bytes) - 2GB; past it the archive's scan stops (0 = default, not unlimited)
 maxUnpackedSize = 2147483648
 # RAM pool for file content held at once, whole run (bytes) - 2GB; min 64MB (0 = default 1GB); Go's soft memory limit is this + 256MB
@@ -55,8 +55,6 @@ maxArchiveMemberCount = 1000
 maxPDFPages = 10
 # Max PDF size (bytes) - 1MB; a larger PDF is not read at all (0 = default, not unlimited)
 maxPDFFileSize = 1048576
-# Maximum size for files that read content (like IsFreeOfKeywords) (bytes) - 1GB (0 = default 20MB, not unlimited)
-maxContentScanFileSize = 1073741824
 # CPU cores this process may use (0 = default 4); see docs/content/docs/configuration.md
 maxCores = 4
 # Introductory text shown at the top of the summary (set to "" to disable)
@@ -169,7 +167,7 @@ enabled  = false
   timeoutSeconds = 120
   # CPU cores the scanner may use; capped by [general] maxCores (the lower wins)
   maxProcs = 4
-  # max bytes a top-level file or archive container may have to be scanned by this rule (0 = no limit); archive members follow [general] maxArchiveFileSize
+  # max bytes a top-level file or archive container may have to be scanned by this rule (0 = no limit); archive members follow [general] maxFileSize
   maxFileSize = 0
 
 [[rule]]

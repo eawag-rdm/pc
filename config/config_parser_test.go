@@ -116,7 +116,7 @@ func TestParseSummaryIntroText(t *testing.T) {
 	t.Run("DefaultIntroText", func(t *testing.T) {
 		tomlContent := `
 		[general]
-		maxArchiveFileSize = 1000
+		maxFileSize = 1000
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
@@ -153,7 +153,7 @@ func TestParseSummaryTruncationSettings(t *testing.T) {
 	t.Run("DefaultValues", func(t *testing.T) {
 		tomlContent := `
 		[general]
-		maxArchiveFileSize = 1000
+		maxFileSize = 1000
 		`
 		configFile := createTempConfigFile(t, tomlContent)
 
@@ -299,10 +299,8 @@ func TestParseGeneralLimitKeys(t *testing.T) {
 		def   int64
 		get   func(*GeneralConfig) int64
 	}{
-		{"maxContentScanFileSize", 99, defaultMaxContentScanFileSize,
-			func(g *GeneralConfig) int64 { return g.Limits().MaxContentScanFileSize }},
-		{"maxArchiveFileSize", 5 << 20, defaultMaxArchiveFileSize,
-			func(g *GeneralConfig) int64 { return g.Limits().MaxArchiveFileSize }},
+		{"maxFileSize", 99, defaultMaxFileSize,
+			func(g *GeneralConfig) int64 { return g.Limits().MaxFileSize }},
 		{"maxUnpackedSize", 3 << 30, defaultMaxUnpackedSize,
 			func(g *GeneralConfig) int64 { return g.Limits().MaxUnpackedSize }},
 		{"maxMemory", 128 << 20, defaultMaxMemory,
@@ -569,10 +567,16 @@ func TestParseConfigRejectsUnknownTopLevel(t *testing.T) {
 // TestParseConfigRetiredKeyNamesReplacement: a retired [general] key fails the
 // load with the one sentence naming what replaced it, not as an unknown key.
 func TestParseConfigRetiredKeyNamesReplacement(t *testing.T) {
-	_, err := loadTOML(t, "[general]\nmaxTotalArchiveMemory = 536870912\n")
-	want := "[general] maxTotalArchiveMemory was replaced by maxUnpackedSize (most data unpacked from one archive)"
-	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "unknown key") {
-		t.Fatalf("want a load error containing only %q, got %v", want, err)
+	for key, want := range map[string]string{
+		"maxTotalArchiveMemory":  "replaced by maxUnpackedSize (most data unpacked from one archive)",
+		"maxContentScanFileSize": "replaced by maxFileSize (largest file whose content is read, at top level and in archives)",
+		"maxArchiveFileSize":     "replaced by maxFileSize (largest file whose content is read, at top level and in archives); memory is bounded by maxMemory",
+	} {
+		_, err := loadTOML(t, "[general]\n"+key+" = 536870912\n")
+		want = "[general] " + key + " was " + want
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "unknown key") {
+			t.Errorf("want a load error containing only %q, got %v", want, err)
+		}
 	}
 }
 
@@ -628,14 +632,13 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 	cases := []struct {
 		name, toml, want string
 	}{
-		{"size type", "[general]\nmaxArchiveFileSize = \"10MB\"\n", "[general] maxArchiveFileSize must be an integer, got string"},
-		{"size float", "[general]\nmaxContentScanFileSize = 1.5\n", "[general] maxContentScanFileSize must be an integer, got float64"},
+		{"size type", "[general]\nmaxFileSize = \"10MB\"\n", "[general] maxFileSize must be an integer, got string"},
+		{"size float", "[general]\nmaxFileSize = 1.5\n", "[general] maxFileSize must be an integer, got float64"},
 		{"unpacked type", "[general]\nmaxUnpackedSize = \"1\"\n", "[general] maxUnpackedSize must be an integer"},
 		{"intro text type", "[general]\nsummaryIntroText = 5\n", "[general] summaryIntroText must be a string, got int64"},
 		{"summary count type", "[general]\nsummaryMaxIssuesBeforeTruncation = \"5\"\n", "[general] summaryMaxIssuesBeforeTruncation must be an integer"},
-		{"size negative", "[general]\nmaxArchiveFileSize = -5\n", "[general] maxArchiveFileSize must be >= 0, got -5"},
+		{"size negative", "[general]\nmaxFileSize = -5\n", "[general] maxFileSize must be >= 0, got -5"},
 		{"unpacked negative", "[general]\nmaxUnpackedSize = -5\n", "[general] maxUnpackedSize must be >= 0, got -5"},
-		{"content scan negative", "[general]\nmaxContentScanFileSize = -5\n", "[general] maxContentScanFileSize must be >= 0, got -5"},
 		{"summary negative", "[general]\nsummaryMaxIssuesBeforeTruncation = -5\n", "[general] summaryMaxIssuesBeforeTruncation must be >= 0, got -5"},
 		{"group negative", "[general]\nsummaryMinGroupSizeForTruncation = -5\n", "[general] summaryMinGroupSizeForTruncation must be >= 0, got -5"},
 		{"general not a table", "general = 5\n", "[general] must be a table"},
@@ -683,11 +686,11 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 	})
 
 	t.Run("all faults in one load", func(t *testing.T) {
-		_, err := loadTOML(t, "[general]\nmaxArchiveFileSize = -1\nsummaryIntroText = 5\n[server.smtp]\nport = \"25\"\n[operation.main]\ncollector = 5\n")
+		_, err := loadTOML(t, "[general]\nmaxFileSize = -1\nsummaryIntroText = 5\n[server.smtp]\nport = \"25\"\n[operation.main]\ncollector = 5\n")
 		if err == nil {
 			t.Fatal("expected a load error")
 		}
-		for _, want := range []string{"maxArchiveFileSize", "summaryIntroText", "[server.smtp] port", "[operation.main] collector"} {
+		for _, want := range []string{"maxFileSize", "summaryIntroText", "[server.smtp] port", "[operation.main] collector"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("aggregated error must name %s: %v", want, err)
 			}

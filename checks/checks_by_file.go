@@ -414,8 +414,8 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 
 	// The acquisition reads its bounds from the batch: they belong to the whole
 	// (check, scope) entry, not to whichever rule happens to be first.
-	if fileInfo.Size() > batch.limits.MaxContentScanFileSize {
-		return append(messages, oversizeSkip(file, "archive", fileInfo.Size(), batch.limits.MaxContentScanFileSize))
+	if fileInfo.Size() > batch.limits.MaxFileSize {
+		return append(messages, oversizeSkip(file, "archive", fileInfo.Size(), batch.limits.MaxFileSize))
 	}
 
 	// The run's secrets scan, when it shares this walk, stages every member the
@@ -572,11 +572,11 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	// still content-sniffs it (mislabelled text is scanned, a bare .gz acks as
 	// binary). A bare .gz is no format the archive pass takes, so it is
 	// acknowledged here.
-	if fileInfo.Size() > batch.limits.MaxContentScanFileSize {
+	if fileInfo.Size() > batch.limits.MaxFileSize {
 		if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
-		return append(messages, oversizeSkip(file, "file", fileInfo.Size(), batch.limits.MaxContentScanFileSize))
+		return append(messages, oversizeSkip(file, "file", fileInfo.Size(), batch.limits.MaxFileSize))
 	}
 
 	// Top-level OOXML and PDF containers are scanned through their extracted

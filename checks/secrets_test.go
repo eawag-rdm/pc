@@ -200,9 +200,8 @@ func testStage(gates ...secretGate) *secretStage {
 // (the default scanner) for the fixtures to amend.
 func secretsTestConfig(generalOverride *config.GeneralConfig) config.Config {
 	general := &config.GeneralConfig{
-		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxUnpackedSize:        100 * 1024 * 1024,
-		MaxContentScanFileSize: 1024 * 1024 * 1024,
+		MaxFileSize:     1 << 30,
+		MaxUnpackedSize: 100 * 1024 * 1024,
 	}
 	if generalOverride != nil {
 		general = generalOverride
@@ -307,10 +306,10 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	defer os.Remove(big)
 
 	tests := []struct {
-		name           string
-		maxContentScan int64
-		maxFileSize    int64 // 0 = the rule declares no cap of its own
-		wantLimit      string
+		name        string
+		general     int64
+		maxFileSize int64 // 0 = the rule declares no cap of its own
+		wantLimit   string
 	}{
 		{"the global gate binds with no rule cap", 1024, 0, "exceeds maximum (1024 bytes)"},
 		{"the rule's cap binds below the global gate", 1024 * 1024, 1024, "exceeds the rule's maxFileSize (1024 bytes)"},
@@ -319,9 +318,8 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := secretsTestConfig(&config.GeneralConfig{
-				MaxArchiveFileSize:     10 * 1024 * 1024,
-				MaxUnpackedSize:        100 * 1024 * 1024,
-				MaxContentScanFileSize: tt.maxContentScan,
+				MaxFileSize:     tt.general,
+				MaxUnpackedSize: 100 * 1024 * 1024,
 			})
 			if tt.maxFileSize > 0 {
 				secretsRuleSpec(t, &cfg).Params[0]["maxFileSize"] = tt.maxFileSize
@@ -354,9 +352,8 @@ func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
 	big := filepath.Join(t.TempDir(), "big.txt")
 	testkit.WriteFile(t, big, []byte(strings.Repeat("x", 2048)))
 	cfg := secretsTestConfig(&config.GeneralConfig{
-		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxUnpackedSize:        100 * 1024 * 1024,
-		MaxContentScanFileSize: 1024,
+		MaxFileSize:     1024,
+		MaxUnpackedSize: 100 * 1024 * 1024,
 	})
 	files := []model.File{{Path: big, Name: "big.txt", Size: 5}} // the record understates it
 	fake := &goScanner{}
@@ -408,9 +405,8 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 	}...)
 
 	general := &config.GeneralConfig{
-		MaxArchiveFileSize:     1024, // big member exceeds this
-		MaxUnpackedSize:        100 * 1024 * 1024,
-		MaxContentScanFileSize: 1024 * 1024,
+		MaxFileSize:     1024, // big member exceeds this
+		MaxUnpackedSize: 100 * 1024 * 1024,
 	}
 	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	fake := &goScanner{report: echoFinding}
@@ -465,9 +461,8 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	}...)
 
 	cfg := secretsTestConfig(&config.GeneralConfig{
-		MaxArchiveFileSize:     1024, // big.txt exceeds this -> ack recorded
-		MaxUnpackedSize:        100 * 1024 * 1024,
-		MaxContentScanFileSize: 1024 * 1024,
+		MaxFileSize:     1024, // big.txt exceeds this -> ack recorded
+		MaxUnpackedSize: 100 * 1024 * 1024,
 	})
 	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 
@@ -650,7 +645,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	broken := filepath.Join(dir, "broken.zip")
 	testkit.WriteFile(t, broken, []byte("not a zip"))
 	brokenArchive := model.File{Path: broken, Name: "broken.zip", Size: 9, IsArchive: true}
-	general := &config.GeneralConfig{MaxArchiveFileSize: 1024, MaxUnpackedSize: 1 << 20, MaxContentScanFileSize: 1 << 20}
+	general := &config.GeneralConfig{MaxFileSize: 1024, MaxUnpackedSize: 1 << 20}
 
 	// Cancelled up front: the missing file is not stat'ed and the broken
 	// archive not opened, so neither is acknowledged, and nothing is scanned.
@@ -1053,10 +1048,9 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 	defer os.Remove(content)
 
 	cfg := secretsTestConfig(&config.GeneralConfig{
-		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxUnpackedSize:        100 * 1024 * 1024,
-		MaxContentScanFileSize: 1024 * 1024 * 1024,
-		MaxCores:               2,
+		MaxFileSize:     1 << 30,
+		MaxUnpackedSize: 100 * 1024 * 1024,
+		MaxCores:        2,
 	})
 	rule := secretsRuleSpec(t, &cfg)
 	if len(rule.Params) != 1 {
@@ -2000,7 +1994,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	docx := write("notes.docx", docxBytes)
 	odd := write("odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"})) // extracted, it is unparsable
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
-		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
+		{"big.txt", strings.Repeat("y", 6000)}, // never read: its note stays
 		{"report.docx", string(docxBytes)},     // its copy fails
 		{"more.docx", string(docxBytes)},       // met after the failed member, never scanned
 		{"inner.txt", "token = abc\n"},
@@ -2030,6 +2024,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), logger: &logger}
 			fake := &goScanner{}
 			limits := ackLimits
+			limits.MaxFileSize = 5000        // above the archive, below big.txt
 			limits.MaxUnpackedSize = 1 << 20 // room for the docx members and their inner parts
 			msgs := runScan(context.Background(), &in, model.Repository{Files: tt.files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, limits, nil)
 
@@ -2190,7 +2185,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 	long := docxXML(strings.Repeat("words ", 100))
 	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", long}, testkit.Member{"word/header1.xml", long}, testkit.Member{"word/footer1.xml", long})
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
-		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
+		{"big.txt", strings.Repeat("y", 6000)}, // never read: its note stays
 		{"report.docx", string(docxBytes)},     // its copy fails
 		{"more.docx", string(docxBytes)},       // met after the failed member, never scanned
 		{"inner.txt", "token = abc\n"},
@@ -2198,7 +2193,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 
 	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	limits := ackLimits
-	limits.MaxUnpackedSize = 1 << 20
+	limits.MaxFileSize, limits.MaxUnpackedSize = 5000, 1<<20 // MaxFileSize: above the archive, below big.txt
 
 	run := func(shared bool) (secrets, keywords []model.Message) {
 		sess := testRun(t, &spool{dir: filepath.Join(dir, "missing")})
@@ -2318,7 +2313,7 @@ func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 			kw := runEntry(t, sess, ScopeFile, "IsFreeOfKeywords")
 			batch := *kw.Batch
 			if tt.otherLimits {
-				batch.limits.MaxArchiveFileSize--
+				batch.limits.MaxFileSize--
 			}
 			kw.Def.RunFile(context.Background(), file, ScopeFile, &batch, kw.Rules)
 			if got := copiesWritten(sess); got != tt.want {
@@ -2418,7 +2413,7 @@ func TestKeywordWalkUnderOtherLimitsIsNotShared(t *testing.T) {
 	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
 	kw := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
 	batch := *kw.Batch
-	batch.limits.MaxArchiveFileSize--
+	batch.limits.MaxFileSize--
 	kw.Def.RunFile(context.Background(), archive, ScopeArchiveMember, &batch, kw.Rules)
 	if sess.stage.staged(sess.stage.archives, archive.Path) != nil || copiesWritten(sess) != 0 {
 		t.Fatal("a walk under other limits was shared")

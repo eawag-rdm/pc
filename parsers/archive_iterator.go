@@ -368,8 +368,8 @@ func (w *walker) gate(name string, size uint64) bool {
 	switch {
 	case name == "":
 		w.skipMember(SkipNameless, "", declared, 0)
-	case w.lim.MaxArchiveFileSize <= 0 || size > uint64(w.lim.MaxArchiveFileSize):
-		w.skipMember(SkipSize, name, declared, w.lim.MaxArchiveFileSize)
+	case w.lim.MaxFileSize <= 0 || size > uint64(w.lim.MaxFileSize):
+		w.skipMember(SkipSize, name, declared, w.lim.MaxFileSize)
 	default:
 		return true
 	}
@@ -894,7 +894,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 // the PDF magic outside text is a PDF, not text - and reads the rest only for
 // text members, so non-text members cost at most 512 decompressed bytes.
 // declared is the header-declared size, already validated against
-// MaxArchiveFileSize; both archive libraries cap reads at it, so the content is
+// MaxFileSize; both archive libraries cap reads at it, so the content is
 // preallocated exactly. overrun means the stream outgrew declared (defense in
 // depth against library bugs).
 func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isText bool, content []byte, overrun bool, err error) {

@@ -339,7 +339,7 @@ func TestCompileRejectsBadPriority(t *testing.T) {
 }
 
 // TestCompileRejectsMissingGeneral pins that the scan bounds are never
-// fabricated: a zero GeneralConfig means maxContentScanFileSize = 0, i.e. every
+// fabricated: a zero GeneralConfig means maxFileSize = 0, i.e. every
 // file skipped as oversized, which must be a load error rather than a silent
 // no-scan.
 func TestCompileRejectsMissingGeneral(t *testing.T) {

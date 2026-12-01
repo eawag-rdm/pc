@@ -53,9 +53,8 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 	}
 	cfg := config.Config{
 		General: &config.GeneralConfig{
-			MaxArchiveFileSize:     1 << 20,
-			MaxUnpackedSize:        1 << 24,
-			MaxContentScanFileSize: 1 << 24,
+			MaxFileSize:     1 << 20,
+			MaxUnpackedSize: 1 << 24,
 		},
 		Rules: rules,
 	}

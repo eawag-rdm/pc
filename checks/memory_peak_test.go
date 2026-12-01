@@ -24,7 +24,7 @@ func TestPoolBoundsPeakHeap(t *testing.T) {
 	for _, name := range benchNameChecks {
 		rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: false})
 	}
-	plan := compilePlan(t, config.Config{Rules: rules, General: &config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxContentScanFileSize: 1 << 30, MaxMemory: maxMemory}})
+	plan := compilePlan(t, config.Config{Rules: rules, General: &config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxFileSize: 1 << 30, MaxMemory: maxMemory}})
 	for ext, write := range map[string]func(testing.TB, string, string, int, int) []model.File{".zip": writePeakZipOf, ".tar.gz": writePeakTarGzOf} {
 		var archives []model.File
 		for p := range 8 {

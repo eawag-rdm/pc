@@ -154,10 +154,10 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // this rule's last batch (secrets_batch.go).
 //
 // Size gating follows pc.toml exactly, enforced by pc rather than scanner
-// flags: top-level files larger than general.maxContentScanFileSize - or than
+// flags: top-level files larger than general.maxFileSize - or than
 // the rule's own maxFileSize, where it sets one - are skipped, archives among
 // them, and the members of the rest are extracted through the same size-gated
-// walk as the keyword checks (general.maxArchiveFileSize per member,
+// walk as the keyword checks (general.maxFileSize per member,
 // general.maxUnpackedSize per archive) into the run's temp directory.
 // Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
 // them, as their archive-member twins are. The scanner itself never unpacks
@@ -176,13 +176,13 @@ func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAt
 }
 
 // secretSizeLimit is the size a file the secrets scan reads may have: the
-// lower of the content-scan maximum and the rule's own maxFileSize, and the
+// lower of [general] maxFileSize and the rule's own maxFileSize, and the
 // limit's name for the acknowledgement.
-func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
-	if attrs.maxFileSize > 0 && attrs.maxFileSize < maxContentScan {
+func secretSizeLimit(attrs secretAttrs, general int64) (int64, string) {
+	if attrs.maxFileSize > 0 && attrs.maxFileSize < general {
 		return attrs.maxFileSize, "the rule's maxFileSize"
 	}
-	return maxContentScan, "maximum"
+	return general, "maximum"
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in, for the rule
@@ -199,7 +199,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	//
 	// The size limit is measured on the archive CONTAINER as on any other file,
 	// before anything is extracted from it.
-	sizeLimit, limitName := secretSizeLimit(*rs.attrs, limits.MaxContentScanFileSize)
+	sizeLimit, limitName := secretSizeLimit(*rs.attrs, limits.MaxFileSize)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
 	oversized := 0

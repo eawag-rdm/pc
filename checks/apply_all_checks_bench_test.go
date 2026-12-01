@@ -45,7 +45,7 @@ func benchPipelineConfig() config.Config {
 			{"disallowed_names": []string{".Rhistory", "__pycache__"}},
 		}},
 	}))
-	cfg.General.MaxContentScanFileSize = benchContentScanCap
+	cfg.General.MaxFileSize = benchContentScanCap
 	return cfg
 }
 

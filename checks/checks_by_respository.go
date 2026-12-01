@@ -80,7 +80,7 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		applyRepo: func(_ context.Context, repository model.Repository, batch *Batch, _ *config.Selector) []model.Message {
-			return readMeContainsTOC(repository, names, batch.limits.MaxContentScanFileSize, batch.logger)
+			return readMeContainsTOC(repository, names, batch.limits.MaxFileSize, batch.logger)
 		},
 	}, nil
 }
@@ -122,8 +122,8 @@ func hasReadme(repository model.Repository, names []string) []model.Message {
 
 // readMeContainsTOC reports the package files whose names the top-level readme
 // does not mention; a readme it cannot read is reported to logger. A readme
-// over maxContentScan bytes is not read, like any other content.
-func readMeContainsTOC(repository model.Repository, names []string, maxContentScan int64, logger *model.Logger) []model.Message {
+// over maxFileSize bytes is not read, like any other content.
+func readMeContainsTOC(repository model.Repository, names []string, maxFileSize int64, logger *model.Logger) []model.Message {
 	// if no readme, the check is not applicable
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {
@@ -131,8 +131,8 @@ func readMeContainsTOC(repository model.Repository, names []string, maxContentSc
 	}
 
 	// A stat error is left to the read below, which reports it.
-	if info, err := os.Stat(readmeFile.Path); err == nil && info.Size() > maxContentScan {
-		return []model.Message{tocOversizeSkip(readmeFile, info.Size(), maxContentScan)}
+	if info, err := os.Stat(readmeFile.Path); err == nil && info.Size() > maxFileSize {
+		return []model.Message{tocOversizeSkip(readmeFile, info.Size(), maxFileSize)}
 	}
 
 	// read the content of the readme file

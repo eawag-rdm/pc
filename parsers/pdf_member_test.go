@@ -23,7 +23,7 @@ import (
 )
 
 var testMemberLimits = config.Limits{
-	MaxArchiveFileSize:    10 * 1024 * 1024,
+	MaxFileSize:           10 * 1024 * 1024,
 	MaxUnpackedSize:       100 * 1024 * 1024,
 	MaxMemory:             1 << 30,
 	MaxArchiveMemberCount: 1000,

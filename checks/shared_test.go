@@ -32,7 +32,7 @@ func sharedFiles(t *testing.T) []model.File {
 	t.Helper()
 	dir := t.TempDir()
 	docx := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
-	big := strings.Repeat("token ", 1000) // over sharedGeneral's member size
+	big := strings.Repeat("token ", 10000) // over sharedGeneral's maxFileSize
 	var files []model.File
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
@@ -49,14 +49,13 @@ func sharedFiles(t *testing.T) []model.File {
 	return files
 }
 
-// sharedGeneral bounds the run: a member over 4 KiB is skipped.
+// sharedGeneral bounds the run: a file or member over 32 KiB is skipped.
 func sharedGeneral() *config.GeneralConfig {
 	return &config.GeneralConfig{
-		MaxArchiveFileSize:     4 << 10,
-		MaxUnpackedSize:        1 << 20,
-		MaxContentScanFileSize: 1 << 20,
-		MaxPDFFileSize:         1 << 20,
-		MaxPDFPages:            10,
+		MaxFileSize:     32 << 10,
+		MaxUnpackedSize: 1 << 20,
+		MaxPDFFileSize:  1 << 20,
+		MaxPDFPages:     10,
 	}
 }
 

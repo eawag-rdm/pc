@@ -4,14 +4,13 @@ import "fmt"
 
 // Default scan limits of [general]. Limits is the only place they apply.
 const (
-	defaultMaxContentScanFileSize = 20 * 1024 * 1024 // whole-file content scan gate (bytes)
-	defaultMaxArchiveFileSize     = 10 * 1024 * 1024 // per archive member (bytes)
-	defaultMaxUnpackedSize        = 2 << 30          // per archive (bytes)
-	defaultMaxMemory              = 1 << 30          // RAM pool for file content, whole run (bytes)
-	minMaxMemory                  = 64 << 20         // smallest maxMemory accepted (bytes)
-	defaultMaxArchiveMemberCount  = 1000             // unpack candidates per archive
-	defaultMaxPDFFileSize         = 1024 * 1024      // PDF admission gate (bytes); larger PDFs are not read at all
-	defaultMaxPDFPages            = 10               // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
+	defaultMaxFileSize           = 20 << 20    // largest file or member whose content is read (bytes)
+	defaultMaxUnpackedSize       = 2 << 30     // per archive (bytes)
+	defaultMaxMemory             = 1 << 30     // RAM pool for file content, whole run (bytes)
+	minMaxMemory                 = 64 << 20    // smallest maxMemory accepted (bytes)
+	defaultMaxArchiveMemberCount = 1000        // unpack candidates per archive
+	defaultMaxPDFFileSize        = 1024 * 1024 // PDF admission gate (bytes); larger PDFs are not read at all
+	defaultMaxPDFPages           = 10          // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
 )
 
 // Limits is the scan limits of [general], every default applied. Checks and
@@ -19,13 +18,12 @@ const (
 // verbatim and fails closed: a non-positive one admits nothing, never
 // "unlimited" (the zero Limits{} scans nothing).
 type Limits struct {
-	MaxContentScanFileSize int64 // largest file, or archive, whose content is read (bytes)
-	MaxArchiveFileSize     int64 // largest archive member whose content is read (bytes)
-	MaxUnpackedSize        int64 // data unpacked from one archive (bytes)
-	MaxMemory              int64 // RAM pool for file content held at once, whole run (bytes)
-	MaxArchiveMemberCount  int   // members per archive: unpack candidates for content, all entries for names
-	MaxPDFFileSize         int64 // largest PDF that is read (bytes)
-	MaxPDFPages            int   // longest PDF that is read (pages)
+	MaxFileSize           int64 // largest file, archive or member whose content is read (bytes)
+	MaxUnpackedSize       int64 // data unpacked from one archive (bytes)
+	MaxMemory             int64 // RAM pool for file content held at once, whole run (bytes)
+	MaxArchiveMemberCount int   // members per archive: unpack candidates for content, all entries for names
+	MaxPDFFileSize        int64 // largest PDF that is read (bytes)
+	MaxPDFPages           int   // longest PDF that is read (pages)
 }
 
 // Limits returns the scan limits with the documented defaults applied to every
@@ -34,13 +32,12 @@ type Limits struct {
 // in code alike.
 func (g *GeneralConfig) Limits() Limits {
 	return Limits{
-		MaxContentScanFileSize: orDefault(g.MaxContentScanFileSize, defaultMaxContentScanFileSize),
-		MaxArchiveFileSize:     orDefault(g.MaxArchiveFileSize, defaultMaxArchiveFileSize),
-		MaxUnpackedSize:        orDefault(g.MaxUnpackedSize, defaultMaxUnpackedSize),
-		MaxMemory:              orDefault(g.MaxMemory, defaultMaxMemory),
-		MaxArchiveMemberCount:  orDefault(g.MaxArchiveMemberCount, defaultMaxArchiveMemberCount),
-		MaxPDFFileSize:         orDefault(g.MaxPDFFileSize, defaultMaxPDFFileSize),
-		MaxPDFPages:            orDefault(g.MaxPDFPages, defaultMaxPDFPages),
+		MaxFileSize:           orDefault(g.MaxFileSize, defaultMaxFileSize),
+		MaxUnpackedSize:       orDefault(g.MaxUnpackedSize, defaultMaxUnpackedSize),
+		MaxMemory:             orDefault(g.MaxMemory, defaultMaxMemory),
+		MaxArchiveMemberCount: orDefault(g.MaxArchiveMemberCount, defaultMaxArchiveMemberCount),
+		MaxPDFFileSize:        orDefault(g.MaxPDFFileSize, defaultMaxPDFFileSize),
+		MaxPDFPages:           orDefault(g.MaxPDFPages, defaultMaxPDFPages),
 	}
 }
 

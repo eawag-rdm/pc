@@ -109,13 +109,12 @@ const defaultMaxCores = 4
 // GeneralConfig is [general] as configured: a size or count key left out is 0
 // here. The scan limits are read through Limits, which applies the defaults.
 type GeneralConfig struct {
-	MaxArchiveFileSize               int64  // Maximum size for individual files in archives (bytes)
+	MaxFileSize                      int64  // Largest file or archive member whose content is read (bytes)
 	MaxUnpackedSize                  int64  // Most data unpacked from one archive (bytes)
 	MaxMemory                        int64  // RAM pool for file content held at once, whole run (bytes)
 	MaxArchiveMemberCount            int    // Max members per archive: content scan counts unpack candidates, name walk counts all entries (0 = default, not unlimited)
 	MaxPDFPages                      int    // Page ceiling per PDF; over it nothing is extracted (0 = default, not unlimited)
 	MaxPDFFileSize                   int64  // PDF admission gate in bytes; over it nothing is read (0 = default, not unlimited)
-	MaxContentScanFileSize           int64  // Maximum size for files that read content (like IsFreeOfKeywords) (bytes)
 	MaxCores                         int    // CPU cores pc may use, whole process (0 = default, not unlimited)
 	SummaryIntroText                 string // Introductory text shown at the top of the summary
 	SummaryMaxIssuesBeforeTruncation int    // Number of issues to show before truncating
@@ -271,10 +270,9 @@ func parseConfig(filename string) (*Config, error) {
 		add(err)
 	} else if generalData != nil {
 		const s = "[general]"
-		add(tomlSize(s, generalData, "maxArchiveFileSize", &c.General.MaxArchiveFileSize))
+		add(tomlSize(s, generalData, "maxFileSize", &c.General.MaxFileSize))
 		add(tomlSize(s, generalData, "maxUnpackedSize", &c.General.MaxUnpackedSize))
 		add(tomlSize(s, generalData, "maxMemory", &c.General.MaxMemory))
-		add(tomlSize(s, generalData, "maxContentScanFileSize", &c.General.MaxContentScanFileSize))
 		add(tomlCount(s, generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
 		add(tomlCount(s, generalData, "maxPDFPages", &c.General.MaxPDFPages))
 		add(tomlSize(s, generalData, "maxPDFFileSize", &c.General.MaxPDFFileSize))
@@ -419,8 +417,8 @@ func parseConfig(filename string) (*Config, error) {
 // [[rule]] tables are checked by parseRuleSpec.
 var (
 	generalKeys = []string{
-		"maxArchiveFileSize", "maxUnpackedSize", "maxMemory", "maxArchiveMemberCount",
-		"maxPDFPages", "maxPDFFileSize", "maxContentScanFileSize", "maxCores",
+		"maxFileSize", "maxUnpackedSize", "maxMemory", "maxArchiveMemberCount",
+		"maxPDFPages", "maxPDFFileSize", "maxCores",
 		"summaryIntroText", "summaryMaxIssuesBeforeTruncation", "summaryMinGroupSizeForTruncation",
 	}
 	serverKeys = []string{
@@ -434,7 +432,9 @@ var (
 	// replaced each: an old config is told where its value went, not only
 	// that the key is unknown.
 	retiredGeneralKeys = map[string]string{
-		"maxTotalArchiveMemory": "maxUnpackedSize (most data unpacked from one archive)",
+		"maxTotalArchiveMemory":  "maxUnpackedSize (most data unpacked from one archive)",
+		"maxContentScanFileSize": "maxFileSize (largest file whose content is read, at top level and in archives)",
+		"maxArchiveFileSize":     "maxFileSize (largest file whose content is read, at top level and in archives); memory is bounded by maxMemory",
 	}
 	smtpKeys      = []string{"host", "port", "from", "to"}
 	operationKeys = []string{"collector"}

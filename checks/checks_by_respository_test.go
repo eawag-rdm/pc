@@ -181,7 +181,7 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 	}
 }
 
-// TestReadMeContainsTOCOversizedReadme: a ReadMe over maxContentScanFileSize
+// TestReadMeContainsTOCOversizedReadme: a ReadMe over maxFileSize
 // is not read, as no other content is; the check says so instead.
 func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
 	readmePath := filepath.Join(t.TempDir(), "readme.md")
@@ -192,7 +192,7 @@ func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
 		{Name: "file2.txt"},
 	}}
 	cfg := readmeTestConfig()
-	cfg.General = &config.GeneralConfig{MaxContentScanFileSize: 10}
+	cfg.General = &config.GeneralConfig{MaxFileSize: 10}
 
 	result := runRepoRule(t, "ReadMeContainsTOC", cfg, repository)
 

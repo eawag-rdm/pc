@@ -648,7 +648,7 @@ func applyAllChecks(ctx context.Context, logger *model.Logger, plan *Plan, files
 
 	// The archives the two archive passes may not open, taken away from them
 	// once: both have to refuse the same ones, and one message stands for both.
-	refusals, remaining := refuseStreamListArchives(ctx, plan.limits.MaxContentScanFileSize, listChecks, memberChecks, files)
+	refusals, remaining := refuseStreamListArchives(ctx, plan.limits.MaxFileSize, listChecks, memberChecks, files)
 
 	// Progress counters, counted only when someone listens. Total is completed
 	// by begin below: the file phase's term counts WORK ITEMS (one per file)

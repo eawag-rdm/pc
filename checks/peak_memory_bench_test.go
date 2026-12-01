@@ -54,7 +54,7 @@ import (
 // files at once.
 
 // peakFileCount and peakFileSize are the workload: 40 files of 9 MiB, just
-// under the default member limit (maxArchiveFileSize, 10 MiB).
+// under the default maxFileSize (20 MiB).
 const (
 	peakFileCount = 40
 	peakFileSize  = 9 << 20
@@ -67,8 +67,8 @@ var peakConfigs = []struct {
 	name    string
 	general config.GeneralConfig
 }{
-	{"unlimited", config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxContentScanFileSize: 1 << 30}},
-	{"pool64", config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxContentScanFileSize: 1 << 30, MaxMemory: 64 << 20}},
+	{"unlimited", config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxFileSize: 1 << 30}},
+	{"pool64", config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxFileSize: 1 << 30, MaxMemory: 64 << 20}},
 }
 
 // peakForms write the workload in one form into dir and return the files a

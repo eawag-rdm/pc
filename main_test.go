@@ -601,7 +601,7 @@ func TestScanContextSignals(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	rules := testkit.WithAnchors([]config.RuleSpec{testkit.SilentSecretsRule(t)}, checks.AnchoredChecks())
-	cfg := config.Config{General: &config.GeneralConfig{MaxContentScanFileSize: 1 << 20}, Rules: rules}
+	cfg := config.Config{General: &config.GeneralConfig{MaxFileSize: 1 << 20}, Rules: rules}
 	plan, err := checks.Compile(&cfg, checks.NewRegistry())
 	if err != nil {
 		t.Fatal(err)

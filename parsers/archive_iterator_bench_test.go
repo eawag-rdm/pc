@@ -162,7 +162,7 @@ func BenchmarkArchiveIterationFiltered(b *testing.B) {
 		}
 		scanned := 0
 		WalkArchive(context.Background(), nil, archiveAt(path, "walk1000.zip"),
-			WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10000}, Admit: &filter},
+			WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10000}, Admit: &filter},
 			func(Member) bool { scanned++; return true })
 		if scanned == 0 {
 			b.Fatal("no member was scanned - the benchmark measures the wrong thing")
@@ -213,7 +213,7 @@ func BenchmarkArchiveContentWalkTarGz1000(b *testing.B) {
 	for b.Loop() {
 		scanned := 0
 		WalkArchive(context.Background(), nil, archiveAt(path, "walk1000.tar.gz"),
-			WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10000}},
+			WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10000}},
 			func(Member) bool { scanned++; return true })
 		if scanned != len(names) {
 			b.Fatalf("scanned %d of %d members - the benchmark measures the wrong thing", scanned, len(names))

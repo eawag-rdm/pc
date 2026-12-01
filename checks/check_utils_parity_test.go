@@ -183,7 +183,7 @@ func TestApplyAllChecks_ProgressParity(t *testing.T) {
 	// on the progress path.
 	capped := *cfg
 	general := *cfg.General
-	general.MaxContentScanFileSize = 1
+	general.MaxFileSize = 1
 	capped.General = &general
 	assertEngineParity(t, capped, append(files, tarGzFixture(t)))
 

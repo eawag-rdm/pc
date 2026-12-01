@@ -73,7 +73,7 @@ func walkMember(t *testing.T, name string, data []byte, limits config.Limits) ac
 // smallLimits are distinct small numbers, so every limit a sentence names
 // shows which field it came from.
 var smallLimits = config.Limits{
-	MaxArchiveFileSize:    1000,
+	MaxFileSize:           1000,
 	MaxUnpackedSize:       3000,
 	MaxMemory:             120000, // containers: 10000 declared bytes
 	MaxArchiveMemberCount: 7,

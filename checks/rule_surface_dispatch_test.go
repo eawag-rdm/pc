@@ -13,7 +13,7 @@ import (
 )
 
 // baseTOML is the [general] section every [[rule]] fixture below shares.
-const baseTOML = "[general]\nmaxContentScanFileSize = 1048576\n\n"
+const baseTOML = "[general]\nmaxFileSize = 1048576\n\n"
 
 // anchors declares the checks Compile requires a rule for (derived from
 // AnchoredChecks, so fixtures cannot drift from the code), minus the

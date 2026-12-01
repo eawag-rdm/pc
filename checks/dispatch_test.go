@@ -430,7 +430,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		},
 	}})
 	// A one-byte cap puts every fixture over the gate.
-	cfg.General.MaxContentScanFileSize = 1
+	cfg.General.MaxFileSize = 1
 	plan := compilePlan(t, cfg)
 
 	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
@@ -540,7 +540,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 				},
 			}})
 			// A one-byte cap puts the fixture over the gate.
-			cfg.General.MaxContentScanFileSize = 1
+			cfg.General.MaxFileSize = 1
 			plan := compilePlan(t, cfg)
 
 			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
@@ -591,9 +591,9 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 // and none is emitted - and the archive is withheld from both passes all the
 // same.
 func TestRefuseStreamListArchivesNothingScheduled(t *testing.T) {
-	general := &config.GeneralConfig{MaxContentScanFileSize: 1}
+	general := &config.GeneralConfig{MaxFileSize: 1}
 
-	refusals, remaining := refuseStreamListArchives(context.Background(), general.Limits().MaxContentScanFileSize, nil, nil, []model.File{tarGzFixture(t)})
+	refusals, remaining := refuseStreamListArchives(context.Background(), general.Limits().MaxFileSize, nil, nil, []model.File{tarGzFixture(t)})
 
 	if len(refusals) != 0 {
 		t.Errorf("nothing was scheduled for the archive, so nothing is owed an acknowledgement, got: %v", refusals)
@@ -645,7 +645,7 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	// At exactly the cap the archive is still walked: the refusal gate is
 	// strictly greater-than, in step with the content gate in
 	// checks/checks_by_file.go (fileInfo.Size() > cap).
-	cfg.General.MaxContentScanFileSize = info.Size()
+	cfg.General.MaxFileSize = info.Size()
 
 	messages, opens := runPipeline(t, cfg, []model.File{archive})
 
@@ -758,7 +758,7 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 	// Each member costs ~1 KiB of tar stream: the 4 KiB limit stops the walk
 	// after a few of them.
 	cfg.General.MaxUnpackedSize = 4096
-	cfg.General.MaxArchiveFileSize = 1024
+	cfg.General.MaxFileSize = 1024
 
 	messages, opens := runPipeline(t, cfg, []model.File{archive})
 
@@ -1260,7 +1260,7 @@ func TestFusedWalkRunsSeveralArchivesOnThePool(t *testing.T) {
 func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 	cfg := planConfig(nil)
 	cfg.Rules = []config.RuleSpec{asciiRule("list-dead", []string{"archive-file-list"}, "zzz-no-such-member")}
-	cfg.General.MaxContentScanFileSize = 1
+	cfg.General.MaxFileSize = 1
 	plan := compilePlan(t, cfg)
 
 	run := func(file model.File) []model.Diagnostic {

@@ -813,12 +813,11 @@ func TestIsArchiveFreeOfKeywordsWithRealArchives(t *testing.T) {
 
 // newKeywordConfig returns a minimal config with an IsFreeOfKeywords rule
 // configured so content scanning is actually attempted (when not size-skipped).
-func newKeywordConfig(maxContentScan, maxArchiveFile, maxUnpacked int64) config.Config {
+func newKeywordConfig(maxFileSize, maxUnpacked int64) config.Config {
 	return config.Config{
 		General: &config.GeneralConfig{
-			MaxContentScanFileSize: maxContentScan,
-			MaxArchiveFileSize:     maxArchiveFile,
-			MaxUnpackedSize:        maxUnpacked,
+			MaxFileSize:     maxFileSize,
+			MaxUnpackedSize: maxUnpacked,
 		},
 		Rules: []config.RuleSpec{{
 			Name: "IsFreeOfKeywords", Check: "IsFreeOfKeywords", Enabled: true,
@@ -832,12 +831,12 @@ func newKeywordConfig(maxContentScan, maxArchiveFile, maxUnpacked int64) config.
 	}
 }
 
-// TestKeywordScanZeroContentLimitIsDefault: maxContentScanFileSize = 0 is
+// TestKeywordScanZeroContentLimitIsDefault: maxFileSize = 0 is
 // the default limit, so a small file is scanned, not skipped as oversize.
 func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.txt")
 	testkit.WriteFile(t, path, []byte("password = x\n"))
-	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0, 0), ScopeFile, model.ToFile(path, "notes.txt", -1, ""))
+	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0), ScopeFile, model.ToFile(path, "notes.txt", -1, ""))
 	if len(msgs) != 1 || msgs[0].Skipped {
 		t.Fatalf("want one finding and no skip, got %+v", msgs)
 	}
@@ -848,7 +847,7 @@ func TestOOXMLGateEmitsSkipAck(t *testing.T) {
 	// rejected before parsing, with an acknowledgement.
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "bomb.xlsx"), testkit.DeclaredZip(t, "xl/worksheets/sheet1.xml", 1<<40))
 
-	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
+	cfg := newKeywordConfig(1<<30, 100<<20)
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "bomb.xlsx"})
 	found := false
 	for _, m := range msgs {
@@ -866,7 +865,7 @@ func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 	// acknowledgement instead of the former silent warning.
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "odd.xlsx"), testkit.Member{"not-an-xlsx.txt", "hello"})
 
-	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
+	cfg := newKeywordConfig(1<<30, 100<<20)
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "odd.xlsx"})
 	found := false
 	for _, m := range msgs {
@@ -912,7 +911,7 @@ func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
 		}
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "notes.docx"), members...)
 
-		cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
+		cfg := newKeywordConfig(1<<30, 100<<20)
 		msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "notes.docx"})
 		var acks []string
 		var findings int
@@ -959,7 +958,7 @@ func TestOOXMLMisnamedTextFileStillScanned(t *testing.T) {
 	// flow and its content keeps being keyword-scanned (no silent coverage loss).
 	path := filepath.Join(t.TempDir(), "data.xlsx")
 	testkit.WriteFile(t, path, []byte("col1,col2\npassword,value\n"))
-	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
+	cfg := newKeywordConfig(1<<30, 100<<20)
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "data.xlsx"})
 	found := false
 	for _, m := range msgs {
@@ -978,8 +977,8 @@ func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
 
 	file := model.File{Path: path, Name: "big.txt", DisplayName: "big.txt"}
 
-	// MaxContentScanFileSize of 1 byte forces the size-skip branch.
-	cfg := newKeywordConfig(1, 10*1024*1024, 100*1024*1024)
+	// MaxFileSize of 1 byte forces the size-skip branch.
+	cfg := newKeywordConfig(1, 100<<20)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 
@@ -1014,8 +1013,8 @@ func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
 	// here exactly as it does in a real run.
 	file := model.ToFile(path, "data.zip", -1, "")
 
-	// MaxContentScanFileSize of 1 byte forces the size-skip branch.
-	cfg := newKeywordConfig(1, 10*1024*1024, 100*1024*1024)
+	// MaxFileSize of 1 byte forces the size-skip branch.
+	cfg := newKeywordConfig(1, 100<<20)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 	if len(messages) != 0 {
@@ -1030,7 +1029,7 @@ func TestIsFreeOfKeywords_NormalFileNotSkipped(t *testing.T) {
 	file := model.File{Path: path, Name: "ok.txt", DisplayName: "ok.txt"}
 
 	// Generous limit: content scan proceeds, no skip message expected.
-	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
+	cfg := newKeywordConfig(1<<30, 100<<20)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 
@@ -1058,7 +1057,7 @@ func TestIsFreeOfKeywords_NormalFileNotSkipped(t *testing.T) {
 }
 
 func TestIsArchiveFreeOfKeywords_OversizedArchiveEmitsSkipMessage(t *testing.T) {
-	// Use a real archive but set MaxContentScanFileSize below its size so the
+	// Use a real archive but set MaxFileSize below its size so the
 	// archive-too-large branch fires.
 	archivePath := "../testdata/archives/complex_archive.zip"
 	info, err := os.Stat(archivePath)
@@ -1068,7 +1067,7 @@ func TestIsArchiveFreeOfKeywords_OversizedArchiveEmitsSkipMessage(t *testing.T) 
 
 	file := model.File{Path: archivePath, Name: "complex_archive.zip", DisplayName: "complex_archive.zip", IsArchive: true}
 
-	cfg := newKeywordConfig(info.Size()-1, 10*1024*1024, 100*1024*1024)
+	cfg := newKeywordConfig(info.Size()-1, 100<<20)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)
 
@@ -1229,34 +1228,6 @@ func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
 	})
 }
 
-func TestIsArchiveFreeOfKeywords_MemberSkipsEmitMessages(t *testing.T) {
-	archivePath := "../testdata/archives/complex_archive.zip"
-	if _, err := os.Stat(archivePath); err != nil {
-		t.Skipf("test archive not available: %v", err)
-	}
-
-	file := model.File{Path: archivePath, Name: "complex_archive.zip", DisplayName: "complex_archive.zip", IsArchive: true}
-
-	// A tiny per-member size limit forces member skips while the archive
-	// itself is still under MaxContentScanFileSize.
-	cfg := newKeywordConfig(1024*1024*1024, 4, 16)
-
-	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)
-
-	skipCount := 0
-	for _, m := range messages {
-		if m.Skipped {
-			skipCount++
-			if src, ok := m.Source.(model.File); !ok || src.ArchiveName != "complex_archive.zip" {
-				t.Errorf("expected member skip Source to reference archive, got %+v", m.Source)
-			}
-		}
-	}
-	if skipCount == 0 {
-		t.Errorf("expected at least one archive-member skip message, got none (messages: %+v)", messages)
-	}
-}
-
 // streamTestFile writes a text file of the given size into t.TempDir, filled
 // with keyword-free filler lines, then copies each plant over its offset. Files
 // larger than streamChunkSize (the production chunk size and streaming
@@ -1357,7 +1328,7 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			file := streamTestFile(t, fileSize, tt.plants)
 			cfg := config.Config{
-				General: &config.GeneralConfig{MaxContentScanFileSize: 1024 * 1024 * 1024},
+				General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
 				Rules: []config.RuleSpec{{
 					Name: "IsFreeOfKeywords", Check: "IsFreeOfKeywords", Enabled: true,
 					Params: []map[string]interface{}{
@@ -1447,7 +1418,7 @@ func TestStreamedDedupIsPerUnit(t *testing.T) {
 	// their findings stay identical down to the message text, which is what the
 	// unit half of the key must separate.
 	cfg := config.Config{
-		General: &config.GeneralConfig{MaxContentScanFileSize: 1024 * 1024 * 1024},
+		General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
 		Rules: []config.RuleSpec{
 			{Name: "credentials-narrow", Check: "IsFreeOfKeywords", Enabled: true, Params: []map[string]interface{}{
 				{"keywords": []string{"password"}, "info": "Keywords found:"},
@@ -1489,7 +1460,7 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 	// lower case, so the folded gate admits exactly what an unfolded one would.
 	params := []map[string]interface{}{{"keywords": []string{"password"}, "info": "Keywords found:"}}
 	cfg := config.Config{
-		General: &config.GeneralConfig{MaxContentScanFileSize: 1024 * 1024 * 1024},
+		General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
 		Rules: []config.RuleSpec{
 			{Name: "credentials-by-name", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`^series`}, Params: params},
 			{Name: "credentials-by-suffix", Check: "IsFreeOfKeywords", Enabled: true, IgnoreCase: true, Include: []string{`\.txt$`}, Params: params},
@@ -1552,7 +1523,7 @@ func memberZip(t *testing.T, members ...testkit.Member) model.File {
 // reads from the batch.
 func memberKeywordConfig(rules ...config.RuleSpec) config.Config {
 	return config.Config{
-		General: &config.GeneralConfig{MaxContentScanFileSize: 1024 * 1024 * 1024},
+		General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
 		Rules:   rules,
 	}
 }
@@ -1667,7 +1638,7 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 	file := model.File{Path: path, Name: "blob.bin", DisplayName: "blob.bin"}
 
 	// Generous size limit so the size-skip branch does not fire.
-	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
+	cfg := newKeywordConfig(1<<30, 100<<20)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 	if len(messages) != 1 || !messages[0].Skipped || messages[0].Content != "Skipped content scan of file: file is binary." {

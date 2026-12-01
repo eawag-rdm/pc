@@ -528,7 +528,7 @@ func TestTarGzHeaderRunStops(t *testing.T) {
 	assert.Nil(t, list)
 
 	w := newWalker(context.Background(), nil, archiveAt(path, "headers.tar.gz"),
-		WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 1024, MaxUnpackedSize: limit, MaxArchiveMemberCount: 1000}})
+		WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: limit, MaxArchiveMemberCount: 1000}})
 	assert.Empty(t, w.drain(nil))
 	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limit}}, w.skips)
 	assert.LessOrEqual(t, w.unpacked.used, bound, "the run must stop within the slack, not be read to its end")
@@ -536,7 +536,7 @@ func TestTarGzHeaderRunStops(t *testing.T) {
 	// Control: a limit above the run reads it and reaches the member.
 	writeTarGzPAXRun(t, path, 2*headerSlack/size, size, false)
 	w = newWalker(context.Background(), nil, archiveAt(path, "headers.tar.gz"),
-		WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 1024, MaxUnpackedSize: 3 * headerSlack, MaxArchiveMemberCount: 1000}})
+		WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 3 * headerSlack, MaxArchiveMemberCount: 1000}})
 	assert.Equal(t, []string{"a.txt"}, memberNames(w.drain(nil)))
 	assert.Empty(t, w.skips)
 }

@@ -41,7 +41,7 @@ import (
 //     either, runs only there, so nothing observes the difference today.
 //
 // Pre-existing, and NOT introduced here: a fixture without [general] binds with
-// maxContentScan = 0. Compile rejects only a NIL General, so the zero value
+// maxFileSize = 0. Compile rejects only a NIL General, so the zero value
 // fabricated below passes it, exactly as the old helper's did.
 func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
 	t.Helper()
@@ -505,7 +505,7 @@ func TestEntryWithNoMatchedRuleRunsNoUnit(t *testing.T) {
 func TestBindKeywordsMultipleParamSets(t *testing.T) {
 	path := tempFile(t, []byte("the password sits next to Q:\\share\n"))
 	defer os.Remove(path)
-	general := &config.GeneralConfig{MaxContentScanFileSize: 1024 * 1024}
+	general := &config.GeneralConfig{MaxFileSize: 1024 * 1024}
 	def, _ := NewRegistry().lookup("IsFreeOfKeywords")
 	rule, err := def.Bind(config.RuleSpec{
 		Name: "multi", Check: "IsFreeOfKeywords", Enabled: true,

@@ -364,9 +364,8 @@ func fakeCKAN(t *testing.T, mu *sync.Mutex, seen map[string]string) *httptest.Se
 func ckanPCConfig(ckanURL string) *config.Config {
 	return &config.Config{
 		General: &config.GeneralConfig{
-			MaxArchiveFileSize:     10 * 1024 * 1024,
-			MaxUnpackedSize:        100 * 1024 * 1024,
-			MaxContentScanFileSize: 20 * 1024 * 1024,
+			MaxFileSize:     20 * 1024 * 1024,
+			MaxUnpackedSize: 100 * 1024 * 1024,
 		},
 		Server: &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true},
 		Rules: []config.RuleSpec{{

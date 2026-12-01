@@ -100,7 +100,7 @@ func (p *Plan) newSecretStage() *secretStage {
 			if r.secrets == nil {
 				continue
 			}
-			limit, _ := secretSizeLimit(*r.secrets, entry.Batch.limits.MaxContentScanFileSize)
+			limit, _ := secretSizeLimit(*r.secrets, entry.Batch.limits.MaxFileSize)
 			st.gates = append(st.gates, secretGate{rule: r, limit: limit})
 			st.limits = entry.Batch.limits // one entry per check: the same for every rule
 			// The selector is also the rule's member filter.

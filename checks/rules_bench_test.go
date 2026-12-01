@@ -46,12 +46,11 @@ const benchKeywordSecondInfo = "Possible credential material in file"
 // benchGeneral is the scan-limits config every rule below binds.
 func benchGeneral() *config.GeneralConfig {
 	return &config.GeneralConfig{
-		MaxContentScanFileSize: 1024 * 1024 * 1024,
-		MaxArchiveFileSize:     10 * 1024 * 1024,
-		MaxUnpackedSize:        100 * 1024 * 1024,
-		MaxArchiveMemberCount:  2000,
-		MaxPDFPages:            10,
-		MaxPDFFileSize:         1024 * 1024,
+		MaxFileSize:           1 << 30,
+		MaxUnpackedSize:       100 * 1024 * 1024,
+		MaxArchiveMemberCount: 2000,
+		MaxPDFPages:           10,
+		MaxPDFFileSize:        1024 * 1024,
 	}
 }
 
@@ -541,7 +540,7 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	// records one skip acknowledgement each - the per-archive budget made
 	// visible.
 	general := benchGeneral()
-	general.MaxArchiveFileSize = 1024
+	general.MaxFileSize = 1024
 
 	def, _ := NewRegistry().lookup("IsFreeOfKeywords")
 	count := func(ruleCount int) (skips, findings int) {

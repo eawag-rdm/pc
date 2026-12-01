@@ -51,26 +51,24 @@ func skipsOnly(msgs []model.Message) []model.Message {
 // ackLimits are distinct small numbers, so every limit a sentence names shows
 // which field it came from.
 var ackLimits = config.Limits{
-	MaxContentScanFileSize: 1 << 30,
-	MaxArchiveFileSize:     1000,
-	MaxUnpackedSize:        3000,
-	MaxMemory:              120000, // containers: 10000 declared bytes
-	MaxArchiveMemberCount:  7,
-	MaxPDFPages:            5,
-	MaxPDFFileSize:         64 * 1024,
+	MaxFileSize:           1000,
+	MaxUnpackedSize:       3000,
+	MaxMemory:             120000, // containers: 10000 declared bytes
+	MaxArchiveMemberCount: 7,
+	MaxPDFPages:           5,
+	MaxPDFFileSize:        64 * 1024,
 }
 
 // ackGeneral is ackLimits as a [general] section, for the producers that run a
 // whole check.
 func ackGeneral() *config.GeneralConfig {
 	return &config.GeneralConfig{
-		MaxContentScanFileSize: ackLimits.MaxContentScanFileSize,
-		MaxArchiveFileSize:     ackLimits.MaxArchiveFileSize,
-		MaxUnpackedSize:        ackLimits.MaxUnpackedSize,
-		MaxMemory:              ackLimits.MaxMemory,
-		MaxArchiveMemberCount:  ackLimits.MaxArchiveMemberCount,
-		MaxPDFPages:            ackLimits.MaxPDFPages,
-		MaxPDFFileSize:         ackLimits.MaxPDFFileSize,
+		MaxFileSize:           ackLimits.MaxFileSize,
+		MaxUnpackedSize:       ackLimits.MaxUnpackedSize,
+		MaxMemory:             ackLimits.MaxMemory,
+		MaxArchiveMemberCount: ackLimits.MaxArchiveMemberCount,
+		MaxPDFPages:           ackLimits.MaxPDFPages,
+		MaxPDFFileSize:        ackLimits.MaxPDFFileSize,
 	}
 }
 
@@ -184,11 +182,11 @@ func (ctxScanner) Scan(ctx context.Context, _ string) ([]secretFinding, error) {
 
 // secretsAcks runs the secrets check over files. Its scanner fails with
 // scanErr, or finds nothing when scanErr is nil.
-func secretsAcks(t *testing.T, files []model.File, maxFileSize, maxContentScan int64, scanErr error) ackRun {
+func secretsAcks(t *testing.T, files []model.File, ruleMax, maxFileSize int64, scanErr error) ackRun {
 	t.Helper()
-	attrs := &secretAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: maxFileSize, scanner: failingScanner{scanErr}}
+	attrs := &secretAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: ruleMax, scanner: failingScanner{scanErr}}
 	limits := ackLimits
-	limits.MaxContentScanFileSize = maxContentScan
+	limits.MaxFileSize = maxFileSize
 	batch := &Batch{limits: limits, run: testRun(t, newSpool(0, nil))}
 	batch.run.addScan(attrs)
 	msgs := isFreeOfSecrets(context.Background(), model.Repository{Files: files}, attrs, batch, nil)
@@ -277,41 +275,41 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	// The keyword check's own acknowledgements.
 	"keyword-oversize-file": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "big.txt", bytes.Repeat([]byte("x"), 2000))
-		cfg := newKeywordConfig(1000, 1000, 3000)
+		cfg := newKeywordConfig(1000, 3000)
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)), file: file}
 	},
 	"keyword-oversize-archive": func(t *testing.T) ackRun {
 		// The size gate runs before the archive is opened.
 		file := writeAckFile(t, "big.zip", bytes.Repeat([]byte("x"), 2000))
-		cfg := newKeywordConfig(1000, 1000, 3000)
+		cfg := newKeywordConfig(1000, 3000)
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
 	"keyword-binary": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "blob.bin", []byte{0, 1, 2, 3, 0xff, 0xfe, 0, 0})
-		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)), file: file}
 	},
 	"keyword-file-unreadable": func(t *testing.T) ackRun {
 		file := model.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt"}
-		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)), file: file}
 	},
 	"keyword-archive-unreadable": func(t *testing.T) ackRun {
 		file := model.File{Path: filepath.Join(t.TempDir(), "gone.zip"), Name: "gone.zip", IsArchive: true}
-		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
 	// An iterator acknowledgement as the keyword check hands it on.
 	"member-size": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
-		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
 	// A member without a name, end to end: on the archive itself, so no
 	// member name repeats the archive's.
 	"member-nameless": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"a.txt", "text\n"}, testkit.Member{"", "nameless\n"}))
-		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
 	"archive-member-count": func(t *testing.T) ackRun {
@@ -320,7 +318,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 			members = append(members, testkit.Member{n + ".txt", "text " + n + "\n"})
 		}
 		file := writeAckFile(t, "many.zip", testkit.Zip(t, members...))
-		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
 	},
 
@@ -366,7 +364,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"secrets-member-size": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.zip", testkit.Zip(t, testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
-		return ackRun{msgs: skipsOnly(secretsAcks(t, []model.File{file}, 0, 1<<30, nil).msgs), file: file}
+		return ackRun{msgs: skipsOnly(secretsAcks(t, []model.File{file}, 0, 1000, nil).msgs), file: file}
 	},
 	"secrets-file-unreadable": func(t *testing.T) ackRun {
 		file := model.File{Path: filepath.Join(t.TempDir(), "gone.txt"), Name: "gone.txt", Size: 5}
@@ -535,7 +533,7 @@ func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
 	// As the CKAN collector lists a resource: a display name apart from the
 	// file name, and the size the portal reports.
 	archive := model.File{Path: path, Name: "a.zip", RelPath: "a.zip", DisplayName: "Survey archive", Size: 4242, IsArchive: true}
-	cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0, 0).Rules}
+	cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
 
 	var finding, ack model.File
@@ -566,7 +564,7 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 		testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
 	want := []string{"Skipped secrets scan of archive member: size (1500 bytes) exceeds maximum archive member size (1000 bytes)."}
 	var got []string
-	for _, m := range secretsAcks(t, []model.File{file}, 0, 1<<30, nil).msgs {
+	for _, m := range secretsAcks(t, []model.File{file}, 0, 1000, nil).msgs {
 		got = append(got, m.Content)
 	}
 	if !slices.Equal(got, want) {
