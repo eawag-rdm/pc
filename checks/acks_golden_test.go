@@ -54,6 +54,7 @@ var ackLimits = config.Limits{
 	MaxContentScanFileSize: 1 << 30,
 	MaxArchiveFileSize:     1000,
 	MaxUnpackedSize:        3000,
+	MaxMemory:              120000, // containers: 10000 declared bytes
 	MaxArchiveMemberCount:  7,
 	MaxPDFPages:            5,
 	MaxPDFFileSize:         64 * 1024,
@@ -66,6 +67,7 @@ func ackGeneral() *config.GeneralConfig {
 		MaxContentScanFileSize: ackLimits.MaxContentScanFileSize,
 		MaxArchiveFileSize:     ackLimits.MaxArchiveFileSize,
 		MaxUnpackedSize:        ackLimits.MaxUnpackedSize,
+		MaxMemory:              ackLimits.MaxMemory,
 		MaxArchiveMemberCount:  ackLimits.MaxArchiveMemberCount,
 		MaxPDFPages:            ackLimits.MaxPDFPages,
 		MaxPDFFileSize:         ackLimits.MaxPDFFileSize,
@@ -148,13 +150,23 @@ const ackXLSXNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/m
 
 // partialXLSX has a row the library cannot parse, beside a readable one.
 func partialXLSX(t *testing.T) []byte {
+	return ackXLSX(t, `<si><t>password</t></si>`, `<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>99</v></c></row>`)
+}
+
+// ackXLSX is a one-sheet workbook of the given shared strings and rows.
+func ackXLSX(t *testing.T, sst, rows string) []byte {
 	return testkit.Zip(t,
 		testkit.Member{"xl/workbook.xml", `<workbook ` + ackXLSXNS + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>`},
 		testkit.Member{"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`},
 		testkit.Member{"xl/styles.xml", `<styleSheet ` + ackXLSXNS + `/>`},
-		testkit.Member{"xl/sharedStrings.xml", `<sst><si><t>password</t></si></sst>`},
-		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + ackXLSXNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>99</v></c></row></sheetData></worksheet>`},
+		testkit.Member{"xl/sharedStrings.xml", `<sst>` + sst + `</sst>`},
+		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + ackXLSXNS + `><sheetData>` + rows + `</sheetData></worksheet>`},
 	)
+}
+
+// longXLSX has one long shared string in many cells: its text outgrows its declared parts.
+func longXLSX(t *testing.T) []byte {
+	return ackXLSX(t, `<si><t>`+strings.Repeat("words ", 400)+`</t></si>`, strings.Repeat(`<row><c t="s"><v>0</v></c></row>`, 20))
 }
 
 // failingScanner is a secretScanner whose run fails.
@@ -223,10 +235,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		return extractAcks(t, writeAckFile(t, "notes.docx", docx), ackLimits)
 	},
 	"file-ooxml-truncated": func(t *testing.T) ackRun {
-		// Each part fits the member limit; their text together does not.
-		text := docxXML(strings.Repeat("words ", 100))
-		docx := testkit.Zip(t, testkit.Member{"word/document.xml", text}, testkit.Member{"word/header1.xml", text}, testkit.Member{"word/footer1.xml", text})
-		return extractAcks(t, writeAckFile(t, "long.docx", docx), ackLimits)
+		return extractAcks(t, writeAckFile(t, "long.xlsx", longXLSX(t)), ackLimits)
 	},
 	"file-pdf-too-large": func(t *testing.T) ackRun {
 		limits := ackLimits

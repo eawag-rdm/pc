@@ -18,10 +18,10 @@ archive-unreadable	archive	transient	Skipped content scan of archive: archive co
 # The archive iterator: one member.
 member-binary	member:raw/blob.bin	cached	Skipped content scan of archive member: member is binary.
 member-nameless	archive	cached	Skipped content scan of archive member: member has no name.
-member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (member limit 1000 bytes, total limit 104857600 bytes).
+member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (10000 bytes, from maxMemory).
 member-ooxml-incomplete-document	member:report.docx	cached	Content scan of archive member incomplete: parts of the document could not be read; scanned the rest.
 member-ooxml-incomplete-workbook	member:bad.xlsx	cached	Content scan of archive member incomplete: parts of the workbook could not be read; scanned the rest.
-member-ooxml-truncated	member:big.xlsx	cached	Stopped content scan of archive member: extracted text exceeds 16384 bytes; scanned the first part only.
+member-ooxml-truncated	member:big.xlsx	cached	Stopped content scan of archive member: extracted text exceeds 31588 bytes; scanned the first part only.
 member-ooxml-unparsable	member:dup.docx	cached	Skipped content scan of archive member: container could not be parsed.
 member-overrun	member:m.txt	cached	Skipped content scan of archive member: content exceeds declared size (77 bytes).
 member-pdf-crashed	member:a.pdf	cached	Skipped content scan of archive member: PDF worker crashed on the document.
@@ -37,10 +37,10 @@ member-unreadable	member:a.txt	cached	Skipped content scan of archive member: me
 member-unreadable-transient	member:m.txt	transient	Skipped content scan of archive member: member could not be read.
 
 # Top-level pdf, xlsx and docx text extraction (both content checks).
-file-ooxml-declared	file	cached	Skipped content scan of file: container declares more data than allowed (member limit 1000 bytes, total limit 104857600 bytes).
+file-ooxml-declared	file	cached	Skipped content scan of file: container declares more data than allowed (10000 bytes, from maxMemory).
 file-ooxml-incomplete-document	file	cached	Content scan of file incomplete: parts of the document could not be read; scanned the rest.
 file-ooxml-incomplete-workbook	file	cached	Content scan of file incomplete: parts of the workbook could not be read; scanned the rest.
-file-ooxml-truncated	file	cached	Stopped content scan of file: extracted text exceeds 1000 bytes; scanned the first part only.
+file-ooxml-truncated	file	cached	Stopped content scan of file: extracted text exceeds 3556 bytes; scanned the first part only.
 file-ooxml-unparsable	file	cached	Skipped content scan of file: container could not be parsed.
 file-pdf-crashed	file	cached	Skipped content scan of file: PDF worker crashed on the document.
 file-pdf-engine	file	transient	Skipped content scan of file: PDF engine unavailable.

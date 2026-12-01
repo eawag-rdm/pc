@@ -19,7 +19,8 @@ import (
 // OOXML sees ctx only while waiting on the pool; cancelled, ok comes without text or skips.
 func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
 	if kind := ooxmlKind(file.Name); kind != "" {
-		ol := ooxmlLimits{MaxPartBytes: limits.MaxArchiveFileSize, MaxTotalBytes: ooxmlMaxDeclared}
+		// Library, text and its lowercase copy each take up to the declared size.
+		ol := ooxmlLimits{MaxDeclared: limits.ContainerBudget() / 3}
 		if text, held, skips, ok := extractOOXMLFile(ctx, logger, file, ol, kind, pool); ok {
 			return text, held, skips, true
 		}
@@ -54,7 +55,7 @@ func ExtractsText(name string) bool {
 func ooxmlSkip(err error, limits ooxmlLimits) Skip {
 	switch {
 	case errors.Is(err, errOOXMLDeclaredSize):
-		return Skip{Kind: SkipOOXMLDeclared, Limit: limits.MaxPartBytes, Limit2: limits.MaxTotalBytes}
+		return Skip{Kind: SkipOOXMLDeclared, Limit: limits.MaxDeclared}
 	case IsTransientReadError(err):
 		return Skip{Kind: SkipUnreadable, Transient: true}
 	}
@@ -124,22 +125,19 @@ func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File
 	if err != nil {
 		return failed(err)
 	}
-	zr, err := ooxmlZipReader(f, fi.Size(), limits)
+	zr, declared, err := ooxmlZipReader(f, fi.Size(), kind, limits)
 	if errors.Is(err, errOOXMLNotZip) {
 		return nil, Reservation{}, nil, false
 	}
 	if err != nil {
 		return failed(err)
 	}
-	declared := declaredTotal(zr)
-	if kind != "xlsx" {
-		declared = docxDeclaredTotal(zr)
-	}
 	r, poolSkips, reserved := ReserveFile(ctx, pool, 3*declared)
 	if !reserved {
 		return nil, Reservation{}, poolSkips, true
 	}
 	defer holdWithText(&text, &held, r)
+	limits.MaxText = declared
 	content, truncated, incomplete, err := readOOXMLZip(zr, limits, kind)
 	if err != nil {
 		return failed(err)
@@ -149,7 +147,7 @@ func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File
 	}
 	if truncated {
 		// Partial content WAS scanned - walk-cap wording, not "Skipped".
-		skips = append(skips, Skip{Kind: SkipTextTruncated, Limit: limits.MaxPartBytes})
+		skips = append(skips, Skip{Kind: SkipTextTruncated, Limit: limits.MaxText})
 	}
 	return content, Reservation{}, skips, true
 }

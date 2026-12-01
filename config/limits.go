@@ -47,7 +47,8 @@ func (g *GeneralConfig) Limits() Limits {
 // SpoolBudget is the temporary space of the secrets scan: a quarter of MaxMemory.
 func (l Limits) SpoolBudget() int64 { return l.MaxMemory / 4 }
 
-// ContainerBudget is what an archived docx/xlsx reserves for its text: a quarter of MaxMemory.
+// ContainerBudget bounds one docx/xlsx: a quarter of MaxMemory. One whose parts declare
+// more than a third of it is skipped; an archived one reserves it for its text.
 func (l Limits) ContainerBudget() int64 { return l.MaxMemory / 4 }
 
 // PDFTextCap is what one PDF reserves per text copy: 1 MiB per allowed page.

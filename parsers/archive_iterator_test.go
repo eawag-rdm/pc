@@ -63,7 +63,7 @@ func memberNames(members []Member) []string {
 // testLimits is the generous limit set most walk tests run under, with the
 // member size limit the test varies.
 func testLimits(maxMemberSize int64) config.Limits {
-	return config.Limits{MaxArchiveFileSize: maxMemberSize, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 1000}
+	return config.Limits{MaxArchiveFileSize: maxMemberSize, MaxUnpackedSize: 100 * 1024 * 1024, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}
 }
 
 func TestIterareUnpackedFiles(t *testing.T) {
@@ -1211,7 +1211,7 @@ func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 	}
 	walk := func(path string, limit int64) (map[string]string, []Skip, int64) {
 		nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-			WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 1 << 20, MaxUnpackedSize: limit, MaxArchiveMemberCount: 1000}})
+			WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 1 << 20, MaxUnpackedSize: limit, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}})
 		got := map[string]string{}
 		for _, m := range nfi.drain(nil) {
 			got[m.Name] = string(m.Content)
@@ -1260,41 +1260,18 @@ func TestOOXMLMemberExtractedTextCounts(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), testkit.Member{"big.xlsx", string(xlsx)}, testkit.Member{"plain.txt", "after\n"})
 	walk := func(limit int64) ([]Member, []Skip, int64) {
 		w := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-			WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 10 << 20, MaxUnpackedSize: limit, MaxArchiveMemberCount: 1000}})
+			WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 10 << 20, MaxUnpackedSize: limit, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}})
 		return w.drain(nil), w.skips, w.unpacked.used
 	}
-	members, skips, used := walk(1 << 30)
+	members, _, used := walk(1 << 30) // the text stops at the declared size of its parts
 	require.Len(t, members, 2)
-	require.Empty(t, skips)
 	text := int64(len(members[0].Content))
-	require.Greater(t, text, 10*int64(len(xlsx)), "the text must dwarf the container")
+	require.Greater(t, text, 2*int64(len(xlsx)), "the text must outgrow the container")
 
 	limit := used - text - int64(len("after\n")) + text/2
-	members, skips, _ = walk(limit)
+	members, skips, _ := walk(limit)
 	assert.Empty(t, members, "the text does not fit: neither it nor the member behind it is handed on")
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limit}}, skips)
-}
-
-func TestOOXMLMemberTruncation(t *testing.T) {
-	// Amplified container: small zip entries, ~400 KB extracted. Member cap
-	// 16 KB -> truncated ack, partial text scanned.
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"big.xlsx", string(buildAmplifiedXLSX(t))}}...)
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		WalkRequest{Limits: testLimits(16 * 1024)})
-	count := 0
-	for _, m := range nfi.drain(nil) {
-		content := m.Content
-		assert.NotEmpty(t, content)
-		count++
-	}
-	assert.Equal(t, 1, count)
-	foundStop := false
-	for _, m := range nfi.skips {
-		if m.Kind == SkipTextTruncated {
-			foundStop = true
-		}
-	}
-	assert.True(t, foundStop, "expected truncation ack, got %+v", nfi.skips)
+	assert.Contains(t, skips, Skip{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limit})
 }
 
 func TestOOXMLMemberRowErrorAck(t *testing.T) {

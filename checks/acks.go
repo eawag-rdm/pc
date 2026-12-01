@@ -90,7 +90,7 @@ func ackText(noun string, s parsers.Skip) string {
 	case parsers.SkipNameless:
 		return skipped("member has no name.")
 	case parsers.SkipOOXMLDeclared:
-		return skipped(fmt.Sprintf("container declares more data than allowed (member limit %d bytes, total limit %d bytes).", s.Limit, s.Limit2))
+		return skipped(fmt.Sprintf("container declares more data than allowed (%d bytes, from maxMemory).", s.Limit))
 	case parsers.SkipOOXMLUnparsable:
 		return skipped("container could not be parsed.")
 	case parsers.SkipWorkbookIncomplete:

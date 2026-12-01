@@ -24,16 +24,9 @@ func ooxmlKind(path string) string {
 // ooxmlLimits bounds xlsx/docx extraction. Like pdfLimits it fails closed:
 // non-positive limits mean nothing is extracted.
 type ooxmlLimits struct {
-	MaxPartBytes  int64 // declared size of one inner part, and the extracted text
-	MaxTotalBytes int64 // declared size of all inner parts together
+	MaxDeclared int64 // declared size of the parts the reader decompresses; ContainerBudget/3 in a scan
+	MaxText     int64 // extracted text; that declared size in a scan
 }
-
-// ooxmlMaxDeclared is the most data the inner parts of one xlsx/docx may
-// declare, at top level and in archives alike; it also bounds what an xlsx's
-// sharedStrings count may pre-allocate. It is the code default of the retired
-// maxTotalArchiveMemory, which bounded it before, until a memory limit
-// replaces it.
-const ooxmlMaxDeclared = 100 << 20
 
 // errOOXMLDeclaredSize rejects a container whose zip index declares more data
 // than its limits allow (checked before any decompression).
@@ -43,29 +36,24 @@ var errOOXMLDeclaredSize = errors.New("ooxml container declares too much data")
 // (e.g. a text file misnamed .xlsx); callers fall back to their generic flow.
 var errOOXMLNotZip = errors.New("not a zip container")
 
-// ooxmlZipReader opens the container and enforces the declared-size gate:
-// no single entry may declare more than MaxPartBytes and the summed declared
-// sizes must stay within MaxTotalBytes (XML compresses 5-10x, so the member
-// knob alone would false-reject ordinary documents). Field reads only, zero
-// decompression; sound because archive/zip hard-stops at declared sizes.
-func ooxmlZipReader(r io.ReaderAt, size int64, limits ooxmlLimits) (*zip.Reader, error) {
+// ooxmlZipReader opens the container and returns the declared size of the parts
+// its reader decompresses, refused over MaxDeclared before any decompression;
+// sound because archive/zip hard-stops at declared sizes.
+func ooxmlZipReader(r io.ReaderAt, size int64, kind string, limits ooxmlLimits) (*zip.Reader, int64, error) {
 	zr, err := zip.NewReader(io.NewSectionReader(r, 0, size), size)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errOOXMLNotZip, err)
+		return nil, 0, fmt.Errorf("%w: %v", errOOXMLNotZip, err)
 	}
 	var sum uint64
-	for i := range zr.File {
-		declared := zr.File[i].UncompressedSize64
-		if declared == 0 {
+	for _, f := range zr.File {
+		if _, read := docxPart(f.Name); kind == "docx" && !read {
 			continue
 		}
-		if limits.MaxPartBytes <= 0 || declared > uint64(limits.MaxPartBytes) {
-			return nil, fmt.Errorf("%w: entry %q declares %d bytes (member limit %d)", errOOXMLDeclaredSize, zr.File[i].Name, declared, limits.MaxPartBytes)
-		}
+		declared := f.UncompressedSize64
 		sum += declared
-		if sum < declared || limits.MaxTotalBytes <= 0 || sum > uint64(limits.MaxTotalBytes) {
-			return nil, fmt.Errorf("%w: declared total exceeds %d bytes", errOOXMLDeclaredSize, limits.MaxTotalBytes)
+		if declared > 0 && (sum < declared || limits.MaxDeclared <= 0 || sum > uint64(limits.MaxDeclared)) {
+			return nil, 0, fmt.Errorf("%w: declared total exceeds %d bytes", errOOXMLDeclaredSize, limits.MaxDeclared)
 		}
 	}
-	return zr, nil
+	return zr, int64(sum), nil
 }

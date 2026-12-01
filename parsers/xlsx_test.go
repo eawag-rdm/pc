@@ -75,7 +75,7 @@ func TestReadXLSXCrossingCellPrefix(t *testing.T) {
 	data := buildXLSX(t, zip.Deflate, sst, []string{`<row r="1"><c t="s"><v>0</v></c><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row>`}, 1)
 	read := func(textCap int64) ([][]byte, bool) {
 		content, truncated, _, err := ooxmlText("xlsx", bytes.NewReader(data), int64(len(data)),
-			ooxmlLimits{MaxPartBytes: textCap, MaxTotalBytes: 1 << 20})
+			ooxmlLimits{MaxDeclared: 1 << 20, MaxText: textCap})
 		require.NoError(t, err)
 		return content, truncated
 	}
@@ -97,7 +97,7 @@ func TestReadXLSXCrossingCellPrefix(t *testing.T) {
 func TestReadXLSXSharedStringsCount(t *testing.T) {
 	// A 1600-byte memory limit admits this ~640-byte container and bounds
 	// count at 1600/16 = 100, so nothing large is allocated either way.
-	small := ooxmlLimits{MaxPartBytes: 1600, MaxTotalBytes: 1600}
+	small := ooxmlLimits{MaxDeclared: 1600, MaxText: 1600}
 	rows := []string{`<row r="1"><c t="s"><v>0</v></c></row><row r="2"><c t="s"><v>1</v></c></row>`}
 	read := func(count string, limits ooxmlLimits) ([][]byte, error) {
 		sst := `<sst count="` + count + `" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
@@ -111,7 +111,7 @@ func TestReadXLSXSharedStringsCount(t *testing.T) {
 	assert.Error(t, err, "negative count must be rejected")
 	assert.NotErrorIs(t, err, errOOXMLDeclaredSize, "a negative count is malformed, not too large")
 	_, err = read("101", small)
-	assert.ErrorIs(t, err, errOOXMLDeclaredSize, "count past MaxTotalBytes/16 is refused as declaring too much")
+	assert.ErrorIs(t, err, errOOXMLDeclaredSize, "count past MaxDeclared/16 is refused as declaring too much")
 	content, err := read("100", small)
 	require.NoError(t, err)
 	assert.Equal(t, want, content)

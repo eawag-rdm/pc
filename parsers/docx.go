@@ -16,7 +16,7 @@ var (
 )
 
 // readDOCXZip extracts a gated docx: document, headers, footers, notes, comments (a block
-// per paragraph), then external link targets; streamed, the text stops at MaxPartBytes in
+// per paragraph), then external link targets; streamed, the text stops at MaxText in
 // whole blocks, and an unreadable part other than the document sets incomplete.
 func readDOCXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	var doc *zip.File
@@ -44,7 +44,7 @@ func readDOCXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncate
 		return nil, false, false, errDOCXNoDocument
 	}
 
-	t := docxText{textCap: limits.MaxPartBytes}
+	t := docxText{textCap: limits.MaxText}
 	if err := t.readTextPart(doc); err != nil {
 		return nil, false, false, err
 	}
@@ -88,19 +88,6 @@ func docxPart(name string) (isRels, read bool) {
 		return isRels, true
 	}
 	return isRels, strings.HasSuffix(base, ".xml") && (strings.HasPrefix(base, "header") || strings.HasPrefix(base, "footer"))
-}
-
-// docxDeclaredTotal sums the declared uncompressed sizes of the entries
-// docxPart selects, the only ones readDOCXZip decompresses; the declared-size
-// gate already bounds the sum by MaxTotalBytes.
-func docxDeclaredTotal(zr *zip.Reader) int64 {
-	var sum uint64
-	for _, f := range zr.File {
-		if _, read := docxPart(f.Name); read {
-			sum += f.UncompressedSize64
-		}
-	}
-	return int64(sum)
 }
 
 // docxText collects extracted blocks under one running text cap.

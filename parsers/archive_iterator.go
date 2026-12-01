@@ -658,12 +658,9 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 	return data, nil
 }
 
-// readOOXML extracts the text of an xlsx/docx archive member and yields it as
-// ONE concatenated block (per-sheet indexing is lost for members - documented
-// trade-off). The extracted text is capped at MaxArchiveFileSize, so
-// shared-string amplification cannot blow past it. The container's declared
-// inner size (for a docx, of the parts it reads) counts toward
-// MaxUnpackedSize, text or not.
+// readOOXML yields an xlsx/docx member's text as ONE block (no per-sheet index), capped
+// at the declared size of the parts its reader decompresses, so shared strings cannot
+// blow past it. That size, text or not, and the text count toward MaxUnpackedSize.
 func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string) {
 	// Text-less members never reach yield, so a cancelled caller is only seen
 	// here: end the walk silently, as the PDF path does.
@@ -687,21 +684,15 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
 
-	limits := ooxmlLimits{
-		MaxPartBytes:  w.lim.MaxArchiveFileSize,
-		MaxTotalBytes: ooxmlMaxDeclared,
-	}
+	limits := ooxmlLimits{MaxDeclared: w.lim.ContainerBudget() / 3}
 	var content [][]byte
 	var truncated, incomplete bool
-	zr, err := ooxmlZipReader(bytes.NewReader(data), declared, limits)
+	zr, declaredPart, err := ooxmlZipReader(bytes.NewReader(data), declared, kind, limits)
 	if err == nil {
-		declaredPart := declaredTotal(zr)
-		if kind != "xlsx" {
-			declaredPart = docxDeclaredTotal(zr) // the parts the docx reader decompresses
-		}
 		if !w.unpack(uint64(declaredPart)) {
 			return
 		}
+		limits.MaxText = declaredPart
 		content, truncated, incomplete, err = readOOXMLZip(zr, limits, kind)
 	}
 	if errors.Is(err, errOOXMLNotZip) {
@@ -732,7 +723,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		return
 	}
 	if truncated {
-		w.skipMember(SkipTextTruncated, name, declared, limits.MaxPartBytes)
+		w.skipMember(SkipTextTruncated, name, declared, limits.MaxText)
 	}
 	w.emit(name, text, true)
 }

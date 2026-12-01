@@ -35,7 +35,7 @@ const (
 	SkipSize                                   // member: Size; Limit, the member size limit
 	SkipOverrun                                // member: Size, which the stream outgrew
 	SkipNameless                               // member: Size; no Member, the name is empty
-	SkipOOXMLDeclared                          // file, member: Limit, member limit; Limit2, total limit
+	SkipOOXMLDeclared                          // file, member: Limit, the declared-size limit
 	SkipOOXMLUnparsable                        // file, member: the container could not be parsed
 	SkipWorkbookIncomplete                     // file, member: parts of an xlsx could not be read
 	SkipDocumentIncomplete                     // file, member: parts of a docx could not be read
@@ -94,13 +94,11 @@ func (k SkipKind) String() string {
 // kind does not use stays zero. Transient marks a read a retry may clear, so
 // the result must not be cached.
 type Skip struct {
-	Kind   SkipKind
-	Level  SkipLevel
-	Member string // the member path, at SkipMember (empty for SkipNameless)
-	Size   int64  // the member's declared size, at SkipMember
-	Limit  int64  // the limit the kind names
-	// Limit2 is a second number the skip itself carries: the total limit of
-	// SkipOOXMLDeclared, the text cap of SkipPDFTruncated.
-	Limit2    int64
+	Kind      SkipKind
+	Level     SkipLevel
+	Member    string // the member path, at SkipMember (empty for SkipNameless)
+	Size      int64  // the member's declared size, at SkipMember
+	Limit     int64  // the limit the kind names
+	Limit2    int64  // the text cap of SkipPDFTruncated
 	Transient bool
 }

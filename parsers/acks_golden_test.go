@@ -75,6 +75,7 @@ func walkMember(t *testing.T, name string, data []byte, limits config.Limits) ac
 var smallLimits = config.Limits{
 	MaxArchiveFileSize:    1000,
 	MaxUnpackedSize:       3000,
+	MaxMemory:             120000, // containers: 10000 declared bytes
 	MaxArchiveMemberCount: 7,
 	MaxPDFPages:           5,
 	MaxPDFFileSize:        64 * 1024,
@@ -212,9 +213,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return walkMember(t, "report.docx", docx, testMemberLimits)
 	},
 	"member-ooxml-truncated": func(t *testing.T) ackRun {
-		limits := testMemberLimits
-		limits.MaxArchiveFileSize = 16 * 1024
-		return walkMember(t, "big.xlsx", buildAmplifiedXLSX(t), limits)
+		return walkMember(t, "big.xlsx", buildAmplifiedXLSX(t), testMemberLimits)
 	},
 	"member-pdf-too-large": func(t *testing.T) ackRun {
 		limits := testMemberLimits

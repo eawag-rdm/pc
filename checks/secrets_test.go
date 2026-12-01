@@ -788,13 +788,10 @@ func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 // would speak of text that was never scanned.
 func TestStageFileTempCopyFailure(t *testing.T) {
 	dir := t.TempDir()
-	// Each part fits the member limit; their text together does not, so the
-	// extraction notes a truncation.
-	text := docxXML(strings.Repeat("words ", 100))
-	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", text}, {"word/header1.xml", text}, {"word/footer1.xml", text}}...)
-	file := model.File{Path: docx, Name: "notes.docx", Size: model.FileSize(docx)}
+	// The extraction notes a truncation.
+	xlsx := testkit.WriteFile(t, filepath.Join(dir, "notes.xlsx"), longXLSX(t))
+	file := model.File{Path: xlsx, Name: "notes.xlsx", Size: model.FileSize(xlsx)}
 	limits := secretsTestConfig(nil).General.Limits()
-	limits.MaxArchiveFileSize = 1000
 
 	written := testInput(t, newSpool(0, nil), file)
 	if msgs := stageFile(context.Background(), &written, 0, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
@@ -1993,7 +1990,7 @@ func TestIsFreeOfSecretsOneWriteFails(t *testing.T) {
 // as one.
 func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	dir := t.TempDir()
-	long := docxXML(strings.Repeat("words ", 100)) // three parts of it exceed the 1000-byte text cap
+	long := docxXML(strings.Repeat("words ", 100))
 	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", long}, testkit.Member{"word/header1.xml", long}, testkit.Member{"word/footer1.xml", long})
 	write := func(name string, data []byte) string {
 		p := filepath.Join(dir, name)

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -224,7 +223,7 @@ func TestReadDOCXCapAcrossParts(t *testing.T) {
 	)
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	assert.NoError(t, err)
-	content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxPartBytes: 9})
+	content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxText: 9})
 	assert.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Equal(t, [][]byte{[]byte("aaaa")}, content)
@@ -368,7 +367,7 @@ func TestReadDOCXTextCap(t *testing.T) {
 			zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 			assert.NoError(t, err)
 
-			content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxPartBytes: tt.textCap})
+			content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxText: tt.textCap})
 			assert.NoError(t, err)
 			assert.True(t, truncated)
 			got := make([]string, len(content))
@@ -408,7 +407,7 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"dup.docx", string(testkit.Zip(t, doc, doc))}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 10 * 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 1000}})
+		WalkRequest{Limits: testLimits(10 << 20)})
 	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
 	skips := nfi.skips
 	if assert.Len(t, skips, 1) {

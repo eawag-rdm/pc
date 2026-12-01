@@ -12,23 +12,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 )
 
-// ooxmlText runs the gate and the kind's reader ("xlsx" or "docx") in one call.
+// ooxmlText runs the gate and the kind's reader ("xlsx" or "docx") in one call;
+// a zero MaxText caps the text at the declared size, as a scan does.
 func ooxmlText(kind string, r io.ReaderAt, size int64, limits ooxmlLimits) ([][]byte, bool, bool, error) {
-	zr, err := ooxmlZipReader(r, size, limits)
+	zr, declared, err := ooxmlZipReader(r, size, kind, limits)
 	if err != nil {
 		return nil, false, false, err
+	}
+	if limits.MaxText == 0 {
+		limits.MaxText = declared
 	}
 	return readOOXMLZip(zr, limits, kind)
 }
 
 // testOOXMLLimits are generous limits for fixture tests.
-var testOOXMLLimits = ooxmlLimits{
-	MaxPartBytes:  100 * 1024 * 1024,
-	MaxTotalBytes: 1024 * 1024 * 1024,
-}
+var testOOXMLLimits = ooxmlLimits{MaxDeclared: 1 << 30}
 
 func TestOOXMLGateRejectsDeclaredBomb(t *testing.T) {
 	// Container with a huge declared entry and a corrupt tail: the gate must
@@ -54,38 +56,22 @@ func TestOOXMLGateRejectsDeclaredBomb(t *testing.T) {
 	assert.NoError(t, zw.Close())
 
 	data := bytes.NewReader(buf.Bytes())
-	_, _, _, err = ooxmlText("xlsx", data, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 10 * 1024 * 1024, MaxTotalBytes: 100 * 1024 * 1024})
+	_, _, _, err = ooxmlText("xlsx", data, int64(buf.Len()), ooxmlLimits{MaxDeclared: 100 << 20})
 	assert.True(t, errors.Is(err, errOOXMLDeclaredSize), "expected declared-size rejection, got %v", err)
 }
 
 func TestOOXMLGateSumLimit(t *testing.T) {
-	// Entries individually under the member limit but summing past the total.
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	payload := bytes.Repeat([]byte("a"), 600)
-	for _, name := range []string{"a.xml", "b.xml", "c.xml"} {
-		w, err := zw.Create(name)
-		assert.NoError(t, err)
-		_, err = w.Write(payload)
-		assert.NoError(t, err)
+	// Three 600-byte parts; a docx counts only the two its reader decompresses.
+	data := testkit.Zip(t, testkit.Member{"word/document.xml", strings.Repeat("a", 600)},
+		testkit.Member{"word/header1.xml", strings.Repeat("a", 600)}, testkit.Member{"word/media/a.xml", strings.Repeat("a", 600)})
+	r := bytes.NewReader(data)
+	for kind, sum := range map[string]int64{"xlsx": 1800, "docx": 1200} {
+		_, declared, err := ooxmlZipReader(r, int64(len(data)), kind, ooxmlLimits{MaxDeclared: sum})
+		assert.NoError(t, err, "%s at the limit", kind)
+		assert.Equal(t, sum, declared, kind)
+		_, _, err = ooxmlZipReader(r, int64(len(data)), kind, ooxmlLimits{MaxDeclared: sum - 1})
+		assert.ErrorIs(t, err, errOOXMLDeclaredSize, "%s one byte under the sum", kind)
 	}
-	assert.NoError(t, zw.Close())
-
-	r := bytes.NewReader(buf.Bytes())
-	_, err := ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 1024, MaxTotalBytes: 1500})
-	assert.True(t, errors.Is(err, errOOXMLDeclaredSize))
-
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 1024, MaxTotalBytes: 4096})
-	assert.NoError(t, err)
-
-	// Both limits are inclusive: entries of exactly the member limit that sum
-	// to exactly the total pass; one byte less of either refuses.
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 600, MaxTotalBytes: 1800})
-	assert.NoError(t, err, "at both limits")
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 599, MaxTotalBytes: 1800})
-	assert.ErrorIs(t, err, errOOXMLDeclaredSize, "one byte under the entries")
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 600, MaxTotalBytes: 1799})
-	assert.ErrorIs(t, err, errOOXMLDeclaredSize, "one byte under the sum")
 }
 
 func TestOOXMLNotZipSentinel(t *testing.T) {
@@ -145,11 +131,9 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 	before := runtime.NumGoroutine()
 	data := buildAmplifiedXLSX(t)
 
-	// Every entry passes the 16 KB member gate; extracted text (~400 KB)
-	// busts the cap -> truncation with partial content and NO leaked
-	// producer goroutine (drain pattern, not break).
-	content, truncated, _, err := ooxmlText("xlsx", bytes.NewReader(data), int64(len(data)),
-		ooxmlLimits{MaxPartBytes: 16 * 1024, MaxTotalBytes: 1024 * 1024 * 1024})
+	// The extracted text (~400 KB) busts the cap at the declared size -> truncation
+	// with partial content and NO leaked producer goroutine (drain, not break).
+	content, truncated, _, err := ooxmlText("xlsx", bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.NoError(t, err)
 	assert.True(t, truncated, "amplified fixture must truncate at the text cap")
 	assert.NotEmpty(t, content, "partial content must still be returned")
