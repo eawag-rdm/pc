@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/pprof"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -56,6 +57,15 @@ func main() {
 	plainOutput := flag.Bool("plain", false, "Output plain text summary to stdout")
 	jsonFile := flag.String("json-file", "", "Write the JSON result to `FILE`")
 	plainFile := flag.String("plain-file", "", "Write the plain text summary to `FILE`")
+	var depth *int // nil: the config's maxFolderDepth
+	flag.Func("depth", "Folder depth of a local scan, overriding the config: 0 top level only, `N` levels down, -1 unlimited", func(s string) error {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < -1 {
+			return errors.New("want -1 (unlimited), 0 (top level only) or a number of levels")
+		}
+		depth = &n
+		return nil
+	})
 	cpuprofile := flag.String("cpuprofile", "", "write cpu profile to file")
 	memprofile := flag.String("memprofile", "", "write memory profile to file")
 	flag.Parse()
@@ -159,6 +169,9 @@ func main() {
 
 	// Decide which collector to use
 	if op.Collector == "LocalCollector" {
+		if depth != nil {
+			generalConfig.Local.MaxFolderDepth = *depth
+		}
 		files, filesErr = sources.LocalCollector(*folder_or_url, generalConfig.Local, scanLog)
 		if filesErr != nil {
 			outputError("collector_error", filesErr.Error())
@@ -166,6 +179,10 @@ func main() {
 		}
 
 	} else if op.Collector == "CkanCollector" {
+		if depth != nil {
+			outputError("collector_error", "-depth applies to a local folder only, not to a CKAN package")
+			os.Exit(1)
+		}
 		if *folder_or_url == "." {
 			outputError("collector_error", "Please provide a CKAN package name (use the location flag '-location')")
 			os.Exit(1)

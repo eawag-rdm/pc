@@ -213,7 +213,7 @@ func TestHelpFlag(t *testing.T) {
 
 	// Verify help output contains expected flags
 	helpText := string(output)
-	expectedFlags := []string{"-config", "-location", "-help", "-version", "-no-tui", "-html", "-json", "-plain", "-json-file", "-plain-file"}
+	expectedFlags := []string{"-config", "-location", "-help", "-version", "-no-tui", "-html", "-json", "-plain", "-json-file", "-plain-file", "-depth"}
 	for _, flag := range expectedFlags {
 		if !strings.Contains(helpText, flag) {
 			t.Errorf("Help output missing flag: %s", flag)
@@ -460,6 +460,51 @@ func TestWriteOutputs(t *testing.T) {
 	}
 	if _, err := os.Stat(plainPath); !os.IsNotExist(err) {
 		t.Errorf("the plain file after the failure was written (stat: %v)", err)
+	}
+}
+
+// TestDepthFlag pins -depth: it overrides the config's folder depth in both
+// directions, and without it the config decides.
+func TestDepthFlag(t *testing.T) {
+	tempDir := t.TempDir()
+	tree := filepath.Join(tempDir, "tree")
+	for _, p := range []string{"top.txt", "a/mid.txt", "a/b/deep.txt"} {
+		testkit.WriteFile(t, filepath.Join(tree, p), []byte("the password\n"))
+	}
+	topOnly := writeConfig(t, filepath.Join(tempDir, "top"), "LocalCollector", "\n[collector.LocalCollector]\nattrs = {maxFolderDepth = 0}\n")
+	unlimited := writeConfig(t, filepath.Join(tempDir, "all"), "LocalCollector", localTail)
+
+	for _, tc := range []struct {
+		name   string
+		config string
+		depth  []string
+		want   []string
+	}{
+		{"config top level", topOnly, nil, []string{"top.txt"}},
+		{"one level over top level", topOnly, []string{"-depth", "1"}, []string{"a/mid.txt", "top.txt"}},
+		{"unlimited over top level", topOnly, []string{"-depth", "-1"}, []string{"a/b/deep.txt", "a/mid.txt", "top.txt"}},
+		{"config unlimited", unlimited, nil, []string{"a/b/deep.txt", "a/mid.txt", "top.txt"}},
+		{"top level over unlimited", unlimited, []string{"-depth", "0"}, []string{"top.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"-config", tc.config, "-location", tree, "-json"}, tc.depth...)
+			out, err := exec.Command(testBinaryPath, args...).Output()
+			if err != nil {
+				t.Fatalf("scan failed: %v\n%s", err, out)
+			}
+			var doc struct{ Files []struct{ Path string } }
+			if err := json.Unmarshal(out, &doc); err != nil {
+				t.Fatalf("stdout is not the JSON document: %v\n%s", err, out)
+			}
+			var got []string
+			for _, f := range doc.Files {
+				got = append(got, f.Path)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("files with findings = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -855,6 +900,15 @@ func TestUnwritableOutput(t *testing.T) {
 	}
 }
 
+// TestDepthNotForCKAN: -depth sets how deep a local scan goes; a CKAN run is
+// refused instead of ignoring the flag.
+func TestDepthNotForCKAN(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := writeConfig(t, tempDir, "CkanCollector", fmt.Sprintf(
+		"\n[collector.CkanCollector]\nattrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false, ckan_storage_path = %q}\n", tempDir))
+	wantErrorEnvelope(t, []string{"-config", configPath, "-location", "demo-pkg", "-json", "-depth", "1"}, "collector_error", "-depth applies to a local folder only")
+}
+
 func TestUnknownCollector(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -918,6 +972,8 @@ func TestUsageErrors(t *testing.T) {
 		{"positional location", []string{"-plain", testDir}, []string{"unexpected argument", fmt.Sprintf("%q", testDir)}},
 		{"flag after positional", []string{"-plain", testDir, "-html", htmlPath}, []string{"unexpected argument", fmt.Sprintf("%q", testDir)}},
 		{"unknown flag", []string{"-bogus"}, []string{"-bogus"}},
+		{"depth below -1", []string{"-depth", "-2"}, []string{`invalid value "-2" for flag -depth`}},
+		{"depth not a number", []string{"-depth", "all"}, []string{`invalid value "all" for flag -depth`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
