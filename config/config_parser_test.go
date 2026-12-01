@@ -564,6 +564,16 @@ func TestParseConfigRejectsUnknownTopLevel(t *testing.T) {
 	}
 }
 
+// TestParseConfigRetiredKeyNamesReplacement: a retired [general] key fails the
+// load with the one sentence naming what replaced it, not as an unknown key.
+func TestParseConfigRetiredKeyNamesReplacement(t *testing.T) {
+	_, err := loadTOML(t, "[general]\nmaxTotalArchiveMemory = 536870912\n")
+	want := "[general] maxTotalArchiveMemory was replaced by maxUnpackedSize (most data unpacked from one archive)"
+	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "unknown key") {
+		t.Fatalf("want a load error containing only %q, got %v", want, err)
+	}
+}
+
 // TestParseConfigRejectsUnknownKeys pins that a misspelled key, operation or
 // collector section outside [[rule]] fails the load instead of being silently
 // inert, and that every fault is reported in one load.
@@ -572,6 +582,7 @@ func TestParseConfigRejectsUnknownKeys(t *testing.T) {
 		name, toml, want string
 	}{
 		{"general", "[general]\nmaxCore = 1\n", `[general] unknown key "maxCore"`},
+		{"retired key outside [general]", "[server]\nmaxTotalArchiveMemory = 1\n", `[server] unknown key "maxTotalArchiveMemory"`},
 		{"server", "[server]\nperIPRequestPerHour = 4\n", `[server] unknown key "perIPRequestPerHour"`},
 		// Keys removed with the rate-limiter simplification: a leftover fails the load.
 		{"removed burstFactor", "[server]\nburstFactor = 0.5\n", `[server] unknown key "burstFactor"`},

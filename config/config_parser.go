@@ -427,6 +427,12 @@ var (
 		"ckanRequestTimeoutSeconds", "resultCacheDir", "resultCacheMaxEntries",
 		"resultCacheMaxAgeHours", "smtp",
 	}
+	// retiredGeneralKeys names the [general] keys pc no longer reads and what
+	// replaced each: an old config is told where its value went, not only
+	// that the key is unknown.
+	retiredGeneralKeys = map[string]string{
+		"maxTotalArchiveMemory": "maxUnpackedSize (most data unpacked from one archive)",
+	}
 	smtpKeys      = []string{"host", "port", "from", "to"}
 	operationKeys = []string{"collector"}
 	collectorKeys = []string{"attrs"}
@@ -444,7 +450,9 @@ func checkKnownKeys(raw map[string]interface{}) error {
 	var errs []error
 	unknown := func(section string, m map[string]interface{}, known []string) {
 		for _, key := range sortedKeys(m) {
-			if !slices.Contains(known, key) {
+			if by, ok := retiredGeneralKeys[key]; ok && section == "[general]" {
+				errs = append(errs, fmt.Errorf("%s %s was replaced by %s", section, key, by))
+			} else if !slices.Contains(known, key) {
 				errs = append(errs, fmt.Errorf("%s unknown key %q", section, key))
 			}
 		}
