@@ -8,12 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
 
-	"github.com/eawag-rdm/pc/model"
 	"github.com/thedatashed/xlsxreader"
 )
 
@@ -24,33 +22,9 @@ var bufferPool = sync.Pool{
 	},
 }
 
-// readXLSX extracts per-sheet text from an xlsx container. The declared-size
-// gate runs before any parsing; the text this function returns stops at
-// limits.MaxPartBytes, keeping the byte prefix of the crossing cell that
-// fits (truncated = true, the partial content is still returned for
-// scanning).
-//
-// xlsxreader pre-allocates from the sharedStrings count attribute, so a
-// count past the memory limit is rejected first.
-// Decompression stops once the workbook reads more than its parts declare,
-// and at most one sheet per zip entry is opened (truncated = true). Memory
-// and time are therefore bounded by the declared sizes the gate admits, that
-// is by MaxTotalBytes, not by the size of the file.
-// A row or sheet the library reports as unparseable yields no cells;
-// incomplete = true reports it and reading continues. Errors the library
-// swallows inside a sheet (malformed XML, a failed read between rows) still
-// end that sheet without a signal. A transient read error (see
-// IsTransientReadError) is returned as err instead.
-func readXLSX(r io.ReaderAt, size int64, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
-	zr, err := ooxmlZipReader(r, size, limits)
-	if err != nil {
-		return nil, false, false, err
-	}
-	return readXLSXZip(zr, limits)
-}
-
-// readXLSXZip is readXLSX after the declared-size gate, so the archive
-// iterator can reuse the container it opened for its own budget.
+// readXLSXZip extracts per-sheet text from a gated xlsx; the text stops at MaxPartBytes
+// (truncated, the prefix still returned), an unparseable row or sheet sets incomplete,
+// and a transient read error is returned as err.
 func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	if err := checkSharedStringsCount(zr, limits.MaxTotalBytes); err != nil {
 		return nil, false, false, err
@@ -281,19 +255,4 @@ func (r *pooledFlateReader) Close() error {
 		r.fr = nil
 	}
 	return err
-}
-
-// readXLSXFile is the path-based wrapper around readXLSX; the *os.File keeps
-// the container streaming from disk exactly as before.
-func readXLSXFile(file model.File, limits ooxmlLimits) ([][]byte, bool, bool, error) {
-	f, err := os.Open(file.Path)
-	if err != nil {
-		return nil, false, false, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, false, false, err
-	}
-	return readXLSX(f, fi.Size(), limits)
 }

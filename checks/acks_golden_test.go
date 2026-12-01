@@ -131,7 +131,8 @@ func allSkipKinds() []parsers.SkipKind {
 // words what it could not read.
 func extractAcks(t *testing.T, file model.File, limits config.Limits) ackRun {
 	t.Helper()
-	_, skips, ok := parsers.ExtractText(context.Background(), nil, file, limits)
+	_, held, skips, ok := parsers.ExtractText(context.Background(), nil, file, limits, nil)
+	held.Release()
 	if !ok {
 		t.Fatalf("%s was not taken as a container", file.Name)
 	}
@@ -236,6 +237,9 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		limits := ackLimits
 		limits.MaxPDFPages = 1
 		return extractAcks(t, writeAckFile(t, "two.pdf", testkit.PDF("one", "two")), limits)
+	},
+	"file-pool": func(t *testing.T) ackRun {
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPool, Limit: 1000})
 	},
 	"file-pdf-unparsable": func(t *testing.T) ackRun {
 		return extractAcks(t, writeAckFile(t, "bad.pdf", []byte("%PDF-1.4\nthis is not a pdf body\n")), ackLimits)

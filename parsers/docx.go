@@ -7,10 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
-
-	"github.com/eawag-rdm/pc/model"
 )
 
 var (
@@ -18,27 +15,9 @@ var (
 	errDOCXDuplicatePart = errors.New("docx has a duplicate part")
 )
 
-// readDOCX extracts the text of a docx container: word/document.xml, then
-// the headers, footers, footnotes, endnotes and comments in zip order, one
-// block per non-empty paragraph (deleted, moved-from text and field
-// instructions in a separate block after it; a nested paragraph, as in a text
-// box, splits the outer one), then the Target of every relationship with
-// TargetMode="External" in their relationships parts, in zip order. Nothing
-// else is read. A part other than the document that cannot be read is
-// skipped and reported as incomplete; a transient read error fails the read.
-// No tree is built: parts are streamed one encoding/xml token at a time. That
-// token and the open paragraph's buffers are bounded by the gate's per-entry
-// limit; the returned text stops at MaxPartBytes, in whole blocks.
-func readDOCX(r io.ReaderAt, size int64, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
-	zr, err := ooxmlZipReader(r, size, limits)
-	if err != nil {
-		return nil, false, false, err
-	}
-	return readDOCXZip(zr, limits)
-}
-
-// readDOCXZip is readDOCX after the declared-size gate, so the archive
-// iterator can reuse the container it opened for its own budget.
+// readDOCXZip extracts a gated docx: document, headers, footers, notes, comments (a block
+// per paragraph), then external link targets; streamed, the text stops at MaxPartBytes in
+// whole blocks, and an unreadable part other than the document sets incomplete.
 func readDOCXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	var doc *zip.File
 	var texts, rels []*zip.File
@@ -261,20 +240,4 @@ func (t *docxText) readExternalTargets(f *zip.File) error {
 			return nil
 		}
 	}
-}
-
-// readDOCXFile is the path-based wrapper around readDOCX; the *os.File keeps
-// the container streaming from disk exactly as before. The truncated flag is
-// forwarded so a caller can report a cut-short read.
-func readDOCXFile(file model.File, limits ooxmlLimits) ([][]byte, bool, bool, error) {
-	f, err := os.Open(file.Path)
-	if err != nil {
-		return nil, false, false, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, false, false, err
-	}
-	return readDOCX(f, fi.Size(), limits)
 }

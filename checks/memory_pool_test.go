@@ -1,0 +1,113 @@
+package checks
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
+	"github.com/eawag-rdm/pc/testkit"
+)
+
+// TestTextFileReservesFlat: a top-level text file reserves textFileReserve
+// (one byte less is the SkipPool note); a binary file reserves nothing.
+func TestTextFileReservesFlat(t *testing.T) {
+	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
+	b := *batch
+	b.pool = parsers.NewMemoryPool(textFileReserve - 1)
+	runInPool := func(f model.File) []model.Message { return def.RunFile(context.Background(), f, ScopeFile, &b, rules) }
+	msgs := runInPool(writeAckFile(t, "small.txt", []byte("password = x\n")))
+	want := fmt.Sprintf("Skipped content scan of file: it needs more memory than the memory pool allows (%d bytes, from maxMemory).", textFileReserve-1)
+	if len(msgs) != 1 || msgs[0].Content != want {
+		t.Errorf("one byte short: want the pool note, got %+v", msgs)
+	}
+	b.pool = parsers.NewMemoryPool(1)
+	if msgs := runInPool(writeAckFile(t, "blob.bin", []byte{0, 1, 2, 3, 0xff, 0xfe, 0, 0})); len(msgs) != 1 || !strings.Contains(msgs[0].Content, "binary") {
+		t.Errorf("a binary file reserves nothing: got %+v", msgs)
+	}
+}
+
+// TestSecretsExtractionUsesPool: the secrets scan's own extraction draws from
+// the run's pool and words its note as a secrets-scan skip.
+func TestSecretsExtractionUsesPool(t *testing.T) {
+	pdf := writeAckFile(t, "a.pdf", testkit.PDF("text"))
+	in := testInput(t, newSpool(0, nil), pdf)
+	in.run.pool = parsers.NewMemoryPool(100)
+	msgs := stageFile(context.Background(), &in, 0, ackLimits)
+	want := "Skipped secrets scan of file: it needs more memory than the memory pool allows (100 bytes, from maxMemory)."
+	if len(msgs) != 1 || msgs[0].Content != want {
+		t.Errorf("want %q, got %+v", want, msgs)
+	}
+	in.run.pool = parsers.NewMemoryPool(1 << 30) // fits: released once staged
+	stageFile(context.Background(), &in, 0, ackLimits)
+	if n := in.run.pool.Used(); n != 0 {
+		t.Errorf("%d bytes still reserved", n)
+	}
+}
+
+// TestPoolReachesEveryWalk: a run's pool reaches the keyword walk and the
+// secrets scan's own walk (secrets alone): each words the member's pool note.
+func TestPoolReachesEveryWalk(t *testing.T) {
+	zip := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t, testkit.Member{"m.txt", strings.Repeat("x", 1000)})), "", -1, "")
+	for _, keywords := range []bool{true, false} {
+		cfg := batchConfig(keywords, config.RuleSpec{Name: "one"})
+		cfg.General.MaxMemory = 4000 // a 3000-byte pool beside the secrets spool; the member needs 4000
+		r := runBatched(t, context.Background(), cfg, []model.File{zip}, 0, batchScanners(nil))
+		got := fmt.Sprint(r.secrets, r.keywords)
+		for _, scan := range map[bool][]string{true: {"content", "secrets"}, false: {"secrets"}}[keywords] {
+			if want := "Skipped " + scan + " scan of archive member: it needs more memory than the memory pool allows (3000 bytes"; !strings.Contains(got, want) {
+				t.Errorf("keywords %v: no %q in\n%s", keywords, want, got)
+			}
+		}
+	}
+}
+
+// poolPackage is batchFiles plus PDFs at top level and in a zip: each needs
+// over 30 MiB, so a 48 MiB pool makes workers wait.
+func poolPackage(t *testing.T) []model.File {
+	files, dir := batchFiles(t), t.TempDir()
+	var members []testkit.Member
+	for i := range 6 {
+		members = append(members, testkit.Member{fmt.Sprintf("p%d.pdf", i), string(testkit.PDF(fmt.Sprintf("token SECRET %d", i)))})
+		files = append(files, model.ToFile(testkit.WriteFile(t, filepath.Join(dir, fmt.Sprintf("top%d.pdf", i)), testkit.PDF("token here")), "", -1, ""))
+	}
+	return append(files, model.ToFile(testkit.WriteFile(t, filepath.Join(dir, "docs.zip"), testkit.Zip(t, members...)), "", -1, ""))
+}
+
+// TestPoolResultsDoNotDependOnCores: one package at maxMemory 64 MiB gives the
+// same messages on 1 core and on 8, and the pool is empty at the end of
+// either run.
+func TestPoolResultsDoNotDependOnCores(t *testing.T) {
+	files := poolPackage(t)
+	cfg := batchConfig(true, config.RuleSpec{Name: "one"})
+	cfg.General.MaxMemory = 64 << 20
+	run := func(procs int) []string {
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(procs))
+		r := runBatched(t, context.Background(), cfg, files, 0, batchScanners(nil))
+		if got, want := r.sess.pool.Capacity(), int64(48<<20); got != want {
+			t.Fatalf("pool capacity %d, want %d (3/4 with a secrets rule)", got, want)
+		}
+		if n := r.sess.pool.Used(); n != 0 {
+			t.Fatalf("%d cores: %d bytes still reserved at the end of the run", procs, n)
+		}
+		out := slices.Clone(r.secrets)
+		for _, m := range r.keywords {
+			out = append(out, renderSecret(m))
+		}
+		slices.Sort(out)
+		return out
+	}
+	one, eight := run(1), run(8)
+	if len(one) < 20 {
+		t.Fatalf("the fixture must find something, got %q", one)
+	}
+	if !slices.Equal(one, eight) {
+		t.Errorf("1 core and 8 cores differ:\n1: %q\n8: %q", one, eight)
+	}
+}

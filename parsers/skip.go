@@ -49,6 +49,7 @@ const (
 	SkipPDFTruncated                           // file, member: Limit, the page limit; Limit2, the text cap
 	SkipBinary                                 // file, member: binary content, not scanned as text
 	SkipZipDirectory                           // archive: Limit, MaxZipDirectory (name listing only)
+	SkipPool                                   // file, member: Limit, the memory pool's capacity
 	skipKindEnd
 )
 
@@ -77,6 +78,7 @@ var skipKindNames = [skipKindEnd]string{
 	SkipPDFTruncated:       "SkipPDFTruncated",
 	SkipBinary:             "SkipBinary",
 	SkipZipDirectory:       "SkipZipDirectory",
+	SkipPool:               "SkipPool",
 }
 
 // String names the kind in the typed-skip golden the parsers and checks tests

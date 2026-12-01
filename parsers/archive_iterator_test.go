@@ -944,7 +944,7 @@ func TestTarGzUnpackLimitHuge(t *testing.T) {
 
 // TestMemberReadErrorAcknowledged: a member that opens but fails while being
 // read (bad CRC32, corrupt deflate data) must not vanish silently - extractors
-// still hand the recipient the bytes.
+// still hand the recipient the bytes - and gives its pool reservation back.
 func TestMemberReadErrorAcknowledged(t *testing.T) {
 	text := func(n int) []byte { return bytes.Repeat([]byte("secret keyword\n"), n/15+1)[:n] }
 	// A stored member with a wrong CRC32: archive/zip reports it at EOF.
@@ -1015,8 +1015,10 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "readerr.zip")
 	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
-	u := newWalker(context.Background(), nil, archiveAt(path, "readerr.zip"), WalkRequest{Limits: testMemberLimits})
+	pool := NewMemoryPool(1 << 40) // every failure after the hold gives it back
+	u := newWalker(context.Background(), nil, archiveAt(path, "readerr.zip"), WalkRequest{Limits: testMemberLimits, Pool: pool})
 	got := drainMembers(u)
+	assert.Zero(t, pool.Used(), "reserved after the walk")
 	assert.Len(t, got, 1)
 	assert.Contains(t, got, "good.txt")
 

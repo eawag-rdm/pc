@@ -111,6 +111,8 @@ func ackText(noun string, s parsers.Skip) string {
 		return skipped("PDF could not be parsed.")
 	case parsers.SkipPDFNoText:
 		return skipped("PDF contains no extractable text.")
+	case parsers.SkipPool:
+		return skipped(fmt.Sprintf("it needs more memory than the memory pool allows (%d bytes, from maxMemory).", s.Limit))
 	case parsers.SkipPDFTruncated:
 		return stopped(fmt.Sprintf("PDF exceeds %d pages or %d extracted bytes; scanned the first part only.", s.Limit, s.Limit2))
 	}

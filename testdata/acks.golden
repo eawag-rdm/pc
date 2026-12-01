@@ -31,6 +31,7 @@ member-pdf-timeout	member:slow.pdf	cached	Skipped content scan of archive member
 member-pdf-too-large	member:big.pdf	cached	Skipped content scan of archive member: PDF exceeds the maximum PDF size (100 bytes).
 member-pdf-truncated	member:dense.pdf	cached	Stopped content scan of archive member: PDF exceeds 500 pages or 4096 extracted bytes; scanned the first part only.
 member-pdf-unparsable	member:bad.pdf	cached	Skipped content scan of archive member: PDF could not be parsed.
+member-pool	member:big.txt	cached	Skipped content scan of archive member: it needs more memory than the memory pool allows (3599 bytes, from maxMemory).
 member-size	member:dir/big.txt	cached	Skipped content scan of archive member: size (1500 bytes) exceeds maximum archive member size (1000 bytes).
 member-unreadable	member:a.txt	cached	Skipped content scan of archive member: member could not be read.
 member-unreadable-transient	member:m.txt	transient	Skipped content scan of archive member: member could not be read.
@@ -48,6 +49,7 @@ file-pdf-pages	file	cached	Skipped content scan of file: PDF exceeds the maximum
 file-pdf-timeout	file	cached	Skipped content scan of file: PDF extraction timed out.
 file-pdf-too-large	file	cached	Skipped content scan of file: PDF exceeds the maximum PDF size (100 bytes).
 file-pdf-truncated	file	cached	Stopped content scan of file: PDF exceeds 5 pages or 10 extracted bytes; scanned the first part only.
+file-pool	file	cached	Skipped content scan of file: it needs more memory than the memory pool allows (1000 bytes, from maxMemory).
 file-pdf-unparsable	file	cached	Skipped content scan of file: PDF could not be parsed.
 file-unreadable	file	transient	Skipped content scan of file: file could not be read.
 file-unreadable-cached	file	cached	Skipped content scan of file: file could not be read.

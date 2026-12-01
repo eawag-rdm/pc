@@ -438,6 +438,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		active = merged.active(rules)
 	}
 	// One body per archive, not per member: a scan reads it and never retains it.
+	// memberLower is kept between members only up to maxKeptLower.
 	body, lowered := make([][]byte, 1), make([][]byte, 1)
 	var memberLower []byte
 	var pathScratch, nameScratch config.Scratch // a Scratch belongs to one goroutine
@@ -445,7 +446,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every
 	// caller but the one dispatch routine that fuses the two walks.
-	skips := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk.walkTest(file)}, func(m parsers.Member) bool {
+	skips := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk.walkTest(file), Pool: batch.pool}, func(m parsers.Member) bool {
 		// Cancellation is observed per MEMBER: the member in progress finishes,
 		// the walk stops, and the messages (plus the walk's acknowledgements
 		// below) stand as partial results.
@@ -507,6 +508,12 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 			}
 			messages = append(messages, tag(u.attribution(hit), found)...)
 		}
+		// The member's reservation ends with this call: keep neither its bytes
+		// nor a lowercase copy over maxKeptLower while the walk waits for the next.
+		body[0], lowered[0] = nil, nil
+		if cap(memberLower) > maxKeptLower {
+			memberLower = nil
+		}
 		return true
 	})
 
@@ -529,6 +536,15 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	messages = append(messages, acks(contentScan, file, skips)...)
 	return messages
 }
+
+// textFileReserve is what a top-level text file reserves in the run's RAM
+// pool: a file read whole (<= streamChunkSize) or the streamed buffers, each
+// with a lowercase copy up to 3x (an invalid byte becomes U+FFFD).
+const textFileReserve = 5 << 20
+
+// maxKeptLower caps the lowercase buffer kept between archive members: what
+// a larger member needs is covered by its own reservation and dropped with it.
+const maxKeptLower = 1 << 20
 
 func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
 	var messages []model.Message
@@ -567,7 +583,8 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	// text, BEFORE the text sniff. One that is not really a zip or a PDF falls
 	// through (ok = false), so a text file misnamed .xlsx keeps being scanned as
 	// text below. The run's secrets scan, if any, is handed the same text.
-	text, skips, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits)
+	text, held, skips, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits, batch.pool)
+	defer held.Release()
 	batch.run.offerText(ctx, batch, file, text, skips, ok)
 	if ok {
 		notes := acks(contentScan, file, skips)
@@ -590,6 +607,12 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	}
 
 	if isText {
+		// Whole or streamed, a text file holds at most textFileReserve (design-limits 3.2).
+		held, skips, ok := parsers.ReserveFile(ctx, batch.pool, textFileReserve)
+		if !ok { // a pool under 5 MiB (tests only), or cancelled
+			return append(messages, acks(contentScan, file, skips)...)
+		}
+		defer held.Release()
 		// Stream files larger than one chunk (reduced threshold for better performance)
 		if fileInfo.Size() > streamChunkSize {
 			return append(messages, streamKeywords(ctx, file, fileInfo.Size(), batch, rules)...)

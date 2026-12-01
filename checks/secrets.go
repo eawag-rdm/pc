@@ -358,7 +358,8 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 		in.markLost(i)
 		return nil
 	}
-	text, skips, ok := parsers.ExtractText(ctx, in.logger, f, limits)
+	text, held, skips, ok := parsers.ExtractText(ctx, in.logger, f, limits, in.run.pool)
+	defer held.Release()
 	if !ok {
 		if err := in.addFile(i); err != nil {
 			in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
@@ -399,7 +400,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits
 	} else {
 		in.run.walks.Add(1)
 		a := in.run.newArchiveStage(&rec)
-		skips := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk.walkTest(archive)}, func(m parsers.Member) bool {
+		skips := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk.walkTest(archive), Pool: in.run.pool}, func(m parsers.Member) bool {
 			if ctx.Err() != nil {
 				return false
 			}

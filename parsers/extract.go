@@ -1,6 +1,7 @@
 package parsers
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -13,32 +14,30 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// ExtractText returns the text of a top-level OOXML or PDF file - OOXML: one
-// unit per block; PDF: one per page - and what its extraction could not read
-// in full, each at the zero Level, SkipFile; the caller words them.
-// ok == false: not a container pc extracts (an .xlsx/.docx that is not a zip,
-// a .pdf without PDF magic, any other name): the caller treats it as an
-// ordinary file. What it cannot read it also reports to logger.
-//
-// Only the PDF path observes ctx: once the file is known to be a PDF, a
-// cancelled ctx yields ok with neither text nor skips - the request they would
-// appear in is already dead. OOXML extraction does not take ctx.
-//
-// Known OOXML containers route by the name's extension, before any text sniff:
-// deterministic, and a container that happens to pass the printable heuristic
-// is never raw-scanned. A text file misnamed .xlsx is not a zip, so it falls
-// through to the caller's ordinary flow.
-func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits) (text [][]byte, skips []Skip, ok bool) {
+// ExtractText returns a top-level xlsx/docx/PDF's text, held in pool until the caller releases
+// held, and SkipFile skips for what it missed; ok false: no such container, scan it as a file.
+// OOXML sees ctx only while waiting on the pool; cancelled, ok comes without text or skips.
+func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
 	if kind := ooxmlKind(file.Name); kind != "" {
 		ol := ooxmlLimits{MaxPartBytes: limits.MaxArchiveFileSize, MaxTotalBytes: ooxmlMaxDeclared}
-		if text, skips, ok := extractOOXMLFile(logger, file, ol, kind); ok {
-			return text, skips, true
+		if text, held, skips, ok := extractOOXMLFile(ctx, logger, file, ol, kind, pool); ok {
+			return text, held, skips, true
 		}
 	}
 	if strings.EqualFold(filepath.Ext(file.Name), ".pdf") {
-		return extractPDFFile(ctx, logger, file, limits)
+		return extractPDFFile(ctx, logger, file, limits, pool)
 	}
-	return nil, nil, false
+	return nil, Reservation{}, nil, false
+}
+
+// ReserveFile reserves n bytes of pool for one read. ok false: do not read;
+// skips holds the SkipPool note, or nothing when ctx was cancelled.
+func ReserveFile(ctx context.Context, pool *MemoryPool, n int64) (held Reservation, skips []Skip, ok bool) {
+	held, err := pool.Reserve(ctx, n)
+	if errors.Is(err, errExceedsPool) {
+		return held, []Skip{{Kind: SkipPool, Limit: pool.Capacity()}}, false
+	}
+	return held, nil, err == nil
 }
 
 // ExtractsText reports whether ExtractText tries to extract a file of this
@@ -106,28 +105,45 @@ func pdfTextSkip(n int, truncated bool, limits pdfLimits) (s Skip, ok bool) {
 	return Skip{}, false
 }
 
-// extractOOXMLFile reads a top-level xlsx/docx. ok = false means the file did
-// not open as a zip container at all.
-func extractOOXMLFile(logger *model.Logger, file model.File, limits ooxmlLimits, kind string) ([][]byte, []Skip, bool) {
-	var content [][]byte
-	var truncated, incomplete bool
-	var err error
-	if kind == "xlsx" {
-		content, truncated, incomplete, err = readXLSXFile(file, limits)
-	} else {
-		content, truncated, incomplete, err = readDOCXFile(file, limits)
-	}
-	if errors.Is(err, errOOXMLNotZip) {
-		return nil, nil, false
-	}
-	if err != nil {
+// extractOOXMLFile reads a top-level xlsx/docx; ok = false: not a zip at all.
+// Once the index is read it reserves 3x the declared size of the parts it reads.
+func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File, limits ooxmlLimits, kind string, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
+	failed := func(err error) ([][]byte, Reservation, []Skip, bool) {
 		s := ooxmlSkip(err, limits)
 		if s.Kind != SkipOOXMLDeclared {
 			logger.FileWarningOf(file, "Error reading %s file '%s': %v", kind, file.Path, err)
 		}
-		return nil, []Skip{s}, true
+		return nil, Reservation{}, []Skip{s}, true
 	}
-	var skips []Skip
+	f, err := os.Open(file.Path)
+	if err != nil {
+		return failed(err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return failed(err)
+	}
+	zr, err := ooxmlZipReader(f, fi.Size(), limits)
+	if errors.Is(err, errOOXMLNotZip) {
+		return nil, Reservation{}, nil, false
+	}
+	if err != nil {
+		return failed(err)
+	}
+	declared := declaredTotal(zr)
+	if kind != "xlsx" {
+		declared = docxDeclaredTotal(zr)
+	}
+	r, poolSkips, reserved := ReserveFile(ctx, pool, 3*declared)
+	if !reserved {
+		return nil, Reservation{}, poolSkips, true
+	}
+	defer holdWithText(&text, &held, r)
+	content, truncated, incomplete, err := readOOXMLZip(zr, limits, kind)
+	if err != nil {
+		return failed(err)
+	}
 	if incomplete {
 		skips = append(skips, Skip{Kind: incompleteSkip(kind)})
 	}
@@ -135,7 +151,25 @@ func extractOOXMLFile(logger *model.Logger, file model.File, limits ooxmlLimits,
 		// Partial content WAS scanned - walk-cap wording, not "Skipped".
 		skips = append(skips, Skip{Kind: SkipTextTruncated, Limit: limits.MaxPartBytes})
 	}
-	return content, skips, true
+	return content, Reservation{}, skips, true
+}
+
+// holdWithText hands r to the caller in held when text goes out with it;
+// otherwise (a failure, a panic, no text) r goes back to the pool.
+func holdWithText(text *[][]byte, held *Reservation, r Reservation) {
+	if len(*text) == 0 {
+		r.Release()
+		return
+	}
+	*held = r
+}
+
+// readOOXMLZip reads an opened xlsx or docx container.
+func readOOXMLZip(zr *zip.Reader, limits ooxmlLimits, kind string) ([][]byte, bool, bool, error) {
+	if kind == "xlsx" {
+		return readXLSXZip(zr, limits)
+	}
+	return readDOCXZip(zr, limits)
 }
 
 // totalTextLen sums extracted page blocks (nil placeholders keep page
@@ -154,7 +188,7 @@ func totalTextLen(pages [][]byte) int {
 // the first 1028 bytes (1024 + the 4 magic bytes) BEFORE the whole-file read,
 // so a large non-PDF named .pdf costs ~1 KiB of I/O here instead of a full
 // read that gets discarded.
-func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits) ([][]byte, []Skip, bool) {
+func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
 	// The effective PDF extraction bounds: the page knob, the shared
 	// per-member text cap, and the internal wall-time backstop.
 	limits := pdfLimits{
@@ -170,37 +204,42 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 
 	f, err := os.Open(file.Path)
 	if err != nil {
-		return nil, readAck(err), true
+		return nil, Reservation{}, readAck(err), true
 	}
 	defer f.Close()
 
 	head := make([]byte, pdfMagicWindow)
 	n, err := io.ReadFull(f, head)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-		return nil, readAck(err), true
+		return nil, Reservation{}, readAck(err), true
 	}
 	head = head[:n]
 	if !bytes.Contains(head, pdfMagic) {
-		return nil, nil, false
+		return nil, Reservation{}, nil, false
 	}
 
 	// The document is a PDF, so this file is ours to report on - but a scan
 	// nobody is waiting for must not pay the whole-document read below.
 	if ctx.Err() != nil {
-		return nil, nil, true
+		return nil, Reservation{}, nil, true
 	}
 
 	// Stat failure is fail-closed: without a size the oversize gate cannot
 	// run, and an unbounded read is exactly what it exists to prevent.
 	st, serr := f.Stat()
 	if serr != nil {
-		return nil, readAck(serr), true
+		return nil, Reservation{}, readAck(serr), true
 	}
 	// Gate on size before reading the body at all: an over-limit PDF costs
 	// one stat, not a full read.
 	if st.Size() > limits.MaxFileBytes {
-		return nil, []Skip{{Kind: SkipPDFTooLarge, Limit: limits.MaxFileBytes}}, true
+		return nil, Reservation{}, []Skip{{Kind: SkipPDFTooLarge, Limit: limits.MaxFileBytes}}, true
 	}
+	r, poolSkips, reserved := ReserveFile(ctx, pool, al.PDFNeed(st.Size()))
+	if !reserved {
+		return nil, Reservation{}, poolSkips, true
+	}
+	defer holdWithText(&text, &held, r)
 	// Exact-size buffer, filled in one read: bytes.Buffer.ReadFrom would
 	// reallocate to 2x and memcpy the whole document (it always grows by
 	// MinRead past the end).
@@ -209,7 +248,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	if int64(len(head)) < st.Size() {
 		rest, err := io.ReadFull(f, data[len(head):])
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			return nil, readAck(err), true
+			return nil, Reservation{}, readAck(err), true
 		}
 		data = data[:len(head)+rest] // file shrank between stat and read
 	}
@@ -218,7 +257,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	if err != nil {
 		s, ok := pdfSkip(err, limits)
 		if !ok {
-			return nil, nil, true
+			return nil, Reservation{}, nil, true
 		}
 		switch s.Kind {
 		case SkipPDFEngine:
@@ -226,14 +265,14 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		case SkipPDFUnparsable:
 			logger.FileWarningOf(file, "Error reading PDF '%s': %v", file.Path, err)
 		}
-		return nil, []Skip{s}, true
+		return nil, Reservation{}, []Skip{s}, true
 	}
 	textLen := totalTextLen(pages)
 	if s, ok := pdfTextSkip(textLen, truncated, limits); ok {
 		if textLen == 0 {
-			return nil, []Skip{s}, true
+			return nil, Reservation{}, []Skip{s}, true
 		}
-		return pages, []Skip{s}, true
+		return pages, Reservation{}, []Skip{s}, true
 	}
-	return pages, nil, true
+	return pages, Reservation{}, nil, true
 }

@@ -118,6 +118,10 @@ type WalkRequest struct {
 	// reported. nil leaves every member in. It must be safe for concurrent
 	// use.
 	Junk func(folder string) bool
+
+	// Pool is the run's RAM pool: a member's worst-case memory is reserved
+	// before it is read and released once yield returns. nil grants everything.
+	Pool *MemoryPool
 }
 
 // WalkArchive hands the scannable members of one archive to yield, once each
@@ -155,6 +159,9 @@ type walker struct {
 
 	junk *junkFolders // nil for no junk test
 
+	pool *MemoryPool // the run's RAM pool; nil grants everything
+	held Reservation // the member being read; released at the end of read
+
 	candidates int // tar family: unpack candidates (regular, size > 0, admitted) so far
 
 	// unpacked counts what the walk unpacks: the bytes each opened member
@@ -190,7 +197,7 @@ func newWalker(ctx context.Context, logger *model.Logger, archive model.File, re
 	}
 	return &walker{ctx: ctx, logger: logger, archive: archive, lim: req.Limits, admit: admit,
 		baseName: admit != nil && admit.Subject() == config.SubjectName,
-		unpacked: unpackCount{limit: req.Limits.MaxUnpackedSize}, junk: newJunkFolders(req.Junk)}
+		unpacked: unpackCount{limit: req.Limits.MaxUnpackedSize}, junk: newJunkFolders(req.Junk), pool: req.Pool}
 }
 
 func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool) {
@@ -270,6 +277,31 @@ func (w *walker) stopUnpacking() {
 func (w *walker) skipMember(kind SkipKind, name string, size, limit int64) *Skip {
 	w.skips = append(w.skips, Skip{Kind: kind, Level: SkipMember, Member: name, Size: size, Limit: limit})
 	return &w.skips[len(w.skips)-1]
+}
+
+// errNotHeld: the member got no reservation; hold has recorded why (or the
+// walk was cancelled), so the caller records nothing.
+var errNotHeld = errors.New("archive member not held in the memory pool")
+
+// hold reserves n bytes of the pool for member name before it is read. A
+// member that could never fit is skipped (SkipPool); a cancelled walk stops.
+func (w *walker) hold(name string, declared, n int64) bool {
+	r, skips, ok := ReserveFile(w.ctx, w.pool, n)
+	switch {
+	case ok:
+		w.held = r
+	case len(skips) > 0:
+		w.addMemberSkip(skips[0], name, declared)
+	default:
+		w.stop = true
+	}
+	return ok
+}
+
+// release gives back the reservation of the member just read.
+func (w *walker) release() {
+	w.held.Release()
+	w.held = Reservation{}
 }
 
 // addMemberSkip records s, as the extraction shared with top-level files
@@ -560,6 +592,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 // overruns get an ack. OOXML and PDF members route by extension BEFORE the
 // sniff (they classify as binary).
 func (w *walker) read(name string, declared int64, r io.Reader) {
+	defer w.release()
 	if kind := ooxmlKind(name); kind != "" {
 		w.readOOXML(name, declared, r, kind)
 		return
@@ -570,7 +603,9 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 	}
 	isText, content, overrun, err := w.sniffThenRead(r, name, declared)
 	if err != nil {
-		w.recordReadSkip(name, declared, err)
+		if err != errNotHeld {
+			w.recordReadSkip(name, declared, err)
+		}
 		return
 	}
 	if !isText {
@@ -640,6 +675,11 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		w.recordReadSkip(name, declared, err)
 		return
 	}
+	// Its inner size is unknown until it is read: the container budget covers
+	// the extraction, 4x a misnamed text member held whole.
+	if !w.hold(name, declared, max(declared+w.lim.ContainerBudget(), 4*declared)) {
+		return
+	}
 	data, err := readDeclaredMember(r, declared, nil)
 	if err != nil {
 		w.recordReadSkip(name, declared, err)
@@ -662,11 +702,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		if !w.unpack(uint64(declaredPart)) {
 			return
 		}
-		if kind == "xlsx" {
-			content, truncated, incomplete, err = readXLSXZip(zr, limits)
-		} else {
-			content, truncated, incomplete, err = readDOCXZip(zr, limits)
-		}
+		content, truncated, incomplete, err = readOOXMLZip(zr, limits, kind)
 	}
 	if errors.Is(err, errOOXMLNotZip) {
 		// Misnamed member: its first bytes decide by the text rule, as for any
@@ -760,6 +796,9 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 			w.skipMember(SkipBinary, name, declared, 0) // without decompressing the rest
 			return
 		}
+		if !w.hold(name, declared, 4*declared) {
+			return
+		}
 		if data := readRest(); data != nil {
 			w.emit(name, data, false)
 		}
@@ -785,6 +824,9 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		return
 	}
 
+	if !w.hold(name, declared, w.lim.PDFNeed(declared)) {
+		return
+	}
 	data := readRest()
 	if data == nil {
 		return
@@ -880,6 +922,10 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 	}
 	if err := w.room(declared - int64(n)); err != nil {
 		return true, nil, false, err
+	}
+	// Held whole: the bytes plus the consumer's lowercase copy, up to 3x (design-limits 3.2).
+	if !w.hold(name, declared, 4*declared) {
+		return true, nil, false, errNotHeld
 	}
 
 	content = make([]byte, declared)

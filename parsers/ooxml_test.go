@@ -7,16 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/model"
 	"github.com/stretchr/testify/assert"
 )
+
+// ooxmlText runs the gate and the kind's reader ("xlsx" or "docx") in one call.
+func ooxmlText(kind string, r io.ReaderAt, size int64, limits ooxmlLimits) ([][]byte, bool, bool, error) {
+	zr, err := ooxmlZipReader(r, size, limits)
+	if err != nil {
+		return nil, false, false, err
+	}
+	return readOOXMLZip(zr, limits, kind)
+}
 
 // testOOXMLLimits are generous limits for fixture tests.
 var testOOXMLLimits = ooxmlLimits{
@@ -48,7 +54,7 @@ func TestOOXMLGateRejectsDeclaredBomb(t *testing.T) {
 	assert.NoError(t, zw.Close())
 
 	data := bytes.NewReader(buf.Bytes())
-	_, _, _, err = readXLSX(data, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 10 * 1024 * 1024, MaxTotalBytes: 100 * 1024 * 1024})
+	_, _, _, err = ooxmlText("xlsx", data, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 10 * 1024 * 1024, MaxTotalBytes: 100 * 1024 * 1024})
 	assert.True(t, errors.Is(err, errOOXMLDeclaredSize), "expected declared-size rejection, got %v", err)
 }
 
@@ -84,9 +90,9 @@ func TestOOXMLGateSumLimit(t *testing.T) {
 
 func TestOOXMLNotZipSentinel(t *testing.T) {
 	data := []byte("just,a,csv\nmisnamed,as,xlsx\n")
-	_, _, _, err := readXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	_, _, _, err := ooxmlText("xlsx", bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.True(t, errors.Is(err, errOOXMLNotZip))
-	_, _, _, err = readDOCX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	_, _, _, err = ooxmlText("docx", bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
 	assert.True(t, errors.Is(err, errOOXMLNotZip))
 }
 
@@ -142,7 +148,7 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 	// Every entry passes the 16 KB member gate; extracted text (~400 KB)
 	// busts the cap -> truncation with partial content and NO leaked
 	// producer goroutine (drain pattern, not break).
-	content, truncated, _, err := readXLSX(bytes.NewReader(data), int64(len(data)),
+	content, truncated, _, err := ooxmlText("xlsx", bytes.NewReader(data), int64(len(data)),
 		ooxmlLimits{MaxPartBytes: 16 * 1024, MaxTotalBytes: 1024 * 1024 * 1024})
 	assert.NoError(t, err)
 	assert.True(t, truncated, "amplified fixture must truncate at the text cap")
@@ -161,40 +167,4 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	assert.LessOrEqual(t, runtime.NumGoroutine(), before, "truncation must not leak the sheet producer goroutine")
-}
-
-func TestWrapperMatchesCore(t *testing.T) {
-	file := model.File{Path: "../testdata/test.xlsx", Name: "test.xlsx"}
-	viaWrapper, truncatedW, _, err := readXLSXFile(file, testOOXMLLimits)
-	assert.NoError(t, err)
-	assert.False(t, truncatedW)
-
-	data, err := os.ReadFile(file.Path)
-	assert.NoError(t, err)
-	viaCore, truncatedC, _, err := readXLSX(bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
-	assert.NoError(t, err)
-	assert.False(t, truncatedC)
-	assert.Equal(t, viaWrapper, viaCore)
-}
-
-func TestOOXMLGateBombFixtureOnDisk(t *testing.T) {
-	// Same bomb via the path wrapper: ack-relevant sentinel must survive the
-	// wrapper layer.
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.CreateRaw(&zip.FileHeader{
-		Name:               "word/document.xml",
-		Method:             zip.Deflate,
-		UncompressedSize64: 1 << 40,
-		CompressedSize64:   8,
-	})
-	assert.NoError(t, err)
-	_, err = w.Write([]byte{0x07, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00})
-	assert.NoError(t, err)
-	assert.NoError(t, zw.Close())
-	path := filepath.Join(t.TempDir(), "bomb.docx")
-	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
-
-	_, _, _, err = readDOCXFile(model.File{Path: path, Name: "bomb.docx"}, ooxmlLimits{MaxPartBytes: 10 * 1024 * 1024, MaxTotalBytes: 100 * 1024 * 1024})
-	assert.True(t, errors.Is(err, errOOXMLDeclaredSize))
 }

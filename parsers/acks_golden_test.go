@@ -141,6 +141,13 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))}), "pdfs.zip", testMemberLimits)
 	},
 
+	"member-pool": func(t *testing.T) ackRun {
+		// A text member held whole needs 4 x 900 bytes.
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"big.txt", strings.Repeat("x", 900)})
+		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: smallLimits, Pool: NewMemoryPool(3599)})
+		drainMembers(u)
+		return ackRun{skips: u.skips}
+	},
 	"member-size": func(t *testing.T) ackRun {
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}), "a.zip", smallLimits)
 	},
