@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"os"
@@ -581,4 +582,47 @@ func TestReadTarGzFileListHugeLimit(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Zero(t, stop)
 	assert.Len(t, list, 1)
+}
+
+// TestZipDirectoryBound: a zip whose central directory may span more than
+// MaxZipDirectory is not listed, whatever its entry count says and with or
+// without a junk test; the bound is read from the end record alone. The
+// file is sparse: 65 MiB of nothing, then an end record whose directory
+// starts at offset 0 and declares no entries.
+func TestZipDirectoryBound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var end [22]byte
+	binary.LittleEndian.PutUint32(end[:], 0x06054b50)
+	if _, err := f.WriteAt(end[:], MaxZipDirectory+1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, junk := range []func(string) bool{nil, func(string) bool { return false }} {
+		list, stop, err := ReadArchiveFileList(archiveAt(path, "big.zip"), testMemberLimits, junk)
+		if err != nil || stop != SkipZipDirectory || list != nil {
+			t.Errorf("junk test %v: %d members, stop %v, err %v; want the directory bound", junk != nil, len(list), stop, err)
+		}
+	}
+
+	// Just under the bound, the same file is listed (it has no entries).
+	small := filepath.Join(t.TempDir(), "small.zip")
+	f, err = os.Create(small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(end[:], MaxZipDirectory-int64(len(end))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, stop, _ := ReadArchiveFileList(archiveAt(small, "small.zip"), testMemberLimits, nil); stop == SkipZipDirectory {
+		t.Error("a directory of exactly MaxZipDirectory bytes is refused")
+	}
 }

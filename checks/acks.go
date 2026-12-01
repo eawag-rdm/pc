@@ -73,6 +73,9 @@ func ackText(noun string, s parsers.Skip) string {
 		// The maximum, not the count: for the tar family the exact total is
 		// unknowable without decompressing the whole stream.
 		return skipped(fmt.Sprintf("scannable member count exceeds maximum (%d).", s.Limit))
+	case parsers.SkipZipDirectory:
+		// Only the name listing records it today; archiveWalkSkipMessage words it there.
+		return skipped(fmt.Sprintf("the zip's central directory exceeds the maximum of %d bytes (64 MiB).", parsers.MaxZipDirectory))
 	case parsers.SkipPDFTime:
 		return fmt.Sprintf("Stopped PDF extraction for archive: cumulative PDF extraction time exceeds %s; remaining PDF members not scanned.", parsers.MaxArchivePDFTime)
 	case parsers.SkipPDFEngine:
@@ -147,13 +150,17 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 
 // archiveWalkSkipMessage acknowledges an archive whose member list busts the
 // walk bound stop names: the member count, the same words for every archive
-// type, or the unpacked data of a tar.gz, in the content scan's words.
+// type, the unpacked data of a tar.gz, in the content scan's words, or the
+// size of a zip's central directory.
 // It must be a Message, not a logger warning: warnings collapse into the
 // generic unscanned acknowledgement in server responses, hiding the reason.
 func archiveWalkSkipMessage(archiveFile model.File, stop parsers.SkipKind, lim config.Limits) model.Message {
 	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", lim.MaxArchiveMemberCount)
-	if stop == parsers.SkipUnpackLimit {
+	switch stop {
+	case parsers.SkipUnpackLimit:
 		reason = "Skipped name checks of archive members: " + unpackLimit(lim.MaxUnpackedSize) + "."
+	case parsers.SkipZipDirectory:
+		reason = fmt.Sprintf("Skipped name checks of archive members: the zip's central directory exceeds the maximum of %d bytes (64 MiB).", parsers.MaxZipDirectory)
 	}
 	skip := model.Skip(archiveFile, reason)
 	skip.TestName = archiveFileListCheck

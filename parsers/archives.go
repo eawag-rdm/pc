@@ -44,12 +44,17 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int,
 	if err != nil {
 		return nil, 0, err
 	}
-	// The end record's count first: archive/zip reads the whole central
-	// directory, O(entries) in memory, before len(reader.File) is known. With
-	// a junk test the count is known only once the junk is left out, so the
-	// directory is read: the content walk reads it whole all the same.
-	if n, ok := zipDeclaredEntries(f, info.Size()); junk == nil && ok && (maxMembers < 0 || n > uint64(maxMembers)) {
-		return nil, SkipMemberCount, nil
+	// The end record first: archive/zip reads the whole central directory,
+	// O(entries) in memory, before len(reader.File) is known. Its size is
+	// bounded whatever the count says; the count refuses at once only without
+	// a junk test, which leaves out entries before they count.
+	if n, dirBytes, ok := zipDeclaredEntries(f, info.Size()); ok {
+		if dirBytes > MaxZipDirectory {
+			return nil, SkipZipDirectory, nil
+		}
+		if junk == nil && (maxMembers < 0 || n > uint64(maxMembers)) {
+			return nil, SkipMemberCount, nil
+		}
 	}
 	reader, err := zip.NewReader(f, info.Size())
 	if err != nil {
@@ -75,12 +80,22 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int,
 
 }
 
+// MaxZipDirectory is the largest zip central directory, in bytes, whose
+// member list pc reads: archive/zip holds every entry of it in memory, and a
+// zip of empty entries packs about 1.4 million into 64 MiB. A fixed bound, not
+// a setting.
+const MaxZipDirectory = 64 << 20
+
 // zipDeclaredEntries reads a zip's total entry count from its end of central
 // directory record, or from the zip64 one it points to, without reading the
-// central directory. It locates the records as archive/zip does. ok is false
-// when no record is found or the count does not fit the directory size (a
-// record is at least 46 bytes): archive/zip then gives its own verdict.
-func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, ok bool) {
+// central directory. It locates the records as archive/zip does. dirBytes is
+// what archive/zip may read as the directory: the bytes from the offset the
+// record gives to the end of the file - a bound the count cannot fake, since
+// archive/zip checks only its low 16 bits. ok is false when no record is
+// found, the offset lies past the end, or the count does not fit the
+// directory size (a record is at least 46 bytes): archive/zip then gives its
+// own verdict.
+func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, dirBytes int64, ok bool) {
 	const (
 		endLen   = 22 // end of central directory record, without comment
 		locLen   = 20 // zip64 end of central directory locator
@@ -93,11 +108,11 @@ func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, ok bool) {
 	for i, bLen := range []int64{1024, 65 * 1024} {
 		bLen = min(bLen, size)
 		if bLen < endLen {
-			return 0, false
+			return 0, 0, false
 		}
 		buf = make([]byte, bLen)
 		if _, err := r.ReadAt(buf, size-bLen); err != nil && err != io.EOF {
-			return 0, false
+			return 0, 0, false
 		}
 		p := -1
 		for j := len(buf) - endLen; j >= 0; j-- {
@@ -113,33 +128,33 @@ func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, ok bool) {
 			break
 		}
 		if i == 1 || bLen == size {
-			return 0, false
+			return 0, 0, false
 		}
 	}
-	n, dirSize := uint64(le.Uint16(buf[10:])), uint64(le.Uint32(buf[12:]))
+	n, dirSize, dirOffset := uint64(le.Uint16(buf[10:])), uint64(le.Uint32(buf[12:])), uint64(le.Uint32(buf[16:]))
 	if n == 0xffff || dirSize == 0xffff || le.Uint32(buf[16:]) == 0xffffffff {
 		var loc [locLen]byte
 		if end >= locLen {
 			if _, err := r.ReadAt(loc[:], end-locLen); err != nil {
-				return 0, false
+				return 0, 0, false
 			}
 		}
 		if end >= locLen && le.Uint32(loc[:]) == 0x07064b50 && le.Uint32(loc[4:]) == 0 && le.Uint32(loc[16:]) == 1 {
 			var rec [end64Len]byte
 			off := int64(le.Uint64(loc[8:]))
 			if off < 0 || off > size-end64Len {
-				return 0, false
+				return 0, 0, false
 			}
 			if _, err := r.ReadAt(rec[:], off); err != nil || le.Uint32(rec[:]) != 0x06064b50 {
-				return 0, false
+				return 0, 0, false
 			}
-			n, dirSize = le.Uint64(rec[32:]), le.Uint64(rec[40:])
+			n, dirSize, dirOffset = le.Uint64(rec[32:]), le.Uint64(rec[40:]), le.Uint64(rec[48:])
 		}
 	}
-	if dirSize > uint64(size) || n > dirSize/minEntry {
-		return 0, false
+	if dirSize > uint64(size) || n > dirSize/minEntry || dirOffset > uint64(size) {
+		return 0, 0, false
 	}
-	return n, true
+	return n, size - int64(dirOffset), true
 }
 
 // readTarFileList reads the file list with archive display name.

@@ -574,3 +574,12 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 		}
 	}
 }
+
+// TestZipDirectoryNote: a zip listing refused for the size of its central
+// directory says so, with the bound.
+func TestZipDirectoryNote(t *testing.T) {
+	m := archiveWalkSkipMessage(model.File{Name: "big.zip"}, parsers.SkipZipDirectory, config.Limits{})
+	if want := "Skipped name checks of archive members: the zip's central directory exceeds the maximum of 67108864 bytes (64 MiB)."; m.Content != want {
+		t.Errorf("%q, want %q", m.Content, want)
+	}
+}
