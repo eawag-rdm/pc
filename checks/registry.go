@@ -11,6 +11,7 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 )
 
 // Scope names one of the four dispatch phases. Three of them are not
@@ -142,6 +143,9 @@ type Batch struct {
 	// logger is the diagnostics of the run the batch serves: every batch copy
 	// a Session serves carries it. It is nil in the Plan, which discards.
 	logger *model.Logger
+
+	// pool is the run's RAM pool; nil (grants everything) outside a Session.
+	pool *parsers.MemoryPool
 }
 
 // Logger returns the diagnostics of the run the batch serves; nil (which

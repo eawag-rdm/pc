@@ -20,15 +20,6 @@ import (
 // reports it all at once. The scanner judges each file on its own, so where
 // the batches split changes no finding.
 
-// defaultSpoolBudget is the temporary space of the secrets scan: a quarter of
-// the default maxMemory (1 GiB). pc cannot tell whether the temp folder is
-// RAM - in the container it is - so the copies always count as RAM.
-const defaultSpoolBudget = (1 << 30) / 4
-
-// spoolBudget is the most bytes of copies a run's secrets scan keeps at once.
-// A method of the Plan, as the memory pool will set it from the run's limits.
-func (p *Plan) spoolBudget() int64 { return defaultSpoolBudget }
-
 // batchLoss is why a batch left a copy unscanned.
 type batchLoss uint8
 

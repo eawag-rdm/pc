@@ -20,6 +20,7 @@ type Session struct {
 	stage  *secretStage // likewise
 	scans  []*ruleScan  // one per secrets rule: scans[i] is the stage's gates[i]
 	logger *model.Logger
+	pool   *parsers.MemoryPool // the run's RAM pool for file content (design-limits 3.1)
 
 	// extractions and walks count the top-level containers the run's checks
 	// extracted and the archives they walked, while the run has a secrets
@@ -40,12 +41,13 @@ func (p *Plan) Begin(logger *model.Logger) *Session {
 		junk = &junkRun{test: p.junkMembers}
 	}
 	spools := p.spools()
+	s.pool = parsers.NewMemoryPool(p.limits.PoolCapacity(spools))
 	if spools {
 		s.stage = p.newSecretStage()
 		for _, g := range s.stage.gates {
 			s.addScan(g.rule.secrets)
 		}
-		s.spool = newSpool(p.spoolBudget(), s.flushBatch)
+		s.spool = newSpool(p.limits.SpoolBudget(), s.flushBatch)
 	}
 	for sc, entries := range p.scopes {
 		if len(entries) == 0 {
@@ -58,6 +60,7 @@ func (p *Plan) Begin(logger *model.Logger) *Session {
 				batch = *copied[i].Batch
 			}
 			batch.logger = logger
+			batch.pool = s.pool
 			batch.junk = junk
 			if spools {
 				batch.run = s
