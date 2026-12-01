@@ -331,15 +331,20 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limit
 		// The list is partial by construction: run no checks on it.
 		return append(messages, archiveWalkSkipMessage(archiveFile, stop, lim))
 	}
-	junk.listedInFull(archiveFile)
-	return archiveFileListMemberChecks(ctx, sink, entries, archiveFile, fileList)
+	messages, checked := archiveFileListMemberChecks(ctx, sink, entries, archiveFile, fileList)
+	if checked {
+		junk.listedInFull(archiveFile)
+	}
+	return messages
 }
 
 // archiveFileListMemberChecks runs the file-list scope over one archive's member
 // list, whichever walk produced it: the reader's own listing pass, or the fused
-// content walk that noted the same names on its way through.
-func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []PlanEntry, archiveFile model.File, fileList []model.File) []model.Message {
-	var messages []model.Message
+// content walk that noted the same names on its way through. checked reports
+// that every check ran over every member, none panicking: only then are the
+// junk folders of the list reported, and may a walk drop their contents
+// (junkRun).
+func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []PlanEntry, archiveFile model.File, fileList []model.File) (messages []model.Message, checked bool) {
 
 	// One rule-report buffer per ARCHIVE, taken and folded here: on the parallel
 	// path this function is the worker goroutine, so a buffer shared with the
@@ -383,7 +388,7 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 		})
 		messages = append(messages, archivePanicSkips(archiveFile, panicked)...)
 	}
-	return messages
+	return messages, panicked == nil && ctx.Err() == nil
 }
 
 // applyChecksFilteredByFileOnArchive is the archive-member phase. Its own
@@ -508,9 +513,6 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Lim
 		// run checks none: it stops here, as every pass does. The stop note is
 		// transient when the walk met a read a retry may clear.
 		members, complete := collector.Result()
-		if complete {
-			junkOf(listEntries).listedInFull(archiveFile)
-		}
 		if complete || (members != nil && ctx.Err() == nil) {
 			transient := model.AnyTransient(messages)
 			// The walk labels its members with the archive's Name, the file-list
@@ -521,7 +523,11 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Lim
 			for i := range members {
 				members[i].ArchiveName = display
 			}
-			messages = append(messages, archiveFileListMemberChecks(ctx, sink, listEntries, archiveFile, members)...)
+			listed, checked := archiveFileListMemberChecks(ctx, sink, listEntries, archiveFile, members)
+			messages = append(messages, listed...)
+			if complete && checked {
+				junkOf(listEntries).listedInFull(archiveFile)
+			}
 			switch {
 			case collector.Truncated():
 				messages = append(messages, archiveCountStopMessage(archiveFile, maxMembers))

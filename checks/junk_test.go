@@ -382,3 +382,38 @@ func BenchmarkJunkTestDeepBackslashPath(b *testing.B) {
 		}
 	}
 }
+
+// TestJunkNotDroppedAfterPanickedNameCheck: a name check that panics on one
+// member of an archive loses its findings there, the junk folder's among
+// them, so no walk may drop that folder's contents.
+func TestJunkNotDroppedAfterPanickedNameCheck(t *testing.T) {
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "x.zip"), testkit.Zip(t,
+		testkit.Member{"venv/", ""}, testkit.Member{"venv/secret.py", "password JUNK"}, testkit.Member{"data.txt", "password KEEP"}))
+	registry := NewRegistry()
+	def := &registry.defs[registry.index["IsValidName"]]
+	run := def.RunFile
+	def.RunFile = func(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
+		if file.Name == "data.txt" {
+			panic("boom: simulated name check bug")
+		}
+		return run(ctx, file, scope, batch, rules)
+	}
+	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{junkKeywordRule, {Name: "junk", Check: "IsValidName", Enabled: true,
+		Params: []map[string]interface{}{{"disallowed_names": []string{"venv"}}}}}))
+	plan, err := Compile(&cfg, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Run(context.Background(), &model.Logger{}, plan, []model.File{model.ToFile(path, "x.zip", -1, "")}, nil, nil)
+	scanned := false
+	for _, m := range res.Messages {
+		f, _ := m.Source.(model.File)
+		if strings.HasPrefix(m.Content, "Folder has an invalid name") {
+			t.Errorf("%s: %q, but the name check panicked", junkKey(f), m.Content)
+		}
+		scanned = scanned || junkKey(f) == "x.zip:venv/secret.py"
+	}
+	if !scanned {
+		t.Error("venv/secret.py was not scanned: its folder was dropped without being reported")
+	}
+}
