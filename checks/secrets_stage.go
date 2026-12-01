@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/eawag-rdm/pc/model"
@@ -212,6 +215,40 @@ func (s *spool) write(name string, parts [][]byte) (string, error) {
 	return p, nil
 }
 
+// scanDir creates a new, empty folder in the spool's directory for one
+// scanner run, has fill put the run's files in it, and returns its path. Each
+// run gets its own folder, so a scanner run reads only the files its rule
+// selected. remove waits for a fill in progress, as for a write. A failure
+// is the run's alone: unlike a failed write, it does not stop the spool. After
+// remove it creates nothing and returns errSpoolRemoved.
+func (s *spool) scanDir(fill func(dir string)) (string, error) {
+	s.mu.Lock()
+	switch {
+	case s.closed:
+		s.mu.Unlock()
+		return "", errSpoolRemoved
+	case s.err != nil:
+		s.mu.Unlock()
+		return "", s.err
+	case s.dir == "":
+		s.mu.Unlock()
+		return "", errors.New("no temporary directory")
+	}
+	n := s.seq
+	s.seq++
+	s.writing.Add(1)
+	s.mu.Unlock()
+	defer s.writing.Done()
+
+	// Every copy's name starts with its number: none is named like this.
+	dir := filepath.Join(s.dir, fmt.Sprintf("scan-%d", n))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", err
+	}
+	fill(dir)
+	return dir, nil
+}
+
 // fill writes parts to f through a buffer from the pool.
 func (s *spool) fill(f *os.File, parts [][]byte) error {
 	w, _ := s.bufs.Get().(*bufio.Writer)
@@ -256,15 +293,16 @@ func (s *spool) remove() {
 	})
 }
 
-// stagedItem is one path the scanner is handed: a temp copy the run wrote - a
+// stagedItem is one file the scanner reads: a temp copy the run wrote - a
 // top-level file's extracted text, or one archive member - or a file scanned
 // where it is. It holds no text, only where the bytes are and what they came
 // from; the File a finding names is built from it only for a finding.
 type stagedItem struct {
-	path   string // what the scanner reads
-	file   int32  // the file's position in the scanner input's files; 0 in the stage
-	member string // the member path; "" for the file itself
-	size   int64  // the member's declared size
+	path    string // what the scanner reads
+	file    int32  // the file's position in the scanner input's files; 0 in the stage
+	member  string // the member path; "" for the file itself
+	size    int64  // the member's declared size
+	inPlace bool   // the file itself, scanned where it is: no copy in the spool
 }
 
 // stagedFile is what the run staged of one top-level file or archive: its
@@ -474,32 +512,57 @@ type scanInput struct {
 	run    *Session
 	logger *model.Logger  // the run's diagnostics
 	files  []model.File   // the rule's files, in repository order: stagedItem.file indexes them
-	inputs []stagedItem   // what the scanner is handed, in order
+	inputs []stagedItem   // what the scanner reads, in order
 	index  map[string]int // the path of each input -> its position in inputs
+	links  map[string]int // the path of each input's link in the run's folder -> its position in inputs
 
-	// lost counts what the spool's failure left unscanned, one per file:
+	// lost holds what the temp directory's failure, or a failure making the
+	// run's folder or a link in it, left unscanned, by position in files:
 	// each top-level file whose copy was not written, or that was not
 	// extracted because the spool had failed; each archive whose walk a
-	// failed write ended, the failed member and the rest of it together; and
-	// each archive not walked because the spool had failed before it.
-	lost int
+	// failed write ended, the failed member and the rest of it together;
+	// each archive not walked because the spool had failed before it; each
+	// file with an input when the run's folder could not be made; and each
+	// file with an input the folder could not link.
+	lost map[int32]struct{}
+	// linkErr is the first error making the run's folder or linking an input
+	// in it, for the log: it is not the spool's failure.
+	linkErr error
 }
 
-// lostMessage is the ONE acknowledgement of what the spool's failure left
-// unscanned; ok is false when it left nothing. It is about the repository and
-// Transient: a retry may find the disk writable again, so the result must not
-// be cached. Its log line names no file, so the server adds no per-file note.
+// markLost counts in.files[i] as left unscanned by the temp directory's
+// failure, or by a failure making the run's folder or a link in it.
+func (in *scanInput) markLost(i int) {
+	if in.lost == nil {
+		in.lost = make(map[int32]struct{})
+	}
+	in.lost[int32(i)] = struct{}{}
+}
+
+// lostMessage is the ONE acknowledgement of what in.lost holds; ok is false
+// when it holds nothing. It names one cause: the temp directory's that could
+// not be created, else a failed copy write, else a failure making the run's
+// folder or a link in it, where nothing was copied. It is about the
+// repository and Transient: a retry may find the disk writable again, so the
+// result must not be cached. Its log line names no file, so the server adds
+// no per-file note.
 func (in *scanInput) lostMessage() (model.Message, bool) {
-	if in.lost == 0 {
+	if len(in.lost) == 0 {
 		return model.Message{}, false
 	}
 	sp := in.run.spool
-	cause, err := "a temporary copy could not be written", sp.writeErr()
-	if sp.err != nil {
+	var cause string
+	err := sp.writeErr()
+	switch {
+	case sp.err != nil:
 		cause, err = "no temporary directory could be created", sp.err
+	case err != nil:
+		cause = "a temporary copy could not be written"
+	default:
+		cause, err = "a temporary link could not be made", in.linkErr
 	}
-	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(in.lost), err)
-	return secretsLostSkip(cause, in.lost), true
+	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(len(in.lost)), err)
+	return secretsLostSkip(cause, len(in.lost)), true
 }
 
 // addStaged hands the scanner what the stage holds of in.files[i], a
@@ -514,7 +577,7 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 		}
 	}
 	if rec.lost {
-		in.lost++
+		in.markLost(i)
 	}
 	for _, item := range rec.items {
 		item.file = int32(i)
@@ -524,10 +587,10 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 }
 
 // addFile hands in.files[i] to the scanner where it is, by its absolute,
-// symlink-resolved path: the scanner refuses a relative path and silently
-// skips a symlink, and it reports findings under the path it was handed,
-// which is the key source looks them up by. It fails when the path cannot be
-// made absolute (the working directory is gone) or resolved.
+// symlink-resolved path, which the run's folder links (linkPath): a file
+// listed by a symlink is linked by its target, and two files with one target
+// are one input. It fails when the path cannot be made absolute (the working
+// directory is gone) or resolved.
 func (in *scanInput) addFile(i int) error {
 	f := in.files[i]
 	p, err := filepath.Abs(f.Path)
@@ -541,7 +604,7 @@ func (in *scanInput) addFile(i int) error {
 	if _, seen := in.index[p]; seen {
 		return nil // two inputs, one target: the first source wins
 	}
-	in.add(stagedItem{path: p, file: int32(i)})
+	in.add(stagedItem{path: p, file: int32(i), inPlace: true})
 	return nil
 }
 
@@ -553,13 +616,133 @@ func (in *scanInput) add(item stagedItem) {
 	in.inputs = append(in.inputs, item)
 }
 
-// paths is what the scanner is handed, in input order.
-func (in *scanInput) paths() []string {
-	paths := make([]string, len(in.inputs))
-	for i, item := range in.inputs {
-		paths[i] = item.path
+// folder makes the run's own folder, the one path the scanner is handed. It
+// holds a link to each input (linkInput). The spool's directory holds the
+// copies of every secrets rule of the run, so it is never handed on itself: a
+// rule must not see the files of another. An input that cannot be linked -
+// a name clash, a path too long - is left out, and its file counted in
+// in.lost; the rest is scanned. When the folder itself cannot be made, every
+// file with an input is counted, and folder returns "".
+func (in *scanInput) folder() string {
+	dir, err := in.run.spool.scanDir(func(dir string) {
+		in.links = make(map[string]int, len(in.inputs))
+		for pos, item := range in.inputs {
+			link, err := linkInput(dir, item)
+			if err != nil {
+				in.linkFailed(int(item.file), err)
+				continue
+			}
+			in.links[link] = pos
+		}
+	})
+	if err != nil {
+		in.links = nil
+		for _, item := range in.inputs {
+			in.linkFailed(int(item.file), err)
+		}
+		return ""
 	}
-	return paths
+	return dir
+}
+
+// linkFailed counts in.files[i] as not scanned for err.
+func (in *scanInput) linkFailed(i int, err error) {
+	if in.linkErr == nil {
+		in.linkErr = err
+	}
+	in.markLost(i)
+}
+
+// Where the run's folder puts its inputs. Package variables, so a test can
+// take the other branch of each.
+var (
+	// hardLink links a copy into the run's folder.
+	hardLink = os.Link
+	// linkInPlace links a file scanned where it is into the run's folder: a
+	// symlink, which the scanner follows (--follow-symlinks). Windows grants
+	// symlinks only to administrators or in Developer Mode, so there it is a
+	// hard link, or a copy where the file is on another volume.
+	linkInPlace = func() func(target, link string) error {
+		if runtime.GOOS == "windows" {
+			return hardLinkOrCopy
+		}
+		return os.Symlink
+	}()
+)
+
+// linkInput links item into the run's folder dir and returns the link's
+// path: a copy by a hard link under the copy's own name - or a symlink, where
+// the file system has no hard links - and a file scanned where it is by
+// linkInPlace at linkPath. The copies live in the spool's directory, which
+// holds the run's folder too: one volume, so the hard link never fails for
+// crossing volumes (EXDEV), and the symlink fallback is never needed on
+// Windows, whose file systems take hard links.
+func linkInput(dir string, item stagedItem) (string, error) {
+	if !item.inPlace {
+		link := filepath.Join(dir, filepath.Base(item.path))
+		if err := hardLink(item.path, link); err != nil {
+			if err := os.Symlink(item.path, link); err != nil {
+				return "", err
+			}
+		}
+		return link, nil
+	}
+	link := linkPath(dir, item.path)
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		return "", err
+	}
+	if err := linkInPlace(item.path, link); err != nil {
+		return "", err
+	}
+	return link, nil
+}
+
+// hardLinkOrCopy links target to link by a hard link, or copies it where a
+// hard link cannot be made (another volume). The file was admitted by the
+// rule's size limit, which bounds the copy as it bounds every copy pc writes
+// for the scanner.
+func hardLinkOrCopy(target, link string) error {
+	if hardLink(target, link) == nil {
+		return nil
+	}
+	src, err := os.Open(target)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(link, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(link)
+	}
+	return err
+}
+
+// gitName matches a name the .git escape of linkPath rewrites.
+var gitName = regexp.MustCompile(`^\.git_*$`)
+
+// linkPath is where the run's folder dir links the file at the absolute path
+// p: at p itself, below dir/files. The scanner matches its path filters
+// (node_modules/, vendor/, *.png, ...) against the path it finds a file
+// through, here dir/files/p, so they match as they would against p itself.
+// The scanner does not walk into a folder named .git, so a folder on p named
+// .git, .git_, .git__, ... gets one more "_", and a file named .git_, .git__,
+// ... too; a file named .git keeps its name, which the filters pass over as
+// before. Each name keeps a name of its own: no two files share a link.
+func linkPath(dir, p string) string {
+	parts := strings.Split(strings.TrimPrefix(p, filepath.VolumeName(p)), string(filepath.Separator))
+	for i, part := range parts {
+		if gitName.MatchString(part) && (i < len(parts)-1 || part != ".git") {
+			parts[i] = part + "_"
+		}
+	}
+	return filepath.Join(append([]string{dir, "files"}, parts...)...)
 }
 
 // source returns the File a finding in input pos is reported against: the

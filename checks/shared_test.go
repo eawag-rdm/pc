@@ -3,10 +3,12 @@ package checks_test
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/eawag-rdm/pc/checks"
@@ -317,7 +319,7 @@ func TestSharedCleanupManyWorkers(t *testing.T) {
 			t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
 			cfg := sharedConfig(sharedOpts{keywords: true, secrets: true})
 			scans := 0
-			plan, err := checks.Compile(&cfg, checks.SecretsRegistryForTest(func(context.Context, []string) { scans++ }))
+			plan, err := checks.Compile(&cfg, checks.SecretsRegistryForTest(func(context.Context, string) { scans++ }))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -385,5 +387,100 @@ func TestSharedBenchWorkload(t *testing.T) {
 	res := runShared(t, sharedOpts{keywords: true, secrets: true}, files)
 	if res.extractions != 20 || res.walks != 1 {
 		t.Errorf("want 20 extractions and 1 walk, got %d and %d", res.extractions, res.walks)
+	}
+}
+
+// TestSecretsRulesSeeOnlyTheirOwnFiles pins two secrets rules with selectors
+// of their own in one run: each scanner run's folder holds only what its rule
+// selected - the copies the other rule's files left in the
+// run's temp directory included - so no finding reaches a rule that did not
+// select its file.
+func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
+	var files []model.File
+	for _, p := range []string{"a", "b"} {
+		write := func(name string, data []byte) {
+			path := filepath.Join(dir, name)
+			testkit.WriteFile(t, path, data)
+			files = append(files, model.ToFile(path, "", -1, ""))
+		}
+		write(p+".txt", []byte("token = abc\n"))
+		write(p+".docx", docx)
+		write(p+".zip", testkit.Zip(t, testkit.Member{p + "-member.txt", "token = abc\n"}))
+	}
+	keywordParams := []map[string]interface{}{{"keywords": []string{"token"}, "info": "found"}}
+	cfg := config.Config{General: sharedGeneral(), Rules: []config.RuleSpec{
+		// The keyword check stages the docx text for both rules in the run's
+		// one temp directory.
+		{Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true, Params: keywordParams},
+		{Name: "secrets-a", Check: "IsFreeOfSecrets", Enabled: true, Subject: "name", Include: []string{"^a"}, Params: []map[string]interface{}{{"maxFileSize": int64(1 << 20)}}},
+		{Name: "secrets-b", Check: "IsFreeOfSecrets", Enabled: true, Subject: "name", Include: []string{"^b"}, Params: []map[string]interface{}{{"maxFileSize": int64(1<<20 + 1)}}},
+	}}
+	for _, name := range checks.AnchoredChecks() {
+		cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: name, Check: name})
+	}
+	// The files each run's folder holds, by name: a symlink's target's, a
+	// copy's without its number.
+	var mu sync.Mutex
+	var runs [][]string
+	plan, err := checks.Compile(&cfg, checks.SecretsRegistryForTest(func(_ context.Context, folder string) {
+		var names []string
+		err := filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			if p, err = filepath.EvalSymlinks(p); err != nil {
+				return err
+			}
+			name := filepath.Base(p)
+			if filepath.Dir(p) == folder {
+				_, name, _ = strings.Cut(name, "_")
+			}
+			names = append(names, name)
+			return nil
+		})
+		if err != nil {
+			t.Error(err)
+		}
+		slices.Sort(names)
+		mu.Lock()
+		defer mu.Unlock()
+		runs = append(runs, names)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := checks.Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+
+	slices.SortFunc(runs, slices.Compare)
+	wantRuns := [][]string{{"a-member.txt", "a.docx.txt", "a.txt"}, {"b-member.txt", "b.docx.txt", "b.txt"}}
+	if !slices.EqualFunc(runs, wantRuns, slices.Equal) {
+		t.Errorf("want one run per rule over its own files, got %v", runs)
+	}
+	got := map[string][]string{}
+	for _, m := range messages {
+		if m.TestName != "IsFreeOfSecrets" {
+			continue
+		}
+		src := "repository"
+		if f, ok := m.Source.(model.File); ok {
+			src = f.ArchiveName + ">" + f.Name
+		}
+		key := strings.Join(m.Rules, ",")
+		got[key] = append(got[key], src)
+	}
+	want := map[string][]string{
+		"secrets-a": {">a.txt", ">a.docx", "a.zip>a-member.txt"},
+		"secrets-b": {">b.txt", ">b.docx", "b.zip>b-member.txt"},
+	}
+	for rule, w := range want {
+		if !slices.Equal(got[rule], w) {
+			t.Errorf("%s reported on %v, want %v", rule, got[rule], w)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("secrets messages of other rules: %v", got)
 	}
 }

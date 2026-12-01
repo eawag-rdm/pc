@@ -250,11 +250,19 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 		// writes it refused are not reported.
 		return messages
 	}
+	var dir string
+	if len(in.inputs) > 0 && ctx.Err() == nil {
+		dir = in.folder()
+		if in.run.spool.removed() {
+			// As above.
+			return messages
+		}
+	}
 	if m, ok := in.lostMessage(); ok {
 		messages = append(messages, m)
 	}
 
-	if len(in.inputs) == 0 || ctx.Err() != nil {
+	if dir == "" || ctx.Err() != nil {
 		return messages
 	}
 
@@ -263,12 +271,17 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 	scanCtx, cancel := context.WithTimeout(ctx, time.Duration(attrs.timeoutSeconds)*time.Second)
 	defer cancel()
 
-	findings, err := scanner.Scan(scanCtx, in.paths())
+	findings, err := scanner.Scan(scanCtx, dir)
 	if err != nil {
 		if ctx.Err() != nil {
 			// The CALLER cancelled (not the scan's own timeout, which is still
 			// acknowledged below): a scan the caller stopped did not fail, so
 			// the messages collected so far stand, like every other ctx exit.
+			return messages
+		}
+		if in.run.spool.removed() {
+			// RemoveScanTempDirs took the folder from under the scanner: the
+			// process is on its way out, as above.
 			return messages
 		}
 		// The error can carry the scanner's stderr, which names server paths:
@@ -313,7 +326,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits parsers.Archive
 		return nil
 	}
 	if in.run.spool.failed() && parsers.ExtractsText(f.Name) {
-		in.lost++
+		in.markLost(i)
 		return nil
 	}
 	text, skips, ok := parsers.ExtractText(ctx, in.logger, f, limits)
@@ -400,7 +413,7 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Mes
 		hits := perFile[fd.Path]
 		if hits == nil {
 			hits = &fileHits{path: fd.Path, rules: map[string][]int{}}
-			if pos, ok := in.index[fd.Path]; ok {
+			if pos, ok := in.links[fd.Path]; ok {
 				hits.pos, hits.source = pos, in.source(pos)
 			} else {
 				// Never name the path: it may be a temp copy, which means

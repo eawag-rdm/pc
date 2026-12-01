@@ -155,12 +155,12 @@ func partialXLSX(t *testing.T) []byte {
 // failingScanner is a secretScanner whose run fails.
 type failingScanner struct{ err error }
 
-func (s failingScanner) Scan(context.Context, []string) ([]secretFinding, error) { return nil, s.err }
+func (s failingScanner) Scan(context.Context, string) ([]secretFinding, error) { return nil, s.err }
 
 // ctxScanner is a secretScanner whose run blocks until its context is done.
 type ctxScanner struct{}
 
-func (ctxScanner) Scan(ctx context.Context, _ []string) ([]secretFinding, error) {
+func (ctxScanner) Scan(ctx context.Context, _ string) ([]secretFinding, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -320,6 +320,11 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"secrets-temp-write": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "notes.docx", testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("token")}))
 		return secretsAcksUnwritable(t, []model.File{file})
+	},
+	"secrets-temp-link": func(t *testing.T) ackRun {
+		file := writeAckFile(t, "a.txt", []byte("text\n"))
+		setLinkers(t, failLink, hardLink)
+		return secretsAcks(t, []model.File{file}, 0, 1<<30, nil)
 	},
 	"secrets-did-not-run": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "a.txt", []byte("text\n"))

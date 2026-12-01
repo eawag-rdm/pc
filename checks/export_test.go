@@ -11,9 +11,9 @@ import (
 // SecretsRegistryForTest is the real registry with the secrets check's scanner
 // replaced by the in-process fake, for the tests outside this package that
 // drive a whole run. onScan, when non-nil, runs at the start of every scanner
-// run with the paths it was handed; the fake then reports one finding per
-// regular file among them.
-func SecretsRegistryForTest(onScan func(ctx context.Context, paths []string)) Registry {
+// run with the folder it was handed; the fake then reports one finding per
+// file in it.
+func SecretsRegistryForTest(onScan func(ctx context.Context, dir string)) Registry {
 	fake := &hookScanner{goScanner: goScanner{report: echoFinding}, onScan: onScan}
 	registry := NewRegistry()
 	i, ok := registry.index["IsFreeOfSecrets"]
@@ -29,14 +29,14 @@ func SecretsRegistryForTest(onScan func(ctx context.Context, paths []string)) Re
 // hookScanner is the goScanner with a hook at the start of each run.
 type hookScanner struct {
 	goScanner
-	onScan func(ctx context.Context, paths []string)
+	onScan func(ctx context.Context, dir string)
 }
 
-func (s *hookScanner) Scan(ctx context.Context, paths []string) ([]secretFinding, error) {
+func (s *hookScanner) Scan(ctx context.Context, dir string) ([]secretFinding, error) {
 	if s.onScan != nil {
-		s.onScan(ctx, paths)
+		s.onScan(ctx, dir)
 	}
-	return s.goScanner.Scan(ctx, paths)
+	return s.goScanner.Scan(ctx, dir)
 }
 
 // UndoRemoveScanTempDirsForTest lets newSpool create directories again after a

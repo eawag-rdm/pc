@@ -3,8 +3,10 @@ package checks
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +21,7 @@ import (
 
 // goScanner is an in-process secretScanner: it records what bind built it
 // with and what each run was handed, and reports what report returns for each
-// path. The orchestration tests run the secrets check through it, so they need
+// file. The orchestration tests run the secrets check through it, so they need
 // neither a scanner binary nor a shell.
 type goScanner struct {
 	report func(path string) []secretFinding // nil: no finding
@@ -31,29 +33,54 @@ type goScanner struct {
 
 	// What the runs were handed.
 	runs     int
-	paths    []string
-	contents map[string]string // the regular files among paths, read during the run
+	dirs     []string          // each run's folder
+	paths    []string          // the files the runs read: a symlink's target for a symlink
+	contents map[string]string // the files among paths, read during the run
 }
 
-func (s *goScanner) Scan(_ context.Context, paths []string) ([]secretFinding, error) {
+// Scan walks dir as betterleaks does: every regular file, and every symlink
+// to one, is read - its target for a symlink - and handed to report by the
+// path it is read at. A finding report returns for that path is named, as
+// betterleaks names it, by the path in dir the file was found through.
+func (s *goScanner) Scan(_ context.Context, dir string) ([]secretFinding, error) {
 	s.runs++
-	s.paths = append(s.paths, paths...)
+	s.dirs = append(s.dirs, dir)
 	if s.contents == nil {
 		s.contents = map[string]string{}
 	}
 	var out []secretFinding
-	for _, p := range paths {
-		// Read now: a temp copy is gone once the check returns.
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return nil, err
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		read := p
+		if d.Type()&fs.ModeSymlink != 0 {
+			if read, err = filepath.EvalSymlinks(p); err != nil {
+				return err
 			}
-			s.contents[p] = string(data)
 		}
+		if fi, err := os.Stat(read); err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		s.paths = append(s.paths, read)
+		// Read now: a temp copy is gone once the check returns.
+		data, err := os.ReadFile(read)
+		if err != nil {
+			return err
+		}
+		s.contents[read] = string(data)
 		if s.report != nil {
-			out = append(out, s.report(p)...)
+			for _, fd := range s.report(read) {
+				if fd.Path == read {
+					fd.Path = p
+				}
+				out = append(out, fd)
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, s.err
 }
@@ -393,8 +420,8 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	// No lists in this config, so the scan's selector filters nothing.
 	messages := walkArchive(context.Background(), &in, 0, archiveLimits(cfg.General), nil)
 
-	if len(in.inputs) != 0 || in.lost != 1 {
-		t.Errorf("the member whose write fails must be left out and counted: inputs %v, lost %d", in.inputs, in.lost)
+	if len(in.inputs) != 0 || len(in.lost) != 1 {
+		t.Errorf("the member whose write fails must be left out and counted: inputs %v, lost %d", in.inputs, len(in.lost))
 	}
 	foundAck := false
 	for _, m := range messages {
@@ -647,8 +674,10 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 
 // TestIsFreeOfSecretsTempDirUnavailable pins the one acknowledgement for a temp
 // dir that cannot be created: it counts every file left unscanned for it - the
-// archive and the docx whose text needed a copy - and the rest is still scanned.
-// It is Transient, so a retry is not served the incomplete result from cache.
+// archive and the docx whose text needed a copy, and the file scanned where it
+// is, which the run's folder in the temp dir links - and the scanner does not
+// run. It is Transient, so a retry is not served the incomplete result from
+// cache.
 func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token")}}...)
@@ -665,15 +694,15 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	}
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
-	const want = "Secrets scan incomplete: no temporary directory could be created; 2 files were not scanned."
+	const want = "Secrets scan incomplete: no temporary directory could be created; 3 files were not scanned."
 	if len(msgs) != 1 || !msgs[0].Skipped || msgs[0].Content != want || !msgs[0].Transient {
 		t.Fatalf("want %q only, got %v", want, msgs)
 	}
 	if _, ok := msgs[0].Source.(model.Repository); !ok {
 		t.Errorf("acknowledgement not on the repository: %+v", msgs[0].Source)
 	}
-	if !slices.Equal(fake.paths, []string{plain}) {
-		t.Errorf("the plain file must still be scanned, got %v", fake.paths)
+	if fake.runs != 0 {
+		t.Errorf("the scanner ran without its folder: %v", fake.dirs)
 	}
 }
 
@@ -721,8 +750,8 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	if msgs := stageFile(context.Background(), &in, 0, limits); len(msgs) != 0 {
 		t.Errorf("no note may speak of text never scanned, got %v", msgs)
 	}
-	if len(in.inputs) != 0 || in.lost != 1 {
-		t.Errorf("the file must be left out and counted: inputs %v, lost %d", in.inputs, in.lost)
+	if len(in.inputs) != 0 || len(in.lost) != 1 {
+		t.Errorf("the file must be left out and counted: inputs %v, lost %d", in.inputs, len(in.lost))
 	}
 }
 
@@ -890,8 +919,10 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
 	archive := model.ToFile("/data/data.zip", "", 100, "")
 	in := scanInput{files: []model.File{archive}}
-	in.add(stagedItem{path: "/tmp/pc-secrets-x/a000/0000_secret.txt", member: "inner/secret.txt", size: 12})
-	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-secrets-x/a000/0000_secret.txt"}}
+	in.add(stagedItem{path: "/tmp/pc-secrets-x/00000_secret.txt", member: "inner/secret.txt", size: 12})
+	// A finding names the copy's link in the run's folder.
+	in.links = map[string]int{"/tmp/pc-secrets-x/scan-1/00000_secret.txt": 0}
+	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-secrets-x/scan-1/00000_secret.txt"}}
 
 	msgs := condenseSecretFindings(findings, &in)
 	if len(msgs) != 1 {
@@ -1056,8 +1087,8 @@ func TestSecretScannerProbedAtLoad(t *testing.T) {
 }
 
 // TestBetterleaksScanArgsAndCap pins how the adapter runs the child: the fixed
-// safety flags, the paths after them, and the CPU cap, which arrives as an
-// environment variable rather than an argument.
+// safety flags, the one folder after them, and the CPU cap, which arrives as
+// an environment variable rather than an argument.
 func TestBetterleaksScanArgsAndCap(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "fake-betterleaks")
@@ -1068,8 +1099,8 @@ func TestBetterleaksScanArgsAndCap(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	target := filepath.Join(dir, "data.txt")
-	if _, err := (betterleaks{binary: bin, maxProcs: 2}).Scan(context.Background(), []string{target}); err != nil {
+	target := filepath.Join(dir, "scan-1")
+	if _, err := (betterleaks{binary: bin, maxProcs: 2}).Scan(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(argsFile)
@@ -1077,114 +1108,55 @@ func TestBetterleaksScanArgsAndCap(t *testing.T) {
 		t.Fatalf("scanner did not run: %v", err)
 	}
 	args := string(raw)
-	for _, want := range []string{"dir\n", "--redact=100\n", "--max-archive-depth\n0\n", "--exit-code\n0\n", target + "\n", "GOMAXPROCS=2\n"} {
+	for _, want := range []string{"dir\n", "--redact=100\n", "--max-archive-depth\n0\n", "--exit-code\n0\n", "--follow-symlinks\n", "\n" + target + "\nGOMAXPROCS=2\n"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("scanner run lacks %q: %s", want, args)
 		}
 	}
 }
 
-// TestBetterleaksScanBatchesLongPathLists: a path list larger than one argv
-// can carry (ARG_MAX, 2 MiB on a default Linux stack) is scanned in several
-// runs, every path in exactly one of them, and their findings are joined.
-func TestBetterleaksScanBatchesLongPathLists(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "fake-betterleaks")
-	// One finding per run, naming the run's last argument; every argument is
-	// logged, one per line.
-	argsFile := filepath.Join(dir, "args.txt")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"" + argsFile + "\"\n" +
-		"for last; do :; done\nprintf '[{\"RuleID\":\"r\",\"StartLine\":1,\"File\":\"%s\"}]' \"$last\"\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// 4 MiB of paths: twice what one execve accepts.
-	paths := make([]string, 40000)
-	for i := range paths {
-		paths[i] = fmt.Sprintf("/spool/pc-secrets-1/%06d_%s.txt", i, strings.Repeat("n", 60))
-	}
-	findings, err := betterleaks{binary: bin}.Scan(context.Background(), paths)
-	if err != nil {
-		t.Fatalf("scan of %d paths: %v", len(paths), err)
-	}
-	if len(findings) < 2 {
-		t.Fatalf("want one finding per run from several runs, got %d", len(findings))
-	}
-	raw, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]int{}
-	for _, arg := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(arg, "/spool/") {
-			seen[arg]++
-		}
-	}
-	for _, p := range paths {
-		if seen[p] != 1 {
-			t.Fatalf("path %s scanned %d times, want 1", p, seen[p])
-		}
-	}
-}
-
-// TestBetterleaksReportCapSpansRuns: the report cap is one total for the whole
-// scan. Two runs whose reports are each under the cap but together over it
-// abort the scan, as one report of that size would - also when the first run
-// fills the cap exactly and leaves the second nothing.
-func TestBetterleaksReportCapSpansRuns(t *testing.T) {
+// TestBetterleaksReportCap pins the cap on the report: a report over it
+// aborts the scan, and one that fills it exactly is read.
+func TestBetterleaksReportCap(t *testing.T) {
 	const prefix, suffix = `[{"RuleID":"r","StartLine":1,"File":"f","Pad":"`, `"}]`
-	// Just over one run's argv: two runs.
-	paths := make([]string, betterleaksMaxArgvBytes/100+1)
-	for i := range paths {
-		paths[i] = fmt.Sprintf("/spool/pc-secrets-1/%06d_%s", i, strings.Repeat("n", 64))
-	}
 	want := fmt.Sprintf("report exceeded %d bytes", betterleaksMaxReportBytes)
 	for _, tt := range []struct {
-		name          string
-		first, second int // padding of each run's one finding
+		name    string
+		pad     int
+		wantErr bool
 	}{
-		{"each over half the cap", betterleaksMaxReportBytes/2 + 1024, betterleaksMaxReportBytes/2 + 1024},
-		{"the first fills the cap", betterleaksMaxReportBytes - len(prefix) - len(suffix), 0},
+		{"over the cap", betterleaksMaxReportBytes, true},
+		{"filling the cap", betterleaksMaxReportBytes - len(prefix) - len(suffix), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "fake-betterleaks")
-			// The first run of a scan pads its finding by first, a later one
-			// by second; the marker file tells them apart.
-			ran := filepath.Join(dir, "ran")
 			script := "#!/bin/sh\n" +
-				"if [ -e \"" + ran + "\" ]; then n=" + fmt.Sprint(tt.second) + "; else : > \"" + ran + "\"; n=" + fmt.Sprint(tt.first) + "; fi\n" +
 				"printf '%s' '" + prefix + "'\n" +
-				"head -c \"$n\" /dev/zero | tr '\\0' a\n" +
+				"head -c " + fmt.Sprint(tt.pad) + " /dev/zero | tr '\\0' a\n" +
 				"printf '%s' '" + suffix + "'\n"
 			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if one, err := (betterleaks{binary: bin}).Scan(context.Background(), paths[:1]); err != nil || len(one) != 1 {
-				t.Fatalf("the first run alone: got %d findings, err %v; want 1, nil", len(one), err)
-			}
-			if err := os.Remove(ran); err != nil {
-				t.Fatal(err)
-			}
-			_, err := betterleaks{binary: bin}.Scan(context.Background(), paths)
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("two runs over the cap together: err = %v, want %q", err, want)
+			found, err := betterleaks{binary: bin}.Scan(context.Background(), dir)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want %q", err, want)
+				}
+			} else if err != nil || len(found) != 1 {
+				t.Errorf("got %d findings, err %v; want 1, nil", len(found), err)
 			}
 		})
 	}
 }
 
 func TestBetterleaksScanEdgeCases(t *testing.T) {
-	scan := func(binary string, paths []string) ([]secretFinding, error) {
-		return betterleaks{binary: binary, maxProcs: 1}.Scan(context.Background(), paths)
+	scan := func(binary string, dir string) ([]secretFinding, error) {
+		return betterleaks{binary: binary, maxProcs: 1}.Scan(context.Background(), dir)
 	}
-	// Relative paths are refused.
-	if _, err := scan("true", []string{"relative.txt"}); err == nil {
+	// A relative path is refused.
+	if _, err := scan("true", "relative"); err == nil {
 		t.Error("expected error for relative path")
-	}
-	// Empty path list is a no-op.
-	if fs, err := scan("/nonexistent-binary", nil); err != nil || fs != nil {
-		t.Errorf("empty path list should be a no-op, got %v, %v", fs, err)
 	}
 	// A failing binary surfaces stderr.
 	dir := t.TempDir()
@@ -1192,7 +1164,7 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scan(failing, []string{dir}); err == nil || !strings.Contains(err.Error(), "boom") {
+	if _, err := scan(failing, dir); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected stderr in error, got %v", err)
 	}
 	// Junk stdout is a parse error, valid JSON parses.
@@ -1200,24 +1172,26 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 	if err := os.WriteFile(junk, []byte("#!/bin/sh\necho 'not json'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scan(junk, []string{dir}); err == nil {
+	if _, err := scan(junk, dir); err == nil {
 		t.Error("expected parse error for junk output")
 	}
 	good := filepath.Join(dir, "good")
-	report := `[{"RuleID": "r", "StartLine": 1, "File": "/f"}]`
+	// A file found through a symlink is named by the link, not its target.
+	report := `[{"RuleID": "r", "StartLine": 1, "File": "/f"}, {"RuleID": "s", "StartLine": 2, "File": "/target", "SymlinkFile": "/dir/files/link"}]`
 	if err := os.WriteFile(good, []byte("#!/bin/sh\ncat <<'EOF'\n"+report+"\nEOF\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fs, err := scan(good, []string{dir})
-	if err != nil || len(fs) != 1 || fs[0].Rule != "r" || fs[0].Path != "/f" || fs[0].Line != 1 {
-		t.Errorf("expected one finding, got %v, %v", fs, err)
+	fs, err := scan(good, dir)
+	want := []secretFinding{{Path: "/f", Rule: "r", Line: 1}, {Path: "/dir/files/link", Rule: "s", Line: 2}}
+	if err != nil || !slices.Equal(fs, want) {
+		t.Errorf("got %v, %v; want %v", fs, err, want)
 	}
 	// JSON `null` means no findings.
 	null := filepath.Join(dir, "null")
 	if err := os.WriteFile(null, []byte("#!/bin/sh\necho null\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if fs, err := scan(null, []string{dir}); err != nil || fs != nil {
+	if fs, err := scan(null, dir); err != nil || fs != nil {
 		t.Errorf("null report should be no findings, got %v, %v", fs, err)
 	}
 	// JSON `[]` (betterleaks v1.9.0+) also means no findings.
@@ -1225,7 +1199,7 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 	if err := os.WriteFile(empty, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if fs, err := scan(empty, []string{dir}); err != nil || len(fs) != 0 {
+	if fs, err := scan(empty, dir); err != nil || len(fs) != 0 {
 		t.Errorf("[] report should be no findings, got %v, %v", fs, err)
 	}
 }
@@ -1243,12 +1217,17 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	text := filepath.Join(dir, "config.txt")
 	testkit.WriteFile(t, text, []byte("github_token = \""+token+"\"\n"))
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("intro", "github_token = "+token)}}...)
+	// The finding is in a member: reported on the member's File.
+	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"conf/Zugang ö.txt", "github_token = \"" + token + "\"\n"}}...)
 
-	for _, path := range []string{text, docx} {
+	for _, path := range []string{text, docx, archive} {
 		name := filepath.Base(path)
+		if path == archive {
+			name = "conf/Zugang ö.txt"
+		}
 		t.Run(name, func(t *testing.T) {
 			cfg := secretsTestConfig(nil)
-			file := model.File{Path: path, Name: name, Size: model.FileSize(path)}
+			file := model.ToFile(path, "", -1, "")
 			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, model.Repository{Files: []model.File{file}})
 			found := false
 			for _, m := range msgs {
@@ -1269,6 +1248,215 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 				t.Errorf("the planted token was not found in %s: %v", name, msgs)
 			}
 		})
+	}
+}
+
+// TestIsFreeOfSecretsRealBinaryLinkedFiles pins the files scanned where they
+// are, with the real scanner, through each way the run's folder links them:
+// a symlink, and on Windows a hard link or a copy. A finding maps back to its
+// own File - names with spaces and non-ASCII letters, in subfolders,
+// included. The scanner's path filters see the file's own path: a file below
+// node_modules/ or named like an image is passed over, as it would be if
+// handed on as itself, and one below a .git folder - or a .git_ folder next
+// to it - is read, as it would be.
+func TestIsFreeOfSecretsRealBinaryLinkedFiles(t *testing.T) {
+	testkit.Tool(t, "betterleaks")
+	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
+	content := []byte("github_token = \"gh" + "p_" + tail + "\"\n")
+	pkg := t.TempDir()
+	var files []model.File
+	for _, rel := range []string{"a b/Zugangsdaten ö.txt", "plain.txt", ".git/config", ".git_/config", "node_modules/x/conf.js", "logo.png", "deep/er/ä/.env"} {
+		p := filepath.Join(pkg, rel)
+		testkit.WriteFile(t, p, content)
+		f := model.ToFile(p, "", -1, "")
+		f.RelPath = rel
+		files = append(files, f)
+	}
+	for _, tt := range []struct {
+		name          string
+		inPlace, hard func(target, link string) error
+	}{
+		{"symlink", os.Symlink, os.Link},
+		{"hard link", hardLinkOrCopy, os.Link},
+		{"copy", hardLinkOrCopy, failLink},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setLinkers(t, tt.inPlace, tt.hard)
+			t.Setenv("TMPDIR", t.TempDir())
+			msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: files})
+
+			var got []string
+			for _, m := range msgs {
+				if strings.Contains(m.Content, tail) {
+					t.Errorf("secret value leaked into message: %s", m.Content)
+				}
+				src, ok := m.Source.(model.File)
+				if !ok || m.Skipped || !strings.Contains(m.Content, "github-pat") {
+					t.Errorf("unexpected message %+v", m)
+					continue
+				}
+				got = append(got, src.RelPath)
+			}
+			want := []string{"a b/Zugangsdaten ö.txt", "plain.txt", ".git/config", ".git_/config", "deep/er/ä/.env"}
+			if !slices.Equal(got, want) {
+				t.Errorf("findings on %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// setLinkers makes the run's folder link the files scanned where they are by
+// inPlace and the copies by hard, until the test ends.
+func setLinkers(t *testing.T, inPlace, hard func(target, link string) error) {
+	t.Helper()
+	oldInPlace, oldHard := linkInPlace, hardLink
+	linkInPlace, hardLink = inPlace, hard
+	t.Cleanup(func() { linkInPlace, hardLink = oldInPlace, oldHard })
+}
+
+// failLink is a hardLink that cannot link: a file system without hard links,
+// or another volume.
+func failLink(target, link string) error {
+	return &os.LinkError{Op: "link", Old: target, New: link, Err: syscall.EXDEV}
+}
+
+// TestIsFreeOfSecretsLinkFallbacks pins the other ways the run's folder links
+// its inputs, on a file system that takes no hard link: a copy by a symlink,
+// and on Windows, a file scanned where it is by a copy of it in the folder.
+// Each finding maps back to its File, and the folder holds the file itself,
+// not a link to it, where it is a copy.
+func TestIsFreeOfSecretsLinkFallbacks(t *testing.T) {
+	setLinkers(t, hardLinkOrCopy, failLink)
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.txt")
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
+	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"inner.txt", "token = a\n"}}...)
+	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(plain, "", -1, "")}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
+
+	var sources []string
+	for _, m := range msgs {
+		src, ok := m.Source.(model.File)
+		if !ok {
+			t.Errorf("finding not mapped back to a file: %+v", m)
+			continue
+		}
+		sources = append(sources, src.ArchiveName+">"+src.Name)
+	}
+	if want := []string{"data.zip>inner.txt", ">plain.txt"}; !slices.Equal(sources, want) {
+		t.Errorf("findings reported on %v, want %v", sources, want)
+	}
+	// The copy of plain.txt is read where it is in the folder; the member's
+	// copy through its symlink, at the copy in the temp dir.
+	if len(fake.paths) != 2 || !strings.HasPrefix(fake.paths[1], fake.dirs[0]+string(filepath.Separator)) || fake.contents[fake.paths[1]] != "token = abc\n" {
+		t.Errorf("want plain.txt copied into the folder, got %v %v", fake.paths, fake.contents)
+	}
+}
+
+// TestIsFreeOfSecretsLinkFailure pins an input the run's folder cannot link -
+// a name clash, a path too long: its file alone is counted in the
+// acknowledgement of what was not scanned, the rest is still scanned, and
+// the spool goes on taking writes.
+func TestIsFreeOfSecretsLinkFailure(t *testing.T) {
+	dir := t.TempDir()
+	var files []model.File
+	for _, name := range []string{"a.txt", "bad.txt", "c.txt"} {
+		p := filepath.Join(dir, name)
+		testkit.WriteFile(t, p, []byte("token = abc\n"))
+		files = append(files, model.ToFile(p, "", -1, ""))
+	}
+	setLinkers(t, func(target, link string) error {
+		if filepath.Base(target) == "bad.txt" {
+			return &os.LinkError{Op: "symlink", Old: target, New: link, Err: syscall.ENAMETOOLONG}
+		}
+		return os.Symlink(target, link)
+	}, os.Link)
+	t.Setenv("TMPDIR", t.TempDir())
+	sp := newSpool()
+	var logger model.Logger
+	in := scanInput{run: testRun(t, sp), logger: &logger}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+
+	want := "Secrets scan incomplete: a temporary link could not be made; 1 file was not scanned."
+	var got []string
+	for _, m := range msgs {
+		switch {
+		case m.Content == want:
+			got = append(got, "lost")
+			if !m.Transient {
+				t.Errorf("want a Transient acknowledgement, got %+v", m)
+			}
+		case strings.HasPrefix(m.Content, "Possible secret"):
+			got = append(got, m.Source.(model.File).Name)
+		default:
+			t.Errorf("unexpected message %+v", m)
+		}
+	}
+	if w := []string{"lost", "a.txt", "c.txt"}; !slices.Equal(got, w) {
+		t.Errorf("got %v, want %v", got, w)
+	}
+	if sp.failed() {
+		t.Errorf("a failed link must not stop the spool: %v", sp.writeErr())
+	}
+	logged := false
+	for _, d := range logger.Drain() {
+		logged = logged || strings.Contains(d.Message, "file name too long")
+	}
+	if !logged {
+		t.Error("the link's error is not in the log")
+	}
+}
+
+// TestIsFreeOfSecretsRemovedWhileLinking pins RemoveScanTempDirs while the
+// run's folder is being made: the run ends without the acknowledgement of
+// what was not scanned, as nothing is reported once the process is on its
+// way out.
+func TestIsFreeOfSecretsRemovedWhileLinking(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	plain := filepath.Join(t.TempDir(), "plain.txt")
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
+	sp := newSpool()
+	removed := make(chan struct{})
+	setLinkers(t, func(target, link string) error {
+		// remove waits for the folder: it runs alongside, and the link fails
+		// once it has begun.
+		go func() { sp.remove(); close(removed) }()
+		for !sp.removed() {
+			runtime.Gosched()
+		}
+		return errSpoolRemoved
+	}, os.Link)
+	var logger model.Logger
+	in := scanInput{run: testRun(t, sp), logger: &logger}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{model.ToFile(plain, "", -1, "")}}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+	<-removed
+	if len(msgs) != 0 || fake.runs != 0 {
+		t.Errorf("want no message and no scanner run, got %v over %v", msgs, fake.dirs)
+	}
+}
+
+// TestLinkPath pins where the run's folder links a file scanned where it is:
+// at its own path below files/, with a .git folder renamed, as the scanner
+// does not walk into one, and .git_, .git__, ... renamed one further, so no
+// two paths share a link; a file named .git keeps its name.
+func TestLinkPath(t *testing.T) {
+	for _, tt := range []struct{ p, want string }{
+		{"/data/pkg/a b/ö.txt", "/run/scan-1/files/data/pkg/a b/ö.txt"},
+		{"/data/pkg/.git/config", "/run/scan-1/files/data/pkg/.git_/config"},
+		{"/data/pkg/.git_/config", "/run/scan-1/files/data/pkg/.git__/config"},
+		{"/data/.git/x/.git__/y", "/run/scan-1/files/data/.git_/x/.git___/y"},
+		{"/data/pkg/.git", "/run/scan-1/files/data/pkg/.git"},
+		{"/data/pkg/.git_", "/run/scan-1/files/data/pkg/.git__"},
+		{"/data/pkg/.github/x", "/run/scan-1/files/data/pkg/.github/x"},
+		{"/data/pkg/x.git_/y", "/run/scan-1/files/data/pkg/x.git_/y"},
+	} {
+		if got := linkPath("/run/scan-1", tt.p); got != tt.want {
+			t.Errorf("linkPath(%q) = %q, want %q", tt.p, got, tt.want)
+		}
 	}
 }
 
@@ -1307,6 +1495,50 @@ func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 	}
 	slices.Sort(sources)
 	if want := []string{"inner.txt", "plain.txt"}; !slices.Equal(sources, want) {
+		t.Errorf("findings reported on %v, want %v", sources, want)
+	}
+}
+
+// TestIsFreeOfSecretsCopiesInOneFolder pins the hand-over of the copies: one
+// scanner run gets the copies as ONE folder of its own, which holds exactly
+// those copies, and a finding named by its path in that folder maps back to
+// the member or file the copy came from.
+func TestIsFreeOfSecretsCopiesInOneFolder(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
+		{"a.txt", "token = a\n"}, {"sub/b.txt", "token = b\n"}, {"c d ü.txt", "token = c\n"},
+	}...)
+	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = d")}}...)
+	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(docx, "", -1, "")}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
+
+	if fake.runs != 1 {
+		t.Fatalf("want one run, got %v", fake.dirs)
+	}
+	folder := fake.dirs[0]
+	if !filepath.IsAbs(folder) {
+		t.Errorf("relative folder handed on: %q", folder)
+	}
+	if len(fake.paths) != 4 {
+		t.Errorf("want the folder to hold the 4 copies, got %v", fake.paths)
+	}
+	for _, p := range fake.paths {
+		if filepath.Dir(p) != folder {
+			t.Errorf("%s is not in the run's folder %s", p, folder)
+		}
+	}
+	var sources []string
+	for _, m := range msgs {
+		src, ok := m.Source.(model.File)
+		if !ok {
+			t.Errorf("finding not mapped back to a file: %+v", m)
+			continue
+		}
+		sources = append(sources, src.ArchiveName+">"+src.Name)
+	}
+	if want := []string{"data.zip>a.txt", "data.zip>sub/b.txt", "data.zip>c d ü.txt", ">notes.docx"}; !slices.Equal(sources, want) {
 		t.Errorf("findings reported on %v, want %v", sources, want)
 	}
 }
@@ -1598,12 +1830,108 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 	}
 }
 
+// TestIsFreeOfSecretsFolderFailure pins a run whose own folder cannot be
+// made: every file it was to hold - the archive whose members' copies it was
+// to link, and the file scanned where it is - is counted in the one
+// acknowledgement of what was left unscanned, worded for a link, as nothing
+// failed to be copied; the log names the cause, the spool goes on taking
+// writes, and the scanner does not run.
+func TestIsFreeOfSecretsFolderFailure(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.txt")
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
+	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"a.txt", "token = a\n"}, {"b.txt", "token = b\n"}}...)
+	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(plain, "", -1, "")}
+
+	sp := newSpool()
+	// The two copies take numbers 0 and 1: the folder would be scan-2.
+	testkit.WriteFile(t, filepath.Join(sp.dir, "scan-2"), nil)
+	var logger model.Logger
+	in := scanInput{run: testRun(t, sp), logger: &logger}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+
+	if fake.runs != 0 {
+		t.Errorf("the scanner ran without its folder: %v", fake.dirs)
+	}
+	want := "Secrets scan incomplete: a temporary link could not be made; 2 files were not scanned."
+	var lost int
+	for _, m := range msgs {
+		switch {
+		case m.Content == want:
+			lost++
+			if _, onRepo := m.Source.(model.Repository); !onRepo || !m.Transient {
+				t.Errorf("want a Transient acknowledgement on the repository, got %+v", m)
+			}
+		default:
+			t.Errorf("unexpected message %+v", m)
+		}
+	}
+	if lost != 1 {
+		t.Errorf("want one acknowledgement %q, got %v", want, msgs)
+	}
+	if sp.failed() {
+		t.Errorf("a failed folder must not stop the spool: %v", sp.writeErr())
+	}
+	logged := false
+	for _, d := range logger.Drain() {
+		logged = logged || strings.Contains(d.Message, "scan-2")
+	}
+	if !logged {
+		t.Error("the folder's error is not in the log")
+	}
+}
+
+// TestIsFreeOfSecretsOneWriteFails pins a temp dir whose one copy write
+// fails: the walk of that archive ends there, the archive counts as not
+// scanned, and the scanner still runs over the copies written before the
+// failure and the files scanned where they are.
+func TestIsFreeOfSecretsOneWriteFails(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.txt")
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
+	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"a.txt", "token = a\n"}, {"b.txt", "token = b\n"}}...)
+	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(plain, "", -1, "")}
+
+	sp := newSpool()
+	// b.txt's copy takes number 1: a file of its name is in the way.
+	testkit.WriteFile(t, filepath.Join(sp.dir, "00001_b.txt"), nil)
+	var logger model.Logger
+	in := scanInput{run: testRun(t, sp), logger: &logger}
+	fake := &goScanner{report: echoFinding}
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+
+	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned."
+	var got []string
+	for _, m := range msgs {
+		switch {
+		case m.Content == want:
+			got = append(got, "lost")
+		case strings.HasPrefix(m.Content, "Possible secret"):
+			src := m.Source.(model.File)
+			got = append(got, src.ArchiveName+">"+src.Name)
+		default:
+			t.Errorf("unexpected message %+v", m)
+		}
+	}
+	if w := []string{"lost", "data.zip>a.txt", ">plain.txt"}; !slices.Equal(got, w) {
+		t.Errorf("got %v, want %v", got, w)
+	}
+	if sp.writeErr() == nil {
+		t.Error("the failed copy must be the spool's failed write")
+	}
+}
+
 // TestIsFreeOfSecretsWriteFailure pins a temp dir that takes no write: what
 // was left unscanned is counted in ONE repository-level, Transient
 // acknowledgement, logged without a file subject (the server would turn a
-// subject into a per-file note), and the scanner still runs over what needs no
-// copy. A failure met in a walk ends it: the archive counts as one, the notes
-// about its failed member and about the member met after it are
+// subject into a per-file note). There is no file scanned in place in it:
+// with the temp dir missing, the run's folder cannot be made either, so such
+// a file would count as not scanned too (TestIsFreeOfSecretsOneWriteFails
+// keeps one). A failure met in a walk ends it: the archive
+// counts as one, the notes about its failed member and about the member met after it are
 // dropped, and those about members met before it are kept. An archive met
 // after the failure is not walked, and a container not extracted; each counts
 // as one.
@@ -1618,7 +1946,6 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	}
 	docx := write("notes.docx", docxBytes)
 	odd := write("odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"})) // extracted, it is unparsable
-	plain := write("plain.txt", []byte("nothing\n"))
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{
 		{"big.txt", strings.Repeat("y", 1500)}, // never read: its note stays
 		{"report.docx", string(docxBytes)},     // its copy fails
@@ -1629,7 +1956,6 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	docxFile := model.File{Path: docx, Name: "notes.docx", Size: model.FileSize(docx)}
 	oddFile := model.File{Path: odd, Name: "odd.xlsx", Size: model.FileSize(odd)}
 	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
-	plainFile := model.File{Path: plain, Name: "plain.txt", Size: 8}
 
 	var logger model.Logger
 
@@ -1640,11 +1966,11 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 		keptAcks int    // big.txt's, from a walk
 	}{
 		// report.docx fails: the walk ends, the archive counts as one.
-		{"failure in a walk", []model.File{zipFile, plainFile}, "1 file was", 1},
+		{"failure in a walk", []model.File{zipFile}, "1 file was", 1},
 		// notes.docx fails; the archive is then not walked.
-		{"archive after the failure", []model.File{docxFile, zipFile, plainFile}, "2 files were", 0},
+		{"archive after the failure", []model.File{docxFile, zipFile}, "2 files were", 0},
 		// notes.docx fails; odd.xlsx is then not extracted.
-		{"container after the failure", []model.File{docxFile, oddFile, plainFile}, "2 files were", 0},
+		{"container after the failure", []model.File{docxFile, oddFile}, "2 files were", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1654,8 +1980,8 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			limits.MaxTotalMemory = 1 << 20 // room for the docx members under the OOXML budget
 			msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: tt.files}, fake, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
 
-			if !slices.Equal(fake.paths, []string{plain}) {
-				t.Errorf("the scanner must still run over the file that needs no copy, got %v", fake.paths)
+			if fake.runs != 0 {
+				t.Errorf("nothing was staged, yet the scanner ran over %v", fake.dirs)
 			}
 			want := fmt.Sprintf("Secrets scan incomplete: a temporary copy could not be written; %s not scanned.", tt.lost)
 			var lost, kept int
@@ -1688,19 +2014,6 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	}
 	if !logged {
 		t.Error("the temp failure is not logged")
-	}
-}
-
-// TestIsFreeOfSecretsTempDirUnusedNoMessage pins that a temp dir no file
-// needed leaves nothing unscanned, so its failure is not reported.
-func TestIsFreeOfSecretsTempDirUnusedNoMessage(t *testing.T) {
-	plain := filepath.Join(t.TempDir(), "plain.txt")
-	testkit.WriteFile(t, plain, []byte("nothing\n"))
-	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
-	fake := &goScanner{}
-	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{{Path: plain, Name: "plain.txt", Size: 8}}}, fake)
-	if len(msgs) != 0 || !slices.Equal(fake.paths, []string{plain}) {
-		t.Errorf("want the file scanned and no message, got %v over %v", msgs, fake.paths)
 	}
 }
 

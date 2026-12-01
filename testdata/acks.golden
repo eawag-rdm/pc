@@ -69,6 +69,7 @@ secrets-member-size	member:dir/big.txt	cached	Skipped secrets scan of archive me
 secrets-oversize	repository	cached	Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).
 secrets-oversize-rule	repository	cached	Skipped secrets scan of 1 file: file size exceeds the rule's maxFileSize (500 bytes).
 secrets-temp-dir	repository	transient	Secrets scan incomplete: no temporary directory could be created; 1 file was not scanned.
+secrets-temp-link	repository	transient	Secrets scan incomplete: a temporary link could not be made; 1 file was not scanned.
 secrets-temp-write	repository	transient	Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned.
 secrets-timed-out	repository	transient	Secrets scan did not finish: the scanner exceeded its time limit.
 

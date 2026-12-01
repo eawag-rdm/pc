@@ -28,7 +28,7 @@ type lifetimeRun struct {
 // newLifetimeRun compiles secretsRules (none: the secrets check off) with the
 // fake scanner, whose runs call onScan, over a plain file and a zip whose
 // member the secrets scan copies to its temp directory.
-func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Context, paths []string)) lifetimeRun {
+func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Context, dir string)) lifetimeRun {
 	t.Helper()
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
@@ -92,8 +92,9 @@ func assertNoSpool(t *testing.T, tmp string) {
 	}
 }
 
-// copiesIn counts the files in the one pc-secrets-* directory under tmp, or
-// returns -1 when there is not exactly one.
+// copiesIn counts the copies in the one pc-secrets-* directory under tmp -
+// its files; the scanner runs' folders are not counted - or returns -1 when
+// there is not exactly one.
 func copiesIn(t *testing.T, tmp string) int {
 	t.Helper()
 	dirs := spoolDirs(t, tmp)
@@ -104,7 +105,13 @@ func copiesIn(t *testing.T, tmp string) int {
 	if err != nil {
 		return -1
 	}
-	return len(entries)
+	n := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			n++
+		}
+	}
+	return n
 }
 
 // secretFindings counts the secrets scan's findings among messages.
@@ -125,7 +132,7 @@ func secretFindings(messages []model.Message) int {
 func TestSessionLifetimeNormalRun(t *testing.T) {
 	var copies []int
 	var r lifetimeRun
-	r = newLifetimeRun(t, 2, func(context.Context, []string) {
+	r = newLifetimeRun(t, 2, func(context.Context, string) {
 		copies = append(copies, copiesIn(t, r.tmp))
 	})
 	messages := r.run(context.Background(), nil)
@@ -145,7 +152,7 @@ func TestSessionLifetimeCancelled(t *testing.T) {
 	defer cancel()
 	copies := -1
 	var r lifetimeRun
-	r = newLifetimeRun(t, 1, func(context.Context, []string) {
+	r = newLifetimeRun(t, 1, func(context.Context, string) {
 		copies = copiesIn(t, r.tmp)
 		cancel()
 	})
@@ -161,7 +168,7 @@ func TestSessionLifetimeCancelled(t *testing.T) {
 // secrets scan has written its copies.
 func TestSessionLifetimeProgressPanic(t *testing.T) {
 	scanned := false
-	r := newLifetimeRun(t, 1, func(context.Context, []string) { scanned = true })
+	r := newLifetimeRun(t, 1, func(context.Context, string) { scanned = true })
 	func() {
 		defer func() {
 			if recover() == nil {
@@ -183,7 +190,7 @@ func TestSessionLifetimeProgressPanic(t *testing.T) {
 // TestSessionLifetimeCheckPanic pins a check that panics while its copies are
 // on disk: the engine recovers it, and the directory still goes.
 func TestSessionLifetimeCheckPanic(t *testing.T) {
-	r := newLifetimeRun(t, 1, func(context.Context, []string) { panic("scanner") })
+	r := newLifetimeRun(t, 1, func(context.Context, string) { panic("scanner") })
 	messages := r.run(context.Background(), nil)
 	panicked := false
 	for _, m := range messages {
@@ -204,7 +211,7 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 	t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
 	runs := 0
 	var r lifetimeRun
-	r = newLifetimeRun(t, 2, func(context.Context, []string) {
+	r = newLifetimeRun(t, 2, func(context.Context, string) {
 		runs++
 		checks.RemoveScanTempDirs()
 		assertNoSpool(t, r.tmp)
@@ -232,7 +239,7 @@ func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
 // directory at any point, runs no scanner and reports nothing about it.
 func TestSessionLifetimeBeginAfterRemove(t *testing.T) {
 	runs := 0
-	r := newLifetimeRun(t, 1, func(context.Context, []string) { runs++ })
+	r := newLifetimeRun(t, 1, func(context.Context, string) { runs++ })
 	checks.RemoveScanTempDirs()
 	t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
 	seen := false

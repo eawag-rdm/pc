@@ -250,7 +250,7 @@ const scannerTimedOutReason = "Secrets scan did not finish: the scanner exceeded
 const scannerFailedReason = "Secrets scan did not run: the scanner failed."
 
 // fileStatFailedReason acknowledges a file the secrets scan could not stat.
-// The scanner is not handed it: betterleaks reports a missing path as clean.
+// The scanner does not read it: betterleaks reports a missing file as clean.
 const fileStatFailedReason = "Skipped secrets scan of file: file could not be read."
 
 // secretsOversizeSkip acknowledges the n files the secrets scan leaves out for
