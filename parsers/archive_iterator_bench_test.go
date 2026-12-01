@@ -78,9 +78,9 @@ func BenchmarkArchiveNameWalk1000(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		list, truncated, err := ReadArchiveFileList(archive, config.Limits{MaxArchiveMemberCount: 10000, MaxTotalArchiveMemory: 100 * 1024 * 1024})
-		if err != nil || truncated || len(list) != len(names) {
-			b.Fatalf("walk returned %d members (truncated=%v): %v", len(list), truncated, err)
+		list, stop, err := ReadArchiveFileList(archive, config.Limits{MaxArchiveMemberCount: 10000, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+		if err != nil || stop != 0 || len(list) != len(names) {
+			b.Fatalf("walk returned %d members (stop %v): %v", len(list), stop, err)
 		}
 		benchMemberSink += len(list)
 	}

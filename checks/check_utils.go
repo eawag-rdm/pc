@@ -321,12 +321,12 @@ func archivePanicSkips(archiveFile model.File, entryLists ...[]PlanEntry) []mode
 func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, archiveFile model.File) []model.Message {
 	var messages []model.Message
 
-	fileList, truncated, err := parsers.ReadArchiveFileList(archiveFile, lim)
+	fileList, stop, err := parsers.ReadArchiveFileList(archiveFile, lim)
 	if err != nil {
 		sink.logger.FileWarningOf(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err))
 	}
-	if truncated {
+	if stop != 0 {
 		// The list is partial by construction: run no checks on it.
 		return append(messages, archiveWalkSkipMessage(archiveFile, lim.MaxArchiveMemberCount, lim.MaxTotalArchiveMemory))
 	}

@@ -20,7 +20,8 @@ func (l SkipLevel) String() string {
 
 // SkipKind is one reason a reader could not read something in full. The
 // parsers record kinds; the checks word them. Beside each kind: the levels it
-// occurs at and the Skip fields it uses (none named: none).
+// occurs at and the Skip fields it uses (none named: none). The zero SkipKind
+// is no skip: ReadArchiveFileList returns it for a complete member list.
 type SkipKind uint8
 
 const (

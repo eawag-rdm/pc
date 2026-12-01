@@ -34,11 +34,11 @@ func TestReadZipFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := readZipFileList(test.filepath, filepath.Base(test.filepath), 1000)
+		actual, stop, err := readZipFileList(test.filepath, filepath.Base(test.filepath), 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
-		if truncated {
+		if stop != 0 {
 			t.Errorf("unexpected truncation")
 		}
 		if !reflect.DeepEqual(actual, test.expected) {
@@ -62,11 +62,11 @@ func TestReadTarFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := readTarFileList(test.filepath, filepath.Base(test.filepath), 1000)
+		actual, stop, err := readTarFileList(test.filepath, filepath.Base(test.filepath), 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
-		if truncated {
+		if stop != 0 {
 			t.Errorf("unexpected truncation")
 		}
 		if !reflect.DeepEqual(actual, test.expected) {
@@ -90,11 +90,11 @@ func TestReadTarGzFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := readTarGzFileList(test.filepath, filepath.Base(test.filepath), 1000, config.Limits{MaxTotalArchiveMemory: 100 * 1024 * 1024}.DecompressionBudget())
+		actual, stop, err := readTarGzFileList(test.filepath, filepath.Base(test.filepath), 1000, config.Limits{MaxTotalArchiveMemory: 100 * 1024 * 1024}.DecompressionBudget())
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
-		if truncated {
+		if stop != 0 {
 			t.Errorf("unexpected truncation")
 		}
 		if !reflect.DeepEqual(actual, test.expected) {
@@ -137,11 +137,11 @@ func TestReadArchiveFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := ReadArchiveFileList(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+		actual, stop, err := ReadArchiveFileList(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxTotalArchiveMemory: 100 * 1024 * 1024})
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
-		if truncated {
+		if stop != 0 {
 			t.Errorf("unexpected truncation")
 		}
 		if !reflect.DeepEqual(actual, test.expected) {
@@ -173,9 +173,13 @@ func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
 	}
 	for _, test := range fixtures {
 		t.Run(test.file.Name, func(t *testing.T) {
-			list, truncated, err := ReadArchiveFileList(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxTotalArchiveMemory: 1})
+			list, stop, err := ReadArchiveFileList(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxTotalArchiveMemory: 1})
 			assert.NoError(t, err)
-			assert.Equal(t, IsStreamListArchive(test.file.Name), truncated,
+			want := SkipKind(0)
+			if IsStreamListArchive(test.file.Name) {
+				want = SkipWalkCap
+			}
+			assert.Equal(t, want, stop,
 				"a one-byte walk budget must stop exactly the listings that decompress")
 			assert.Len(t, list, test.members)
 		})
@@ -227,11 +231,11 @@ func TestRead7ZipFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, truncated, err := read7ZipFileList(test.filepath, filepath.Base(test.filepath), 1000)
+		actual, stop, err := read7ZipFileList(test.filepath, filepath.Base(test.filepath), 1000)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
-		if truncated {
+		if stop != 0 {
 			t.Errorf("unexpected truncation")
 		}
 		if !reflect.DeepEqual(actual, test.expected) {
@@ -252,14 +256,14 @@ func TestReadArchiveFileListMemberCap(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			list, truncated, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 2, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+			list, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 2, MaxTotalArchiveMemory: 100 * 1024 * 1024})
 			assert.NoError(t, err)
-			assert.True(t, truncated, "3 members must bust a limit of 2")
+			assert.Equal(t, SkipMemberCount, stop, "3 members must bust a limit of 2")
 			assert.Nil(t, list, "a truncated walk must not hand back a partial list")
 
-			list, truncated, err = ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 3, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+			list, stop, err = ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 3, MaxTotalArchiveMemory: 100 * 1024 * 1024})
 			assert.NoError(t, err)
-			assert.False(t, truncated)
+			assert.Zero(t, stop)
 			assert.Len(t, list, 3)
 		})
 	}
@@ -326,9 +330,9 @@ func TestReadArchiveFileListStopsAtMemberCap(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			list, truncated, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: capMembers, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+			list, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: capMembers, MaxTotalArchiveMemory: 100 * 1024 * 1024})
 			assert.NoError(t, err, "the walk must stop at the cap, short of the unreadable tail")
-			assert.True(t, truncated)
+			assert.Equal(t, SkipMemberCount, stop)
 			assert.Nil(t, list)
 
 			// A cap of 1000 never fires, so the same walk runs into the poisoned
@@ -378,9 +382,9 @@ func TestReadZipFileListChecksTheCountFirst(t *testing.T) {
 			assert.NoError(t, os.WriteFile(path, poisonedZip(t, n), 0o600))
 			f := model.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip", Suffix: ".zip"}
 
-			list, truncated, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: tt.cap, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+			list, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: tt.cap, MaxTotalArchiveMemory: 100 * 1024 * 1024})
 			assert.NoError(t, err, "the count must be checked before the directory is read")
-			assert.True(t, truncated)
+			assert.Equal(t, SkipMemberCount, stop)
 			assert.Nil(t, list)
 
 			// Under the cap, the same list reads the directory and fails: that
@@ -405,18 +409,18 @@ func TestReadZipFileListLyingCountIsCorrupt(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, raw, 0o600))
 
 	f := model.File{Path: path, Name: "lying.zip", DisplayName: "lying.zip", Suffix: ".zip"}
-	_, truncated, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 10, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+	_, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 10, MaxTotalArchiveMemory: 100 * 1024 * 1024})
 	assert.Error(t, err)
-	assert.False(t, truncated)
+	assert.Zero(t, stop)
 }
 
 // TestReadArchiveFileListFailsClosed: a non-positive limit means "nothing
 // qualifies", never "unlimited".
 func TestReadArchiveFileListFailsClosed(t *testing.T) {
 	f := model.File{Path: "../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}
-	_, truncated, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 0, MaxTotalArchiveMemory: 100 * 1024 * 1024})
+	_, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 0, MaxTotalArchiveMemory: 100 * 1024 * 1024})
 	assert.NoError(t, err)
-	assert.True(t, truncated)
+	assert.Equal(t, SkipMemberCount, stop)
 }
 
 // TestReadTarGzFileListWalkCap: a small .tar.gz whose members declare a huge
@@ -431,15 +435,15 @@ func TestReadTarGzFileListWalkCap(t *testing.T) {
 	testkit.WriteTarGz(t, path, members...)
 
 	// Budget 4 x 64 KiB = 256 KiB: the third member's declared size busts it.
-	list, truncated, err := readTarGzFileList(path, "bomb.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 64 * 1024}.DecompressionBudget())
+	list, stop, err := readTarGzFileList(path, "bomb.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 64 * 1024}.DecompressionBudget())
 	assert.NoError(t, err)
-	assert.True(t, truncated)
+	assert.Equal(t, SkipWalkCap, stop)
 	assert.Nil(t, list)
 
 	// Same archive, honest budget: the walk completes.
-	list, truncated, err = readTarGzFileList(path, "bomb.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 1024 * 1024}.DecompressionBudget())
+	list, stop, err = readTarGzFileList(path, "bomb.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 1024 * 1024}.DecompressionBudget())
 	assert.NoError(t, err)
-	assert.False(t, truncated)
+	assert.Zero(t, stop)
 	assert.Len(t, list, 4)
 }
 
@@ -459,22 +463,22 @@ func writeTarGzHeaderOnly(t *testing.T, path string, name string, size int64) {
 }
 
 // TestReadTarGzFileListHeaderPreCheck pins the pre-check that stops the walk on
-// the DECLARED size: the member's body is absent, so the (truncated, err) pair
+// the DECLARED size: the member's body is absent, so the (stop, err) pair
 // below is only reachable without pulling body bytes. Delete the pre-check and
 // the drain fails with an unexpected EOF instead.
 func TestReadTarGzFileListHeaderPreCheck(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "declared.tar.gz")
 	writeTarGzHeaderOnly(t, path, "huge.txt", 8*1024*1024)
 
-	list, truncated, err := readTarGzFileList(path, "declared.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 64 * 1024}.DecompressionBudget())
+	list, stop, err := readTarGzFileList(path, "declared.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 64 * 1024}.DecompressionBudget())
 	assert.NoError(t, err)
-	assert.True(t, truncated)
+	assert.Equal(t, SkipWalkCap, stop)
 	assert.Nil(t, list)
 }
 
 // TestReadTarGzFileListWalkCapDuringRead covers the counter arm: many tiny
 // members against a tiny budget trip the byte cap inside tar.Next (padding and
-// header blocks are charged too), which must read as truncation, not an error.
+// header blocks are charged too), which must read as a budget stop, not an error.
 func TestReadTarGzFileListWalkCapDuringRead(t *testing.T) {
 	var members []testkit.Member
 	for i := 0; i < 8; i++ {
@@ -483,9 +487,9 @@ func TestReadTarGzFileListWalkCapDuringRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "many.tar.gz")
 	testkit.WriteTarGz(t, path, members...)
 
-	list, truncated, err := readTarGzFileList(path, "many.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 500}.DecompressionBudget())
+	list, stop, err := readTarGzFileList(path, "many.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: 500}.DecompressionBudget())
 	assert.NoError(t, err)
-	assert.True(t, truncated)
+	assert.Equal(t, SkipWalkCap, stop)
 	assert.Nil(t, list)
 }
 
@@ -496,8 +500,8 @@ func TestReadTarGzFileListBudgetSaturates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "small.tar.gz")
 	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "hello"}}...)
 
-	list, truncated, err := readTarGzFileList(path, "small.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: math.MaxInt64}.DecompressionBudget())
+	list, stop, err := readTarGzFileList(path, "small.tar.gz", 1000, config.Limits{MaxTotalArchiveMemory: math.MaxInt64}.DecompressionBudget())
 	assert.NoError(t, err)
-	assert.False(t, truncated)
+	assert.Zero(t, stop)
 	assert.Len(t, list, 1)
 }
