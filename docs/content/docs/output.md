@@ -178,26 +178,26 @@ The blocks, from top to bottom:
 
 ```text
 ┌ pc: demo-package ────────────────────────────────────────────────────────────┐
-│ Must fix 2    Should fix 5    Recommended to fix 1   2026-11-30T22:17:35Z    │
+│ Must fix 2    Should fix 5    Recommended to fix 1   2026-12-01T08:22:53Z    │
 │Files 9  Files with findings 5  File findings 7  Repository findings 1        │
 │Metadata findings 0  Skipped files 1  Warnings 0  Errors 0                    │
 └──────────────────────────────────────────────────────────────────────────────┘
 Files 7  Checks 7  Rules 7  Metadata 0  Skipped 1  PDFs 1  Warnings 0  Errors 0
 ╔ Files ═══════════════════════╗┌ Details ─────────────────────────────────────┐
-║1 docs/report final (2).pdf   ║│docs/report final (2).pdf                     │
-║1 Messdaten_Zürichsee.csv     ║│Name: report final (2).pdf                    │
-║1 raw.zip > ctd/cast 02 copy.…║│Path: docs/report final (2).pdf               │
-║2 raw.zip > ctd/export_log.txt║│                                              │
-║1 scripts/.Rhistory           ║│Findings (1)                                  │
-║1 scripts/upload.py           ║│                                              │
-║1 Repository                  ║│1.  Should fix  HasFileNameSpecialChars       │
-║                              ║│   File name contains invalid character: '('  │
+║docs/report final (2).pdf   1 ║│raw.zip                                       │
+║Messdaten_Zürichsee.csv     1 ║│                                              │
+║▾ raw.zip                   3 ║│Findings (0)                                  │
+║  └ ctd/cast 02 copy.csv    1 ║│                                              │
+║  └ ctd/export_log.txt      2 ║│Members with findings or skips (2)            │
+║scripts/.Rhistory           1 ║│                                              │
+║scripts/upload.py           1 ║│1. ctd/cast 02 copy.csv  1 finding            │
+║Repository                  1 ║│2. ctd/export_log.txt  2 findings             │
 ║                              ║│                                              │
-║                              ║│Skipped (2)                                   │
 ║                              ║│                                              │
-║                              ║│1. IsFreeOfKeywords                           │
-║                              ║│   Skipped content scan of file: PDF contains │
-║                              ║│no extractable text.                          │
+║                              ║│                                              │
+║                              ║│                                              │
+║                              ║│                                              │
+║                              ║│                                              │
 ╚══════════════════════════════╝└──────────────────────────────────────────────┘
 Scan complete: 9 files
 Tab pane  Enter details  ←→ view  ↑↓ move  F files  C checks  X summary  Q quit
@@ -207,11 +207,12 @@ The view is laid out like the [HTML report](#html-report):
 
 - **The box at the top** counts the findings per priority and shows the same counts as the report's tiles.
 - **The tab bar** names the views, each with its number of entries: Files, Checks, Rules, Metadata, Skipped, PDFs, Warnings and Errors.
-- **Files** lists every file, archive member and the repository with a finding or a skip. The number in front is its number of findings, in the colour of the most urgent one; `skip` marks a file that was only skipped. The details show the file's findings with their priority, then the checks that skipped it.
+- **Files** is the overview and the first view. It lists every file with a finding or a skip, then the repository. The number at the right is the file's number of findings, in the colour of the most urgent one; `skip` marks a file that was only skipped. A list of 40 columns or more writes `2 findings` and `skipped`. The details show the file's findings with their priority, then the checks that skipped it.
+- **Archives** in the Files list are one row, marked `▸`. The number counts the findings of the archive and of its members. Move the cursor onto the archive: its members with a finding or a skip unfold under it (`▾`), each with its own number. `↓` goes on into the members. The archive folds again when the cursor leaves it and its members. The details of the archive list its own findings, the checks that skipped it and then the members. Two CKAN resources of the same name that are both archives can share one row, with the members of both.
 - **Checks** lists the checks; the details show a check's findings over all files.
 - **The other views** have no list. Their text takes the full width.
 
-The details list the first 200 entries of a long view and say how many are left out. `A` shows all of them.
+The details list the first 200 entries of a long view and say how many are left out. `A` shows all of them. For an archive, the 200 count its own findings, its skips and its members together.
 
 | Key | Action |
 |---|---|
