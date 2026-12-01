@@ -74,5 +74,9 @@ secrets-temp-link	repository	transient	Secrets scan incomplete: a temporary link
 secrets-temp-write	repository	transient	Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned.
 secrets-timed-out	repository	transient	Secrets scan did not finish: the scanner exceeded its time limit.
 
+# The name checks, about an archive's member list.
+names-stopped	archive	cached	Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.
+names-stopped-transient	archive	transient	Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.
+
 # The table-of-contents check.
 readme-unreadable	file	cached	Skipped table-of-contents check: the ReadMe could not be read.

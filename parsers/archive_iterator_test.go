@@ -897,6 +897,28 @@ func TestTarGzMemberNamesTruncatedStreamYieldsNoList(t *testing.T) {
 	assert.False(t, ok, "a stream that ends short of the archive leaves a partial list, not a member list")
 }
 
+// TestTarGzMemberNamesIncludeTheMemberThatBustsTheBudget: the walk stops before
+// decompressing a member that would bust the walk budget, but its name came
+// with its header and is noted, so the names checked run up to and including it.
+func TestTarGzMemberNamesIncludeTheMemberThatBustsTheBudget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "budget.tar.gz")
+	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "small\n"}, {"big.txt", strings.Repeat("x", 8192)}, {"c.txt", "small\n"}}...)
+
+	collector := model.NewArchiveNameCollector(1000)
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "budget.tar.gz"),
+		ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 1024, MaxMemberCount: 1000}, nil)
+	nfi.drain(collector)
+
+	names, ok := collector.Result()
+	assert.False(t, ok, "a walk the budget stopped leaves a partial list")
+	var got []string
+	for _, n := range names {
+		got = append(got, n.Name)
+	}
+	assert.Equal(t, []string{"a.txt", "big.txt"}, got)
+	assert.Equal(t, []Skip{{Kind: SkipWalkCap, Level: SkipArchive, Limit: 1024}}, nfi.skips)
+}
+
 func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 	// The worst shape: a small tar.gz holding more zero-size members than the
 	// 1000-name cap, all of them inside the walk budget. Counting only content-scan

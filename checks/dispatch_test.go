@@ -747,6 +747,109 @@ func tarGzTree(t *testing.T, dirs, members int) model.File {
 	return model.ToFile(path, "tree.tar.gz", -1, "")
 }
 
+// TestFusedWalkStoppedByBudgetChecksNamesSoFar: a tar.gz walk the decompression
+// budget stops part-way has seen the names before that point. They are checked,
+// one note says the rest were not, and the archive is decompressed ONCE - no
+// listing walk runs to find the names the content walk never reached.
+func TestFusedWalkStoppedByBudgetChecksNamesSoFar(t *testing.T) {
+	const members = 20
+	archive := tarGzTree(t, 0, members)
+
+	cfg := fusedWalkConfig()
+	// Each member costs ~1 KiB of tar stream: the 4 KiB budget stops the walk
+	// after a few of them.
+	cfg.General.MaxTotalArchiveMemory = 1024
+	cfg.General.MaxArchiveFileSize = 1024
+
+	messages, opens := runPipeline(t, cfg, []model.File{archive})
+
+	names := 0
+	var notes []string
+	for _, m := range messages {
+		src, ok := m.Source.(model.File)
+		if !ok {
+			continue
+		}
+		switch {
+		case m.Skipped && src.Name == archive.Name:
+			notes = append(notes, m.TestName+": "+m.Content)
+		case m.TestName == "HasNoWhiteSpace":
+			names++
+		}
+	}
+	if names == 0 || names >= members {
+		t.Errorf("the names before the stop must be checked and none after it, got %d of %d", names, members)
+	}
+	want := []string{
+		"IsFreeOfKeywords: Stopped content scan of archive: decompressed data exceeds the archive's decompression budget of 4096 bytes (4x the total archive memory limit); members after that point were not scanned.",
+		"ArchiveFileList: Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.",
+	}
+	if !slices.Equal(notes, want) {
+		t.Errorf("notes\n %q\nwant %q", notes, want)
+	}
+	if opens != 1 {
+		t.Errorf("the archive's stream was decompressed %d times, want 1", opens)
+	}
+}
+
+// partialWalk is a member check that fills the fused walk's name collector with
+// one member and stops there, as a walk stopped early does, then calls stop.
+func partialWalk(stop func(model.File) []model.Message) PlanEntry {
+	return mockEntry("partial", func(file model.File) []model.Message {
+		if names := file.MemberNames; names != nil && names.BeginFill() {
+			names.Note(model.NewMember(model.File{Path: file.Path, Name: file.Name}, "seen member.txt", 1))
+		}
+		return stop(file)
+	})
+}
+
+// TestFusedWalkStoppedEarlyNote pins the names a walk stopped early saw: they
+// are checked with one note, transient when the walk met a read a retry may
+// clear (the result must not be cached), and on a cancelled run neither the
+// names nor the note.
+func TestFusedWalkStoppedEarlyNote(t *testing.T) {
+	archive := model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", IsArchive: true}
+	names := mockEntry("names", func(file model.File) []model.Message {
+		return []model.Message{{Content: "name checked", Source: file}}
+	})
+	const stopped = "Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked."
+	for _, tc := range []struct {
+		name      string
+		transient bool
+		cancel    bool
+	}{{name: "cached"}, {name: "transient", transient: true}, {name: "cancelled", cancel: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			member := partialWalk(func(file model.File) []model.Message {
+				if tc.cancel {
+					cancel()
+				}
+				if tc.transient {
+					skip := model.Skip(file, "Skipped content scan of archive: archive could not be read.")
+					skip.Transient = true
+					return []model.Message{skip}
+				}
+				return nil
+			})
+			sink := &diagSink{logger: &model.Logger{}}
+			var got []string
+			for _, m := range streamListArchiveChecks(ctx, sink, limitsOf(config.Config{}), []PlanEntry{names}, []PlanEntry{member}, archive) {
+				if m.TestName == "names" || m.TestName == "ArchiveFileList" {
+					got = append(got, fmt.Sprintf("%s: %s (transient %v)", m.TestName, m.Content, m.Transient))
+				}
+			}
+			want := []string{"names: name checked (transient false)", fmt.Sprintf("ArchiveFileList: %s (transient %v)", stopped, tc.transient)}
+			if tc.cancel {
+				want = nil
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("got\n %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
 // TestFusedWalkTruncatedMemberListDropsNameChecks: the fused walk's member list
 // is bounded like the file-list pass's, and past the bound it is partial by
 // construction. The content scan still delivers - it counts unpack candidates,

@@ -498,7 +498,15 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim parsers.Ar
 			}
 		}
 
-		if members, ok := collector.Result(); ok {
+		// A walk that stopped early - on the walk budget, on damage, on a read
+		// error, on a panic - still saw the names before that point: they are
+		// checked, and one note says the rest were not, rather than
+		// decompressing the archive a second time to list them. A cancelled
+		// run checks none: it stops here, as every pass does. The note is
+		// transient when the walk met a read a retry may clear.
+		members, complete := collector.Result()
+		if complete || (members != nil && ctx.Err() == nil) {
+			transient := model.AnyTransient(messages)
 			// The walk labels its members with the archive's Name, the file-list
 			// reader with its display name - which for a CKAN resource is a
 			// different string, and what every finding of this archive has always
@@ -507,14 +515,19 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim parsers.Ar
 			for i := range members {
 				members[i].ArchiveName = display
 			}
-			return append(messages, archiveFileListMemberChecks(ctx, sink, listEntries, archiveFile, members)...)
+			messages = append(messages, archiveFileListMemberChecks(ctx, sink, listEntries, archiveFile, members)...)
+			if !complete {
+				messages = append(messages, archiveStopSkipMessage(archiveFile, transient))
+			}
+			return messages
 		}
 	}
-	// No member list came out of the content walk, whatever stopped it: the
-	// listing the file-list pass would have done is then still owed, and it
-	// reaches its own verdict on the same bytes - the acknowledgement for a list
-	// that busts the walk bounds or an archive it cannot read, the diagnostic for
-	// one it cannot parse.
+	// No member list came out of the content walk: it never opened the
+	// archive, stopped before its first member, or saw more members than the
+	// cap (the collector then keeps none). The listing the file-list pass
+	// would have done is still owed, and it reaches its own verdict on the
+	// same bytes - the acknowledgement for a list that busts the walk bounds or
+	// an archive it cannot read, the diagnostic for one it cannot parse.
 	if ctx.Err() != nil || len(listEntries) == 0 {
 		return messages
 	}

@@ -329,8 +329,8 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 				w.skipArchive(SkipWalkCap, w.lim.MaxTotalMemory)
 			case errors.Is(err, io.EOF):
 				// The end of the archive alone finishes a claimed fill; every
-				// other exit leaves a partial list, which stays unusable
-				// precisely because it is never finished.
+				// other exit leaves a partial list, never finished, which
+				// dispatch checks with a note that the rest were not.
 				if w.names != nil {
 					w.names.Finish()
 				}
@@ -343,15 +343,6 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		}
 		headerSeen = true
 
-		// Stop before decompressing a member that would bust the walk cap anyway.
-		// This stays FIRST: cap enforcement must not slide into the drains.
-		// Subtraction, not addition: a PAX header size of MaxInt64 wraps the sum
-		// negative and would slip past the stop.
-		if w.counter != nil && header.Size > w.counter.limit-w.counter.count {
-			w.skipArchive(SkipWalkCap, w.lim.MaxTotalMemory)
-			return
-		}
-
 		// Every header, before any admission gate: the name checks see the
 		// directories and the zero-size members too. The File is built as
 		// readTarGzFileList builds it, so the fused walk and the
@@ -361,6 +352,16 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		// running any check over them.
 		if w.names != nil {
 			w.names.Note(model.NewMember(model.File{Path: w.archive.Path, Name: w.archive.Name}, header.Name, header.Size))
+		}
+
+		// Stop before decompressing a member that would bust the walk cap anyway
+		// - its name, read with its header, is noted above. This stays ahead of
+		// every gate: cap enforcement must not slide into the drains.
+		// Subtraction, not addition: a PAX header size of MaxInt64 wraps the sum
+		// negative and would slip past the stop.
+		if w.counter != nil && header.Size > w.counter.limit-w.counter.count {
+			w.skipArchive(SkipWalkCap, w.lim.MaxTotalMemory)
+			return
 		}
 
 		// Ack precedence: name filter (silent) -> nameless -> size -> memory.

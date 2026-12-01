@@ -25,10 +25,10 @@ func NewArchiveNameCollector(max int) *ArchiveNameCollector {
 
 // BeginFill claims the single fill. The first caller gets true and owns the
 // collector; every later caller gets false and marks the collector refused, so
-// a second walk fails closed here instead of handing out a list neither of them
-// saw whole (dispatch falls back to the listing walk). Dispatch hands a
-// collector to a single filler in the first place, so this is the backstop
-// rather than the mechanism.
+// the list never counts as complete: dispatch then checks the names the first
+// walk collected with a note that the rest were not, or lists the archive
+// itself when there are none. Dispatch hands a collector to a single filler in
+// the first place, so this is the backstop rather than the mechanism.
 func (c *ArchiveNameCollector) BeginFill() bool {
 	if c.claimed {
 		c.refused = true
@@ -64,15 +64,16 @@ func (c *ArchiveNameCollector) Note(f File) {
 
 // Finish marks the walk as having reached a clean end of archive. A walk that
 // stopped anywhere else (walk budget, member cap, context cancellation, read
-// error) simply never calls it, so what it collected stays unusable.
+// error) simply never calls it, so what it collected stays partial.
 func (c *ArchiveNameCollector) Finish() {
 	c.finished = true
 }
 
 // Result returns the collected members and whether they are the archive's
 // complete member list. ok only when a fill finished and was neither truncated
-// nor refused; on a false ok the names are whatever the partial walk left and
-// no caller may check them.
+// nor refused; on a false ok the names are those the walk saw before it
+// stopped, in archive order - nil when it saw more than max - and a caller
+// that checks them must say that the rest were not.
 func (c *ArchiveNameCollector) Result() ([]File, bool) {
 	return c.names, c.finished && !c.truncated && !c.refused
 }

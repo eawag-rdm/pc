@@ -178,6 +178,17 @@ func archiveWalkSkipMessage(archiveFile model.File, maxMembers int, maxTotalMemo
 	return skip
 }
 
+// archiveStopSkipMessage acknowledges the names a tar.gz walk did not reach:
+// it stopped early, and its member list holds the names before that point.
+// Why it stopped is the content scan's note on the same archive; transient
+// when that was a read a retry may clear, so the result is not cached.
+func archiveStopSkipMessage(archiveFile model.File, transient bool) model.Message {
+	skip := model.Skip(archiveFile, "Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.")
+	skip.TestName = archiveFileListCheck
+	skip.Transient = transient
+	return skip
+}
+
 // archiveReadSkipMessage acknowledges an archive whose member list could not be
 // read, whether opening it or listing it part-way failed, so its member names
 // never read as checked and clean. A read error a retry may clear is marked

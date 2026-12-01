@@ -371,6 +371,21 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		repository := model.Repository{Files: []model.File{readme, {Name: "file1.txt"}}}
 		return ackRun{msgs: runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repository), file: readme}
 	},
+
+	// The name checks' notes about an archive's member list.
+	"names-stopped": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveStopSkipMessage(f, false) }),
+	"names-stopped-transient": nameAck("a.tar.gz", func(f model.File) model.Message {
+		return archiveStopSkipMessage(f, true)
+	}),
+}
+
+// nameAck words one of dispatch's notes about an archive's member names, on
+// the archive a.zip (or a.tar.gz).
+func nameAck(name string, note func(model.File) model.Message) func(t *testing.T) ackRun {
+	return func(t *testing.T) ackRun {
+		file := model.File{Path: "/data/" + name, Name: name, IsArchive: true}
+		return ackRun{msgs: []model.Message{note(file)}, file: file}
+	}
 }
 
 func assertAckMatches(t *testing.T, want testkit.AckGolden, run ackRun) {
