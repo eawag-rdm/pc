@@ -36,7 +36,7 @@ func archiveAt(path, name string) model.File {
 // walkAll walks an archive to its end and returns the members it handed over,
 // in walk order, and its skips.
 func walkAll(ctx context.Context, archive model.File, lim ArchiveLimits, admit *config.Selector) ([]Member, []Skip) {
-	w := newWalker(ctx, nil, archive, lim, admit)
+	w := newWalker(ctx, nil, archive, WalkRequest{Limits: lim, Admit: admit})
 	return w.drain(nil), w.skips
 }
 
@@ -378,11 +378,11 @@ func TestAdmitMemberEmptyName(t *testing.T) {
 	require.NoError(t, err)
 
 	limits := ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 1024, MaxMemberCount: 10}
-	assert.False(t, newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), limits, &include).admitMember(""),
+	assert.False(t, newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), WalkRequest{Limits: limits, Admit: &include}).admitMember(""),
 		"a whitelist admitted the nameless member before, and rejects it now")
-	assert.True(t, newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), limits, &exclude).admitMember(""),
+	assert.True(t, newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), WalkRequest{Limits: limits, Admit: &exclude}).admitMember(""),
 		"a blacklist rejected the nameless member before, and admits it now")
-	assert.True(t, newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), limits, nil).admitMember(""),
+	assert.True(t, newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), WalkRequest{Limits: limits}).admitMember(""),
 		"an unfiltered walk admits it either way")
 }
 
@@ -501,7 +501,7 @@ func (r *sniffTrapReader) Read(p []byte) (int, error) {
 }
 
 func TestSniffThenRead(t *testing.T) {
-	it := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), testLimits(10*1024*1024), nil)
+	it := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
 	text := func(n int) string { return strings.Repeat("a", n) }
 
 	t.Run("binary aborts after sample", func(t *testing.T) {
@@ -603,7 +603,7 @@ func TestZipBinaryBombAbortedAfterSniff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bomb.zip")
 	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "bomb.zip"), testLimits(2*1024*1024), nil)
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "bomb.zip"), WalkRequest{Limits: testLimits(2 * 1024 * 1024)})
 	members := nfi.drain(nil)
 	assert.Equal(t, []string{"readme.txt"}, memberNames(members))
 	for _, m := range members {
@@ -619,7 +619,7 @@ func TestArchiveIterator_7zDeclaredSizeGate(t *testing.T) {
 	declared := int64(len(sevenZipText))
 
 	// Budget just under declared/4 -> rejected before any decompression.
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "lzma2.7z"), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: declared/DeclaredSizeBudgetMultiple - 1, MaxMemberCount: 1000}, nil)
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "lzma2.7z"), WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: declared/DeclaredSizeBudgetMultiple - 1, MaxMemberCount: 1000}})
 	assert.Empty(t, nfi.drain(nil))
 	skips := nfi.skips
 	if assert.Len(t, skips, 1) {
@@ -638,7 +638,7 @@ func TestTarGzNormalScan(t *testing.T) {
 	text := []byte(strings.Repeat("text line\n", 1000))
 	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", string(text)}, {"b.txt", string(text)}}...)
 
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "ok.tar.gz"), testLimits(1024*1024), nil)
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "ok.tar.gz"), WalkRequest{Limits: testLimits(1024 * 1024)})
 	members := nfi.drain(nil)
 	for _, m := range members {
 		assert.Equal(t, text, m.Content)
@@ -674,7 +674,7 @@ func TestTarGzWalkCapStopsIteration(t *testing.T) {
 	big := bytes.Repeat([]byte("A"), 2*1024*1024)
 	testkit.WriteTarGz(t, path, []testkit.Member{{"m1.txt", string(big)}, {"m2.txt", string(big)}, {"m3.txt", string(big)}}...)
 
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "big.tar.gz"), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}, nil)
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "big.tar.gz"), WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}})
 	assert.Empty(t, nfi.drain(nil))
 
 	foundWalkStop := false
@@ -694,7 +694,7 @@ func TestTarGzWalkCapSingleHugeMember(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "huge.tar.gz")
 	testkit.WriteTarGz(t, path, []testkit.Member{{"huge.txt", strings.Repeat("B", 20*1024*1024)}}...)
 
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "huge.tar.gz"), ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}, nil)
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "huge.tar.gz"), WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 1024 * 1024, MaxMemberCount: 1000}})
 	assert.Empty(t, nfi.drain(nil))
 
 	foundWalkStop := false
@@ -719,7 +719,7 @@ func TestTarGzWalkCapOverflowingDeclaredSize(t *testing.T) {
 
 	// Budget 4 x 64 KiB = 256 KiB.
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "overflow.tar.gz"),
-		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 64 * 1024, MaxMemberCount: 1000}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 64 * 1024, MaxMemberCount: 1000}})
 	assert.Empty(t, nfi.drain(nil))
 
 	msgs := nfi.skips
@@ -736,7 +736,7 @@ func TestTarGzWalkCapBudgetSaturates(t *testing.T) {
 	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "hello"}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "small.tar.gz"),
-		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: math.MaxInt64, MaxMemberCount: 1000}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: math.MaxInt64, MaxMemberCount: 1000}})
 	count := 0
 	for _, m := range nfi.drain(nil) {
 		name, content := m.Name, m.Content
@@ -821,7 +821,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "readerr.zip")
 	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
-	u := newWalker(context.Background(), nil, archiveAt(path, "readerr.zip"), testMemberLimits, nil)
+	u := newWalker(context.Background(), nil, archiveAt(path, "readerr.zip"), WalkRequest{Limits: testMemberLimits})
 	got := drainMembers(u)
 	assert.Len(t, got, 1)
 	assert.Contains(t, got, "good.txt")
@@ -839,7 +839,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 // TestMemberTransientReadErrorNotCached: an I/O error a retry may clear must
 // not become a cacheable "member could not be read".
 func TestMemberTransientReadErrorNotCached(t *testing.T) {
-	u := newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), ArchiveLimits{}, nil)
+	u := newWalker(context.Background(), nil, archiveAt("x.zip", "x.zip"), WalkRequest{})
 	eio := &fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}
 	u.read("a.txt", 100, iotest.ErrReader(eio))
 	if msgs := u.skips; assert.Len(t, msgs, 1) {
@@ -856,7 +856,7 @@ func TestTarGzMemberNamesMatchFileList(t *testing.T) {
 
 	collector := model.NewArchiveNameCollector(1000)
 	nfi := newWalker(context.Background(), nil, archive,
-		testLimits(1024*1024), nil)
+		WalkRequest{Limits: testLimits(1024 * 1024)})
 	nfi.drain(collector)
 
 	names, ok := collector.Result()
@@ -877,7 +877,7 @@ func TestTarGzMemberNamesCapTruncates(t *testing.T) {
 
 	collector := model.NewArchiveNameCollector(3)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "capped.tar.gz"),
-		testLimits(1024*1024), nil)
+		WalkRequest{Limits: testLimits(1024 * 1024)})
 	count := len(nfi.drain(collector))
 	assert.Equal(t, 8, count, "the content scan keeps every member the cap has nothing to do with")
 
@@ -898,7 +898,7 @@ func TestTarGzMemberNamesTruncatedStreamYieldsNoList(t *testing.T) {
 
 	collector := model.NewArchiveNameCollector(1000)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "cut.tar.gz"),
-		testLimits(1024*1024), nil)
+		WalkRequest{Limits: testLimits(1024 * 1024)})
 	nfi.drain(collector)
 
 	_, ok := collector.Result()
@@ -914,7 +914,7 @@ func TestTarGzMemberNamesIncludeTheMemberThatBustsTheBudget(t *testing.T) {
 
 	collector := model.NewArchiveNameCollector(1000)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "budget.tar.gz"),
-		ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 1024, MaxMemberCount: 1000}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 1024, MaxMemberCount: 1000}})
 	nfi.drain(collector)
 
 	names, ok := collector.Result()
@@ -950,7 +950,7 @@ func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 
 	collector := model.NewArchiveNameCollector(1000)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "flood.tar.gz"),
-		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 200 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 200 * 1024 * 1024, MaxMemberCount: 1000}})
 	assert.Empty(t, nfi.drain(collector), "zero-size members are never content-scan candidates")
 	assert.Empty(t, nfi.skips, "the walk must end on the archive, not on a budget")
 
@@ -970,7 +970,7 @@ func TestOOXMLMemberExtraction(t *testing.T) {
 	}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		testLimits(10*1024*1024), nil)
+		WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
 	got := map[string][]byte{}
 	for _, m := range nfi.drain(nil) {
 		name, content := m.Name, m.Content
@@ -989,7 +989,7 @@ func TestOOXMLMemberCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	nfi := newWalker(ctx, nil, archiveAt(path, "members.zip"),
-		testLimits(10*1024*1024), nil)
+		WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
 	assert.Empty(t, nfi.drain(nil), "a cancelled walk must not parse or yield the member")
 	assert.Empty(t, nfi.skips, "cancellation must not be acknowledged as a member skip")
 }
@@ -1012,7 +1012,7 @@ func TestOOXMLMemberDeclaredBudget(t *testing.T) {
 	}
 	walk := func(path string, maxTotal int64) (map[string]string, []Skip, int64) {
 		nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-			ArchiveLimits{MaxMemberSize: maxTotal, MaxTotalMemory: maxTotal, MaxMemberCount: 1000}, nil)
+			WalkRequest{Limits: ArchiveLimits{MaxMemberSize: maxTotal, MaxTotalMemory: maxTotal, MaxMemberCount: 1000}})
 		got := map[string]string{}
 		for _, m := range nfi.drain(nil) {
 			got[m.Name] = string(m.Content)
@@ -1102,7 +1102,7 @@ func TestOOXMLMemberTruncationAndCharge(t *testing.T) {
 	// 16 KB -> truncated ack, partial text scanned, charge stays bounded.
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"big.xlsx", string(buildAmplifiedXLSX(t))}}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		testLimits(16*1024), nil)
+		WalkRequest{Limits: testLimits(16 * 1024)})
 	count := 0
 	for _, m := range nfi.drain(nil) {
 		content := m.Content
@@ -1128,7 +1128,7 @@ func TestOOXMLMemberRowErrorAck(t *testing.T) {
 		{"onlybad.xlsx", string(buildXLSX(t, zip.Deflate, sst, []string{bad}, 1))},
 	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		testLimits(10*1024*1024), nil)
+		WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
 	got := map[string][]byte{}
 	for _, m := range nfi.drain(nil) {
 		name, content := m.Name, m.Content
@@ -1153,7 +1153,7 @@ func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
 		{"plain.txt", "ordinary text content\n"},
 	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		testLimits(10*1024*1024), nil)
+		WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
 	got := map[string][]byte{}
 	for _, m := range nfi.drain(nil) {
 		name, content := m.Name, m.Content
@@ -1190,7 +1190,7 @@ func TestOOXMLMemberGateReject(t *testing.T) {
 		{"safe.txt", "still scanned\n"},
 	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		testLimits(10*1024*1024), nil)
+		WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
 	var names []string
 	for _, m := range nfi.drain(nil) {
 		name := m.Name
@@ -1230,14 +1230,14 @@ func TestMemberCountLimitZip7z(t *testing.T) {
 	for _, ext := range []string{".zip", ".7z"} {
 		t.Run("over limit "+ext, func(t *testing.T) {
 			nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
-				ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}, nil)
+				WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}})
 			assert.Empty(t, nfi.drain(nil))
 			assert.Equal(t, 1, countMemberCountAcks(nfi.skips))
 			assert.Equal(t, int64(0), nfi.used, "over-limit archive must have zero member reads")
 		})
 		t.Run("at limit "+ext, func(t *testing.T) {
 			nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
-				ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 10}, nil)
+				WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 10}})
 			count := len(nfi.drain(nil))
 			assert.Equal(t, 10, count)
 			assert.Equal(t, 0, countMemberCountAcks(nfi.skips))
@@ -1265,7 +1265,7 @@ func TestMemberCountLimitFilteredMembersDoNotCount(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "filtered.zip"),
-		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}, mustMemberFilter(t, memberSpec(nil, []string{`\.blst`})))
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}, Admit: mustMemberFilter(t, memberSpec(nil, []string{`\.blst`}))})
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 4, count)
 	assert.Equal(t, 0, countMemberCountAcks(nfi.skips))
@@ -1275,7 +1275,7 @@ func TestMemberCountLimitTarInline(t *testing.T) {
 	// tar family counts inline: members yielded before the limit stay
 	// scanned, then one archive-level ack and the iteration stops.
 	nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files.tar", "ten_valid_files.tar"),
-		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 5}})
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 5, count, "members before the limit stay scanned")
 	assert.Equal(t, 1, countMemberCountAcks(nfi.skips))
@@ -1291,7 +1291,7 @@ func TestMemberCountLimitTarGz(t *testing.T) {
 	testkit.WriteTarGz(t, path, members...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "many.tar.gz"),
-		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 3}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 3}})
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 3, count)
 	assert.Equal(t, 1, countMemberCountAcks(nfi.skips))
@@ -1300,7 +1300,7 @@ func TestMemberCountLimitTarGz(t *testing.T) {
 func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
 	// Directory entries carry size 0 and never count as candidates.
 	nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/only_folders.zip", "only_folders.zip"),
-		ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1}})
 	assert.Empty(t, nfi.drain(nil))
 	assert.Equal(t, 0, countMemberCountAcks(nfi.skips), "folder-only archives must not trip the member count")
 }
@@ -1331,7 +1331,7 @@ func TestSkipAckPrecedence(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "prec.zip"),
-		ArchiveLimits{MaxMemberSize: 2048, MaxTotalMemory: 2560, MaxMemberCount: 1000}, mustMemberFilter(t, memberSpec(nil, []string{`\.blst`})))
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 2048, MaxTotalMemory: 2560, MaxMemberCount: 1000}, Admit: mustMemberFilter(t, memberSpec(nil, []string{`\.blst`}))})
 	var yielded []string
 	for _, m := range nfi.drain(nil) {
 		name := m.Name
@@ -1367,7 +1367,7 @@ func TestTruncatedTarMemberYieldsTruncatedContent(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, buf.Bytes()[:512+2048], 0o600))
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "cut.tar"),
-		testLimits(1024*1024), nil)
+		WalkRequest{Limits: testLimits(1024 * 1024)})
 	count := 0
 	for _, m := range nfi.drain(nil) {
 		name, content := m.Name, m.Content
@@ -1390,7 +1390,7 @@ func TestTarNotATarAcknowledgedAsCorrupt(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, []byte(strings.Repeat("plain text, not a tar\n", 80)), 0o600))
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "x.tar"),
-		testLimits(1024*1024), nil)
+		WalkRequest{Limits: testLimits(1024 * 1024)})
 	assert.Empty(t, nfi.drain(nil))
 	msgs := nfi.skips
 	if assert.Len(t, msgs, 1) {
@@ -1409,7 +1409,7 @@ func TestTarReadErrorMidWalkIsTransient(t *testing.T) {
 	assert.NoError(t, tw.Flush())
 
 	nfi := newWalker(context.Background(), nil, archiveAt(filepath.Join(t.TempDir(), "io.tar"), "io.tar"),
-		testLimits(1024*1024), nil)
+		WalkRequest{Limits: testLimits(1024 * 1024)})
 	nfi.yield = func(Member) bool { return true }
 	nfi.walkTar(tar.NewReader(io.MultiReader(&buf, iotest.ErrReader(&fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}))))
 	msgs := nfi.skips
@@ -1440,7 +1440,7 @@ func TestTarCorruptHeaderAcknowledged(t *testing.T) {
 	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "bad.tar"),
-		testLimits(1024*1024), nil)
+		WalkRequest{Limits: testLimits(1024 * 1024)})
 	var names []string
 	for _, m := range nfi.drain(nil) {
 		name := m.Name
@@ -1461,7 +1461,7 @@ func TestWalkStopsWhenYieldReturnsFalse(t *testing.T) {
 	for _, ext := range []string{".zip", ".tar", ".7z"} {
 		t.Run(ext, func(t *testing.T) {
 			w := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
-				testLimits(1024*1024), nil)
+				WalkRequest{Limits: testLimits(1024 * 1024)})
 			calls := 0
 			var first Member
 			w.walk(nil, func(m Member) bool {
@@ -1485,7 +1485,7 @@ func TestArchiveIterator_MembersDecompressedAndChargedOnce(t *testing.T) {
 			path := "../testdata/archives/ten_valid_files" + ext
 			filename := "ten_valid_files" + ext
 
-			nfi := newWalker(context.Background(), nil, archiveAt(path, filename), testLimits(1024*1024), nil)
+			nfi := newWalker(context.Background(), nil, archiveAt(path, filename), WalkRequest{Limits: testLimits(1024 * 1024)})
 			var contentSum int64
 			members := nfi.drain(nil)
 			for _, m := range members {
@@ -1495,7 +1495,7 @@ func TestArchiveIterator_MembersDecompressedAndChargedOnce(t *testing.T) {
 			assert.Equal(t, contentSum, nfi.used, "each member must be charged exactly once")
 
 			// A budget of exactly the summed content must admit every member.
-			tight := newWalker(context.Background(), nil, archiveAt(path, filename), ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: contentSum, MaxMemberCount: 1000}, nil)
+			tight := newWalker(context.Background(), nil, archiveAt(path, filename), WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 1024 * 1024, MaxTotalMemory: contentSum, MaxMemberCount: 1000}})
 			assert.Len(t, tight.drain(nil), 10, "exact-fit budget must not skip members")
 			assert.Empty(t, tight.skips)
 		})
@@ -1608,7 +1608,7 @@ func sevenZipStored(t *testing.T, members []namedText) string {
 func TestArchiveMemberWithEmptyName(t *testing.T) {
 	for _, ext := range []string{".zip", ".tar", ".7z"} {
 		t.Run(ext, func(t *testing.T) {
-			u := newWalker(context.Background(), nil, archiveAt(namelessArchive(t, ext), "nameless"+ext), testMemberLimits, nil)
+			u := newWalker(context.Background(), nil, archiveAt(namelessArchive(t, ext), "nameless"+ext), WalkRequest{Limits: testMemberLimits})
 			yielded := map[string]int{}
 			for _, m := range u.drain(nil) {
 				yielded[m.Name]++

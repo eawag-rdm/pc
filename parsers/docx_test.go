@@ -405,7 +405,7 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"dup.docx", string(testkit.Zip(t, doc, doc))}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}, nil)
+		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}})
 	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
 	skips := nfi.skips
 	if assert.Len(t, skips, 1) {

@@ -13,7 +13,7 @@ func TestIteratorDiagnosticCarriesArchive(t *testing.T) {
 	archive := model.File{Path: "/scan/a/x.rar", Name: "x.rar", RelPath: "a/x.rar", DisplayName: "x.rar"}
 
 	var logger model.Logger
-	WalkArchive(context.Background(), &logger, archive, testMemberLimits, nil, nil, func(Member) bool { return true })
+	WalkArchive(context.Background(), &logger, archive, WalkRequest{Limits: testMemberLimits}, func(Member) bool { return true })
 
 	diags := logger.Drain()
 	if len(diags) != 1 {

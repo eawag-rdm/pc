@@ -27,7 +27,7 @@ func TestMembersAndFilesAreTextAlike(t *testing.T) {
 		{"mostly.dat", append(bytes.Repeat([]byte("a"), 95), bytes.Repeat([]byte{0x01}, 5)...), true},
 		{"less.dat", append(bytes.Repeat([]byte("a"), 94), bytes.Repeat([]byte{0x01}, 6)...), false},
 	}
-	w := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), testLimits(1<<20), nil)
+	w := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), WalkRequest{Limits: testLimits(1 << 20)})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			file, err := IsText(tt.name, func() ([]byte, error) { return tt.data, nil })

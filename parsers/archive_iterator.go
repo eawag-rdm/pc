@@ -73,28 +73,37 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// WalkRequest says what one archive walk delivers, and to whom: the bounds it
+// reads under, the members it hands over, and the name list it fills.
+type WalkRequest struct {
+	Limits ArchiveLimits
+
+	// Admit decides which members are admitted for content scanning; nil is
+	// the single form of "unfiltered", and a selector holding no pattern is
+	// normalized to it, so the member loop never asks a filter that cannot
+	// reject anything. Compile it once and share it - it is stateless, and the
+	// per-member scratch lives on the walk.
+	Admit *config.Selector
+
+	// Names is the collector dispatch hands over, so the member names this
+	// walk already sees do not have to be decompressed a second time for the
+	// name checks. Only the tar.gz walk fills it; nil - the hot path -
+	// collects nothing.
+	Names *model.ArchiveNameCollector
+}
+
 // WalkArchive hands the scannable members of one archive to yield, once each
-// and in archive order, and returns what it could not content-scan in full:
-// members it skipped or read only in part, and why the archive as a whole
-// stopped. yield returning false ends the walk.
-//
-// admit decides which members are admitted for content scanning; nil is the
-// single form of "unfiltered", and a selector holding no pattern is normalized
-// to it, so the member loop never asks a filter that cannot reject anything.
-// Compile it once and share it - it is stateless, and the per-member scratch
-// lives on the walk.
-//
-// names is the collector dispatch hands over, so the member names this walk
-// already sees do not have to be decompressed a second time for the name
-// checks. Only the tar.gz walk fills it; nil - the hot path - collects nothing.
+// and in archive order, as req asks, and returns what it could not
+// content-scan in full: members it skipped or read only in part, and why the
+// archive as a whole stopped. yield returning false ends the walk.
 //
 // ctx must be non-nil: it bounds PDF member extraction and, once cancelled,
 // ends the walk before the next PDF or OOXML member is extracted, while the
 // member walk at large is the caller's to stop. The walk's diagnostics go to
 // logger.
-func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *config.Selector, names *model.ArchiveNameCollector, yield func(Member) bool) []Skip {
-	w := newWalker(ctx, logger, archive, lim, admit)
-	w.walk(names, yield)
+func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, req WalkRequest, yield func(Member) bool) []Skip {
+	w := newWalker(ctx, logger, archive, req)
+	w.walk(req.Names, yield)
 	return w.skips
 }
 
@@ -142,11 +151,12 @@ type walker struct {
 	sniffLen int
 }
 
-func newWalker(ctx context.Context, logger *model.Logger, archive model.File, lim ArchiveLimits, admit *config.Selector) *walker {
+func newWalker(ctx context.Context, logger *model.Logger, archive model.File, req WalkRequest) *walker {
+	admit := req.Admit
 	if admit != nil && admit.Unfiltered() {
 		admit = nil
 	}
-	return &walker{ctx: ctx, logger: logger, archive: archive, lim: lim, admit: admit,
+	return &walker{ctx: ctx, logger: logger, archive: archive, lim: req.Limits, admit: admit,
 		baseName: admit != nil && admit.Subject() == config.SubjectName}
 }
 

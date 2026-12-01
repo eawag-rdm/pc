@@ -56,7 +56,7 @@ type ackRun struct {
 // walkAcks walks the archive at path with the given limits and returns its
 // skips.
 func walkAcks(path, name string, limits ArchiveLimits) ackRun {
-	u := newWalker(context.Background(), nil, archiveAt(path, name), limits, nil)
+	u := newWalker(context.Background(), nil, archiveAt(path, name), WalkRequest{Limits: limits})
 	drainMembers(u)
 	return ackRun{skips: u.skips}
 }
@@ -132,7 +132,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"archive-pdf-time": func(t *testing.T) ackRun {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))})
-		u := newWalker(context.Background(), nil, archiveAt(path, "pdfs.zip"), testMemberLimits, nil)
+		u := newWalker(context.Background(), nil, archiveAt(path, "pdfs.zip"), WalkRequest{Limits: testMemberLimits})
 		u.pdfTime = MaxArchivePDFTime
 		drainMembers(u)
 		return ackRun{skips: u.skips}
@@ -166,7 +166,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	"member-overrun": func(t *testing.T) ackRun {
 		// Defense in depth against library bugs: no archive reaches it, so the
 		// recording path is driven directly.
-		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), smallLimits, nil)
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), WalkRequest{Limits: smallLimits})
 		u.skipMember(SkipOverrun, "m.txt", 77, 0)
 		return ackRun{skips: u.skips}
 	},
@@ -189,7 +189,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-unreadable-transient": func(t *testing.T) ackRun {
 		// A failed read a retry may clear: no fixture fails that way on demand.
-		u := newWalker(context.Background(), nil, archiveAt("/data/a.tar", "a.tar"), smallLimits, nil)
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.tar", "a.tar"), WalkRequest{Limits: smallLimits})
 		u.recordReadSkip("m.txt", 5, &fs.PathError{Op: "read", Path: "/data/a.tar", Err: syscall.EIO})
 		return ackRun{skips: u.skips}
 	},
@@ -228,9 +228,9 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-pdf-timeout": func(t *testing.T) ackRun {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"slow.pdf", string(testkit.PDF("some text"))})
-		warm := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), testMemberLimits, nil)
+		warm := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
 		require.Contains(t, drainMembers(warm), "slow.pdf")
-		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), testMemberLimits, nil)
+		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
 		u.pdfTime = MaxArchivePDFTime - time.Nanosecond
 		drainMembers(u)
 		return ackRun{skips: u.skips}
