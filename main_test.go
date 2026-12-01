@@ -20,6 +20,9 @@ import (
 
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
+	jsonformatter "github.com/eawag-rdm/pc/output/json"
+	plainformatter "github.com/eawag-rdm/pc/output/plain"
+	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -210,7 +213,7 @@ func TestHelpFlag(t *testing.T) {
 
 	// Verify help output contains expected flags
 	helpText := string(output)
-	expectedFlags := []string{"-config", "-location", "-help", "-version", "-no-tui", "-html", "-json", "-plain"}
+	expectedFlags := []string{"-config", "-location", "-help", "-version", "-no-tui", "-html", "-json", "-plain", "-json-file", "-plain-file"}
 	for _, flag := range expectedFlags {
 		if !strings.Contains(helpText, flag) {
 			t.Errorf("Help output missing flag: %s", flag)
@@ -334,6 +337,129 @@ func TestScanFindsResults(t *testing.T) {
 				t.Errorf("stderr %q lacks %q", stderr.String(), want)
 			}
 		})
+	}
+}
+
+// TestFileOutputs pins that the file outputs combine with each other and
+// with either stdout format: the stdout format equals its file byte for byte,
+// the plain summary counts the JSON's findings, and the HTML page embeds the
+// JSON file's document. File outputs alone print nothing to stdout.
+func TestFileOutputs(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := createTestConfigFile(t, tempDir)
+	testDir := createTestFiles(t, tempDir)
+	jsonPath := filepath.Join(tempDir, "r.json")
+	plainPath := filepath.Join(tempDir, "r.txt")
+	htmlPath := filepath.Join(tempDir, "r.html")
+	all := []string{"-json-file", jsonPath, "-plain-file", plainPath, "-html", htmlPath}
+
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		stdout string // path of the file stdout must equal; "" for no stdout
+	}{
+		{"json and every file", append([]string{"-json"}, all...), jsonPath},
+		{"plain and every file", append([]string{"-plain"}, all...), plainPath},
+		{"files only", append([]string{"-no-tui"}, all...), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, p := range []string{jsonPath, plainPath, htmlPath} {
+				os.Remove(p) // each row's files are its own
+			}
+			cmd := exec.Command(testBinaryPath, append([]string{"-config", configPath, "-location", testDir}, tc.args...)...)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("scan failed: %v\nstderr: %s", err, stderr.String())
+			}
+			read := func(p string) []byte {
+				t.Helper()
+				b, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			jsonDoc, plain, page := read(jsonPath), read(plainPath), read(htmlPath)
+
+			if tc.stdout == "" {
+				if len(stdout) != 0 {
+					t.Errorf("stdout = %q, want nothing", stdout)
+				}
+			} else if want := read(tc.stdout); !bytes.Equal(stdout, want) {
+				t.Errorf("stdout differs from %s:\n%s\nfile:\n%s", tc.stdout, stdout, want)
+			}
+
+			var doc struct {
+				Summary struct {
+					FileFindings       int `json:"file_findings"`
+					RepositoryFindings int `json:"repository_findings"`
+				}
+			}
+			if err := json.Unmarshal(jsonDoc, &doc); err != nil {
+				t.Fatalf("%s is not the JSON document: %v", jsonPath, err)
+			}
+			total := doc.Summary.FileFindings + doc.Summary.RepositoryFindings
+			if want := fmt.Sprintf("Total issues: %d\n", total); total == 0 || !strings.Contains(string(plain), want) {
+				t.Errorf("plain file lacks %q (JSON summary %+v):\n%s", want, doc.Summary, plain)
+			}
+			if !bytes.Contains(page, bytes.TrimSpace(jsonDoc)) {
+				t.Errorf("the HTML report does not embed the JSON file's document")
+			}
+			for _, want := range []string{
+				"HTML report generated: " + htmlPath,
+				"JSON report generated: " + jsonPath,
+				"plain text report generated: " + plainPath,
+			} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr %q lacks %q", stderr.String(), want)
+				}
+			}
+		})
+	}
+}
+
+// TestWriteOutputs pins the one file-writing step of both the terminal view
+// and the run without it: every requested file is written, in order, and the
+// first failure stops the rest and names its output.
+func TestWriteOutputs(t *testing.T) {
+	dir := t.TempDir()
+	rep := report.Build(nil, nil, nil, nil, nil, time.Now())
+	doc, err := jsonformatter.Render(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlPath, jsonPath, plainPath := filepath.Join(dir, "r.html"), filepath.Join(dir, "r.json"), filepath.Join(dir, "r.txt")
+
+	if _, err := writeOutputs(rep, doc, fileOutputs(htmlPath, jsonPath, plainPath, "loc")); err != nil {
+		t.Fatalf("writeOutputs: %v", err)
+	}
+	page, _ := os.ReadFile(htmlPath)
+	if !bytes.Contains(page, doc) {
+		t.Errorf("%s does not embed the JSON document", htmlPath)
+	}
+	if got, _ := os.ReadFile(jsonPath); string(got) != string(doc)+"\n" {
+		t.Errorf("%s = %q, want the JSON document and a newline", jsonPath, got)
+	}
+	if got, _ := os.ReadFile(plainPath); string(got) != plainformatter.New().FormatResults("loc", rep) {
+		t.Errorf("%s = %q, want the plain summary", plainPath, got)
+	}
+
+	// The JSON file cannot be written: its parent is a regular file.
+	for _, p := range []string{htmlPath, plainPath} {
+		os.Remove(p)
+	}
+	badJSON := filepath.Join(jsonPath, "r.json")
+	o, err := writeOutputs(rep, doc, fileOutputs(htmlPath, badJSON, plainPath, "loc"))
+	if err == nil || o.path != badJSON || o.errType != "json_error" {
+		t.Fatalf("writeOutputs = (%+v, %v), want the JSON output and its error", o, err)
+	}
+	if _, err := os.Stat(htmlPath); err != nil {
+		t.Errorf("the HTML report before the failure was not written: %v", err)
+	}
+	if _, err := os.Stat(plainPath); !os.IsNotExist(err) {
+		t.Errorf("the plain file after the failure was written (stat: %v)", err)
 	}
 }
 
@@ -705,20 +831,28 @@ func TestProfileFlags(t *testing.T) {
 	}
 }
 
-func TestInvalidHTMLPath(t *testing.T) {
+func TestUnwritableOutput(t *testing.T) {
 	tempDir := t.TempDir()
 
 	// Create test config and files
 	configPath := createTestConfigFile(t, tempDir)
 	testDir := createTestFiles(t, tempDir)
 
-	// The parent of the HTML path is a regular file, so creating the folder
-	// and writing the report fail even when the tests run as root.
+	// The parent of the output path is a regular file, so creating the folder
+	// and writing the file fail even when the tests run as root.
 	notADir := filepath.Join(tempDir, "not-a-dir")
 	testkit.WriteFile(t, notADir, nil)
-	invalidHTMLPath := filepath.Join(notADir, "report.html")
+	invalidPath := filepath.Join(notADir, "report")
 
-	wantErrorEnvelope(t, []string{"-config", configPath, "-location", testDir, "-html", invalidHTMLPath, "-no-tui"}, "html_error", "Error generating HTML report")
+	for _, tt := range []struct{ flag, wantType, wantMsg string }{
+		{"-html", "html_error", "Error generating HTML report"},
+		{"-json-file", "json_error", "Error generating JSON report"},
+		{"-plain-file", "plain_error", "Error generating plain text report"},
+	} {
+		t.Run(tt.flag, func(t *testing.T) {
+			wantErrorEnvelope(t, []string{"-config", configPath, "-location", testDir, tt.flag, invalidPath, "-no-tui"}, tt.wantType, tt.wantMsg)
+		})
+	}
 }
 
 func TestUnknownCollector(t *testing.T) {

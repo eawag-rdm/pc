@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/pprof"
 	"sync"
 	"syscall"
@@ -34,7 +35,8 @@ func main() {
 	parsers.HandlePDFWorkerSentinel()
 
 	// Small CLI: collect files via the configured collector, apply the checks,
-	// and render the results (TUI by default; -json/-plain/-html otherwise).
+	// and render the results (TUI by default; -json/-plain to stdout and
+	// -html/-json-file/-plain-file to files otherwise, all from one scan).
 	// Errors are reported as JSON error envelopes on stdout; any error - startup
 	// or rendering - also exits 1, only a completed run exits 0.
 
@@ -52,6 +54,8 @@ func main() {
 	jsonOutput := flag.Bool("json", false, "Output JSON format to stdout")
 	htmlOutput := flag.String("html", "", "Generate HTML report to specified file (e.g., --html report.html)")
 	plainOutput := flag.Bool("plain", false, "Output plain text summary to stdout")
+	jsonFile := flag.String("json-file", "", "Write the JSON result to `FILE`")
+	plainFile := flag.String("plain-file", "", "Write the plain text summary to `FILE`")
 	cpuprofile := flag.String("cpuprofile", "", "write cpu profile to file")
 	memprofile := flag.String("memprofile", "", "write memory profile to file")
 	flag.Parse()
@@ -204,8 +208,10 @@ func main() {
 	// same way a skipped file is. This matches the server, which returns a normal
 	// result for a package with no analyzable resources.
 
-	// Determine output modes
-	generateHtml := *htmlOutput != ""
+	// Determine output modes. -json and -json-file print the same rendered
+	// document.
+	outputs := fileOutputs(*htmlOutput, *jsonFile, *plainFile, *folder_or_url)
+	renderJSON := *jsonOutput || *jsonFile != ""
 	showTui := !*noTui && !*jsonOutput && !*plainOutput
 
 	// The scan runs under a context SIGINT/SIGTERM cancels, so the run ends
@@ -252,16 +258,21 @@ func main() {
 					return
 				}
 
-				// The TUI and the HTML report read the report model.
+				// The TUI and the file outputs read the report model.
 				rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
 
-				// Generate HTML if requested (during TUI scan).
-				if generateHtml {
-					htmlFormatter := htmlformatter.New()
-					if err := htmlFormatter.GenerateReport(rep, *htmlOutput); err != nil {
-						scanErrors <- fmt.Errorf("HTML generation error: %v", err)
+				// Write the requested files (during TUI scan).
+				var doc []byte
+				if renderJSON {
+					var err error
+					if doc, err = jsonformatter.Render(rep); err != nil {
+						scanErrors <- fmt.Errorf("JSON generation error: %v", err)
 						return
 					}
+				}
+				if o, err := writeOutputs(rep, doc, outputs); err != nil {
+					scanErrors <- fmt.Errorf("%s generation error: %v", o.name, err)
+					return
 				}
 
 				scanComplete <- rep
@@ -288,14 +299,14 @@ func main() {
 		}
 
 		// After TUI exits: a failed or unfinished scan exits 1; a completed
-		// one has written the HTML report, if requested.
+		// one has written the requested files.
 		if err := scanOutcome(outcome); err != nil {
 			abandonScan(stop)
 			outputError("scan_error", err.Error())
 			os.Exit(1)
 		}
-		if generateHtml {
-			fmt.Fprintf(os.Stderr, "HTML report generated: %s\n", *htmlOutput)
+		for _, o := range outputs {
+			fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
 		}
 	} else {
 		// Non-TUI mode: run regular scan
@@ -313,30 +324,32 @@ func main() {
 		// Every output reads the report model.
 		rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
 
-		// Generate HTML if requested.
-		if generateHtml {
-			htmlFormatter := htmlformatter.New()
-			if err := htmlFormatter.GenerateReport(rep, *htmlOutput); err != nil {
-				outputError("html_error", fmt.Sprintf("Error generating HTML report: %v", err))
+		var doc []byte
+		if renderJSON {
+			if doc, err = jsonformatter.Render(rep); err != nil {
+				outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
 				os.Exit(1)
 			}
-			fmt.Fprintf(os.Stderr, "HTML report generated: %s\n", *htmlOutput)
+		}
+
+		// Write the requested files, then stdout.
+		if o, err := writeOutputs(rep, doc, outputs); err != nil {
+			outputError(o.errType, fmt.Sprintf("Error generating %s report: %v", o.name, err))
+			os.Exit(1)
+		}
+		for _, o := range outputs {
+			fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
 		}
 
 		// Output to stdout based on flags
 		if *jsonOutput {
-			out, err := jsonformatter.Render(rep)
-			if err != nil {
-				outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
-				os.Exit(1)
-			}
-			fmt.Println(string(out))
+			fmt.Println(string(doc))
 		} else if *plainOutput {
 			plainFormatter := plainformatter.New()
 			plainResult := plainFormatter.FormatResults(*folder_or_url, rep)
 			fmt.Print(plainResult)
 		}
-		// If only --no-tui (with or without --html), no stdout output
+		// If only --no-tui (with or without file outputs), no stdout output
 	}
 
 	// Enable memory profiling if requested
@@ -408,4 +421,57 @@ func scanOutcome(outcome <-chan error) error {
 	default:
 		return errScanUnfinished
 	}
+}
+
+// fileOutput is one result written to a file: -html, -json-file or
+// -plain-file.
+type fileOutput struct {
+	path    string
+	name    string // "HTML": in the notice and the error messages
+	errType string // the error envelope's type in a run without the terminal view
+	// write writes rep, or doc (rep's JSON document), to path.
+	write func(rep *report.Report, doc []byte, path string) error
+}
+
+// fileOutputs returns the file outputs whose path is set, in the order they
+// are written; location heads the plain summary.
+func fileOutputs(htmlPath, jsonPath, plainPath, location string) []fileOutput {
+	var outputs []fileOutput
+	for _, o := range []fileOutput{
+		{htmlPath, "HTML", "html_error", func(rep *report.Report, _ []byte, path string) error {
+			return htmlformatter.New().GenerateReport(rep, path)
+		}},
+		{jsonPath, "JSON", "json_error", func(_ *report.Report, doc []byte, path string) error {
+			return writeFile(path, append(doc, '\n'))
+		}},
+		{plainPath, "plain text", "plain_error", func(rep *report.Report, _ []byte, path string) error {
+			return writeFile(path, []byte(plainformatter.New().FormatResults(location, rep)))
+		}},
+	} {
+		if o.path != "" {
+			outputs = append(outputs, o)
+		}
+	}
+	return outputs
+}
+
+// writeOutputs writes rep to each of outputs in order, for the terminal view
+// and the run without it alike; doc is rep's JSON document, needed only by
+// -json-file. It stops at the first output that fails and returns it with the
+// error.
+func writeOutputs(rep *report.Report, doc []byte, outputs []fileOutput) (fileOutput, error) {
+	for _, o := range outputs {
+		if err := o.write(rep, doc, o.path); err != nil {
+			return o, err
+		}
+	}
+	return fileOutput{}, nil
+}
+
+// writeFile writes data to path, creating its folder as -html does.
+func writeFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0644)
 }
