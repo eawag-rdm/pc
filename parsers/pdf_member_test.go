@@ -79,6 +79,12 @@ func writeFlatePDF(t *testing.T, text string) []byte {
 	return buf.Bytes()
 }
 
+// densePDF holds 1.08 MB of text on one page in a small member: past PDFTextCap
+// at maxPDFPages 1. \xd0 is an em dash (3 bytes, fewer glyphs to lay out); a Tj string stops at 32767.
+func densePDF(t *testing.T) []byte {
+	return writeFlatePDF(t, strings.Repeat(strings.Repeat("\xd0", 20000)+") Tj (", 18))
+}
+
 func TestPDFMemberExtractedInZip(t *testing.T) {
 	pdf := testkit.PDF("clean cover", "archived secret token here")
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
@@ -355,18 +361,14 @@ func TestPDFMemberMisnamedTextBuffered(t *testing.T) {
 }
 
 func TestPDFMemberTextCapTruncates(t *testing.T) {
-	// Compressed content stream: ~100 KB of text inside a ~1 KB member, so
-	// the extraction cap (MaxArchiveFileSize) trips while every declared-size
-	// gate passes.
-	pdf := writeFlatePDF(t, strings.Repeat("secret filler words ", 5000))
-	assert.Less(t, len(pdf), 4096, "fixture must stay under the member size gate")
+	pdf := densePDF(t)
 	limits := testMemberLimits
-	limits.MaxArchiveFileSize = 4096
+	limits.MaxPDFPages = 1
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"dense.pdf", string(pdf)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
 	got := drainMembers(u)
 	assert.Contains(t, got, "dense.pdf")
-	assert.LessOrEqual(t, len(got["dense.pdf"]), 4096+4, "member text must stop at the cap (UTF-8 slack)")
+	assert.LessOrEqual(t, len(got["dense.pdf"]), 1<<20+4, "member text must stop at the cap (UTF-8 slack)")
 
 	msgs := u.skips
 	assert.Len(t, msgs, 1)

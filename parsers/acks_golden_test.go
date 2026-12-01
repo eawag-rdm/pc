@@ -245,10 +245,9 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"scan.pdf", string(testkit.PDF("", ""))}), "a.zip", testMemberLimits)
 	},
 	"member-pdf-truncated": func(t *testing.T) ackRun {
-		pdf := writeFlatePDF(t, strings.Repeat("secret filler words ", 5000))
 		limits := testMemberLimits
-		limits.MaxArchiveFileSize = 4096
-		return walkMember(t, "dense.pdf", pdf, limits)
+		limits.MaxPDFPages = 1
+		return walkMember(t, "dense.pdf", densePDF(t), limits)
 	},
 }
 

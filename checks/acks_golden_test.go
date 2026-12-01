@@ -269,8 +269,9 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
-		limits.MaxArchiveFileSize = 10
-		return extractAcks(t, writeAckFile(t, "long.pdf", testkit.PDF("a text longer than ten bytes")), limits)
+		limits.MaxPDFPages, limits.MaxPDFFileSize = 1, 1<<20
+		text := strings.Repeat(strings.Repeat("\xd0", 20000)+") Tj (", 18) // em dashes: over 1 MiB of text
+		return extractAcks(t, writeAckFile(t, "long.pdf", testkit.PDF(text)), limits)
 	},
 
 	// The keyword check's own acknowledgements.

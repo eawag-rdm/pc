@@ -24,7 +24,7 @@ member-pdf-no-text	SkipPDFNoText	member	scan.pdf	828	0	0
 member-pdf-pages	SkipPDFPages	member	two.pdf	834	1	0
 member-pdf-timeout	SkipPDFTimeout	member	slow.pdf	584	0	0
 member-pdf-too-large	SkipPDFTooLarge	member	big.pdf	579	100	0
-member-pdf-truncated	SkipPDFTruncated	member	dense.pdf	fixture	500	4096
+member-pdf-truncated	SkipPDFTruncated	member	dense.pdf	fixture	1	1048576
 member-pdf-unparsable	SkipPDFUnparsable	member	bad.pdf	32	0	0
 member-pool	SkipPool	member	big.txt	900	3599	0
 member-size	SkipSize	member	dir/big.txt	1500	1000	0

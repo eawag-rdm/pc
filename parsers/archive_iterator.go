@@ -733,7 +733,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 // magic is sniffed from a small prefix BEFORE committing to the full member
 // read, so a binary member merely named .pdf costs at most pdfMagicWindow
 // decompressed bytes, like the generic sniff path. Extracted text is capped
-// at MaxArchiveFileSize; a per-archive wall-clock budget (MaxArchivePDFTime)
+// at PDFTextCap; a per-archive wall-clock budget (MaxArchivePDFTime)
 // bounds crafted many-PDF archives.
 //
 // consumed carries bytes already read from r (the caller's sniff). byName is
@@ -825,7 +825,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	limits := pdfLimits{
 		MaxFileBytes: w.lim.MaxPDFFileSize,
 		MaxPages:     w.lim.MaxPDFPages,
-		MaxTextBytes: w.lim.MaxArchiveFileSize,
+		MaxTextBytes: w.lim.PDFTextCap(),
 		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
 		// defaultPDFTimeout.

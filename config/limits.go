@@ -51,7 +51,8 @@ func (l Limits) SpoolBudget() int64 { return l.MaxMemory / 4 }
 // more than a third of it is skipped; an archived one reserves it for its text.
 func (l Limits) ContainerBudget() int64 { return l.MaxMemory / 4 }
 
-// PDFTextCap is what one PDF reserves per text copy: 1 MiB per allowed page.
+// PDFTextCap caps the text extracted from one PDF, and each copy of it the pool
+// reserves: 1 MiB per allowed page.
 func (l Limits) PDFTextCap() int64 { return int64(l.MaxPDFPages) << 20 }
 
 // PDFNeed is the pool reservation of one PDF: raw bytes plus pages, joined and lowercase text.

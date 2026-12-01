@@ -187,12 +187,12 @@ func totalTextLen(pages [][]byte) int {
 // so a large non-PDF named .pdf costs ~1 KiB of I/O here instead of a full
 // read that gets discarded.
 func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
-	// The effective PDF extraction bounds: the page knob, the shared
-	// per-member text cap, and the internal wall-time backstop.
+	// The effective PDF extraction bounds: the page knob, the text cap
+	// the pool reservation assumes, and the internal wall-time backstop.
 	limits := pdfLimits{
 		MaxFileBytes: al.MaxPDFFileSize,
 		MaxPages:     al.MaxPDFPages,
-		MaxTextBytes: al.MaxArchiveFileSize,
+		MaxTextBytes: al.PDFTextCap(),
 		Timeout:      defaultPDFTimeout,
 	}
 	readAck := func(err error) []Skip {
