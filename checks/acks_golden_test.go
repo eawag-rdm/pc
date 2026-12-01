@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,22 +50,23 @@ func skipsOnly(msgs []model.Message) []model.Message {
 
 // ackLimits are distinct small numbers, so every limit a sentence names shows
 // which field it came from.
-var ackLimits = parsers.ArchiveLimits{
-	MaxMemberSize:  1000,
-	MaxTotalMemory: 3000,
-	MaxMemberCount: 7,
-	MaxPDFPages:    5,
-	MaxPDFFileSize: 64 * 1024,
+var ackLimits = config.Limits{
+	MaxContentScanFileSize: 1 << 30,
+	MaxArchiveFileSize:     1000,
+	MaxTotalArchiveMemory:  3000,
+	MaxArchiveMemberCount:  7,
+	MaxPDFPages:            5,
+	MaxPDFFileSize:         64 * 1024,
 }
 
 // ackGeneral is ackLimits as a [general] section, for the producers that run a
 // whole check.
 func ackGeneral() *config.GeneralConfig {
 	return &config.GeneralConfig{
-		MaxContentScanFileSize: 1 << 30,
-		MaxArchiveFileSize:     ackLimits.MaxMemberSize,
-		MaxTotalArchiveMemory:  ackLimits.MaxTotalMemory,
-		MaxArchiveMemberCount:  ackLimits.MaxMemberCount,
+		MaxContentScanFileSize: ackLimits.MaxContentScanFileSize,
+		MaxArchiveFileSize:     ackLimits.MaxArchiveFileSize,
+		MaxTotalArchiveMemory:  ackLimits.MaxTotalArchiveMemory,
+		MaxArchiveMemberCount:  ackLimits.MaxArchiveMemberCount,
 		MaxPDFPages:            ackLimits.MaxPDFPages,
 		MaxPDFFileSize:         ackLimits.MaxPDFFileSize,
 	}
@@ -129,7 +129,7 @@ func allSkipKinds() []parsers.SkipKind {
 
 // extractAcks runs the top-level extraction both content checks share and
 // words what it could not read.
-func extractAcks(t *testing.T, file model.File, limits parsers.ArchiveLimits) ackRun {
+func extractAcks(t *testing.T, file model.File, limits config.Limits) ackRun {
 	t.Helper()
 	_, skips, ok := parsers.ExtractText(context.Background(), nil, file, limits)
 	if !ok {
@@ -174,7 +174,9 @@ func (ctxScanner) Scan(ctx context.Context, _ string) ([]secretFinding, error) {
 func secretsAcks(t *testing.T, files []model.File, maxFileSize, maxContentScan int64, scanErr error) ackRun {
 	t.Helper()
 	attrs := secretAttrs{binary: "unused", timeoutSeconds: 5, maxProcs: 1, maxFileSize: maxFileSize}
-	batch := &Batch{limits: ackLimits, maxContentScan: maxContentScan, run: testRun(t, newSpool())}
+	limits := ackLimits
+	limits.MaxContentScanFileSize = maxContentScan
+	batch := &Batch{limits: limits, run: testRun(t, newSpool())}
 	msgs := isFreeOfSecrets(context.Background(), model.Repository{Files: files}, failingScanner{scanErr}, attrs, batch, nil)
 	return ackRun{msgs: msgs}
 }
@@ -185,7 +187,7 @@ func secretsAcksUnwritable(t *testing.T, files []model.File) ackRun {
 	t.Helper()
 	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(t.TempDir(), "missing")})}
 	attrs := secretAttrs{timeoutSeconds: 5, maxProcs: 1}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, failingScanner{}, attrs, ackLimits, 1<<30, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, failingScanner{}, attrs, ackLimits, nil)
 	return ackRun{msgs: msgs}
 }
 
@@ -253,7 +255,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
-		limits.MaxMemberSize = 10
+		limits.MaxArchiveFileSize = 10
 		return extractAcks(t, writeAckFile(t, "long.pdf", testkit.PDF("a text longer than ten bytes")), limits)
 	},
 
@@ -338,7 +340,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		// timeoutSeconds is whole seconds, at least 1: this row takes a second.
 		file := writeAckFile(t, "a.txt", []byte("text\n"))
 		attrs := secretAttrs{binary: "unused", timeoutSeconds: 1, maxProcs: 1}
-		batch := &Batch{limits: ackLimits, maxContentScan: 1 << 30, run: testRun(t, newSpool())}
+		batch := &Batch{limits: ackLimits, run: testRun(t, newSpool())}
 		return ackRun{msgs: isFreeOfSecrets(context.Background(), model.Repository{Files: []model.File{file}}, ctxScanner{}, attrs, batch, nil)}
 	},
 	// What the parsers could not read, as the secrets check words it.
@@ -558,16 +560,5 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 		if len(rec.skips) != 0 {
 			t.Errorf("stopped %v: a shared walk hands the secrets scan %+v, want no binary skip", stopped, rec.skips)
 		}
-	}
-}
-
-// TestBudgetBytesSaturates: a memory limit near the int64 maximum must not
-// wrap the budget a note quotes negative.
-func TestBudgetBytesSaturates(t *testing.T) {
-	if got := budgetBytes(1 << 62); got != math.MaxInt64 {
-		t.Errorf("budgetBytes(1<<62) = %d, want MaxInt64", got)
-	}
-	if got := budgetBytes(1000); got != 4000 {
-		t.Errorf("budgetBytes(1000) = %d, want 4000", got)
 	}
 }

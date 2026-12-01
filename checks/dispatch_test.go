@@ -32,7 +32,7 @@ func planConfig(rules []config.RuleSpec) config.Config {
 
 // limitsOf is the archive limits Compile resolves for cfg; a cfg without
 // [general] gets the defaults.
-func limitsOf(cfg config.Config) parsers.ArchiveLimits {
+func limitsOf(cfg config.Config) config.Limits {
 	if cfg.General == nil {
 		return newPlan(&config.GeneralConfig{}).limits
 	}
@@ -41,8 +41,7 @@ func limitsOf(cfg config.Config) parsers.ArchiveLimits {
 
 // newBatch is the batch Compile gives every entry under general.
 func newBatch(general *config.GeneralConfig) *Batch {
-	p := newPlan(general)
-	return &Batch{limits: p.limits, maxContentScan: p.maxContentScan}
+	return &Batch{limits: newPlan(general).limits}
 }
 
 // withRequiredAnchors is cfg with a bare rule for every anchored check it
@@ -594,7 +593,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 func TestRefuseStreamListArchivesNothingScheduled(t *testing.T) {
 	general := &config.GeneralConfig{MaxContentScanFileSize: 1}
 
-	refusals, remaining := refuseStreamListArchives(context.Background(), general.EffectiveMaxContentScanFileSize(), nil, nil, []model.File{tarGzFixture(t)})
+	refusals, remaining := refuseStreamListArchives(context.Background(), general.Limits().MaxContentScanFileSize, nil, nil, []model.File{tarGzFixture(t)})
 
 	if len(refusals) != 0 {
 		t.Errorf("nothing was scheduled for the archive, so nothing is owed an acknowledgement, got: %v", refusals)
@@ -893,7 +892,7 @@ func TestFusedWalkTruncatedMemberListDropsNameChecks(t *testing.T) {
 	// A tar.gz listing stops on the member cap or on its decompressed-byte
 	// budget and cannot tell the two apart, so the acknowledgement names both
 	// causes with their configured numbers.
-	_, totalMemory, _ := cfg.General.ArchiveLimits()
+	totalMemory := cfg.General.Limits().MaxTotalArchiveMemory
 	want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", memberCap, totalMemory)
 	if skips[0].Content != want {
 		t.Errorf("the acknowledgement is\n %q\nwant %q", skips[0].Content, want)

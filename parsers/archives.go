@@ -7,30 +7,16 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"math"
 	"os"
 	"path"
 	"strings"
 	"sync/atomic"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 
 	"github.com/bodgit/sevenzip"
 )
-
-// walkByteBudget is the decompressed-byte budget of a tar.gz file-list walk.
-// It saturates: DeclaredSizeBudgetMultiple * maxTotalMemory wraps negative for
-// a huge configured budget, which would truncate every archive. Non-positive
-// input stays fail-closed.
-func walkByteBudget(maxTotalMemory int64) int64 {
-	if maxTotalMemory <= 0 {
-		return 0
-	}
-	if maxTotalMemory > math.MaxInt64/DeclaredSizeBudgetMultiple {
-		return math.MaxInt64
-	}
-	return DeclaredSizeBudgetMultiple * maxTotalMemory
-}
 
 // tarGzStreamOpens counts how often a gzip reader was built over a tar.gz
 // archive stream, in the file-list walk and in the content walk alike. Test
@@ -185,8 +171,8 @@ func readTarFileList(filePath string, archiveDisplayName string, maxMembers int)
 
 // readTarGzFileList reads the file list with archive display
 // name, bounded by maxMembers and by the same countingReader budget the content
-// walk uses (DeclaredSizeBudgetMultiple x maxTotalMemory).
-func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, maxTotalMemory int64) ([]model.File, bool, error) {
+// walk uses (config.Limits.DecompressionBudget).
+func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, budget int64) ([]model.File, bool, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, false, err
@@ -200,7 +186,7 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 	defer gzipReader.Close()
 	tarGzStreamOpens.Add(1)
 
-	counter := &countingReader{r: gzipReader, limit: walkByteBudget(maxTotalMemory)}
+	counter := &countingReader{r: gzipReader, limit: budget}
 	tarReader := tar.NewReader(counter)
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	var fileList []model.File
@@ -311,12 +297,11 @@ func IsStreamListArchive(filePath string) bool {
 	return archiveKindOf(filePath) == archiveTarGz
 }
 
-// ReadArchiveFileList lists an archive's members for the name checks.
-// maxMembers and maxTotalMemory come from config.GeneralConfig.ArchiveLimits
-// (the only defaulting site); non-positive limits fail closed, never
-// "unlimited". Every reader stops at maxMembers counting ALL entries
-// (directories included, unlike the content scan's unpack candidates), and
-// tar.gz additionally bounds decompressed bytes (tar.Next decompresses THROUGH
+// ReadArchiveFileList lists an archive's members for the name checks, under
+// lim; non-positive limits fail closed, never "unlimited". Every reader stops
+// at lim.MaxArchiveMemberCount counting ALL entries (directories included,
+// unlike the content scan's unpack candidates), and tar.gz additionally bounds
+// decompressed bytes by lim.DecompressionBudget (tar.Next decompresses THROUGH
 // member bodies, so a member cap alone never stops a gzip bomb).
 // truncated == true means a bound was busted and the list is nil: unlike the
 // content scan, which keeps the members it already scanned, this walk discards
@@ -327,7 +312,8 @@ func IsStreamListArchive(filePath string) bool {
 // one selector never sees two conventions. Every member is built by
 // model.NewMember, so the nameless member a crafted archive can hold is
 // listed with an empty Name and RelPath, never under the archive's own name.
-func ReadArchiveFileList(file model.File, maxMembers int, maxTotalMemory int64) ([]model.File, bool, error) {
+func ReadArchiveFileList(file model.File, lim config.Limits) ([]model.File, bool, error) {
+	maxMembers := lim.MaxArchiveMemberCount
 	// Use DisplayName for archive reference (CKAN resource name or filename)
 	archiveDisplayName := file.GetDisplayName()
 	if archiveDisplayName == "" {
@@ -342,7 +328,7 @@ func ReadArchiveFileList(file model.File, maxMembers int, maxTotalMemory int64) 
 	case archive7z:
 		return read7ZipFileList(file.Path, archiveDisplayName, maxMembers)
 	case archiveTarGz:
-		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, maxTotalMemory)
+		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, lim.DecompressionBudget())
 	default:
 		return []model.File{}, false, nil
 	}

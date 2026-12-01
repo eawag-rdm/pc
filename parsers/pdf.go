@@ -19,7 +19,7 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// pdfLimits bounds PDF text extraction. Like ArchiveLimits it fails closed:
+// pdfLimits bounds PDF text extraction. Like config.Limits it fails closed:
 // non-positive limits mean nothing is extracted.
 //
 // MaxFileBytes and MaxPages are ADMISSION gates, not truncation points: a

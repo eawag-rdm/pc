@@ -80,7 +80,7 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		applyRepo: func(_ context.Context, repository model.Repository, batch *Batch, _ *config.Selector) []model.Message {
-			return readMeContainsTOC(repository, names, batch.maxContentScan, batch.logger)
+			return readMeContainsTOC(repository, names, batch.limits.MaxContentScanFileSize, batch.logger)
 		},
 	}, nil
 }

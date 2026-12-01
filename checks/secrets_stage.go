@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
 )
@@ -322,8 +323,8 @@ type stagedFile struct {
 // workers of those phases, among themselves, and is held only to insert a
 // record: each record is then filled by the one worker that inserted it.
 type secretStage struct {
-	gates  []secretGate          // one per enabled secrets rule
-	limits parsers.ArchiveLimits // what the secrets side extracts under: a batch under others shares nothing
+	gates  []secretGate  // one per enabled secrets rule
+	limits config.Limits // what the secrets side extracts under: a batch under others shares nothing
 	// wantsAllMembers says every secrets rule's selector - also its member
 	// filter - is unfiltered: only then can a walk that yields every member
 	// stand for its own.

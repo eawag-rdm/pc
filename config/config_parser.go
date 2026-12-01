@@ -102,17 +102,12 @@ const (
 	defaultSummaryMinGroupSizeForTruncation = 3 // Minimum group size to trigger truncation
 )
 
-// Default archive-unpacking limits (see GeneralConfig.ArchiveLimits).
-const (
-	defaultMaxArchiveFileSize     = 10 * 1024 * 1024  // per archive member (bytes)
-	defaultMaxTotalArchiveMemory  = 100 * 1024 * 1024 // per archive (bytes)
-	defaultMaxArchiveMemberCount  = 1000              // unpack candidates per archive
-	defaultMaxContentScanFileSize = 20 * 1024 * 1024  // whole-file content scan gate (bytes)
-	defaultMaxPDFPages            = 10                // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
-	defaultMaxPDFFileSize         = 1024 * 1024       // PDF admission gate (bytes); larger PDFs are not read at all
-	defaultMaxCores               = 4                 // CPU cores pc may use; every pool and the leak scanner size from it
-)
+// defaultMaxCores is the CPU cores pc may use; every pool and the leak scanner
+// size from it.
+const defaultMaxCores = 4
 
+// GeneralConfig is [general] as configured: a size or count key left out is 0
+// here. The scan limits are read through Limits, which applies the defaults.
 type GeneralConfig struct {
 	MaxArchiveFileSize               int64  // Maximum size for individual files in archives (bytes)
 	MaxTotalArchiveMemory            int64  // Maximum total memory for archive processing (bytes)
@@ -126,8 +121,8 @@ type GeneralConfig struct {
 	SummaryMinGroupSizeForTruncation int    // Minimum group size to trigger truncation
 }
 
-// EffectiveMaxCores applies the documented default to non-positive values (same
-// convention as ArchiveLimits; 0 never means "every core"). It is a
+// EffectiveMaxCores applies the documented default to non-positive values
+// (same convention as Limits; 0 never means "every core"). It is a
 // CEILING, not a request: the caller clamps it to what the process may actually
 // run, so a config shared across machines never oversubscribes the small ones.
 func (g *GeneralConfig) EffectiveMaxCores() int {
@@ -135,56 +130,6 @@ func (g *GeneralConfig) EffectiveMaxCores() int {
 		return defaultMaxCores
 	}
 	return g.MaxCores
-}
-
-// EffectiveMaxPDFPages applies the documented default to non-positive values
-// (same convention as ArchiveLimits; 0 never means
-// unlimited).
-func (g *GeneralConfig) EffectiveMaxPDFPages() int {
-	if g.MaxPDFPages <= 0 {
-		return defaultMaxPDFPages
-	}
-	return g.MaxPDFPages
-}
-
-// EffectiveMaxPDFFileSize applies the documented default to non-positive
-// values (same convention as ArchiveLimits; 0 never means unlimited).
-func (g *GeneralConfig) EffectiveMaxPDFFileSize() int64 {
-	if g.MaxPDFFileSize <= 0 {
-		return defaultMaxPDFFileSize
-	}
-	return g.MaxPDFFileSize
-}
-
-// EffectiveMaxContentScanFileSize applies the documented default to
-// non-positive values (same convention as ArchiveLimits; 0 never means
-// "skip every file").
-func (g *GeneralConfig) EffectiveMaxContentScanFileSize() int64 {
-	if g.MaxContentScanFileSize <= 0 {
-		return defaultMaxContentScanFileSize
-	}
-	return g.MaxContentScanFileSize
-}
-
-// ArchiveLimits returns the effective per-archive unpacking limits, applying
-// the documented defaults to non-positive values. parseConfig sets the same
-// defaults first; this covers GeneralConfig values built in code that never
-// pass parseConfig, so 0 never means "unlimited". The MaxContentScanFileSize
-// whole-file gates are deliberately not part of these limits.
-func (g *GeneralConfig) ArchiveLimits() (memberSize int64, totalMemory int64, memberCount int) {
-	memberSize = g.MaxArchiveFileSize
-	if memberSize <= 0 {
-		memberSize = defaultMaxArchiveFileSize
-	}
-	totalMemory = g.MaxTotalArchiveMemory
-	if totalMemory <= 0 {
-		totalMemory = defaultMaxTotalArchiveMemory
-	}
-	memberCount = g.MaxArchiveMemberCount
-	if memberCount <= 0 {
-		memberCount = defaultMaxArchiveMemberCount
-	}
-	return memberSize, totalMemory, memberCount
 }
 
 // Default values for the [server] section.
@@ -280,12 +225,6 @@ func parseConfig(filename string) (*Config, error) {
 
 	c := &Config{
 		General: &GeneralConfig{
-			MaxArchiveFileSize:               defaultMaxArchiveFileSize,
-			MaxTotalArchiveMemory:            defaultMaxTotalArchiveMemory,
-			MaxArchiveMemberCount:            defaultMaxArchiveMemberCount,
-			MaxPDFPages:                      defaultMaxPDFPages,
-			MaxPDFFileSize:                   defaultMaxPDFFileSize,
-			MaxContentScanFileSize:           defaultMaxContentScanFileSize,
 			MaxCores:                         defaultMaxCores,
 			SummaryIntroText:                 defaultSummaryIntroText,
 			SummaryMaxIssuesBeforeTruncation: defaultSummaryMaxIssuesBeforeTruncation,

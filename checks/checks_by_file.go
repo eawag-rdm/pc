@@ -414,8 +414,8 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 
 	// The acquisition reads its bounds from the batch: they belong to the whole
 	// (check, scope) entry, not to whichever rule happens to be first.
-	if fileInfo.Size() > batch.maxContentScan {
-		return append(messages, oversizeSkip(file, "archive", fileInfo.Size(), batch.maxContentScan))
+	if fileInfo.Size() > batch.limits.MaxContentScanFileSize {
+		return append(messages, oversizeSkip(file, "archive", fileInfo.Size(), batch.limits.MaxContentScanFileSize))
 	}
 
 	// The run's secrets scan, when it shares this walk, stages every member the
@@ -556,11 +556,11 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	// still content-sniffs it (mislabelled text is scanned, a bare .gz acks as
 	// binary). A bare .gz is no format the archive pass takes, so it is
 	// acknowledged here.
-	if fileInfo.Size() > batch.maxContentScan {
+	if fileInfo.Size() > batch.limits.MaxContentScanFileSize {
 		if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
-		return append(messages, oversizeSkip(file, "file", fileInfo.Size(), batch.maxContentScan))
+		return append(messages, oversizeSkip(file, "file", fileInfo.Size(), batch.limits.MaxContentScanFileSize))
 	}
 
 	// Top-level OOXML and PDF containers are scanned through their extracted
@@ -677,19 +677,6 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 		messages = append(messages, fileReadSkip(file, err)...)
 	}
 	return messages
-}
-
-// archiveLimits packs the config-derived effective limits into the parsers
-// struct the archive walk takes.
-func archiveLimits(general *config.GeneralConfig) parsers.ArchiveLimits {
-	memberSize, totalMemory, memberCount := general.ArchiveLimits()
-	return parsers.ArchiveLimits{
-		MaxMemberSize:  memberSize,
-		MaxTotalMemory: totalMemory,
-		MaxMemberCount: memberCount,
-		MaxPDFPages:    general.EffectiveMaxPDFPages(),
-		MaxPDFFileSize: general.EffectiveMaxPDFFileSize(),
-	}
 }
 
 // lowerAll lowercases each body entry once so every keyword set scans the

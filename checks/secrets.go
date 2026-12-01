@@ -167,7 +167,7 @@ func isFreeOfSecrets(ctx context.Context, repo model.Repository, scanner secretS
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
 	in := scanInput{run: batch.run, logger: batch.logger}
-	return runSecretsScan(ctx, &in, repo, scanner, attrs, batch.limits, batch.maxContentScan, memberFilter)
+	return runSecretsScan(ctx, &in, repo, scanner, attrs, batch.limits, memberFilter)
 }
 
 // secretSizeLimit is the size a file the secrets scan reads may have: the
@@ -181,7 +181,7 @@ func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in.
-func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits parsers.ArchiveLimits, maxContentScan int64, memberFilter *config.Selector) []model.Message {
+func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	var messages []model.Message
 
 	// The files the scan reads: oversized ones are acknowledged in one
@@ -190,7 +190,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 	//
 	// The size limit is measured on the archive CONTAINER as on any other file,
 	// before anything is extracted from it.
-	sizeLimit, limitName := secretSizeLimit(attrs, maxContentScan)
+	sizeLimit, limitName := secretSizeLimit(attrs, limits.MaxContentScanFileSize)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
 	oversized := 0
@@ -313,7 +313,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 // extraction notes are dropped: they speak of a scan that never happened. Once
 // the spool has failed, a file named like a pdf/xlsx/docx is counted without
 // being extracted.
-func stageFile(ctx context.Context, in *scanInput, i int, limits parsers.ArchiveLimits) []model.Message {
+func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
@@ -362,7 +362,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits parsers.Archive
 // the walk. nil means "no filter, admit every member" - a convenience for
 // callers that have no lists to honour; production callers pass the selector
 // the top-level files were narrowed with.
-func walkArchive(ctx context.Context, in *scanInput, i int, limits parsers.ArchiveLimits, memberFilter *config.Selector) []model.Message {
+func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	archive := in.files[i]
 	var rec stagedFile
 	if in.run.spool.failed() {

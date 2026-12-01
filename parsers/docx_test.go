@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
@@ -49,7 +50,7 @@ func docxRels(rels string) string {
 
 // readDOCXBytes is readDOCX on in-memory data, for tests that expect every
 // part to be read: an incomplete result fails the test.
-func readDOCXBytes(t testing.TB, data []byte, limits ArchiveLimits) ([][]byte, bool, error) {
+func readDOCXBytes(t testing.TB, data []byte, limits ooxmlLimits) ([][]byte, bool, error) {
 	t.Helper()
 	content, truncated, incomplete, err := readDOCX(bytes.NewReader(data), int64(len(data)), limits)
 	if incomplete {
@@ -221,7 +222,7 @@ func TestReadDOCXCapAcrossParts(t *testing.T) {
 	)
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	assert.NoError(t, err)
-	content, truncated, _, err := readDOCXZip(zr, ArchiveLimits{MaxMemberSize: 9})
+	content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxPartBytes: 9})
 	assert.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Equal(t, [][]byte{[]byte("aaaa")}, content)
@@ -365,7 +366,7 @@ func TestReadDOCXTextCap(t *testing.T) {
 			zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 			assert.NoError(t, err)
 
-			content, truncated, _, err := readDOCXZip(zr, ArchiveLimits{MaxMemberSize: tt.textCap})
+			content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxPartBytes: tt.textCap})
 			assert.NoError(t, err)
 			assert.True(t, truncated)
 			got := make([]string, len(content))
@@ -405,7 +406,7 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"dup.docx", string(testkit.Zip(t, doc, doc))}}...)
 
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		WalkRequest{Limits: ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024, MaxMemberCount: 1000}})
+		WalkRequest{Limits: config.Limits{MaxArchiveFileSize: 10 * 1024 * 1024, MaxTotalArchiveMemory: 100 * 1024 * 1024, MaxArchiveMemberCount: 1000}})
 	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
 	skips := nfi.skips
 	if assert.Len(t, skips, 1) {

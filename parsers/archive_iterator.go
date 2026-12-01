@@ -20,17 +20,6 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// ArchiveLimits carries the effective per-archive unpacking limits (derive via
-// config.GeneralConfig.ArchiveLimits). The walk applies them verbatim and
-// fails closed: a non-positive limit means nothing qualifies, never "unlimited".
-type ArchiveLimits struct {
-	MaxMemberSize  int64 // per-member size ceiling (bytes)
-	MaxTotalMemory int64 // per-archive decompressed-content budget (bytes)
-	MaxMemberCount int   // unpack-candidate ceiling (stored here; enforced from C4)
-	MaxPDFPages    int   // page ceiling per PDF member; over it the member is skipped whole (0 = PDF members skipped)
-	MaxPDFFileSize int64 // PDF member admission gate (bytes); over it the member is not read
-}
-
 // Member is one scannable archive member as WalkArchive hands it over.
 type Member struct {
 	Name    string
@@ -43,11 +32,6 @@ type Member struct {
 	// over, the member's own included.
 	Skips int
 }
-
-// DeclaredSizeBudgetMultiple bounds per-archive decompression work relative to
-// maxTotalMemory: the 7z declared-size gate, the tar.gz walk cap and the OOXML
-// member budget.
-const DeclaredSizeBudgetMultiple = 4
 
 // ooxmlEntryCharge is the floor charged per inner OOXML entry: an entry costs
 // work even when it declares almost nothing.
@@ -76,7 +60,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // WalkRequest says what one archive walk delivers, and to whom: the bounds it
 // reads under, the members it hands over, and the name list it fills.
 type WalkRequest struct {
-	Limits ArchiveLimits
+	Limits config.Limits
 
 	// Admit decides which members are admitted for content scanning; nil is
 	// the single form of "unfiltered", and a selector holding no pattern is
@@ -112,7 +96,7 @@ type walker struct {
 	ctx     context.Context
 	logger  *model.Logger // the run's diagnostics
 	archive model.File    // as collected; the walk's diagnostics name it
-	lim     ArchiveLimits
+	lim     config.Limits
 	yield   func(Member) bool
 	stop    bool // yield returned false, or a cancelled ctx was seen
 
@@ -125,7 +109,7 @@ type walker struct {
 	scratch  config.Scratch
 	baseName bool
 
-	used       int64 // content charged against lim.MaxTotalMemory
+	used       int64 // content charged against lim.MaxTotalArchiveMemory
 	candidates int   // tar family: unpack candidates (regular, size > 0, admitted) so far
 
 	// PDF members: the per-archive wall-clock budget spent so far, which
@@ -135,7 +119,7 @@ type walker struct {
 	pdfAck  bool
 
 	// ooxmlCharged sums the charges (inner declared sizes plus the per-entry
-	// floor) of OOXML members parsed so far, bounded by walkByteBudget;
+	// floor) of OOXML members parsed so far, bounded by the decompression budget;
 	// ooxmlAck: its one ack is out and later OOXML members are dropped.
 	ooxmlCharged int64
 	ooxmlAck     bool
@@ -178,8 +162,8 @@ func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool
 			return
 		}
 		defer r.Close()
-		if !passes7zDeclaredSizeGate(r.File, w.lim.MaxTotalMemory) {
-			w.skipArchive(SkipDeclaredSize, w.lim.MaxTotalMemory)
+		if budget := w.lim.DecompressionBudget(); !passes7zDeclaredSizeGate(r.File, budget) {
+			w.skipArchive(SkipDeclaredSize, budget)
 			return
 		}
 		walkIndexed(w, r.File, sevenZipMeta)
@@ -274,10 +258,10 @@ func (w *walker) gate(name string, size uint64) bool {
 	switch {
 	case name == "":
 		w.skipMember(SkipNameless, "", declared, 0)
-	case w.lim.MaxMemberSize <= 0 || size > uint64(w.lim.MaxMemberSize):
-		w.skipMember(SkipSize, name, declared, w.lim.MaxMemberSize)
-	case w.used+declared > w.lim.MaxTotalMemory:
-		w.skipMember(SkipMemory, name, declared, w.lim.MaxTotalMemory)
+	case w.lim.MaxArchiveFileSize <= 0 || size > uint64(w.lim.MaxArchiveFileSize):
+		w.skipMember(SkipSize, name, declared, w.lim.MaxArchiveFileSize)
+	case w.used+declared > w.lim.MaxTotalArchiveMemory:
+		w.skipMember(SkipMemory, name, declared, w.lim.MaxTotalArchiveMemory)
 	default:
 		return true
 	}
@@ -314,7 +298,7 @@ func (w *walker) tar(gz bool, names *model.ArchiveNameCollector) {
 		}
 		defer gzipReader.Close()
 		tarGzStreamOpens.Add(1)
-		w.counter = &countingReader{r: gzipReader, limit: walkByteBudget(w.lim.MaxTotalMemory)}
+		w.counter = &countingReader{r: gzipReader, limit: w.lim.DecompressionBudget()}
 		stream = w.counter
 		if names != nil && names.BeginFill() {
 			w.names = names
@@ -335,7 +319,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		if err != nil {
 			switch {
 			case errors.Is(err, errWalkCapExceeded):
-				w.skipArchive(SkipWalkCap, w.lim.MaxTotalMemory)
+				w.skipArchive(SkipWalkCap, w.counter.limit)
 			case errors.Is(err, io.EOF):
 				// The end of the archive alone finishes a claimed fill; every
 				// other exit leaves a partial list, never finished, which
@@ -369,7 +353,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		// Subtraction, not addition: a PAX header size of MaxInt64 wraps the sum
 		// negative and would slip past the stop.
 		if w.counter != nil && header.Size > w.counter.limit-w.counter.count {
-			w.skipArchive(SkipWalkCap, w.lim.MaxTotalMemory)
+			w.skipArchive(SkipWalkCap, w.counter.limit)
 			return
 		}
 
@@ -381,8 +365,8 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		// Candidates count toward the member limit whether or not they end up
 		// size- or memory-skipped; members already yielded stay scanned.
 		w.candidates++
-		if w.candidates > w.lim.MaxMemberCount {
-			w.skipArchive(SkipMemberCount, int64(w.lim.MaxMemberCount))
+		if w.candidates > w.lim.MaxArchiveMemberCount {
+			w.skipArchive(SkipMemberCount, int64(w.lim.MaxArchiveMemberCount))
 			return
 		}
 		// Truncated members yield their truncated content (tar errors are
@@ -416,8 +400,8 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 		if size == 0 || strings.HasSuffix(name, "/") || !w.admitMember(name) {
 			continue
 		}
-		if count++; count > w.lim.MaxMemberCount {
-			w.skipArchive(SkipMemberCount, int64(w.lim.MaxMemberCount))
+		if count++; count > w.lim.MaxArchiveMemberCount {
+			w.skipArchive(SkipMemberCount, int64(w.lim.MaxArchiveMemberCount))
 			return
 		}
 	}
@@ -446,9 +430,10 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 // skipped members still cost transit CPU for later members in the same folder,
 // so the summed declared sizes are the honest bound on decompression work.
 // O(entries) field reads, zero decompression; the running sum rejects early
-// and saturates so crafted huge headers cannot wrap it.
-func passes7zDeclaredSizeGate(files []*sevenzip.File, maxTotalMemory int64) bool {
-	limit := uint64(DeclaredSizeBudgetMultiple) * uint64(maxTotalMemory)
+// and saturates so crafted huge headers cannot wrap it. budget is
+// config.Limits.DecompressionBudget.
+func passes7zDeclaredSizeGate(files []*sevenzip.File, budget int64) bool {
+	limit := uint64(budget)
 	var sum uint64
 	for _, f := range files {
 		s := f.UncompressedSize
@@ -552,9 +537,9 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
 
-	limits := ArchiveLimits{
-		MaxMemberSize:  min(w.lim.MaxMemberSize, w.lim.MaxTotalMemory-w.used),
-		MaxTotalMemory: w.lim.MaxTotalMemory,
+	limits := ooxmlLimits{
+		MaxPartBytes:  min(w.lim.MaxArchiveFileSize, w.lim.MaxTotalArchiveMemory-w.used),
+		MaxTotalBytes: w.lim.MaxTotalArchiveMemory,
 	}
 	var content [][]byte
 	var truncated, incomplete bool
@@ -567,10 +552,11 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		charge := declaredPart + int64(len(zr.File))*ooxmlEntryCharge
 		// Sticky: once acknowledged, no later OOXML member is parsed. The
 		// charged total never exceeds the budget, so the subtraction cannot wrap.
-		if w.ooxmlAck || charge > walkByteBudget(w.lim.MaxTotalMemory)-w.ooxmlCharged {
+		budget := w.lim.DecompressionBudget()
+		if w.ooxmlAck || charge > budget-w.ooxmlCharged {
 			if !w.ooxmlAck {
 				w.ooxmlAck = true
-				w.skipArchive(SkipOOXMLBudget, w.lim.MaxTotalMemory)
+				w.skipArchive(SkipOOXMLBudget, budget)
 			}
 			return
 		}
@@ -609,7 +595,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		return
 	}
 	if truncated {
-		w.skipMember(SkipTextTruncated, name, declared, limits.MaxMemberSize)
+		w.skipMember(SkipTextTruncated, name, declared, limits.MaxPartBytes)
 	}
 	w.emit(name, text, true)
 }
@@ -702,7 +688,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	limits := pdfLimits{
 		MaxFileBytes: w.lim.MaxPDFFileSize,
 		MaxPages:     w.lim.MaxPDFPages,
-		MaxTextBytes: min(w.lim.MaxMemberSize, w.lim.MaxTotalMemory-w.used),
+		MaxTextBytes: min(w.lim.MaxArchiveFileSize, w.lim.MaxTotalArchiveMemory-w.used),
 		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
 		// defaultPDFTimeout.

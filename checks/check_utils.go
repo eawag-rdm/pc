@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"slices"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
 )
@@ -257,7 +258,7 @@ func refuseStreamListArchives(ctx context.Context, limit int64, listEntries, mem
 	return refusals, remaining
 }
 
-func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagSink, lim parsers.ArchiveLimits, entries []PlanEntry, files []model.File) []model.Message {
+func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, files []model.File) []model.Message {
 	// No file-list entries: nothing consumes a listing, so skip it. This drops the
 	// pass's side effects for these archives - pdf_files member rows, the walk-cap
 	// skip message, the reader-error warning - accepted: nothing was scheduled.
@@ -288,7 +289,7 @@ func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagS
 // ReadArchiveFileList parses untrusted archive bytes, and on the parallel path
 // this function runs in a bare worker goroutine where an unrecovered panic
 // would kill the process.
-func processArchiveFileList(ctx context.Context, sink *diagSink, lim parsers.ArchiveLimits, entries []PlanEntry, archiveFile model.File) []model.Message {
+func processArchiveFileList(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, archiveFile model.File) []model.Message {
 	messages, panicked := safeRun(sink, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []model.Message {
 		return archiveFileListChecks(ctx, sink, lim, entries, archiveFile)
 	})
@@ -317,18 +318,17 @@ func archivePanicSkips(archiveFile model.File, entryLists ...[]PlanEntry) []mode
 	return skips
 }
 
-func archiveFileListChecks(ctx context.Context, sink *diagSink, lim parsers.ArchiveLimits, entries []PlanEntry, archiveFile model.File) []model.Message {
+func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, archiveFile model.File) []model.Message {
 	var messages []model.Message
 
-	maxMembers, maxTotalMemory := lim.MaxMemberCount, lim.MaxTotalMemory
-	fileList, truncated, err := parsers.ReadArchiveFileList(archiveFile, maxMembers, maxTotalMemory)
+	fileList, truncated, err := parsers.ReadArchiveFileList(archiveFile, lim)
 	if err != nil {
 		sink.logger.FileWarningOf(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err))
 	}
 	if truncated {
 		// The list is partial by construction: run no checks on it.
-		return append(messages, archiveWalkSkipMessage(archiveFile, maxMembers, maxTotalMemory))
+		return append(messages, archiveWalkSkipMessage(archiveFile, lim.MaxArchiveMemberCount, lim.MaxTotalArchiveMemory))
 	}
 	return archiveFileListMemberChecks(ctx, sink, entries, archiveFile, fileList)
 }
@@ -389,7 +389,7 @@ func archiveFileListMemberChecks(ctx context.Context, sink *diagSink, entries []
 // the member rule's own selector, so nothing observable here is reportable
 // (newRuleReport). The stream-list archives it hands over to the fused walk DO
 // fold marks - of the file-list scope, whose checks that walk runs too.
-func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, lim parsers.ArchiveLimits, listEntries, memberEntries []PlanEntry, files []model.File) []model.Message {
+func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, lim config.Limits, listEntries, memberEntries []PlanEntry, files []model.File) []model.Message {
 	// Filter to only archive files the walk can open (a bare .gz is none). The
 	// stream-list ones skip this phase's
 	// selection - one routine owns both halves of them and matches the container
@@ -428,7 +428,7 @@ func applyChecksFilteredByFileOnArchive(ctx context.Context, sink *diagSink, lim
 // member-name checks of these archives therefore run from the member phase - a
 // narrow exception to the phase split, because the walk that scans their
 // content is also the only affordable way to list them.
-func streamListRun(sink *diagSink, lim parsers.ArchiveLimits, listEntries, memberEntries []PlanEntry) func(context.Context, model.File) []model.Message {
+func streamListRun(sink *diagSink, lim config.Limits, listEntries, memberEntries []PlanEntry) func(context.Context, model.File) []model.Message {
 	return func(ctx context.Context, archiveFile model.File) []model.Message {
 		// The whole body runs under ONE guard (not just the check invocations):
 		// it walks untrusted archive bytes on a bare worker goroutine, where an
@@ -456,7 +456,7 @@ func streamListRun(sink *diagSink, lim parsers.ArchiveLimits, listEntries, membe
 // - the plain file-list walk runs here instead, exactly as it would have in its
 // own pass, and owns whatever findings, acknowledgement or diagnostic that
 // archive has coming.
-func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim parsers.ArchiveLimits, listEntries, memberEntries []PlanEntry, archiveFile model.File) []model.Message {
+func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Limits, listEntries, memberEntries []PlanEntry, archiveFile model.File) []model.Message {
 	scratch := newMatchScratch(memberEntries, nil)
 	matched := scratch.match(memberEntries, archiveFile)
 	if len(matched) == 0 {
@@ -473,7 +473,7 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim parsers.Ar
 	// Its cap is the plan's member cap, the walk's own, so the two bounds
 	// cannot drift apart - they count different things, headers against unpack
 	// candidates, which is why either can bust while the other holds.
-	maxMembers := lim.MaxMemberCount
+	maxMembers := lim.MaxArchiveMemberCount
 	var collector *model.ArchiveNameCollector
 	handed := archiveFile
 	if len(matched) == 1 && len(listEntries) > 0 {
@@ -630,7 +630,7 @@ func applyAllChecks(ctx context.Context, logger *model.Logger, plan *Plan, files
 
 	// The archives the two archive passes may not open, taken away from them
 	// once: both have to refuse the same ones, and one message stands for both.
-	refusals, remaining := refuseStreamListArchives(ctx, plan.maxContentScan, listChecks, memberChecks, files)
+	refusals, remaining := refuseStreamListArchives(ctx, plan.limits.MaxContentScanFileSize, listChecks, memberChecks, files)
 
 	// Progress counters, counted only when someone listens. Total is completed
 	// by begin below: the file phase's term counts WORK ITEMS (one per file)

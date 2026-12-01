@@ -10,7 +10,6 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 )
 
 // PlanEntry pairs one check with bound rules: in the Plan, every rule of that
@@ -64,10 +63,9 @@ func (e PlanEntry) pairScansDiffer(a, b int) bool {
 type Plan struct {
 	scopes [numScopes][]PlanEntry
 
-	// limits and maxContentScan are the effective scan bounds, resolved once
-	// from [general] by Compile; every batch of the plan carries the same.
-	limits         parsers.ArchiveLimits
-	maxContentScan int64
+	// limits are the scan limits, resolved once from [general] by Compile;
+	// every batch of the plan carries the same.
+	limits config.Limits
 
 	// rules is each enabled declared rule's own data, by rule name.
 	rules map[string]RuleInfo
@@ -89,9 +87,9 @@ func NewPlan(entries map[Scope][]PlanEntry) *Plan {
 	return plan
 }
 
-// newPlan returns an empty plan with the scan bounds of general resolved.
+// newPlan returns an empty plan with the scan limits of general resolved.
 func newPlan(general *config.GeneralConfig) *Plan {
-	return &Plan{limits: archiveLimits(general), maxContentScan: general.EffectiveMaxContentScanFileSize()}
+	return &Plan{limits: general.Limits()}
 }
 
 // add files one bound rule under its check, keeping one entry per check so the
@@ -108,7 +106,7 @@ func (p *Plan) add(scope Scope, ct CheckType, rule *BoundRule) {
 	owned := ct
 	p.scopes[scope] = append(entries, PlanEntry{
 		Def:   &owned,
-		Batch: &Batch{limits: p.limits, maxContentScan: p.maxContentScan},
+		Batch: &Batch{limits: p.limits},
 		Rules: []*BoundRule{rule},
 	})
 }
@@ -162,9 +160,8 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 	if reg.len() == 0 {
 		return nil, errors.New("check registry has no definitions (an empty plan would report every package clean)")
 	}
-	// [general] carries the scan bounds every acquisition reads. A fabricated
-	// zero value would silently mean "scan nothing" (MaxContentScan 0), so a
-	// missing section is a load error, not a default.
+	// [general] carries the scan bounds every acquisition reads, so a missing
+	// section is a load error, not a fabricated default.
 	if cfg.General == nil {
 		return nil, errors.New("config section [general] is required (it carries the scan and memory limits)")
 	}

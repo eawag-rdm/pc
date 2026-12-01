@@ -11,7 +11,6 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 )
 
 // Scope names one of the four dispatch phases. Three of them are not
@@ -106,11 +105,10 @@ type CheckType struct {
 // holds is a property of the acquisition, which happens once per (file, check),
 // not once per rule.
 type Batch struct {
-	// limits and maxContentScan are the effective scan bounds, resolved once at
-	// load. The acquisition reads them here rather than from [general] at scan
-	// time, so per-rule overrides later are a config-surface change only.
-	limits         parsers.ArchiveLimits
-	maxContentScan int64
+	// limits are the scan limits, resolved once at load. The acquisition
+	// reads them here rather than from [general] at scan time, so per-rule
+	// overrides later are a config-surface change only.
+	limits config.Limits
 
 	// admit is the member admission filter an archive-member acquisition runs in
 	// front of the per-rule gates: the single member rule's own member selector -

@@ -5,13 +5,13 @@
 # word them.
 archive-corrupt	SkipCorrupt	archive		0	0	0
 archive-damaged	SkipDamaged	archive		0	0	0
-archive-declared-size	SkipDeclaredSize	archive		0	20	0
+archive-declared-size	SkipDeclaredSize	archive		0	80	0
 archive-member-count	SkipMemberCount	archive		0	7	0
-archive-ooxml-budget	SkipOOXMLBudget	archive		0	3500	0
+archive-ooxml-budget	SkipOOXMLBudget	archive		0	14000	0
 archive-pdf-engine	SkipPDFEngine	archive		0	0	0
 archive-pdf-time	SkipPDFTime	archive		0	0	0
 archive-unreadable	SkipUnreadable	archive		0	0	0
-archive-walk-cap	SkipWalkCap	archive		0	3000	0
+archive-walk-cap	SkipWalkCap	archive		0	12000	0
 member-binary	SkipBinary	member	raw/blob.bin	6	0	0
 member-memory	SkipMemory	member	d.txt	900	3000	0
 member-nameless	SkipNameless	member		16	0	0

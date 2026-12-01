@@ -44,7 +44,7 @@ func BenchmarkReadDOCX(b *testing.B) {
 	data := testkit.Zip(b,
 		testkit.Member{docxDocPart, docxBody(body.String())},
 		testkit.Member{docxRelsPart, docxRels(rels.String())})
-	limits := ArchiveLimits{MaxMemberSize: 100 * 1024 * 1024, MaxTotalMemory: 1024 * 1024 * 1024}
+	limits := ooxmlLimits{MaxPartBytes: 100 * 1024 * 1024, MaxTotalBytes: 1024 * 1024 * 1024}
 
 	b.ReportAllocs()
 	b.ResetTimer()

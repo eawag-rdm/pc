@@ -26,7 +26,7 @@ var bufferPool = sync.Pool{
 
 // readXLSX extracts per-sheet text from an xlsx container. The declared-size
 // gate runs before any parsing; the text this function returns stops at
-// limits.MaxMemberSize, keeping the byte prefix of the crossing cell that
+// limits.MaxPartBytes, keeping the byte prefix of the crossing cell that
 // fits (truncated = true, the partial content is still returned for
 // scanning).
 //
@@ -35,13 +35,13 @@ var bufferPool = sync.Pool{
 // Decompression stops once the workbook reads more than its parts declare,
 // and at most one sheet per zip entry is opened (truncated = true). Memory
 // and time are therefore bounded by the declared sizes the gate admits, that
-// is by MaxTotalMemory, not by the size of the file.
+// is by MaxTotalBytes, not by the size of the file.
 // A row or sheet the library reports as unparseable yields no cells;
 // incomplete = true reports it and reading continues. Errors the library
 // swallows inside a sheet (malformed XML, a failed read between rows) still
 // end that sheet without a signal. A transient read error (see
 // IsTransientReadError) is returned as err instead.
-func readXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
+func readXLSX(r io.ReaderAt, size int64, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	zr, err := ooxmlZipReader(r, size, limits)
 	if err != nil {
 		return nil, false, false, err
@@ -51,8 +51,8 @@ func readXLSX(r io.ReaderAt, size int64, limits ArchiveLimits) (content [][]byte
 
 // readXLSXZip is readXLSX after the declared-size gate, so the archive
 // iterator can reuse the container it opened for its own budget.
-func readXLSXZip(zr *zip.Reader, limits ArchiveLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
-	if err := checkSharedStringsCount(zr, limits.MaxTotalMemory); err != nil {
+func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
+	if err := checkSharedStringsCount(zr, limits.MaxTotalBytes); err != nil {
 		return nil, false, false, err
 	}
 	budget := installReadBudget(zr, declaredTotal(zr))
@@ -64,7 +64,7 @@ func readXLSXZip(zr *zip.Reader, limits ArchiveLimits) (content [][]byte, trunca
 	// whose only exit is draining its channel to EOF. Never break out of the
 	// row loop - on cap hit we stop APPENDING but keep DRAINING the current
 	// sheet (bounded by the per-entry gate), and open no further sheets.
-	textCap := limits.MaxMemberSize
+	textCap := limits.MaxPartBytes
 	var total int64
 	var opened int
 
@@ -194,7 +194,7 @@ func checkSharedStringsCount(zr *zip.Reader, maxMemory int64) error {
 }
 
 // declaredTotal sums the declared uncompressed sizes of all entries; the
-// declared-size gate already bounds the sum by MaxTotalMemory.
+// declared-size gate already bounds the sum by MaxTotalBytes.
 func declaredTotal(zr *zip.Reader) int64 {
 	var sum uint64
 	for _, f := range zr.File {
@@ -285,7 +285,7 @@ func (r *pooledFlateReader) Close() error {
 
 // readXLSXFile is the path-based wrapper around readXLSX; the *os.File keeps
 // the container streaming from disk exactly as before.
-func readXLSXFile(file model.File, limits ArchiveLimits) ([][]byte, bool, bool, error) {
+func readXLSXFile(file model.File, limits ooxmlLimits) ([][]byte, bool, bool, error) {
 	f, err := os.Open(file.Path)
 	if err != nil {
 		return nil, false, false, err

@@ -2,9 +2,9 @@ package checks
 
 import (
 	"fmt"
-	"math"
 	"strings"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
 )
@@ -58,8 +58,6 @@ func ackText(noun string, s parsers.Skip) string {
 	incomplete := func(part string) string {
 		return strings.ToUpper(noun[:1]) + noun[1:] + " of " + of + " incomplete: parts of the " + part + " could not be read; scanned the rest."
 	}
-	budget := parsers.DeclaredSizeBudgetMultiple
-
 	switch s.Kind {
 	case parsers.SkipUnreadable:
 		return skipped(what + " could not be read.")
@@ -74,7 +72,7 @@ func ackText(noun string, s parsers.Skip) string {
 	case parsers.SkipWalkCap:
 		return stopped("decompressed data " + walkBudget(s.Limit) + "; members after that point were not scanned.")
 	case parsers.SkipOOXMLBudget:
-		return fmt.Sprintf("Stopped %s of OOXML members in archive: they exceed their budget of %d bytes (%dx the total archive memory limit); the remaining OOXML members were not scanned.", noun, budgetBytes(s.Limit), budget)
+		return fmt.Sprintf("Stopped %s of OOXML members in archive: they exceed their budget of %d bytes (%dx the total archive memory limit); the remaining OOXML members were not scanned.", noun, s.Limit, config.DecompressionBudgetFactor)
 	case parsers.SkipMemberCount:
 		// The maximum, not the count: for the tar family the exact total is
 		// unknowable without decompressing the whole stream.
@@ -123,18 +121,10 @@ func ackText(noun string, s parsers.Skip) string {
 }
 
 // walkBudget words what bounds the decompression of one archive, the same for
-// every format: the declared sizes of a 7z, the data a tar.gz unpacks.
-func walkBudget(memoryLimit int64) string {
-	return fmt.Sprintf("exceeds the archive's decompression budget of %d bytes (%dx the total archive memory limit)", budgetBytes(memoryLimit), parsers.DeclaredSizeBudgetMultiple)
-}
-
-// budgetBytes is a per-archive budget in bytes: DeclaredSizeBudgetMultiple
-// times the total archive memory limit, saturated as the walk saturates it.
-func budgetBytes(memoryLimit int64) int64 {
-	if memoryLimit > math.MaxInt64/parsers.DeclaredSizeBudgetMultiple {
-		return math.MaxInt64
-	}
-	return parsers.DeclaredSizeBudgetMultiple * memoryLimit
+// every format: the declared sizes of a 7z, the data a tar.gz unpacks. budget
+// is config.Limits.DecompressionBudget, as the skip carries it.
+func walkBudget(budget int64) string {
+	return fmt.Sprintf("exceeds the archive's decompression budget of %d bytes (%dx the total archive memory limit)", budget, config.DecompressionBudgetFactor)
 }
 
 // The check names of the skips no check reports: the engine's, about an

@@ -18,15 +18,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-var testMemberLimits = ArchiveLimits{
-	MaxMemberSize:  10 * 1024 * 1024,
-	MaxTotalMemory: 100 * 1024 * 1024,
-	MaxMemberCount: 1000,
-	MaxPDFPages:    500,
-	MaxPDFFileSize: 5 * 1024 * 1024,
+var testMemberLimits = config.Limits{
+	MaxArchiveFileSize:    10 * 1024 * 1024,
+	MaxTotalArchiveMemory: 100 * 1024 * 1024,
+	MaxArchiveMemberCount: 1000,
+	MaxPDFPages:           500,
+	MaxPDFFileSize:        5 * 1024 * 1024,
 }
 
 // drainMembers walks u to its end and returns the yielded member names keyed
@@ -355,12 +356,12 @@ func TestPDFMemberMisnamedTextBuffered(t *testing.T) {
 
 func TestPDFMemberTextCapTruncates(t *testing.T) {
 	// Compressed content stream: ~100 KB of text inside a ~1 KB member, so
-	// the extraction cap (MaxMemberSize) trips while every declared-size
+	// the extraction cap (MaxArchiveFileSize) trips while every declared-size
 	// gate passes.
 	pdf := writeFlatePDF(t, strings.Repeat("secret filler words ", 5000))
 	assert.Less(t, len(pdf), 4096, "fixture must stay under the member size gate")
 	limits := testMemberLimits
-	limits.MaxMemberSize = 4096
+	limits.MaxArchiveFileSize = 4096
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"dense.pdf", string(pdf)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
 	got := drainMembers(u)
@@ -376,7 +377,7 @@ func TestPDFMemberChargeAffectsNextMember(t *testing.T) {
 	pdf := testkit.PDF("member secret text")
 	bigText := bytes.Repeat([]byte("x"), len(pdf)+64)
 	limits := testMemberLimits
-	limits.MaxTotalMemory = int64(len(pdf) + 64)
+	limits.MaxTotalArchiveMemory = int64(len(pdf) + 64)
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
 		{"doc.pdf", string(pdf)},
 		{"big.txt", string(bigText)}}...)

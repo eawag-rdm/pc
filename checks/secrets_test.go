@@ -418,7 +418,7 @@ func TestExtractArchivesWriteFailureKeepsAcks(t *testing.T) {
 	// A temp dir that does not exist makes every write of a member fail.
 	in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), files: []model.File{archive}}
 	// No lists in this config, so the scan's selector filters nothing.
-	messages := walkArchive(context.Background(), &in, 0, archiveLimits(cfg.General), nil)
+	messages := walkArchive(context.Background(), &in, 0, cfg.General.Limits(), nil)
 
 	if len(in.inputs) != 0 || len(in.lost) != 1 {
 		t.Errorf("the member whose write fails must be left out and counted: inputs %v, lost %d", in.inputs, len(in.lost))
@@ -618,7 +618,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 			return in.run.spool.seq > 0
 		}
 		ctx := cancelWhen{context.Background(), copied}
-		walkArchive(ctx, &in, 0, archiveLimits(general), nil)
+		walkArchive(ctx, &in, 0, general.Limits(), nil)
 		if len(in.inputs) != 1 {
 			t.Errorf("want the walk stopped after one member, got %v", in.inputs)
 		}
@@ -737,8 +737,8 @@ func TestStageFileTempCopyFailure(t *testing.T) {
 	text := docxXML(strings.Repeat("words ", 100))
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", text}, {"word/header1.xml", text}, {"word/footer1.xml", text}}...)
 	file := model.File{Path: docx, Name: "notes.docx", Size: model.FileSize(docx)}
-	limits := archiveLimits(secretsTestConfig(nil).General)
-	limits.MaxMemberSize = 1000
+	limits := secretsTestConfig(nil).General.Limits()
+	limits.MaxArchiveFileSize = 1000
 
 	written := scanInput{run: testRun(t, newSpool()), files: []model.File{file}}
 	if msgs := stageFile(context.Background(), &written, 0, limits); len(msgs) != 1 || !strings.HasPrefix(msgs[0].Content, "Stopped secrets scan of file:") {
@@ -1378,7 +1378,7 @@ func TestIsFreeOfSecretsLinkFailure(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
 
 	want := "Secrets scan incomplete: a temporary link could not be made; 1 file was not scanned."
 	var got []string
@@ -1432,7 +1432,7 @@ func TestIsFreeOfSecretsRemovedWhileLinking(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{model.ToFile(plain, "", -1, "")}}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{model.ToFile(plain, "", -1, "")}}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
 	<-removed
 	if len(msgs) != 0 || fake.runs != 0 {
 		t.Errorf("want no message and no scanner run, got %v over %v", msgs, fake.dirs)
@@ -1850,7 +1850,7 @@ func TestIsFreeOfSecretsFolderFailure(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
 
 	if fake.runs != 0 {
 		t.Errorf("the scanner ran without its folder: %v", fake.dirs)
@@ -1901,7 +1901,7 @@ func TestIsFreeOfSecretsOneWriteFails(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, 1<<30, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
 
 	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned."
 	var got []string
@@ -1977,8 +1977,8 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			in := scanInput{run: testRun(t, &spool{dir: filepath.Join(dir, "missing")}), logger: &logger}
 			fake := &goScanner{}
 			limits := ackLimits
-			limits.MaxTotalMemory = 1 << 20 // room for the docx members under the OOXML budget
-			msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: tt.files}, fake, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
+			limits.MaxTotalArchiveMemory = 1 << 20 // room for the docx members under the OOXML budget
+			msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: tt.files}, fake, secretAttrs{timeoutSeconds: 5}, limits, nil)
 
 			if fake.runs != 0 {
 				t.Errorf("nothing was staged, yet the scanner ran over %v", fake.dirs)
@@ -2145,7 +2145,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 
 	zipFile := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	limits := ackLimits
-	limits.MaxTotalMemory = 1 << 20
+	limits.MaxTotalArchiveMemory = 1 << 20
 
 	run := func(shared bool) (secrets, keywords []model.Message) {
 		sess := testRun(t, &spool{dir: filepath.Join(dir, "missing")})
@@ -2158,7 +2158,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 			keywords = def.RunFile(context.Background(), zipFile, ScopeArchiveMember, &b, rules)
 		}
 		in := scanInput{run: sess}
-		secrets = runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{zipFile}}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, limits, 1<<30, nil)
+		secrets = runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{zipFile}}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, limits, nil)
 		if walks := sess.walks.Load(); walks != 1 {
 			t.Errorf("shared=%v: want the archive walked once, got %d walks", shared, walks)
 		}
@@ -2265,7 +2265,7 @@ func TestKeywordTapWritesOnlyWhatSecretsRead(t *testing.T) {
 			kw := runEntry(t, sess, ScopeFile, "IsFreeOfKeywords")
 			batch := *kw.Batch
 			if tt.otherLimits {
-				batch.limits.MaxMemberSize--
+				batch.limits.MaxArchiveFileSize--
 			}
 			kw.Def.RunFile(context.Background(), file, ScopeFile, &batch, kw.Rules)
 			if got := copiesWritten(sess); got != tt.want {
@@ -2365,7 +2365,7 @@ func TestKeywordWalkUnderOtherLimitsIsNotShared(t *testing.T) {
 	sess := beginRun(t, keywordsAndSecrets(0), &goScanner{report: echoFinding})
 	kw := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
 	batch := *kw.Batch
-	batch.limits.MaxMemberSize--
+	batch.limits.MaxArchiveFileSize--
 	kw.Def.RunFile(context.Background(), archive, ScopeArchiveMember, &batch, kw.Rules)
 	if sess.stage.staged(sess.stage.archives, archive.Path) != nil || copiesWritten(sess) != 0 {
 		t.Fatal("a walk under other limits was shared")

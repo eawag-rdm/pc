@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -55,7 +56,7 @@ type ackRun struct {
 
 // walkAcks walks the archive at path with the given limits and returns its
 // skips.
-func walkAcks(path, name string, limits ArchiveLimits) ackRun {
+func walkAcks(path, name string, limits config.Limits) ackRun {
 	u := newWalker(context.Background(), nil, archiveAt(path, name), WalkRequest{Limits: limits})
 	drainMembers(u)
 	return ackRun{skips: u.skips}
@@ -63,7 +64,7 @@ func walkAcks(path, name string, limits ArchiveLimits) ackRun {
 
 // walkMember is walkAcks over a zip holding the one member, whose bytes come
 // from a compressor: their length is the member size the skip carries.
-func walkMember(t *testing.T, name string, data []byte, limits ArchiveLimits) ackRun {
+func walkMember(t *testing.T, name string, data []byte, limits config.Limits) ackRun {
 	run := walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{name, string(data)}), "a.zip", limits)
 	run.fixtureSize = int64(len(data))
 	return run
@@ -71,12 +72,12 @@ func walkMember(t *testing.T, name string, data []byte, limits ArchiveLimits) ac
 
 // smallLimits are distinct small numbers, so every limit a sentence names
 // shows which field it came from.
-var smallLimits = ArchiveLimits{
-	MaxMemberSize:  1000,
-	MaxTotalMemory: 3000,
-	MaxMemberCount: 7,
-	MaxPDFPages:    5,
-	MaxPDFFileSize: 64 * 1024,
+var smallLimits = config.Limits{
+	MaxArchiveFileSize:    1000,
+	MaxTotalArchiveMemory: 3000,
+	MaxArchiveMemberCount: 7,
+	MaxPDFPages:           5,
+	MaxPDFFileSize:        64 * 1024,
 }
 
 // readerAckProducers produce each acknowledgement the archive iterator builds.
@@ -106,7 +107,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"archive-declared-size": func(t *testing.T) ackRun {
 		limits := smallLimits
-		limits.MaxTotalMemory = 20 // 4 x 20 < 380 declared
+		limits.MaxTotalArchiveMemory = 20 // 4 x 20 < 380 declared
 		return walkAcks(lzma2Archive(t), "big.7z", limits)
 	},
 	"archive-walk-cap": func(t *testing.T) ackRun {
@@ -126,7 +127,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		// 4 x 3500, while the workbook itself fits the memory budget.
 		xlsx := buildXLSX(t, zip.Deflate, "", []string{`<row/>`}, 1)
 		limits := testMemberLimits
-		limits.MaxTotalMemory = 3500
+		limits.MaxTotalArchiveMemory = 3500
 		require.Less(t, len(xlsx), 3500, "the member itself must fit the memory budget")
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.xlsx", string(xlsx)}), "books.zip", limits)
 	},
@@ -218,7 +219,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 	"member-ooxml-truncated": func(t *testing.T) ackRun {
 		limits := testMemberLimits
-		limits.MaxMemberSize = 16 * 1024
+		limits.MaxArchiveFileSize = 16 * 1024
 		return walkMember(t, "big.xlsx", buildAmplifiedXLSX(t), limits)
 	},
 	"member-pdf-too-large": func(t *testing.T) ackRun {
@@ -253,7 +254,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	"member-pdf-truncated": func(t *testing.T) ackRun {
 		pdf := writeFlatePDF(t, strings.Repeat("secret filler words ", 5000))
 		limits := testMemberLimits
-		limits.MaxMemberSize = 4096
+		limits.MaxArchiveFileSize = 4096
 		return walkMember(t, "dense.pdf", pdf, limits)
 	},
 }

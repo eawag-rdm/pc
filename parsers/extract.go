@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -27,9 +28,10 @@ import (
 // deterministic, and a container that happens to pass the printable heuristic
 // is never raw-scanned. A text file misnamed .xlsx is not a zip, so it falls
 // through to the caller's ordinary flow.
-func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits ArchiveLimits) (text [][]byte, skips []Skip, ok bool) {
+func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits) (text [][]byte, skips []Skip, ok bool) {
 	if kind := ooxmlKind(file.Name); kind != "" {
-		if text, skips, ok := extractOOXMLFile(logger, file, limits, kind); ok {
+		ol := ooxmlLimits{MaxPartBytes: limits.MaxArchiveFileSize, MaxTotalBytes: limits.MaxTotalArchiveMemory}
+		if text, skips, ok := extractOOXMLFile(logger, file, ol, kind); ok {
 			return text, skips, true
 		}
 	}
@@ -50,10 +52,10 @@ func ExtractsText(name string) bool {
 // file and archive member alike. Every kind but SkipOOXMLDeclared is a failure
 // the caller also reports as a diagnostic. A member is read from memory, so it
 // never fails transiently.
-func ooxmlSkip(err error, limits ArchiveLimits) Skip {
+func ooxmlSkip(err error, limits ooxmlLimits) Skip {
 	switch {
 	case errors.Is(err, errOOXMLDeclaredSize):
-		return Skip{Kind: SkipOOXMLDeclared, Limit: limits.MaxMemberSize, Limit2: limits.MaxTotalMemory}
+		return Skip{Kind: SkipOOXMLDeclared, Limit: limits.MaxPartBytes, Limit2: limits.MaxTotalBytes}
 	case IsTransientReadError(err):
 		return Skip{Kind: SkipUnreadable, Transient: true}
 	}
@@ -106,7 +108,7 @@ func pdfTextSkip(n int, truncated bool, limits pdfLimits) (s Skip, ok bool) {
 
 // extractOOXMLFile reads a top-level xlsx/docx. ok = false means the file did
 // not open as a zip container at all.
-func extractOOXMLFile(logger *model.Logger, file model.File, limits ArchiveLimits, kind string) ([][]byte, []Skip, bool) {
+func extractOOXMLFile(logger *model.Logger, file model.File, limits ooxmlLimits, kind string) ([][]byte, []Skip, bool) {
 	var content [][]byte
 	var truncated, incomplete bool
 	var err error
@@ -131,7 +133,7 @@ func extractOOXMLFile(logger *model.Logger, file model.File, limits ArchiveLimit
 	}
 	if truncated {
 		// Partial content WAS scanned - walk-cap wording, not "Skipped".
-		skips = append(skips, Skip{Kind: SkipTextTruncated, Limit: limits.MaxMemberSize})
+		skips = append(skips, Skip{Kind: SkipTextTruncated, Limit: limits.MaxPartBytes})
 	}
 	return content, skips, true
 }
@@ -152,13 +154,13 @@ func totalTextLen(pages [][]byte) int {
 // the first 1028 bytes (1024 + the 4 magic bytes) BEFORE the whole-file read,
 // so a large non-PDF named .pdf costs ~1 KiB of I/O here instead of a full
 // read that gets discarded.
-func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al ArchiveLimits) ([][]byte, []Skip, bool) {
+func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits) ([][]byte, []Skip, bool) {
 	// The effective PDF extraction bounds: the page knob, the shared
 	// per-member text cap, and the internal wall-time backstop.
 	limits := pdfLimits{
 		MaxFileBytes: al.MaxPDFFileSize,
 		MaxPages:     al.MaxPDFPages,
-		MaxTextBytes: al.MaxMemberSize,
+		MaxTextBytes: al.MaxArchiveFileSize,
 		Timeout:      defaultPDFTimeout,
 	}
 	readAck := func(err error) []Skip {

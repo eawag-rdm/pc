@@ -27,9 +27,9 @@ const (
 	SkipUnreadable         SkipKind = iota + 1 // file, archive, member: could not be opened or read
 	SkipCorrupt                                // archive: not a valid archive, or its first header is bad
 	SkipDamaged                                // archive: a tar stream failed after a header was read
-	SkipDeclaredSize                           // archive: Limit, total archive memory
-	SkipWalkCap                                // archive: Limit, total archive memory
-	SkipOOXMLBudget                            // archive: Limit, total archive memory
+	SkipDeclaredSize                           // archive: Limit, the decompression budget
+	SkipWalkCap                                // archive: Limit, the decompression budget
+	SkipOOXMLBudget                            // archive: Limit, the decompression budget
 	SkipMemberCount                            // archive: Limit, the member count limit
 	SkipPDFTime                                // archive: MaxArchivePDFTime was spent
 	SkipPDFEngine                              // file, archive: the PDF engine is unavailable

@@ -19,10 +19,9 @@ import (
 )
 
 // testOOXMLLimits are generous limits for fixture tests.
-var testOOXMLLimits = ArchiveLimits{
-	MaxMemberSize:  100 * 1024 * 1024,
-	MaxTotalMemory: 1024 * 1024 * 1024,
-	MaxMemberCount: 1000,
+var testOOXMLLimits = ooxmlLimits{
+	MaxPartBytes:  100 * 1024 * 1024,
+	MaxTotalBytes: 1024 * 1024 * 1024,
 }
 
 func TestOOXMLGateRejectsDeclaredBomb(t *testing.T) {
@@ -49,7 +48,7 @@ func TestOOXMLGateRejectsDeclaredBomb(t *testing.T) {
 	assert.NoError(t, zw.Close())
 
 	data := bytes.NewReader(buf.Bytes())
-	_, _, _, err = readXLSX(data, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
+	_, _, _, err = readXLSX(data, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 10 * 1024 * 1024, MaxTotalBytes: 100 * 1024 * 1024})
 	assert.True(t, errors.Is(err, errOOXMLDeclaredSize), "expected declared-size rejection, got %v", err)
 }
 
@@ -67,19 +66,19 @@ func TestOOXMLGateSumLimit(t *testing.T) {
 	assert.NoError(t, zw.Close())
 
 	r := bytes.NewReader(buf.Bytes())
-	_, err := ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 1500})
+	_, err := ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 1024, MaxTotalBytes: 1500})
 	assert.True(t, errors.Is(err, errOOXMLDeclaredSize))
 
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 1024, MaxTotalMemory: 4096})
+	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 1024, MaxTotalBytes: 4096})
 	assert.NoError(t, err)
 
 	// Both limits are inclusive: entries of exactly the member limit that sum
 	// to exactly the total pass; one byte less of either refuses.
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 600, MaxTotalMemory: 1800})
+	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 600, MaxTotalBytes: 1800})
 	assert.NoError(t, err, "at both limits")
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 599, MaxTotalMemory: 1800})
+	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 599, MaxTotalBytes: 1800})
 	assert.ErrorIs(t, err, errOOXMLDeclaredSize, "one byte under the entries")
-	_, err = ooxmlZipReader(r, int64(buf.Len()), ArchiveLimits{MaxMemberSize: 600, MaxTotalMemory: 1799})
+	_, err = ooxmlZipReader(r, int64(buf.Len()), ooxmlLimits{MaxPartBytes: 600, MaxTotalBytes: 1799})
 	assert.ErrorIs(t, err, errOOXMLDeclaredSize, "one byte under the sum")
 }
 
@@ -144,7 +143,7 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 	// busts the cap -> truncation with partial content and NO leaked
 	// producer goroutine (drain pattern, not break).
 	content, truncated, _, err := readXLSX(bytes.NewReader(data), int64(len(data)),
-		ArchiveLimits{MaxMemberSize: 16 * 1024, MaxTotalMemory: 1024 * 1024 * 1024})
+		ooxmlLimits{MaxPartBytes: 16 * 1024, MaxTotalBytes: 1024 * 1024 * 1024})
 	assert.NoError(t, err)
 	assert.True(t, truncated, "amplified fixture must truncate at the text cap")
 	assert.NotEmpty(t, content, "partial content must still be returned")
@@ -196,6 +195,6 @@ func TestOOXMLGateBombFixtureOnDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bomb.docx")
 	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 
-	_, _, _, err = readDOCXFile(model.File{Path: path, Name: "bomb.docx"}, ArchiveLimits{MaxMemberSize: 10 * 1024 * 1024, MaxTotalMemory: 100 * 1024 * 1024})
+	_, _, _, err = readDOCXFile(model.File{Path: path, Name: "bomb.docx"}, ooxmlLimits{MaxPartBytes: 10 * 1024 * 1024, MaxTotalBytes: 100 * 1024 * 1024})
 	assert.True(t, errors.Is(err, errOOXMLDeclaredSize))
 }

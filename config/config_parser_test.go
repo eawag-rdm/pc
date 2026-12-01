@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -288,44 +290,44 @@ func TestParseCollectorAttrTypes(t *testing.T) {
 	})
 }
 
-// TestParseGeneralCountKeys pins the [general] count and size keys alike: a
-// configured value is kept, a missing one takes the default, and a negative
-// or wrongly typed value fails the load naming the key. Where the key has an
-// Effective accessor, zero reads as the default.
-func TestParseGeneralCountKeys(t *testing.T) {
+// TestParseGeneralLimitKeys pins the [general] count and size keys alike: a
+// configured value is kept, a missing one or 0 takes the default, and a
+// negative or wrongly typed value fails the load naming the key.
+func TestParseGeneralLimitKeys(t *testing.T) {
 	for _, tc := range []struct {
-		key       string
-		value     int64
-		def       int64
-		get       func(*GeneralConfig) int64
-		effective func(*GeneralConfig) int64
+		key   string
+		value int64
+		def   int64
+		get   func(*GeneralConfig) int64
 	}{
+		{"maxContentScanFileSize", 99, defaultMaxContentScanFileSize,
+			func(g *GeneralConfig) int64 { return g.Limits().MaxContentScanFileSize }},
+		{"maxArchiveFileSize", 5 << 20, defaultMaxArchiveFileSize,
+			func(g *GeneralConfig) int64 { return g.Limits().MaxArchiveFileSize }},
+		{"maxTotalArchiveMemory", 50 << 20, defaultMaxTotalArchiveMemory,
+			func(g *GeneralConfig) int64 { return g.Limits().MaxTotalArchiveMemory }},
 		{"maxArchiveMemberCount", 250, defaultMaxArchiveMemberCount,
-			func(g *GeneralConfig) int64 { return int64(g.MaxArchiveMemberCount) }, nil},
-		{"maxCores", 2, defaultMaxCores,
-			func(g *GeneralConfig) int64 { return int64(g.MaxCores) },
-			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxCores()) }},
+			func(g *GeneralConfig) int64 { return int64(g.Limits().MaxArchiveMemberCount) }},
 		{"maxPDFPages", 42, defaultMaxPDFPages,
-			func(g *GeneralConfig) int64 { return int64(g.MaxPDFPages) },
-			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxPDFPages()) }},
+			func(g *GeneralConfig) int64 { return int64(g.Limits().MaxPDFPages) }},
 		{"maxPDFFileSize", 1234567, defaultMaxPDFFileSize,
-			func(g *GeneralConfig) int64 { return g.MaxPDFFileSize },
-			func(g *GeneralConfig) int64 { return g.EffectiveMaxPDFFileSize() }},
+			func(g *GeneralConfig) int64 { return g.Limits().MaxPDFFileSize }},
+		{"maxCores", 2, defaultMaxCores,
+			func(g *GeneralConfig) int64 { return int64(g.EffectiveMaxCores()) }},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			load := func(line string) (*Config, error) {
 				return parseConfig(createTempConfigFile(t, "[general]\n"+line+"\n"))
 			}
-			cfg, err := load(fmt.Sprintf("%s = %d", tc.key, tc.value))
-			if assert.NoError(t, err) {
-				assert.Equal(t, tc.value, tc.get(cfg.General))
-				if tc.effective != nil {
-					assert.Equal(t, tc.value, tc.effective(cfg.General), "a set value is used as set")
+			for line, want := range map[string]int64{
+				fmt.Sprintf("%s = %d", tc.key, tc.value): tc.value,
+				"":                                       tc.def,
+				tc.key + " = 0":                          tc.def,
+			} {
+				cfg, err := load(line)
+				if assert.NoError(t, err, line) {
+					assert.Equal(t, want, tc.get(cfg.General), line)
 				}
-			}
-			cfg, err = load("")
-			if assert.NoError(t, err) {
-				assert.Equal(t, tc.def, tc.get(cfg.General))
 			}
 			for _, bad := range []string{tc.key + " = -1", tc.key + ` = "5"`} {
 				_, err := load(bad)
@@ -333,53 +335,43 @@ func TestParseGeneralCountKeys(t *testing.T) {
 					assert.Contains(t, err.Error(), tc.key)
 				}
 			}
-			if tc.effective != nil {
-				var g GeneralConfig
-				assert.Equal(t, tc.def, tc.effective(&g), "zero means the default")
-			}
+			assert.Equal(t, tc.def, tc.get(&GeneralConfig{}), "zero means the default")
 		})
 	}
 }
 
-// TestMaxContentScanFileSizeZeroIsDefault: 0 means the default, as for the
-// sibling size keys, not "skip every file".
-func TestMaxContentScanFileSizeZeroIsDefault(t *testing.T) {
-	configFile := createTempConfigFile(t, `
-	[general]
-	maxContentScanFileSize = 0
-	`)
-	cfg, err := parseConfig(configFile)
-	if err != nil {
-		t.Fatal(err)
+// TestLimitsDefaultEveryField: every field of Limits gets its default when
+// [general] holds 0 or a negative value, so a limit added later cannot miss
+// one and silently fail closed.
+func TestLimitsDefaultEveryField(t *testing.T) {
+	for _, v := range []int64{0, -1} {
+		var g GeneralConfig
+		gv := reflect.ValueOf(&g).Elem()
+		for i := range gv.NumField() {
+			if f := gv.Field(i); f.CanInt() {
+				f.SetInt(v)
+			}
+		}
+		lv := reflect.ValueOf(g.Limits())
+		for i := range lv.NumField() {
+			if got := lv.Field(i).Int(); got <= 0 {
+				t.Errorf("[general] set to %d: Limits.%s = %d, want its default", v, lv.Type().Field(i).Name, got)
+			}
+		}
 	}
-	assert.Equal(t, int64(defaultMaxContentScanFileSize), cfg.General.EffectiveMaxContentScanFileSize())
-	cfg.General.MaxContentScanFileSize = 99
-	assert.Equal(t, int64(99), cfg.General.EffectiveMaxContentScanFileSize())
 }
 
-// TestArchiveLimits verifies the single defaulting site for per-archive
-// unpacking limits: non-positive values (e.g. from hand-built GeneralConfig
-// structs that never pass parseConfig) map to the documented defaults.
-func TestArchiveLimits(t *testing.T) {
-	t.Run("ZeroValuesDefault", func(t *testing.T) {
-		g := &GeneralConfig{}
-		ms, tm, mc := g.ArchiveLimits()
-		assert.Equal(t, int64(defaultMaxArchiveFileSize), ms)
-		assert.Equal(t, int64(defaultMaxTotalArchiveMemory), tm)
-		assert.Equal(t, defaultMaxArchiveMemberCount, mc)
-	})
-
-	t.Run("ConfiguredPassthrough", func(t *testing.T) {
-		g := &GeneralConfig{
-			MaxArchiveFileSize:    5 * 1024 * 1024,
-			MaxTotalArchiveMemory: 50 * 1024 * 1024,
-			MaxArchiveMemberCount: 42,
-		}
-		ms, tm, mc := g.ArchiveLimits()
-		assert.Equal(t, int64(5*1024*1024), ms)
-		assert.Equal(t, int64(50*1024*1024), tm)
-		assert.Equal(t, 42, mc)
-	})
+// TestDecompressionBudget pins the factor, the saturation of a huge limit and
+// the fail-closed zero.
+func TestDecompressionBudget(t *testing.T) {
+	for limit, want := range map[int64]int64{
+		1000:    4000,
+		1 << 62: math.MaxInt64,
+		0:       0,
+		-1:      0,
+	} {
+		assert.Equal(t, want, Limits{MaxTotalArchiveMemory: limit}.DecompressionBudget(), limit)
+	}
 }
 
 // TestParseServerConfigStringSlices pins the [server] / [server.smtp] keys
@@ -686,12 +678,8 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 	}
 
 	t.Run("zero keeps its meaning", func(t *testing.T) {
-		cfg, err := loadTOML(t, "[general]\nmaxArchiveFileSize = 0\nmaxCores = 0\n[collector.LocalCollector]\nattrs = {maxFolderDepth = 0, maxFileCount = 0}\n")
-		if err != nil {
+		if _, err := loadTOML(t, "[collector.LocalCollector]\nattrs = {maxFolderDepth = 0, maxFileCount = 0}\n"); err != nil {
 			t.Fatalf("0 must load: %v", err)
-		}
-		if size, _, _ := cfg.General.ArchiveLimits(); size != defaultMaxArchiveFileSize {
-			t.Errorf("maxArchiveFileSize = 0 must mean the default, got %d", size)
 		}
 	})
 
