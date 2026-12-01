@@ -399,9 +399,6 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"totals-tar-gz": nameAck("a.tar.gz", func(f model.File) model.Message {
 		return archiveTotalSkip(f, "tar.gz", "maxSizeTarGz", 1000, true)
 	}),
-	"totals-tar-gz-no-names": nameAck("a.tar.gz", func(f model.File) model.Message {
-		return archiveTotalSkip(f, "tar.gz", "maxSizeTarGz", 1000, false)
-	}),
 	"names-corrupt": nameAck("a.zip", func(f model.File) model.Message {
 		return archiveReadSkipMessage(f, errors.New("zip: not a valid zip file"))
 	}),

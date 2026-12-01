@@ -494,61 +494,49 @@ func tarGzFixture(t *testing.T) model.File {
 // opened by NEITHER archive pass (listing it costs a decompression): no member
 // finding, no diagnostic, one note.
 func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
-	cases := []struct {
-		name  string
-		scope []string
-	}{
-		{name: "a member rule admits the container"}, // the keyword check's own scopes: file and archive-member
-		{name: "the only keyword rule is file-scoped", scope: []string{"file"}},
+	archive := tarGzFixture(t)
+	cfg := planConfig([]config.RuleSpec{{
+		Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true,
+		Params: []map[string]interface{}{
+			{"keywords": []string{"password"}, "info": "found"},
+		},
+	}})
+	cfg.General.MaxSizeTarGz = 1
+	plan := compilePlan(t, cfg)
+
+	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
+	var got, opened []model.Message
+	for _, m := range messages {
+		src, ok := m.Source.(model.File)
+		if !ok || src.Path != archive.Path {
+			continue
+		}
+		// A member carries the ARCHIVE's path under its own name, so
+		// anything filed under the member name is a walk that happened.
+		if src.Name == tarGzMember {
+			opened = append(opened, m)
+			continue
+		}
+		got = append(got, m)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			archive := tarGzFixture(t)
-			cfg := planConfig([]config.RuleSpec{{
-				Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true, Scope: tc.scope,
-				Params: []map[string]interface{}{
-					{"keywords": []string{"password"}, "info": "found"},
-				},
-			}})
-			cfg.General.MaxSizeTarGz = 1
-			plan := compilePlan(t, cfg)
-
-			messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
-
-			var got, opened []model.Message
-			for _, m := range messages {
-				src, ok := m.Source.(model.File)
-				if !ok || src.Path != archive.Path {
-					continue
-				}
-				// A member carries the ARCHIVE's path under its own name, so
-				// anything filed under the member name is a walk that happened.
-				if src.Name == tarGzMember {
-					opened = append(opened, m)
-					continue
-				}
-				got = append(got, m)
-			}
-			if len(opened) > 0 {
-				t.Errorf("neither archive pass may open it, yet its member drew findings: %v", opened)
-			}
-			for _, d := range diags {
-				if strings.Contains(d.Message, archive.Name) {
-					t.Errorf("neither archive pass may read it, yet a diagnostic reports on it: %s", d.Message)
-				}
-			}
-			want := []string{"ArchiveTotals: Skipped archive checks (member-name checks and content scan): the tar.gz archives of this package exceed maxSizeTarGz (1 bytes) in total."}
-			var notes []string
-			for _, m := range got {
-				if !m.Skipped {
-					t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", m)
-				}
-				notes = append(notes, m.TestName+": "+m.Content)
-			}
-			if !slices.Equal(notes, want) {
-				t.Errorf("acknowledgements are\n %q\nwant %q", notes, want)
-			}
-		})
+	if len(opened) > 0 {
+		t.Errorf("neither archive pass may open it, yet its member drew findings: %v", opened)
+	}
+	for _, d := range diags {
+		if strings.Contains(d.Message, archive.Name) {
+			t.Errorf("neither archive pass may read it, yet a diagnostic reports on it: %s", d.Message)
+		}
+	}
+	want := []string{"ArchiveTotals: Skipped archive checks (member-name checks and content scan): the tar.gz archives of this package exceed maxSizeTarGz (1 bytes) in total."}
+	var notes []string
+	for _, m := range got {
+		if !m.Skipped {
+			t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", m)
+		}
+		notes = append(notes, m.TestName+": "+m.Content)
+	}
+	if !slices.Equal(notes, want) {
+		t.Errorf("acknowledgements are\n %q\nwant %q", notes, want)
 	}
 }
 

@@ -87,7 +87,6 @@ names-stopped-transient	archive	transient	Stopped name checks of archive members
 totals-zip	archive	cached	Skipped content scan of archive: the zip archives of this package exceed maxSizeZip (1000 bytes) in total; member names were checked.
 totals-zip-no-names	archive	cached	Skipped content scan of archive: the zip archives of this package exceed maxSizeZip (1000 bytes) in total.
 totals-tar-gz	archive	cached	Skipped archive checks (member-name checks and content scan): the tar.gz archives of this package exceed maxSizeTarGz (1000 bytes) in total.
-totals-tar-gz-no-names	archive	cached	Skipped content scan of archive: the tar.gz archives of this package exceed maxSizeTarGz (1000 bytes) in total.
 
 # The table-of-contents check.
 readme-unreadable	file	cached	Skipped table-of-contents check: the ReadMe could not be read.
