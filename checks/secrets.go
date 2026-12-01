@@ -147,27 +147,9 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 	return nil
 }
 
-// isFreeOfSecrets scans file contents for secrets with the rule's scanner. It is
-// repository-scoped so the file set goes to few scanner invocations (the
-// scanner's startup cost is paid once per batch, not per file): the copies
-// are scanned in batches that fit the run's temporary space, the rest in
-// this rule's last batch (secrets_batch.go).
-//
-// Size gating follows pc.toml exactly, enforced by pc rather than scanner
-// flags: top-level files larger than general.maxFileSize - or than
-// the rule's own maxFileSize, where it sets one - are skipped. Archives over
-// their type's package total are left out (Session.refused); the members of
-// the rest are extracted through the same size-gated
-// walk as the keyword checks (general.maxFileSize per member,
-// general.maxUnpackedSize per archive) into the run's temp directory.
-// Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
-// them, as their archive-member twins are. The scanner itself never unpacks
-// anything (--max-archive-depth 0).
-//
-// The copies go to the temp directory of the run's Session (batch.run), which
-// removes it when the analysis ends; what the run staged already is reused.
-// The check runs only inside a Session: outside one it has nowhere to write,
-// and it panics - a wiring bug the engine's guard acknowledges.
+// isFreeOfSecrets scans copies in the Session's temp folder in batches (secrets_batch.go): pdf/xlsx/docx
+// as extracted text, files over maxFileSize (or the rule's) skipped, archives over their package total
+// left out, the rest's members walked as the keyword check walks them. Outside a Session it panics.
 func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAttrs, batch *Batch, memberFilter *config.Selector) []model.Message {
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")

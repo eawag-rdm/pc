@@ -555,15 +555,9 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		return messages
 	}
 
-	// Check if file exceeds the configured maximum size for content scanning.
-	// Emit a skip acknowledgement Message so every output (CLI plain, TUI, JSON)
-	// surfaces that the file's content was not scanned. An archive is silent
-	// here: dispatch routes it to the archive pass, under the package totals
-	// instead. A keyword rule scoped to file only therefore leaves an
-	// over-cap archive unacknowledged - accepted; under the cap, file scope
-	// still content-sniffs it (mislabelled text is scanned, a bare .gz acks as
-	// binary). A bare .gz is no format the archive pass takes, so it is
-	// acknowledged here.
+	// A file over maxFileSize is acknowledged. An archive is silent here: the
+	// archive pass reads it under the package totals; a bare .gz is acknowledged
+	// here. Under the cap, file scope still content-sniffs an archive.
 	if fileInfo.Size() > batch.limits.MaxFileSize {
 		if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 			return messages

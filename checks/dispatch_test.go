@@ -403,11 +403,9 @@ func TestExecutedCheckMultisetUnchanged(t *testing.T) {
 	}
 }
 
-// TestOversizedFileAcknowledgedOnce pins the size gates against the dispatch
-// that decides which of them a file meets: the file pass acknowledges an
-// over-cap plain file, the package totals an archive - and no gate
-// acknowledges a file twice. A zip, tar or 7z over its total is still listed:
-// being no valid container, it draws the file-list pass's corrupt-archive ack.
+// TestOversizedFileAcknowledgedOnce: the file pass acknowledges an over-cap plain
+// file, the package totals an archive, none twice. A zip, tar or 7z over its total
+// is still listed: being no valid container, it draws the corrupt-archive ack.
 func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	dir := t.TempDir()
 	var files []model.File
@@ -492,11 +490,9 @@ func tarGzFixture(t *testing.T) model.File {
 	return model.ToFile(path, "data.tar.gz", -1, "")
 }
 
-// TestOverCapTarGzRefusedByBothArchivePasses pins the refusal end to end: a
-// .tar.gz over maxSizeTarGz is opened by NEITHER archive pass - its member
-// list costs a decompression - so its member draws no finding and its bytes no
-// diagnostic, and one note says so, whether a content scan or only the name
-// checks were scheduled.
+// TestOverCapTarGzRefusedByBothArchivePasses: a .tar.gz over maxSizeTarGz is
+// opened by NEITHER archive pass (listing it costs a decompression): no member
+// finding, no diagnostic, one note.
 func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 	cases := []struct {
 		name  string
