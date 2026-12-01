@@ -73,6 +73,8 @@ func main() {
 		noun = "core"
 	}
 	log.Printf("CPU budget: %d %s ([general] maxCores %d)", budget, noun, maxCores)
+	memLimit := config.ApplyMemoryLimit(pcConfig.General.Limits().MaxMemory)
+	log.Printf("Go memory limit: %d bytes ([general] maxMemory + 256 MiB unless GOMEMLIMIT is set)", memLimit)
 
 	// Create the server from the config read above, so the cap and the rules
 	// come from one read. The listen address comes from the TOML ([server]

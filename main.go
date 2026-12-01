@@ -138,6 +138,7 @@ func main() {
 	// streams merged - so a startup notice here would break that contract. The
 	// server, which has a logging channel of its own, reports its budget at boot.
 	config.ApplyMaxCores(generalConfig.General.EffectiveMaxCores())
+	config.ApplyMemoryLimit(generalConfig.General.Limits().MaxMemory)
 
 	// The one boot gate for the rules (like the server's at boot): bind every
 	// check's parameters and compile every include/exclude pattern once, here,
