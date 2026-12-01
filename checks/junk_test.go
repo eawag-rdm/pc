@@ -10,9 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -309,5 +311,74 @@ func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
 	}
 	if !junkReadByScanner(fake) {
 		t.Error("the secrets scan did not read venv/secret.py")
+	}
+}
+
+// junkDeepArchive writes a tar.gz of n members, each depth folders deep, the
+// folders separated by "\", by "/" and "\" in turn, or by "/".
+func junkDeepArchive(t testing.TB, sep string, depth, n int) model.File {
+	t.Helper()
+	var elems strings.Builder
+	for i := range depth {
+		elems.WriteString("a")
+		switch sep {
+		case "mixed":
+			elems.WriteString([]string{"/", `\`}[i%2])
+		default:
+			elems.WriteString(sep)
+		}
+	}
+	var members []testkit.Member
+	for i := range n {
+		members = append(members, testkit.Member{"X" + strconv.Itoa(i) + "/" + elems.String() + "f", "x"})
+	}
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "deep.tar.gz"), testkit.TarGz(t, members...))
+	return model.ToFile(path, "deep.tar.gz", -1, "")
+}
+
+// junkDeepTest is the archive junk test of the shipped kind of rule.
+func junkDeepTest(t testing.TB) func(string) bool {
+	t.Helper()
+	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{{Name: "junk", Check: "IsValidName", Enabled: true,
+		Params: []map[string]interface{}{{"disallowed_names": []string{"venv", ".git", "__pycache__"}}}}}))
+	plan, err := Compile(&cfg, NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.junkMembers.member
+}
+
+// TestJunkTestDeepPaths: listing members thousands of folders deep under the
+// real junk test costs time linear in the path, whatever separates the
+// folders. Building the folder entry for every folder read the whole path
+// each time where "\" separates: 4 members 32,000 folders deep took 5.5 s.
+func TestJunkTestDeepPaths(t *testing.T) {
+	junk := junkDeepTest(t)
+	lim := newPlan(&config.GeneralConfig{}).limits
+	for _, sep := range []string{`\`, "mixed", "/"} {
+		archive := junkDeepArchive(t, sep, 32000, 4)
+		start := time.Now()
+		list, stop, err := parsers.ReadArchiveFileList(archive, lim, junk)
+		took := time.Since(start)
+		t.Logf("separator %q: %v", sep, took)
+		if err != nil || stop != 0 || len(list) != 4 {
+			t.Fatalf("separator %q: %d members, stop %v, err %v", sep, len(list), stop, err)
+		}
+		if took > time.Second {
+			t.Errorf("separator %q: 4 members 32,000 folders deep took %v: not linear", sep, took)
+		}
+	}
+}
+
+// BenchmarkJunkTestDeepBackslashPath lists 4 members 32,000 folders deep,
+// separated by "\", under the real junk test.
+func BenchmarkJunkTestDeepBackslashPath(b *testing.B) {
+	junk := junkDeepTest(b)
+	lim := newPlan(&config.GeneralConfig{}).limits
+	archive := junkDeepArchive(b, `\`, 32000, 4)
+	for b.Loop() {
+		if _, stop, err := parsers.ReadArchiveFileList(archive, lim, junk); err != nil || stop != 0 {
+			b.Fatalf("stop %v, err %v", stop, err)
+		}
 	}
 }

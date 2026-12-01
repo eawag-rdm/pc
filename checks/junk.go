@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -63,8 +64,19 @@ func (t *junkTest) folder(f model.File) bool {
 
 // member is folder for a folder in an archive, named by its member path with
 // the trailing separator: the test the archive walks ask
-// (parsers.WalkRequest.Junk). It is safe for concurrent use.
+// (parsers.WalkRequest.Junk), once per folder of a member path. It reads the
+// folder's own name on the plain string first and builds the entry only for
+// a name that is junk: building it reads the whole path, so doing that for
+// every folder of a deep path costs its length squared. It is safe for
+// concurrent use.
 func (t *junkTest) member(folder string) bool {
+	if t == nil {
+		return false
+	}
+	name := ownName(folder)
+	if !slices.ContainsFunc(t.rules, func(r *BoundRule) bool { return disallowedName(name, r.junkNames) }) {
+		return false
+	}
 	return t.folder(model.NewMember(model.File{}, folder, 0))
 }
 
