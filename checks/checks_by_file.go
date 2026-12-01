@@ -58,12 +58,24 @@ func hasFileNameSpecialChars(file model.File) []model.Message {
 // long name. A local file's name is that component already; a CKAN resource
 // name is whatever the depositor typed and is measured the same way. The
 // character checks deliberately read every component instead - an invalid
-// character is invalid wherever in the path it sits.
+// character is invalid wherever in the path it sits. A folder member's own
+// name is measured (folderName).
 func isFileNameTooLong(file model.File, maxLength int) []model.Message {
-	if len(file.Name[strings.LastIndexAny(file.Name, "/\\")+1:]) > maxLength {
+	name := folderName(file.Name)
+	if len(name[strings.LastIndexAny(name, "/\\")+1:]) > maxLength {
 		return []model.Message{{Content: "File name is too long.", Source: file}}
 	}
 	return []model.Message{}
+}
+
+// folderName drops a folder member's one trailing separator, "/" or "\" (a
+// zip made on Windows), so that a name check reads the folder's own name
+// instead of the empty text after it.
+func folderName(name string) string {
+	if n := len(name); n > 0 && (name[n-1] == '/' || name[n-1] == '\\') {
+		return name[:n-1]
+	}
+	return name
 }
 
 // defaultMaxFileNameLength is the name-length limit, in bytes, of a rule that
@@ -806,11 +818,12 @@ func isValidNameCore(file model.File, invalidFileNames []string) []model.Message
 	var name string
 	var messages []model.Message
 
-	name = file.Name
+	// A folder's own name is checked as a file's is (folderName).
+	name = folderName(file.Name)
 	// Check if the file name is a path and if it is, split it on either
 	// separator: an archive written on Windows may use '\'.
-	if strings.ContainsAny(file.Name, "/\\") {
-		folders = strings.Split(strings.ReplaceAll(file.Name, "\\", "/"), "/")
+	if strings.ContainsAny(name, "/\\") {
+		folders = strings.Split(strings.ReplaceAll(name, "\\", "/"), "/")
 		name = folders[len(folders)-1]
 		// remove the file name from the path
 		folders = folders[:len(folders)-1]
