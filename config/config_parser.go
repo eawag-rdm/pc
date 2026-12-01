@@ -432,7 +432,7 @@ var (
 	// replaced each: an old config is told where its value went, not only
 	// that the key is unknown.
 	retiredGeneralKeys = map[string]string{
-		"maxTotalArchiveMemory":  "maxUnpackedSize (most data unpacked from one archive)",
+		"maxTotalArchiveMemory":  "maxUnpackedSize (most data unpacked from one archive); memory is bounded by maxMemory",
 		"maxContentScanFileSize": "maxFileSize (largest file whose content is read, at top level and in archives)",
 		"maxArchiveFileSize":     "maxFileSize (largest file whose content is read, at top level and in archives); memory is bounded by maxMemory",
 	}
