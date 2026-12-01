@@ -10,7 +10,6 @@ package model
 type ArchiveNameCollector struct {
 	names     []File
 	max       int
-	count     int
 	claimed   bool
 	finished  bool
 	truncated bool
@@ -42,15 +41,13 @@ func (c *ArchiveNameCollector) BeginFill() bool {
 // directories and zero-size members included, because that is what the name
 // checks see too.
 //
-// EVERY call counts against max, not just the ones that fit: a crafted ~4.7 MB
-// tar.gz holds ~3.9M zero-size members within the walk budget, so a cap that
-// only counted kept names would leave the collector's memory unbounded. Past
-// max the collected names are released and nothing further is kept.
+// The first max headers are kept and every later one only marks the list
+// truncated: a crafted ~4.7 MB tar.gz holds ~3.9M zero-size members within the
+// walk budget, so the collector's memory is bounded by max, never by the
+// archive.
 func (c *ArchiveNameCollector) Note(f File) {
-	c.count++
-	if c.count > c.max {
+	if len(c.names) >= c.max {
 		c.truncated = true
-		c.names = nil
 		return
 	}
 	if c.names == nil {
@@ -69,11 +66,17 @@ func (c *ArchiveNameCollector) Finish() {
 	c.finished = true
 }
 
+// Truncated reports whether the walk saw more than max member headers; the
+// names Result returns are then the first max.
+func (c *ArchiveNameCollector) Truncated() bool {
+	return c.truncated
+}
+
 // Result returns the collected members and whether they are the archive's
 // complete member list. ok only when a fill finished and was neither truncated
 // nor refused; on a false ok the names are those the walk saw before it
-// stopped, in archive order - nil when it saw more than max - and a caller
-// that checks them must say that the rest were not.
+// stopped, in archive order and at most max of them (see Truncated), and a
+// caller that checks them must say that the rest were not.
 func (c *ArchiveNameCollector) Result() ([]File, bool) {
 	return c.names, c.finished && !c.truncated && !c.refused
 }

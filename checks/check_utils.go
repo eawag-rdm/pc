@@ -499,10 +499,11 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Lim
 		}
 
 		// A walk that stopped early - on the walk budget, on damage, on a read
-		// error, on a panic - still saw the names before that point: they are
+		// error, on a panic - still saw the names before that point, and one
+		// that saw more members than the cap kept the first ones: they are
 		// checked, and one note says the rest were not, rather than
 		// decompressing the archive a second time to list them. A cancelled
-		// run checks none: it stops here, as every pass does. The note is
+		// run checks none: it stops here, as every pass does. The stop note is
 		// transient when the walk met a read a retry may clear.
 		members, complete := collector.Result()
 		if complete || (members != nil && ctx.Err() == nil) {
@@ -516,15 +517,17 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Lim
 				members[i].ArchiveName = display
 			}
 			messages = append(messages, archiveFileListMemberChecks(ctx, sink, listEntries, archiveFile, members)...)
-			if !complete {
+			switch {
+			case collector.Truncated():
+				messages = append(messages, archiveCountStopMessage(archiveFile, maxMembers))
+			case !complete:
 				messages = append(messages, archiveStopSkipMessage(archiveFile, transient))
 			}
 			return messages
 		}
 	}
 	// No member list came out of the content walk: it never opened the
-	// archive, stopped before its first member, or saw more members than the
-	// cap (the collector then keeps none). The listing the file-list pass
+	// archive or stopped before its first member. The listing the file-list pass
 	// would have done is still owed, and it reaches its own verdict on the
 	// same bytes - the acknowledgement for a list that busts the walk bounds or
 	// an archive it cannot read, the diagnostic for one it cannot parse.

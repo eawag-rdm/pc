@@ -900,8 +900,13 @@ func TestTarGzMemberNamesCapTruncates(t *testing.T) {
 	assert.Equal(t, 8, count, "the content scan keeps every member the cap has nothing to do with")
 
 	names, ok := collector.Result()
-	assert.False(t, ok, "more members than the cap must not yield a member list")
-	assert.Nil(t, names)
+	assert.False(t, ok, "more members than the cap must not yield a complete member list")
+	assert.True(t, collector.Truncated())
+	var got []string
+	for _, n := range names {
+		got = append(got, n.Name)
+	}
+	assert.Equal(t, []string{"m0.txt", "m1.txt", "m2.txt"}, got, "the first max names, in archive order")
 }
 
 func TestTarGzMemberNamesTruncatedStreamYieldsNoList(t *testing.T) {
@@ -973,8 +978,9 @@ func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
 	assert.Empty(t, nfi.skips, "the walk must end on the archive, not on a budget")
 
 	names, ok := collector.Result()
-	assert.False(t, ok, "a header flood past the cap must not yield a member list")
-	assert.Nil(t, names, "the collected names must be released, not held for the rest of the walk")
+	assert.False(t, ok, "a header flood past the cap must not yield a complete member list")
+	assert.True(t, collector.Truncated())
+	assert.Len(t, names, 1000, "the collector keeps the first max names and nothing past them")
 }
 
 func TestOOXMLMemberExtraction(t *testing.T) {

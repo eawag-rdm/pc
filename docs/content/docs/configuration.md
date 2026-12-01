@@ -71,7 +71,7 @@ pc opens `.zip`, `.tar`, `.tar.gz`, `.tgz` and `.7z`. The extension is matched w
 
 - A member larger than `maxArchiveFileSize` is not read. Its name is still checked.
 - When the members read so far exceed `maxTotalArchiveMemory`, the remaining members are not read.
-- An archive with more than `maxArchiveMemberCount` members: the content scan stops at the limit and keeps what it found so far. The name checks do not run on the archive at all.
+- An archive with more than `maxArchiveMemberCount` members: the content scan stops at the limit and keeps what it found so far. The name checks do not run on a `.zip`, `.tar` or `.7z` with more members. A `.tar.gz` whose content a keyword rule scans is listed during that scan: its first `maxArchiveMemberCount` member names are checked, and a note says the rest were not.
 - A damaged tar archive is read up to the damage.
 - A `.7z` or `.tar.gz` may decompress at most 4 times `maxTotalArchiveMemory`: a `.7z` whose members declare more is not read, a `.tar.gz` is read until it has unpacked that much; the member names before that point are checked, and a note says the rest were not. A member count alone would not stop an archive that unpacks to a huge size.
 - A `.tar.gz` larger than `maxContentScanFileSize` is not opened at all: neither its content nor its member names are checked, and each of the two gets its own note.

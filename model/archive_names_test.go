@@ -45,7 +45,7 @@ func TestArchiveNameCollectorAtCapKeepsNames(t *testing.T) {
 	c.Finish()
 
 	names, ok := c.Result()
-	if !ok {
+	if !ok || c.Truncated() {
 		t.Error("exactly max members is within the cap: the fill must stay usable")
 	}
 	if !reflect.DeepEqual(names, noted) {
@@ -53,21 +53,25 @@ func TestArchiveNameCollectorAtCapKeepsNames(t *testing.T) {
 	}
 }
 
-func TestArchiveNameCollectorCapReleasesNames(t *testing.T) {
-	// Every Note counts, so the third one busts a cap of two and drops what was
-	// collected instead of holding a partial list for the rest of the walk.
+func TestArchiveNameCollectorCapKeepsFirstNames(t *testing.T) {
+	// The third Note busts a cap of two: the first two stay, nothing later is
+	// kept, and the list is truncated, never complete.
 	c := NewArchiveNameCollector(2)
 	c.BeginFill()
 	c.Note(File{Name: "test/"})
 	c.Note(File{Name: "test/file2"})
 	c.Note(File{Name: "test/file1.txt"})
+	c.Note(File{Name: "test/file3.txt"})
 	c.Finish()
 
 	names, ok := c.Result()
 	if ok {
-		t.Error("a fill past the cap must not be usable")
+		t.Error("a fill past the cap must not be complete")
 	}
-	if names != nil {
-		t.Errorf("Result() names = %v, want the collected names released", names)
+	if !c.Truncated() {
+		t.Error("a fill past the cap must report truncation")
+	}
+	if want := []File{{Name: "test/"}, {Name: "test/file2"}}; !reflect.DeepEqual(names, want) {
+		t.Errorf("Result() names = %v, want the first two %v", names, want)
 	}
 }

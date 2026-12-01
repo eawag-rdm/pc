@@ -81,6 +81,7 @@ names-member-count-tar-gz	archive	cached	Skipped name checks of archive members:
 names-walk-cap	archive	cached	Skipped name checks of archive members: decompressed data exceeds the archive's decompression budget of 12000 bytes (4x the total archive memory limit).
 names-oversize	archive	cached	Skipped name checks of archive members: file size (2000 bytes) exceeds maximum (1000 bytes).
 names-unreadable	archive	transient	Skipped name checks of archive members: archive could not be read.
+names-member-count-stopped	archive	cached	Stopped name checks of archive members: member count exceeds maximum (7); the names after that point were not checked.
 names-stopped	archive	cached	Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.
 names-stopped-transient	archive	transient	Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.
 

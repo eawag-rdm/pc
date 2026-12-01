@@ -178,6 +178,16 @@ func archiveStopSkipMessage(archiveFile model.File, transient bool) model.Messag
 	return skip
 }
 
+// archiveCountStopMessage acknowledges the names a tar.gz walk did not keep: it
+// saw more members than the cap, and its member list holds the first ones.
+// The member count reads as it does for every archive type.
+func archiveCountStopMessage(archiveFile model.File, maxMembers int) model.Message {
+	reason := fmt.Sprintf("Stopped name checks of archive members: member count exceeds maximum (%d); the names after that point were not checked.", maxMembers)
+	skip := model.Skip(archiveFile, reason)
+	skip.TestName = archiveFileListCheck
+	return skip
+}
+
 // archiveReadSkipMessage acknowledges an archive whose member list could not be
 // read, whether opening it or listing it part-way failed, so its member names
 // never read as checked and clean. A read error a retry may clear is marked

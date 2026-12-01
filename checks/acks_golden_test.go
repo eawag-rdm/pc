@@ -394,6 +394,9 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		return archiveReadSkipMessage(f, &fs.PathError{Op: "read", Path: f.Path, Err: syscall.EIO})
 	}),
 	"names-stopped": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveStopSkipMessage(f, false) }),
+	"names-member-count-stopped": nameAck("a.tar.gz", func(f model.File) model.Message {
+		return archiveCountStopMessage(f, ackLimits.MaxArchiveMemberCount)
+	}),
 	"names-stopped-transient": nameAck("a.tar.gz", func(f model.File) model.Message {
 		return archiveStopSkipMessage(f, true)
 	}),

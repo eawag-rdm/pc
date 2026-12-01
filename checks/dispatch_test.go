@@ -849,12 +849,12 @@ func TestFusedWalkStoppedEarlyNote(t *testing.T) {
 	}
 }
 
-// TestFusedWalkTruncatedMemberListDropsNameChecks: the fused walk's member list
-// is bounded like the file-list pass's, and past the bound it is partial by
-// construction. The content scan still delivers - it counts unpack candidates,
-// not headers - but no name check may run on a partial list, and the listing
-// walk the archive falls back to acknowledges it exactly once.
-func TestFusedWalkTruncatedMemberListDropsNameChecks(t *testing.T) {
+// TestFusedWalkTruncatedMemberListChecksTheFirstNames: the fused walk's member
+// list is bounded like the file-list pass's: past the bound it keeps the first
+// names. The content scan still delivers - it counts unpack candidates, not
+// headers - the first names are checked, one note says the rest were not, and
+// the archive is not decompressed a second time to list it.
+func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 	const memberCap = 4
 	// Five headers over the cap, two unpack candidates under it.
 	archive := tarGzTree(t, 3, 2)
@@ -883,22 +883,20 @@ func TestFusedWalkTruncatedMemberListDropsNameChecks(t *testing.T) {
 	if content != 2 {
 		t.Errorf("the content walk counts unpack candidates, so both members must still be scanned, got %d findings", content)
 	}
-	if names != 0 {
-		t.Errorf("a partial member list must draw no name checks, got %d findings", names)
+	// The first four headers: three folders and one member, every name with a
+	// space in it.
+	if names != memberCap {
+		t.Errorf("the first %d names must be checked, got %d findings", memberCap, names)
 	}
 	if len(skips) != 1 {
 		t.Fatalf("a partial member list is acknowledged exactly once, got %d: %v", len(skips), skips)
 	}
-	// The listing names the bound it busted, in the words every archive type
-	// gets for it.
-	want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", memberCap)
+	want := fmt.Sprintf("Stopped name checks of archive members: member count exceeds maximum (%d); the names after that point were not checked.", memberCap)
 	if skips[0].Content != want {
 		t.Errorf("the acknowledgement is\n %q\nwant %q", skips[0].Content, want)
 	}
-	// The fused walk plus the listing it falls back to: the partial list is
-	// dropped rather than reported on, so the plain walk gets its own attempt.
-	if opens != 2 {
-		t.Errorf("the archive's stream was decompressed %d times, want 2 (the content walk and the listing walk it falls back to)", opens)
+	if opens != 1 {
+		t.Errorf("the archive's stream was decompressed %d times, want 1: no second walk to list it", opens)
 	}
 }
 
