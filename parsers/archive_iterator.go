@@ -383,12 +383,9 @@ func (w *walker) memberReader(r io.Reader) *countingReader {
 	return &w.member
 }
 
-// emit hands a member's content to yield. Extracted text counts toward
-// lim.MaxUnpackedSize: a small container can expand to much more text.
+// emit hands a member's content to yield. The caller has counted extracted text
+// toward MaxUnpackedSize before its notes: a stop there leaves no note on unscanned text.
 func (w *walker) emit(name string, content []byte, extracted bool) {
-	if extracted && !w.unpack(uint64(len(content))) {
-		return
-	}
 	if !w.yield(Member{Name: name, Content: content, Extracted: extracted, Skips: len(w.skips)}) {
 		w.stop = true
 	}
@@ -715,10 +712,13 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		return
 	}
 
+	text := bytes.Join(content, []byte("\n"))
+	if len(text) > 0 && !w.unpack(uint64(len(text))) {
+		return // a small container can expand to much more text
+	}
 	if incomplete {
 		w.skipMember(incompleteSkip(kind), name, declared, 0)
 	}
-	text := bytes.Join(content, []byte("\n"))
 	if len(text) == 0 {
 		return
 	}
@@ -879,6 +879,9 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		// per page.
 		text = text[:limits.MaxTextBytes]
 		truncated = true
+	}
+	if len(text) > 0 && !w.unpack(uint64(len(text))) {
+		return
 	}
 	if s, ok := pdfTextSkip(len(text), truncated, limits); ok {
 		w.addMemberSkip(s, name, declared)

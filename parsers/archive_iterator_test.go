@@ -1271,7 +1271,7 @@ func TestOOXMLMemberExtractedTextCounts(t *testing.T) {
 	limit := used - text - int64(len("after\n")) + text/2
 	members, skips, _ := walk(limit)
 	assert.Empty(t, members, "the text does not fit: neither it nor the member behind it is handed on")
-	assert.Contains(t, skips, Skip{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limit})
+	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limit}}, skips, "no note on text never scanned")
 }
 
 func TestOOXMLMemberRowErrorAck(t *testing.T) {
@@ -1321,6 +1321,13 @@ func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]int{"report.docx": 1}, acked, "got %+v", nfi.skips)
+
+	// No room for report.docx's text: the walk stops, with no note on text never scanned.
+	limits := testLimits(10 << 20)
+	limits.MaxUnpackedSize = nfi.unpacked.used - int64(len("ordinary text content\n")) - 1
+	stop := newWalker(context.Background(), nil, archiveAt(path, "members.zip"), WalkRequest{Limits: limits})
+	assert.Empty(t, stop.drain(nil))
+	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limits.MaxUnpackedSize}}, stop.skips)
 }
 
 func TestOOXMLMemberGateReject(t *testing.T) {

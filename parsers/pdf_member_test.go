@@ -373,6 +373,12 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 	msgs := u.skips
 	assert.Len(t, msgs, 1)
 	assert.Equal(t, SkipPDFTruncated, msgs[0].Kind)
+
+	// No room for the text: the walk stops, with no note on text never scanned.
+	limits.MaxUnpackedSize = 1 << 20
+	u = newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
+	assert.Empty(t, drainMembers(u))
+	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 1 << 20}}, u.skips)
 }
 
 // TestPDFMemberCountsTowardUnpackLimit: a PDF member counts its own
