@@ -1,0 +1,106 @@
+package parsers
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+)
+
+// errExceedsPool refuses at once a reservation larger than the whole pool.
+var errExceedsPool = errors.New("reservation exceeds the memory pool")
+
+// MemoryPool bounds the file content held at once in one run; waiters are
+// served first in, first out, so a large request is not starved.
+type MemoryPool struct {
+	capacity int64
+	mu       sync.Mutex
+	used     int64
+	waiters  []*poolWaiter // FIFO; the head is served first
+}
+
+type poolWaiter struct {
+	n     int64
+	ready chan struct{} // closed when granted
+}
+
+// Reservation is bytes held in a MemoryPool until Release.
+type Reservation struct {
+	pool *MemoryPool
+	n    int64
+}
+
+// NewMemoryPool returns a pool of capacity bytes.
+func NewMemoryPool(capacity int64) *MemoryPool {
+	return &MemoryPool{capacity: capacity}
+}
+
+// Capacity is the pool's size in bytes.
+func (p *MemoryPool) Capacity() int64 { return p.capacity }
+
+// Used is the bytes reserved now; tests assert 0 at the end of a run.
+func (p *MemoryPool) Used() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.used
+}
+
+// Reserve waits until n bytes are free: errExceedsPool at once when n >
+// capacity, ctx.Err() when ctx ends first. A nil pool grants everything.
+func (p *MemoryPool) Reserve(ctx context.Context, n int64) (Reservation, error) {
+	if p == nil || n <= 0 {
+		return Reservation{}, nil
+	}
+	if n > p.capacity {
+		return Reservation{}, errExceedsPool
+	}
+	p.mu.Lock()
+	if len(p.waiters) == 0 && p.used+n <= p.capacity {
+		p.used += n
+		p.mu.Unlock()
+		return Reservation{pool: p, n: n}, nil
+	}
+	w := &poolWaiter{n: n, ready: make(chan struct{})}
+	p.waiters = append(p.waiters, w)
+	p.mu.Unlock()
+	select {
+	case <-w.ready:
+		return Reservation{pool: p, n: n}, nil
+	case <-ctx.Done():
+		p.mu.Lock()
+		select {
+		case <-w.ready: // granted while cancelling: give it back
+			p.used -= n
+		default:
+			p.waiters = slices.DeleteFunc(p.waiters, func(x *poolWaiter) bool { return x == w })
+		}
+		p.grantLocked() // freed bytes, or a new head
+		p.mu.Unlock()
+		return Reservation{}, ctx.Err()
+	}
+}
+
+// Release gives the bytes back. The zero Reservation is a no-op.
+func (r Reservation) Release() {
+	if r.pool == nil {
+		return
+	}
+	r.pool.mu.Lock()
+	r.pool.used -= r.n
+	r.pool.grantLocked()
+	r.pool.mu.Unlock()
+}
+
+// grantLocked serves waiters from the head while they fit.
+func (p *MemoryPool) grantLocked() {
+	for len(p.waiters) > 0 {
+		w := p.waiters[0]
+		if p.used+w.n > p.capacity {
+			return
+		}
+		p.used += w.n
+		p.waiters[0] = nil
+		p.waiters = p.waiters[1:]
+		close(w.ready)
+	}
+}
