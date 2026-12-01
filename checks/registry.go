@@ -129,11 +129,10 @@ type Batch struct {
 	// repository scope, whose acquisition never reads it.
 	merged *mergeNode
 
-	// junk is the junk test of the archive name checks, which every archive
-	// walk asks (parsers.WalkRequest.Junk), so the content scan and the
-	// secrets scan leave out what the name listing leaves out. Compile sets
-	// it on every entry; nil finds no junk.
-	junk func(folder string) bool
+	// junk is the run's archive junk test (junkRun), which the archive walks
+	// and the name listing ask. Only a Session's batches carry it; nil finds
+	// no junk.
+	junk *junkRun
 
 	// run is the analysis run the batch serves, which owns the secrets
 	// scan's temp directory. It is nil in the Plan, and in a Session that runs
@@ -323,8 +322,7 @@ type BoundRule struct {
 	applyRepo func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message
 
 	// junkNames is every name an IsValidName rule disallows, over all its
-	// parameter sets; nil for every other check. A folder the rule reports is
-	// junk, and what lies below it is left out of every check (junkTest).
+	// parameter sets (junkTest); nil for every other check.
 	junkNames []string
 
 	// secrets is the secrets scan's knobs, nil for every other check. A rule

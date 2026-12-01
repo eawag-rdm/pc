@@ -399,7 +399,7 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits
 	} else {
 		in.run.walks.Add(1)
 		a := in.run.newArchiveStage(&rec)
-		skips := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk}, func(m parsers.Member) bool {
+		skips := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk.walkTest(archive)}, func(m parsers.Member) bool {
 			if ctx.Err() != nil {
 				return false
 			}

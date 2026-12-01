@@ -321,7 +321,8 @@ func archivePanicSkips(archiveFile model.File, entryLists ...[]PlanEntry) []mode
 func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, archiveFile model.File) []model.Message {
 	var messages []model.Message
 
-	fileList, stop, err := parsers.ReadArchiveFileList(archiveFile, lim, junkOf(entries))
+	junk := junkOf(entries)
+	fileList, stop, err := parsers.ReadArchiveFileList(archiveFile, lim, junk.listTest())
 	if err != nil {
 		sink.logger.FileWarningOf(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		return append(messages, archiveReadSkipMessage(archiveFile, err))
@@ -330,6 +331,7 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limit
 		// The list is partial by construction: run no checks on it.
 		return append(messages, archiveWalkSkipMessage(archiveFile, stop, lim))
 	}
+	junk.listedInFull(archiveFile)
 	return archiveFileListMemberChecks(ctx, sink, entries, archiveFile, fileList)
 }
 
@@ -506,6 +508,9 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Lim
 		// run checks none: it stops here, as every pass does. The stop note is
 		// transient when the walk met a read a retry may clear.
 		members, complete := collector.Result()
+		if complete {
+			junkOf(listEntries).listedInFull(archiveFile)
+		}
 		if complete || (members != nil && ctx.Err() == nil) {
 			transient := model.AnyTransient(messages)
 			// The walk labels its members with the archive's Name, the file-list

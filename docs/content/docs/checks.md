@@ -95,18 +95,20 @@ This check needs a rule. A rule without `disallowed_names` loads but reports not
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `disallowed_names` | list of strings | Names that are not allowed. Literal strings, not patterns. |
+| `disallowed_names` | list of strings | Names that are not allowed. Literal strings, not patterns. An empty string is refused: every name ends with it. |
 
 A file or folder is judged by its own name, the last part of its path. An entry matches when:
 
 - the name **equals** the entry, without regard to case. `.rhistory` matches the entry `.Rhistory`.
 - the name **ends with** the entry, without regard to case. The entry `.pyc` matches `module.pyc` and `MODULE.PYC`, the entry `.xls` matches `table.xls` but not `table.xlsx`, and the entry `.egg-info` matches the folder `mypkg.egg-info/`.
 
-**Junk folders.** A folder that a rule reports, at the top level or inside an archive, is reported once, and nothing below it is checked: no name checks, no content scan, no secrets scan, and an archive in it is not opened. Its files do not count toward `maxArchiveMemberCount`; at the top level they still count toward the collector's `maxFileCount`. The folder has to be deleted anyway, and checking its contents would waste time. A junk folder inside a junk folder is not reported on its own.
+**Junk folders.** A folder that a rule reports, at the top level or inside an archive, is reported once, and nothing below it is checked: no name checks, no content scan, no secrets scan, and an archive in it is not opened. Its files do not count toward `maxArchiveMemberCount`; at the top level they still count toward the collector's `maxFileCount`, and a `.tar.gz` still unpacks them on the way, so they count toward `maxUnpackedSize`. The folder has to be deleted anyway, and checking its contents would waste time. A junk folder inside a junk folder is not reported on its own. Suffix matching applies to folders too: the entry `venv` also catches `devenv/`, and `.xls` catches a folder `results.xls/`; such a folder is reported like any other, never left out silently.
+
+Contents are left out only where the folder is reported. When pc cannot list an archive's names (for example, it has more members than `maxArchiveMemberCount`), no folder in it is reported, and its contents are checked as usual.
 
 Only an enabled rule whose selector matches the folder does this. A rule that is switched off, excludes the folder, or runs only at the other scope (`file` for the top level, `archive-file-list` for archives) reports nothing for the folder and leaves its contents to the other checks. An `include` pattern written for file names, such as `\.py$`, does not match a folder.
 
-Inside an archive, a folder is a member whose name ends with `/` (or `\`). When an archive stores no entry for a junk folder, pc reports the folder at its first member. A file called `venv` is a file: it gets a normal finding and nothing is left out.
+Inside an archive, a folder is a member whose name ends with `/` (or `\`); a folder the archive stores without it is named with `/` added. When an archive stores no entry for a junk folder, pc reports the folder at its first member. A file called `venv` is a file: it gets a normal finding and nothing is left out.
 
 ```toml
 [[rule]]

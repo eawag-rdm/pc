@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -114,19 +115,31 @@ func junkBelow(key, folder string) bool {
 	return key == folder || strings.HasPrefix(key, strings.TrimSuffix(folder, "/")+"/")
 }
 
-// junkRun runs the engine over files with rules, the keyword rule and a
+// runJunk runs the engine over files with rules, the keyword rule and a
 // secrets rule whose scanner is the returned fake.
-func junkRun(t *testing.T, files []model.File, rules ...config.RuleSpec) (Result, *goScanner) {
+func runJunk(t *testing.T, files []model.File, rules ...config.RuleSpec) (Result, *goScanner) {
+	t.Helper()
+	return runJunkUnder(t, config.GeneralConfig{}, files, rules...)
+}
+
+// runJunkUnder is runJunk under the [general] limits general.
+func runJunkUnder(t *testing.T, general config.GeneralConfig, files []model.File, rules ...config.RuleSpec) (Result, *goScanner) {
 	t.Helper()
 	fake := &goScanner{}
-	rules = append(rules, config.RuleSpec{Name: "secrets", Check: "IsFreeOfSecrets", Enabled: true, Params: []map[string]interface{}{{"binary": "fake"}}})
-	cfg := withRequiredAnchors(planConfig(rules))
+	if !slices.ContainsFunc(rules, func(r config.RuleSpec) bool { return r.Check == "IsFreeOfSecrets" }) {
+		rules = append(rules, junkSecretsRule)
+	}
+	cfg := withRequiredAnchors(config.Config{General: &general, Rules: rules})
 	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil), fake
 }
+
+// junkSecretsRule is the secrets rule of the junk runs; its scanner is the
+// run's fake.
+var junkSecretsRule = config.RuleSpec{Name: "secrets", Check: "IsFreeOfSecrets", Enabled: true, Params: []map[string]interface{}{{"binary": "fake"}}}
 
 // junkKeywordRule finds a keyword in every file of junkPackage.
 var junkKeywordRule = config.RuleSpec{Name: "kw", Check: "IsFreeOfKeywords", Enabled: true, IgnoreCase: true,
@@ -187,7 +200,7 @@ func TestJunkFolders(t *testing.T) {
 	files := junkPackage(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res, fake := junkRun(t, files, append(slices.Clone(tt.rules), junkKeywordRule)...)
+			res, fake := runJunk(t, files, append(slices.Clone(tt.rules), junkKeywordRule)...)
 
 			seen := map[string]bool{} // every subject some check reported on
 			var got []string          // the folders reported
@@ -239,10 +252,21 @@ func TestJunkFolders(t *testing.T) {
 		})
 	}
 
+	// A secrets rule with a selector of its own walks the archives itself,
+	// the tar.gz one after the keyword walk listed it.
+	t.Run("secrets scan with its own selector", func(t *testing.T) {
+		secrets := junkSecretsRule
+		secrets.Exclude = []string{"^nothing$"}
+		_, fake := runJunk(t, files, junkRule(nil), junkKeywordRule, secrets)
+		if junkReadByScanner(fake) {
+			t.Error("secrets scanner read a file below a junk folder")
+		}
+	})
+
 	// Without a keyword rule the secrets scan walks the archives itself, with
 	// the same junk test, and reads the top-level files itself.
 	t.Run("secrets scan alone", func(t *testing.T) {
-		_, fake := junkRun(t, files, junkRule(nil), config.RuleSpec{Name: "kw", Check: "IsFreeOfKeywords", Enabled: false})
+		_, fake := runJunk(t, files, junkRule(nil), config.RuleSpec{Name: "kw", Check: "IsFreeOfKeywords", Enabled: false})
 		if junkReadByScanner(fake) {
 			t.Error("secrets scanner read a file below a junk folder")
 		}
@@ -250,4 +274,40 @@ func TestJunkFolders(t *testing.T) {
 			t.Error("secrets scanner read nothing")
 		}
 	})
+}
+
+// TestJunkNotDroppedWhenListingRefused: a folder is dropped only where its
+// archive's name listing reports it. Here the listing busts the member limit
+// even without the junk (empty members count for names, not for the content
+// scan), so venv/ is not reported - and the content walk and the secrets
+// scan, which would fit, read what lies below it.
+func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
+	members := []testkit.Member{{"venv/", ""}, {"venv/secret.py", "password JUNK"}, {"data.txt", "password KEEP"}}
+	for i := range 4 {
+		members = append(members, testkit.Member{"empty" + strconv.Itoa(i), ""})
+	}
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "x.zip"), testkit.Zip(t, members...))
+	files := []model.File{model.ToFile(path, "x.zip", -1, "")}
+	junk := config.RuleSpec{Name: "junk", Check: "IsValidName", Enabled: true, Params: []map[string]interface{}{{"disallowed_names": []string{"venv"}}}}
+
+	res, fake := runJunkUnder(t, config.GeneralConfig{MaxArchiveMemberCount: 5}, files, junk, junkKeywordRule)
+	seen := map[string]bool{}
+	refused := false
+	for _, m := range res.Messages {
+		f, _ := m.Source.(model.File)
+		seen[junkKey(f)] = true
+		if strings.HasPrefix(m.Content, "Folder has an invalid name") {
+			t.Errorf("%s: %q, but the listing was refused", junkKey(f), m.Content)
+		}
+		refused = refused || strings.Contains(m.Content, "Skipped name checks of archive members: member count exceeds maximum (5)")
+	}
+	if !refused {
+		t.Fatal("the listing was not refused: the test measures nothing")
+	}
+	if !seen["x.zip:venv/secret.py"] {
+		t.Error("venv/secret.py was not scanned: its folder was dropped without being reported")
+	}
+	if !junkReadByScanner(fake) {
+		t.Error("the secrets scan did not read venv/secret.py")
+	}
 }

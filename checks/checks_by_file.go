@@ -445,7 +445,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every
 	// caller but the one dispatch routine that fuses the two walks.
-	skips := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk}, func(m parsers.Member) bool {
+	skips := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk.walkTest(file)}, func(m parsers.Member) bool {
 		// Cancellation is observed per MEMBER: the member in progress finishes,
 		// the walk stops, and the messages (plus the walk's acknowledgements
 		// below) stand as partial results.
@@ -703,6 +703,9 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 		if err != nil {
 			return nil, err
 		}
+		if slices.Contains(disallowed, "") {
+			return nil, fmt.Errorf("parameter set %d: %q holds an empty name, which every file and folder name ends with", i+1, "disallowed_names")
+		}
 		junkNames = append(junkNames, disallowed...)
 		units = append(units, unit{
 			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
@@ -710,8 +713,7 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 			},
 			// The list itself, quoted at load: two rules forbidding the same
 			// names are one unit. Quoting is what keeps that faithful - a
-			// separator alone spells [] and [""] the same way, and they are
-			// opposites, "" being a suffix of every name.
+			// separator alone spells ["a,b"] and ["a", "b"] the same way.
 			key: unitKeyOf(fmt.Sprintf("%q", disallowed)),
 		})
 	}

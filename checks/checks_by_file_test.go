@@ -571,72 +571,21 @@ func TestIsValidNameExtended(t *testing.T) {
 	}
 }
 
-// TestValidNameEmptyListIsNotTheEmptyString pins the IsValidName dedup key
-// against the pair a separator-joined key spells the same way while they behave
-// oppositely: disallowed_names = [] forbids nothing, and [""] flags every file -
-// "" is a suffix of every name. One unit for the two loses the second rule's
-// findings or reports the first rule's file under a rule that forbids nothing,
-// depending on which is declared first, so both orders are run.
-func TestValidNameEmptyListIsNotTheEmptyString(t *testing.T) {
-	forbidNothing := config.RuleSpec{
-		Name: "names-csv", Check: "IsValidName", Enabled: true, Include: []string{`\.csv$`},
-		Params: []map[string]interface{}{{"disallowed_names": []string{}}},
+// TestValidNameRefusesTheEmptyName: disallowed_names = [""] would flag every
+// file - "" ends every name - and drop the contents of every folder, so it is
+// refused at load. The empty list forbids nothing and loads.
+func TestValidNameRefusesTheEmptyName(t *testing.T) {
+	def, _ := NewRegistry().lookup("IsValidName")
+	bind := func(names []string) error {
+		_, err := def.Bind(config.RuleSpec{Name: "n", Check: "IsValidName", Enabled: true,
+			Params: []map[string]interface{}{{"disallowed_names": []string{"x"}}, {"disallowed_names": names}}}, &config.GeneralConfig{})
+		return err
 	}
-	forbidEverything := config.RuleSpec{
-		Name: "names-txt", Check: "IsValidName", Enabled: true, Include: []string{`\.txt$`},
-		Params: []map[string]interface{}{{"disallowed_names": []string{""}}},
+	if err := bind([]string{".pyc", ""}); err == nil || !strings.Contains(err.Error(), `parameter set 2: "disallowed_names" holds an empty name`) {
+		t.Errorf("[\".pyc\", \"\"]: err %v, want the empty name refused", err)
 	}
-
-	orders := []struct {
-		name  string
-		specs []config.RuleSpec
-	}{
-		{"the empty list first", []config.RuleSpec{forbidNothing, forbidEverything}},
-		{"the empty string first", []config.RuleSpec{forbidEverything, forbidNothing}},
-	}
-	files := []struct {
-		name string
-		want []model.Message
-	}{
-		{"a.csv", nil},
-		{"a.txt", []model.Message{{Content: "File has an invalid suffix: a.txt"}}},
-	}
-
-	for _, order := range orders {
-		t.Run(order.name, func(t *testing.T) {
-			def, rules, batch := bindTestRule(t, "IsValidName", config.Config{Rules: order.specs}, ScopeFile)
-			if got := len(batch.merged.units); got != 2 {
-				t.Fatalf("two different disallowed-name lists must be two units, got %d", got)
-			}
-			for _, tc := range files {
-				file := model.File{Name: tc.name, RelPath: tc.name}
-				// The selection the dispatch runs per (file, rule) before it
-				// invokes the check: one rule admits each of these files.
-				var subjects gateSubjects
-				subjects.set(file)
-				var matched []*BoundRule
-				for _, rule := range rules {
-					if rule.match(&subjects) {
-						matched = append(matched, rule)
-					}
-				}
-				if len(matched) != 1 {
-					t.Fatalf("%s: %d rules admit the file, want 1", tc.name, len(matched))
-				}
-				msgs := def.RunFile(context.Background(), file, ScopeFile, batch, matched)
-				if len(msgs) != len(tc.want) {
-					t.Fatalf("%s: rule %q reported %v, want %v", tc.name, matched[0].Rule, msgs, tc.want)
-				}
-				for i, want := range tc.want {
-					if msgs[i].Content != want.Content {
-						t.Errorf("%s: finding %q, want %q", tc.name, msgs[i].Content, want.Content)
-					}
-					if !slices.Equal(msgs[i].Rules, []string{matched[0].Rule}) {
-						t.Errorf("%s: the finding names %q, want the rule that produced it, %q", tc.name, msgs[i].Rules, matched[0].Rule)
-					}
-				}
-			}
-		})
+	if err := bind([]string{}); err != nil {
+		t.Errorf("[]: %v, want it to load", err)
 	}
 }
 

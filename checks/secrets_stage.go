@@ -714,8 +714,8 @@ type scanInput struct {
 	// in it, for the log: it is not the spool's failure.
 	linkErr error
 
-	// junk is the junk test the archive walks ask (Batch.junk); nil for none.
-	junk func(folder string) bool
+	// junk is the run's archive junk test (Batch.junk); nil for none.
+	junk *junkRun
 }
 
 // markLost counts in.files[i] as left unscanned by the temp directory's

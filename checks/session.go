@@ -35,6 +35,10 @@ type Session struct {
 // Each Begin must be paired with an End.
 func (p *Plan) Begin(logger *model.Logger) *Session {
 	s := &Session{scopes: p.scopes, logger: logger}
+	var junk *junkRun
+	if p.junkMembers != nil {
+		junk = &junkRun{test: p.junkMembers}
+	}
 	spools := p.spools()
 	if spools {
 		s.stage = p.newSecretStage()
@@ -54,6 +58,7 @@ func (p *Plan) Begin(logger *model.Logger) *Session {
 				batch = *copied[i].Batch
 			}
 			batch.logger = logger
+			batch.junk = junk
 			if spools {
 				batch.run = s
 			}
