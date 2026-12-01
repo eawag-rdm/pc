@@ -400,7 +400,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	"names-unpack-limit": nameAck("a.tar.gz", func(f model.File) model.Message {
 		return archiveWalkSkipMessage(f, parsers.SkipUnpackLimit, ackLimits)
 	}),
-	"names-oversize": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveSizeSkipMessage(f, 2000, 1000) }),
+	"names-oversize": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveSizeSkipMessage(f, 1000) }),
 	"names-corrupt": nameAck("a.zip", func(f model.File) model.Message {
 		return archiveReadSkipMessage(f, errors.New("zip: not a valid zip file"))
 	}),

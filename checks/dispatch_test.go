@@ -460,7 +460,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		// Listing a tar.gz costs a decompression, so over the cap dispatch refuses
 		// the archive outright: the content scan's note is every archive's, and
 		// the member-name checks get one of their own.
-		"data.tar.gz": {"Skipped content scan of archive:", "Skipped name checks of archive members: file size"},
+		"data.tar.gz": {"Skipped content scan of archive:", "Skipped name checks of archive members: archive larger"},
 		// A bare .gz is no format the archive passes take: file scope owns it.
 		"data.gz":  {"Skipped content scan of file:"},
 		"data.txt": {"Skipped content scan of file:"},
@@ -529,10 +529,6 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			archive := tarGzFixture(t)
-			info, err := os.Stat(archive.Path)
-			if err != nil {
-				t.Fatalf("stat fixture: %v", err)
-			}
 			cfg := planConfig([]config.RuleSpec{{
 				Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true, Scope: tc.scope,
 				Params: []map[string]interface{}{
@@ -567,7 +563,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 					t.Errorf("neither archive pass may read it, yet a diagnostic reports on it: %s", d.Message)
 				}
 			}
-			want := []string{fmt.Sprintf("ArchiveFileList: Skipped name checks of archive members: file size (%d bytes) exceeds maximum (1 bytes).", info.Size())}
+			want := []string{"ArchiveFileList: Skipped name checks of archive members: archive larger than maxFileSize (1 bytes)."}
 			if tc.content {
 				want = append([]string{"IsFreeOfKeywords: Skipped content scan of archive: larger than maxFileSize (1 bytes)."}, want...)
 			}

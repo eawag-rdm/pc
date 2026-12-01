@@ -311,9 +311,9 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 		maxFileSize int64 // 0 = the rule declares no cap of its own
 		wantLimit   string
 	}{
-		{"the global gate binds with no rule cap", 1024, 0, "exceeds maximum (1024 bytes)"},
-		{"the rule's cap binds below the global gate", 1024 * 1024, 1024, "exceeds the rule's maxFileSize (1024 bytes)"},
-		{"the global gate still binds under a laxer rule cap", 1024, 1024 * 1024, "exceeds maximum (1024 bytes)"},
+		{"the global gate binds with no rule cap", 1024, 0, "larger than maxFileSize (1024 bytes)"},
+		{"the rule's cap binds below the global gate", 1024 * 1024, 1024, "larger than the rule's maxFileSize (1024 bytes)"},
+		{"the global gate still binds under a laxer rule cap", 1024, 1024 * 1024, "larger than maxFileSize (1024 bytes)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

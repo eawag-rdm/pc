@@ -196,7 +196,7 @@ func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
 
 	result := runRepoRule(t, "ReadMeContainsTOC", cfg, repository)
 
-	want := "Skipped table-of-contents check: ReadMe file size (27 bytes) exceeds maximum (10 bytes)."
+	want := "Skipped table-of-contents check: ReadMe larger than maxFileSize (10 bytes)."
 	if len(result) != 1 || !result[0].Skipped || result[0].Transient || result[0].Content != want {
 		t.Fatalf("want one cached skip %q, got %+v", want, result)
 	}

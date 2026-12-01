@@ -132,7 +132,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxFileSize 
 
 	// A stat error is left to the read below, which reports it.
 	if info, err := os.Stat(readmeFile.Path); err == nil && info.Size() > maxFileSize {
-		return []model.Message{tocOversizeSkip(readmeFile, info.Size(), maxFileSize)}
+		return []model.Message{tocOversizeSkip(readmeFile, maxFileSize)}
 	}
 
 	// read the content of the readme file

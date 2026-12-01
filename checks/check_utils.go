@@ -218,11 +218,10 @@ func refuseStreamListArchives(ctx context.Context, limit int64, listEntries, mem
 	var remaining []model.File // nil until the first refusal: no refusal, no copy
 	var scratch matchScratch
 	for i, file := range files {
-		var size int64
 		refused := false
 		if file.IsArchive && parsers.IsStreamListArchive(file.Name) {
 			if info, err := os.Stat(file.Path); err == nil && info.Size() > limit {
-				size, refused = info.Size(), true
+				refused = true
 			}
 		}
 		if !refused {
@@ -249,7 +248,7 @@ func refuseStreamListArchives(ctx context.Context, limit int64, listEntries, mem
 			refusals = append(refusals, skip)
 		}
 		if len(listEntries) > 0 {
-			refusals = append(refusals, archiveSizeSkipMessage(file, size, limit))
+			refusals = append(refusals, archiveSizeSkipMessage(file, limit))
 		}
 	}
 	if remaining == nil {

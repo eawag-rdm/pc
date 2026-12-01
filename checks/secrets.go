@@ -182,7 +182,7 @@ func secretSizeLimit(attrs secretAttrs, general int64) (int64, string) {
 	if attrs.maxFileSize > 0 && attrs.maxFileSize < general {
 		return attrs.maxFileSize, "the rule's maxFileSize"
 	}
-	return general, "maximum"
+	return general, "maxFileSize"
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in, for the rule

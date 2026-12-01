@@ -213,8 +213,8 @@ func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
 // archive over the cap gets (oversizeSkip). It shares archiveWalkSkipMessage's
 // TestName: both are dispatch's word about one archive's member list, and
 // renderers group by it.
-func archiveSizeSkipMessage(archiveFile model.File, size, limit int64) model.Message {
-	reason := fmt.Sprintf("Skipped name checks of archive members: file size (%d bytes) exceeds maximum (%d bytes).", size, limit)
+func archiveSizeSkipMessage(archiveFile model.File, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped name checks of archive members: archive larger than maxFileSize (%d bytes).", limit)
 	skip := model.Skip(archiveFile, reason)
 	skip.TestName = archiveFileListCheck
 	return skip
@@ -266,7 +266,7 @@ const fileStatFailedReason = "Skipped secrets scan of file: file could not be re
 // secretsOversizeSkip acknowledges the n files the secrets scan leaves out for
 // their size, over limit, the limit named limitName.
 func secretsOversizeSkip(n int, limitName string, limit int64) model.Message {
-	reason := fmt.Sprintf("Skipped secrets scan of %s: file size exceeds %s (%d bytes).", fileCount(n), limitName, limit)
+	reason := fmt.Sprintf("Skipped secrets scan of %s: larger than %s (%d bytes).", fileCount(n), limitName, limit)
 	return model.Skip(model.Repository{}, reason)
 }
 
@@ -297,8 +297,8 @@ func secretsCopyTooLargeSkip(f model.File, member string, size, budget int64) mo
 
 // tocOversizeSkip acknowledges a readme the table-of-contents check does not
 // read for its size, over limit.
-func tocOversizeSkip(readme model.File, size, limit int64) model.Message {
-	reason := fmt.Sprintf("Skipped table-of-contents check: ReadMe file size (%d bytes) exceeds maximum (%d bytes).", size, limit)
+func tocOversizeSkip(readme model.File, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped table-of-contents check: ReadMe larger than maxFileSize (%d bytes).", limit)
 	return model.Skip(readme, reason)
 }
 
