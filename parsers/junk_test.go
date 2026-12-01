@@ -4,8 +4,10 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -48,7 +50,7 @@ func TestJunkFoldersVisit(t *testing.T) {
 		{"a file named like junk is a file", []entry{{"data/venv", false}, {"data/venv.txt", false}},
 			[]string{"data/venv", "data/venv.txt"}},
 		{"folder stored without its separator", []entry{{"venv", true}, {"venv/a.py", false}},
-			[]string{"venv"}},
+			[]string{"venv/"}},
 		{"Windows separators, mixed", []entry{{`venv\`, true}, {"venv/a.py", false}, {`venv\b.py`, false}},
 			[]string{`venv\`}},
 		{"empty element names no folder", []entry{{"/venv//a.py", false}, {"a//b.txt", false}},
@@ -61,12 +63,13 @@ func TestJunkFoldersVisit(t *testing.T) {
 			jf := newJunkFolders(junkNamed("venv", "__pycache__"))
 			var got []string
 			for _, e := range tt.entries {
-				drop, folder := jf.visit(e.name, e.isDir)
+				name := folderEntry(e.name, e.isDir)
+				drop, folder := jf.visit(name)
 				if folder != "" {
 					got = append(got, folder)
 				}
 				if !drop {
-					got = append(got, e.name)
+					got = append(got, name)
 				}
 			}
 			if !slices.Equal(got, tt.want) {
@@ -79,13 +82,13 @@ func TestJunkFoldersVisit(t *testing.T) {
 	// the empty name junk.
 	empty := newJunkFolders(junkNamed(""))
 	for _, name := range []string{"/a.txt", "b//c.txt"} {
-		if drop, folder := empty.visit(name, false); drop || folder != "" {
+		if drop, folder := empty.visit(name); drop || folder != "" {
 			t.Errorf("%q: drop %v, folder %q; want neither", name, drop, folder)
 		}
 	}
 
 	var none *junkFolders // no junk test: everything is listed
-	if drop, folder := none.visit("venv/a.py", false); drop || folder != "" {
+	if drop, folder := none.visit("venv/a.py"); drop || folder != "" {
 		t.Errorf("nil filter: drop %v, folder %q; want neither", drop, folder)
 	}
 }
@@ -96,7 +99,7 @@ func TestJunkFoldersTestedOncePerFolder(t *testing.T) {
 	calls := 0
 	jf := newJunkFolders(func(string) bool { calls++; return false })
 	for _, name := range []string{"a/b/1", "a/b/2", "a/b/3", "a/c/1", "a/c/2"} {
-		jf.visit(name, false)
+		jf.visit(name)
 	}
 	if calls != 3 { // a/, a/b/, a/c/
 		t.Errorf("%d junk tests, want 3", calls)
@@ -221,6 +224,50 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 	}
 }
 
+// TestJunkAfterTruncatedNames: once the tar.gz name collector has dropped
+// names, the walk drops no more junk - a junk folder it did not keep is never
+// reported, so its contents are read. Junk met before that stays dropped.
+func TestJunkAfterTruncatedNames(t *testing.T) {
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.tar.gz"), testkit.TarGz(t,
+		testkit.Member{"venv/early.py", "x"}, testkit.Member{"a.txt", "x"}, testkit.Member{"__pycache__/late.pyc", "x"}))
+	names := model.NewArchiveNameCollector(2) // venv/ and a.txt
+	var read []string
+	WalkArchive(context.Background(), nil, archiveAt(path, "a.tar.gz"), WalkRequest{Limits: testMemberLimits, Junk: junkNamed("venv", "__pycache__"), Names: names}, func(m Member) bool {
+		read = append(read, m.Name)
+		return true
+	})
+	if want := []string{"a.txt", "__pycache__/late.pyc"}; !slices.Equal(read, want) {
+		t.Errorf("read %q, want %q", read, want)
+	}
+	if kept, _ := names.Result(); !names.Truncated() || !slices.Equal(listedNames(kept), []string{"venv/", "a.txt"}) {
+		t.Errorf("names %q (truncated %v), want venv/ and a.txt, truncated", listedNames(kept), names.Truncated())
+	}
+}
+
+// TestJunkMembersDoNotCount7z: a 7z's member count, read from its header, is
+// the limit's verdict only without a junk test; with one, the members left
+// after the junk are counted.
+func TestJunkMembersDoNotCount7z(t *testing.T) {
+	archive := archiveAt("../testdata/archives/complex_archive.7z", "complex_archive.7z")
+	junk := junkNamed("nested", "__MACOSX")
+	all, _, err := ReadArchiveFileList(archive, testMemberLimits, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := ReadArchiveFileList(archive, testMemberLimits, junk)
+	if err != nil || len(kept) >= len(all) {
+		t.Fatalf("%d of %d members kept (err %v): the fixture has no junk", len(kept), len(all), err)
+	}
+	lim := testMemberLimits
+	lim.MaxArchiveMemberCount = len(kept)
+	if list, stop, err := ReadArchiveFileList(archive, lim, junk); err != nil || stop != 0 || len(list) != len(kept) {
+		t.Errorf("with the junk test: %d members, stop %v, err %v; want %d and no stop", len(list), stop, err, len(kept))
+	}
+	if _, stop, _ := ReadArchiveFileList(archive, lim, nil); stop != SkipMemberCount {
+		t.Errorf("without a junk test: stop %v, want the member count", stop)
+	}
+}
+
 // listedNames is the Name of each listed member.
 func listedNames(list []model.File) []string {
 	names := make([]string, len(list))
@@ -228,4 +275,57 @@ func listedNames(list []model.File) []string {
 		names[i] = f.Name
 	}
 	return names
+}
+
+// deepMembers is the reviewer's case: n members, each n folders "a/" deep
+// and then one folder of its own.
+func deepMembers(depth, n int) []string {
+	prefix := strings.Repeat("a/", depth)
+	names := make([]string, n)
+	for i := range names {
+		names[i] = prefix + "b" + strconv.Itoa(i) + "/f"
+	}
+	return names
+}
+
+// TestJunkFoldersDeepPath: a deep member path costs time linear in its
+// length. Each folder is tested once, and the folders a member shares with
+// the member before are not compared again one by one: 20 members 64,000
+// folders deep took seconds when they were.
+func TestJunkFoldersDeepPath(t *testing.T) {
+	const depth, n = 64000, 20
+	names := deepMembers(depth, n)
+	calls := 0
+	jf := newJunkFolders(func(string) bool { calls++; return false })
+	start := time.Now()
+	for _, name := range names {
+		if drop, folder := jf.visit(name); drop || folder != "" {
+			t.Fatalf("%.20q...: drop %v, folder %q", name, drop, folder)
+		}
+	}
+	took := time.Since(start)
+	t.Logf("%d members %d folders deep: %v", n, depth, took)
+	if took > 500*time.Millisecond {
+		t.Errorf("%d members %d folders deep took %v: not linear", n, depth, took)
+	}
+	if calls != depth+n {
+		t.Errorf("%d junk tests, want %d: one per folder", calls, depth+n)
+	}
+}
+
+// BenchmarkJunkDeepPathTarGz lists the reviewer's tar.gz - 20 members 64,000
+// folders deep, about 4 KB on disk - under a junk test.
+func BenchmarkJunkDeepPathTarGz(b *testing.B) {
+	var members []testkit.Member
+	for _, name := range deepMembers(64000, 20) {
+		members = append(members, testkit.Member{name, "x"})
+	}
+	path := testkit.WriteFile(b, filepath.Join(b.TempDir(), "deep.tar.gz"), testkit.TarGz(b, members...))
+	archive := archiveAt(path, "deep.tar.gz")
+	junk := junkNamed("venv")
+	for b.Loop() {
+		if _, stop, err := ReadArchiveFileList(archive, testMemberLimits, junk); err != nil || stop != 0 {
+			b.Fatalf("stop %v, err %v", stop, err)
+		}
+	}
 }

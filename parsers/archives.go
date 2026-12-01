@@ -64,7 +64,7 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int,
 
 	// Read the file list from the zip file
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
-	fileList := make([]model.File, 0, len(reader.File))
+	fileList := make([]model.File, 0, listCap(len(reader.File), maxMembers))
 	for _, file := range reader.File {
 		info := file.FileInfo()
 		if fileList = listMember(fileList, junk, container, file.Name, info.Size(), info.IsDir()); len(fileList) > maxMembers {
@@ -233,7 +233,7 @@ func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int
 	}
 
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
-	fileList := make([]model.File, 0, len(r.File))
+	fileList := make([]model.File, 0, listCap(len(r.File), maxMembers))
 	for _, f := range r.File {
 		info := f.FileInfo()
 		if fileList = listMember(fileList, junk, container, f.Name, info.Size(), info.IsDir()); len(fileList) > maxMembers {
@@ -244,12 +244,21 @@ func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int
 	return fileList, 0, nil
 }
 
-// listMember appends one member to an archive's list, through the junk test:
-// a member below a junk folder is left out, and the outermost junk folder is
-// listed once, at its first member where the archive stores no entry for it
-// before its contents.
+// listCap is the capacity of a list of entries members that stops past
+// maxMembers: with a junk test the entries are counted only as they are
+// listed.
+func listCap(entries, maxMembers int) int {
+	if maxMembers >= 0 && maxMembers < entries {
+		return maxMembers + 1
+	}
+	return entries
+}
+
+// listMember appends one member to an archive's list, under its folderEntry
+// name and through the junk test (junkFolders).
 func listMember(list []model.File, junk *junkFolders, container model.File, name string, size int64, isDir bool) []model.File {
-	drop, folder := junk.visit(name, isDir)
+	name = folderEntry(name, isDir)
+	drop, folder := junk.visit(name)
 	if folder != "" {
 		list = append(list, model.NewMember(container, folder, 0))
 	}
@@ -331,13 +340,11 @@ func IsStreamListArchive(filePath string) bool {
 // list can never be mistaken for a complete one. The caller must skip the
 // archive.
 // junk, when not nil, is the junk test of the walk (WalkRequest.Junk): the
-// members below a junk folder are not listed and do not count; the outermost
-// junk folder is listed once, at its first member where the archive stores
-// no entry for it before its contents. With a junk test a zip's member count
-// is known only after its central directory is read.
+// members below a junk folder are not listed and do not count.
 // Every listed member carries the member path VERBATIM in Name and in RelPath -
 // a directory member keeps its trailing slash, and no reader normalizes it, so
-// one selector never sees two conventions. Every member is built by
+// one selector never sees two conventions. A directory member stored without
+// its trailing separator gets "/" (folderEntry). Every member is built by
 // model.NewMember, so the nameless member a crafted archive can hold is
 // listed with an empty Name and RelPath, never under the archive's own name.
 func ReadArchiveFileList(file model.File, lim config.Limits, junk func(folder string) bool) ([]model.File, SkipKind, error) {

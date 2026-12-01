@@ -23,7 +23,8 @@ var longFolder = strings.Repeat("f", 80) + "~"
 // TestNameChecksSeeFolderNames: the name checks read a folder member's own
 // name, its one trailing "/" (or "\\") aside, in every format and whether or
 // not the archive stored the separator: a folder name too long, or with a disallowed
-// suffix, is reported on the folder, named as the archive stores it.
+// suffix, is reported on the folder, named as the archive stores it - with "/"
+// added where the archive marks a folder without one.
 func TestNameChecksSeeFolderNames(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) model.File {
@@ -102,22 +103,14 @@ func TestNameChecksSeeFolderNames(t *testing.T) {
 		got[f.ArchiveName] = append(got[f.ArchiveName], m.TestName+" "+f.RelPath+": "+m.Content)
 	}
 	for _, a := range archives {
+		// A folder stored without its separator is listed with "/".
 		folder := longFolder + "/"
-		switch {
-		case strings.HasPrefix(a.Name, "flag.") || strings.HasPrefix(a.Name, "bare."):
-			folder = longFolder // stored without the slash
-		case strings.HasPrefix(a.Name, "backslash."):
+		if strings.HasPrefix(a.Name, "backslash.") {
 			folder = longFolder + "\\"
-		}
-		// A folder named with its separator is reported as a folder, its
-		// contents dropped; one stored without it reads as a file name.
-		valid := "Folder has an invalid name: " + folder + ". Its contents were not checked."
-		if !strings.HasSuffix(folder, "/") && !strings.HasSuffix(folder, "\\") {
-			valid = "File has an invalid suffix: " + folder
 		}
 		want := []string{
 			"IsFileNameTooLong " + folder + ": File name is too long.",
-			"IsValidName " + folder + ": " + valid,
+			"IsValidName " + folder + ": Folder has an invalid name: " + folder + ". Its contents were not checked.",
 		}
 		slices.Sort(got[a.Name])
 		if !slices.Equal(got[a.Name], want) {
