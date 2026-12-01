@@ -166,7 +166,7 @@ func TestStreamChunksStopsBetweenChunks(t *testing.T) {
 
 	chunks := func(ctx context.Context) int {
 		scanned := 0
-		if err := streamChunks(ctx, path, func(chunk, lowered []byte) { scanned++ }); err != nil {
+		if err := streamChunks(ctx, path, 2*streamChunkSize+512, func(chunk, lowered []byte) { scanned++ }); err != nil {
 			t.Fatalf("streamChunks: %v", err)
 		}
 		return scanned

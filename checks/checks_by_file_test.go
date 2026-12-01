@@ -1448,65 +1448,13 @@ func failingReadPath(t *testing.T) string {
 }
 
 // TestStreamKeywordsAcknowledgesFailures: a streamed read that fails is
-// acknowledged as unreadable, and the stream's own size gate as oversize.
+// acknowledged as unreadable.
 func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
 	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 
 	msgs := streamKeywords(context.Background(), model.File{Path: failingReadPath(t), Name: "big.txt"}, streamChunkSize+1, batch, rules)
 	if len(msgs) != 1 || !msgs[0].Transient || msgs[0].Content != fileUnreadableReason {
 		t.Errorf("failed read: want one transient read skip ack, got %+v", msgs)
-	}
-
-	path := overStreamGateFile(t, "huge.txt")
-	msgs = streamKeywords(context.Background(), model.File{Path: path, Name: "huge.txt"}, maxStreamFileSize+1, batch, rules)
-	if len(msgs) != 1 || msgs[0].Transient || msgs[0].Content != overStreamGateReason {
-		t.Errorf("over the stream gate: want %q, got %+v", overStreamGateReason, msgs)
-	}
-}
-
-// overStreamGateReason is the oversize acknowledgement of a file one byte past
-// maxStreamFileSize.
-const overStreamGateReason = "Skipped content scan of file: file size (2147483649 bytes) exceeds maximum (2147483648 bytes)."
-
-// overStreamGateFile creates a file one byte past maxStreamFileSize. It is
-// sparse: the gate refuses on the stat, so no byte of it is ever read or stored.
-func overStreamGateFile(t *testing.T, name string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Truncate(maxStreamFileSize + 1); err != nil {
-		f.Close()
-		t.Skipf("no sparse file: %v", err)
-	}
-	info, err := f.Stat()
-	f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Blocks != 0 {
-		t.Skip("file system does not keep the file sparse")
-	}
-	return path
-}
-
-// TestStreamGateAcknowledgesBareGzip: over the stream gate, an archive the walk
-// opens is left to the archive pass, but a bare .gz - which no archive pass
-// takes - is acknowledged here as an oversize file.
-func TestStreamGateAcknowledgesBareGzip(t *testing.T) {
-	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
-
-	gz := model.File{Path: overStreamGateFile(t, "huge.gz"), Name: "huge.gz", IsArchive: true}
-	msgs := streamKeywords(context.Background(), gz, maxStreamFileSize+1, batch, rules)
-	if len(msgs) != 1 || msgs[0].Content != overStreamGateReason {
-		t.Errorf("bare .gz over the stream gate: want %q, got %+v", overStreamGateReason, msgs)
-	}
-
-	zip := model.File{Path: overStreamGateFile(t, "huge.zip"), Name: "huge.zip", IsArchive: true}
-	if msgs := streamKeywords(context.Background(), zip, maxStreamFileSize+1, batch, rules); len(msgs) != 0 {
-		t.Errorf("zip over the stream gate: want it left to the archive pass, got %+v", msgs)
 	}
 }
 
@@ -1981,5 +1929,19 @@ func TestLowerIntoRandomizedMatchesBytesToLower(t *testing.T) {
 		if !bytes.Equal(scratch, probeWant) {
 			t.Fatalf("iteration %d: stale tail after %q: got %q, want %q", i, src, scratch, probeWant)
 		}
+	}
+}
+
+// TestStreamReadsNoFurtherThanTheGatedSize: the streamed read stops at the size
+// the content-scan gate passed, so a file that grew after the gate - here, by a
+// keyword past that size - is scanned as it was.
+func TestStreamReadsNoFurtherThanTheGatedSize(t *testing.T) {
+	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
+	file := streamTestFile(t, 2*streamChunkSize, map[int]string{2*streamChunkSize - 100: "password"})
+	if msgs := streamKeywords(context.Background(), file, streamChunkSize+1, batch, rules); len(msgs) != 0 {
+		t.Errorf("read past the gated size: %+v", msgs)
+	}
+	if msgs := streamKeywords(context.Background(), file, 2*streamChunkSize, batch, rules); len(msgs) != 1 {
+		t.Errorf("the whole file must find the keyword, got %+v", msgs)
 	}
 }

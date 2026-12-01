@@ -3,7 +3,6 @@ package checks
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -125,33 +124,20 @@ func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundR
 // whole. 1MB chunks (increased for better performance).
 const streamChunkSize = 1024 * 1024
 
-// maxStreamFileSize bounds a streamed read whatever the content-scan gate allows.
-const maxStreamFileSize = 2 * 1024 * 1024 * 1024
-
-// errStreamTooLarge is streamChunks' refusal of a file past maxStreamFileSize:
-// a size verdict, acknowledged as oversize rather than as a failed read.
-var errStreamTooLarge = errors.New("file too large")
-
 // streamChunks reads a file too large to hold in one piece and hands each chunk
 // to scan together with its lowercase copy. Chunks overlap by 2KB so a keyword
 // spanning a boundary is still found. The file is read ONCE however many rules
-// scan it. ctx is observed between chunks: a fired ctx stops the read and the
-// chunks scanned so far stand.
-func streamChunks(ctx context.Context, filePath string, scan func(chunk, lowered []byte)) error {
-	file, err := os.Open(filePath)
+// scan it, and no further than size, the size the content-scan gate passed: a
+// file that grows while it is read is scanned as it was. ctx is observed
+// between chunks: a fired ctx stops the read and the chunks scanned so far
+// stand.
+func streamChunks(ctx context.Context, filePath string, size int64, scan func(chunk, lowered []byte)) error {
+	f, err := os.Open(filePath)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-
-	// Check file size
-	fileInfo, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if fileInfo.Size() > maxStreamFileSize {
-		return fmt.Errorf("%w: %d bytes (max %d)", errStreamTooLarge, fileInfo.Size(), maxStreamFileSize)
-	}
+	defer f.Close()
+	file := io.LimitReader(f, size)
 
 	buffer := make([]byte, streamChunkSize)
 	var overlapBuf [2048]byte // Dedicated tail copy so the combined buffer can be reused
@@ -694,7 +680,7 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 		}
 		scans = append(scans, streamUnit{set: u.keywords, names: u.attribution(hit)})
 	}
-	err := streamChunks(ctx, file.Path, func(chunk, lowered []byte) {
+	err := streamChunks(ctx, file.Path, size, func(chunk, lowered []byte) {
 		for i := range scans {
 			s := &scans[i]
 			if len(s.found) == len(s.set.matcher.patterns) {
@@ -728,13 +714,6 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 	}
 	if err != nil {
 		batch.logger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
-		if errors.Is(err, errStreamTooLarge) {
-			// As at the content-scan gate: an archive is left to the archive pass.
-			if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
-				return messages
-			}
-			return append(messages, oversizeSkip(file, "file", size, maxStreamFileSize))
-		}
 		messages = append(messages, fileReadSkip(file, err)...)
 	}
 	return messages
