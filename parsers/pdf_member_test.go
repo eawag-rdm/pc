@@ -466,23 +466,28 @@ func TestZeroPDFArchiveKeepsRuntimeLazy(t *testing.T) {
 func TestBinaryMembersSkippedAsBinary(t *testing.T) {
 	junk := string(bytes.Repeat([]byte{0x00, 0x13, 0x42, 0x99}, 64))
 	pdfJunk := "%PDF-1.4" + junk
+	// A real PDF named as OOXML: its start is printable, so only the PDF
+	// marker keeps it from being read as text.
+	paper := string(testkit.PDF("a paper"))
 	limits := testMemberLimits
 	limits.MaxPDFFileSize = int64(len(pdfJunk)) - 1
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
 		{"a.bin", junk},
 		{"fake.docx", junk},
+		{"paper.docx", paper},
 		{"fake.pdf", junk},
 		{"routed", pdfJunk},
 		{"notes.txt", "plain text\n"}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), limits, nil)
 	assert.Equal(t, []string{"notes.txt"}, memberNames(u.drain(nil)))
+	sizes := map[string]int{"routed": len(pdfJunk), "paper.docx": len(paper)}
 	var want []Skip
-	for _, name := range []string{"a.bin", "fake.docx", "fake.pdf", "routed"} {
-		size := int64(len(junk))
-		if name == "routed" {
-			size = int64(len(pdfJunk))
+	for _, name := range []string{"a.bin", "fake.docx", "paper.docx", "fake.pdf", "routed"} {
+		size, ok := sizes[name]
+		if !ok {
+			size = len(junk)
 		}
-		want = append(want, Skip{Kind: SkipBinary, Level: SkipMember, Member: name, Size: size})
+		want = append(want, Skip{Kind: SkipBinary, Level: SkipMember, Member: name, Size: int64(size)})
 	}
 	assert.Equal(t, want, u.skips)
 }

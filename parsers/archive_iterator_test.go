@@ -506,28 +506,28 @@ func TestSniffThenRead(t *testing.T) {
 
 	t.Run("binary aborts after sample", func(t *testing.T) {
 		r := &sniffTrapReader{t: t, data: make([]byte, 512)}
-		isText, content, overrun, err := it.sniffThenRead(r, 1<<20)
+		isText, content, overrun, err := it.sniffThenRead(r, "m", 1<<20)
 		assert.NoError(t, err)
 		assert.False(t, isText)
 		assert.False(t, overrun)
 		assert.Nil(t, content)
 	})
 	t.Run("text exact declared size", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), 600)
+		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 600)
 		assert.NoError(t, err)
 		assert.True(t, isText)
 		assert.False(t, overrun)
 		assert.Equal(t, text(600), string(content))
 	})
 	t.Run("text shorter than declared", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), 1000)
+		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 1000)
 		assert.NoError(t, err)
 		assert.True(t, isText)
 		assert.False(t, overrun)
 		assert.Equal(t, text(600), string(content))
 	})
 	t.Run("much shorter than declared releases the backing array", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), 1024*1024)
+		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 1024*1024)
 		assert.NoError(t, err)
 		assert.True(t, isText)
 		assert.False(t, overrun)
@@ -535,30 +535,38 @@ func TestSniffThenRead(t *testing.T) {
 		assert.Equal(t, len(content), cap(content), "declared-size backing must be released")
 	})
 	t.Run("tiny text member", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(10)), 10)
+		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(10)), "m", 10)
 		assert.NoError(t, err)
 		assert.True(t, isText)
 		assert.False(t, overrun)
 		assert.Equal(t, text(10), string(content))
 	})
 	t.Run("stream longer than declared is overrun", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(700)), 600)
+		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(700)), "m", 600)
 		assert.NoError(t, err)
 		assert.True(t, isText)
 		assert.True(t, overrun)
 		assert.Nil(t, content)
 	})
 	t.Run("sample already exceeds declared is overrun", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), 10)
+		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 10)
 		assert.NoError(t, err)
 		assert.True(t, isText)
 		assert.True(t, overrun)
 		assert.Nil(t, content)
 	})
-	t.Run("empty stream is not text", func(t *testing.T) {
-		isText, _, _, err := it.sniffThenRead(strings.NewReader(""), 100)
+	t.Run("empty stream is text, as an empty file is", func(t *testing.T) {
+		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(""), "m", 100)
 		assert.NoError(t, err)
-		assert.False(t, isText)
+		assert.True(t, isText)
+		assert.False(t, overrun)
+		assert.Empty(t, content)
+	})
+	t.Run("a text name decides without the sample", func(t *testing.T) {
+		isText, content, _, err := it.sniffThenRead(strings.NewReader("a\x00b"), "notes.txt", 3)
+		assert.NoError(t, err)
+		assert.True(t, isText)
+		assert.Equal(t, "a\x00b", string(content))
 	})
 }
 

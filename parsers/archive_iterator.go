@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -467,7 +466,7 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 		w.readPDF(name, declared, r, nil, true)
 		return
 	}
-	isText, content, overrun, err := w.sniffThenRead(r, declared)
+	isText, content, overrun, err := w.sniffThenRead(r, name, declared)
 	if err != nil {
 		w.recordReadSkip(name, declared, err)
 		return
@@ -573,9 +572,10 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		}
 	}
 	if errors.Is(err, errOOXMLNotZip) {
-		// Misnamed member: classify the raw bytes like the sniff path would.
-		n := min(len(data), len(w.sniff))
-		if n == 0 || !strings.HasPrefix(http.DetectContentType(data[:n]), "text/") {
+		// Misnamed member: its first bytes decide by the text rule, as for any
+		// member whose name is no text one. A PDF named as OOXML is no text
+		// either, however printable its start: it is skipped as binary.
+		if sample := data[:min(len(data), len(w.sniff))]; isPDFSample(sample) || !isTextSample(sample) {
 			w.skipMember(SkipBinary, name, declared, 0)
 			return
 		}
@@ -654,9 +654,9 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	}
 
 	if !bytes.Contains(prefix, pdfMagic) {
-		// Misnamed member: classify the prefix like the sniff path would.
-		n := min(len(prefix), len(w.sniff))
-		if n == 0 || !strings.HasPrefix(http.DetectContentType(prefix[:n]), "text/") {
+		// Misnamed member without the PDF magic: its first bytes decide by the
+		// text rule, as for any member whose name is no text one.
+		if !isTextSample(prefix[:min(len(prefix), len(w.sniff))]) {
 			w.skipMember(SkipBinary, name, declared, 0) // without decompressing the rest
 			return
 		}
@@ -756,19 +756,23 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	w.emit(name, text, true)
 }
 
-// sniffThenRead classifies rc from its first 512 bytes and reads the rest only
-// for text members, so non-text members cost at most 512 decompressed bytes.
+// sniffThenRead classifies member name by the rule top-level files follow
+// (IsText), on its name and its first 512 bytes - except that a sample holding
+// the PDF magic outside text is a PDF, not text - and reads the rest only for
+// text members, so non-text members cost at most 512 decompressed bytes.
 // declared is the header-declared size, already validated against MaxSize and
 // the memory budget; both archive libraries cap reads at it, so the content is
 // preallocated exactly. overrun means the stream outgrew declared (defense in
 // depth against library bugs).
-func (w *walker) sniffThenRead(rc io.Reader, declared int64) (isText bool, content []byte, overrun bool, err error) {
+func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isText bool, content []byte, overrun bool, err error) {
 	n, err := io.ReadFull(rc, w.sniff[:])
 	w.sniffLen = n
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return false, nil, false, err
 	}
-	if n == 0 || !strings.HasPrefix(http.DetectContentType(w.sniff[:n]), "text/") {
+	// A PDF found by its content is no text, whatever its printable share:
+	// the caller extracts it.
+	if sample := w.sniff[:n]; !hasTextExtension(name) && (isPDFSample(sample) || !isTextSample(sample)) {
 		return false, nil, false, nil
 	}
 	if int64(n) > declared {

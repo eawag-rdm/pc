@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/http"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -242,68 +240,24 @@ func hasNoWhiteSpace(file model.File) []model.Message {
 	return []model.Message{}
 }
 
-// Common text file extensions
-var textExtensions = map[string]bool{
-	".txt": true, ".log": true, ".md": true, ".csv": true, ".json": true,
-	".xml": true, ".html": true, ".css": true, ".js": true, ".py": true,
-	".go": true, ".java": true, ".cpp": true, ".c": true, ".h": true,
-	".sql": true, ".yml": true, ".yaml": true, ".toml": true, ".ini": true,
-	".conf": true, ".config": true, ".properties": true, ".sh": true,
-	".bat": true, ".ps1": true, ".rb": true, ".php": true, ".pl": true,
-}
-
-// isTextFile reports whether a file is text: by the extension of name (a CKAN
-// FileStore path has none), else by sniffing the first 8 KB read from filePath.
+// isTextFile reports whether a file is text, by the one rule top-level files
+// and archive members share (parsers.IsText): its name (a CKAN FileStore path
+// has no extension, only the name does), else its first 8 KB, read from
+// filePath only when the name does not decide.
 func isTextFile(filePath, name string) (bool, error) {
-	ext := strings.ToLower(filepath.Ext(name))
-	if textExtensions[ext] {
-		return true, nil
-	}
-
-	// Open the file for reading
-	file, err := os.Open(filePath)
-	if err != nil {
-		return false, err
-	}
-	defer file.Close()
-
-	// Read a larger sample for better detection
-	const sampleSize = 8192 // Increased from 512 to 8KB
-	buffer := make([]byte, sampleSize)
-	n, err := file.Read(buffer)
-	if err != nil && err != io.EOF {
-		return false, err
-	}
-
-	if n == 0 {
-		return true, nil // Empty files are considered text
-	}
-
-	// Check for null bytes (common in binary files)
-	for i := 0; i < n; i++ {
-		if buffer[i] == 0 {
-			return false, nil // Binary file likely
+	return parsers.IsText(name, func() ([]byte, error) {
+		file, err := os.Open(filePath)
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	// Use HTTP detection as secondary check
-	filetype := http.DetectContentType(buffer[:n])
-	if strings.HasPrefix(filetype, "text/") {
-		return true, nil
-	}
-
-	// Additional heuristic: check if most bytes are printable ASCII or common UTF-8
-	printableCount := 0
-	for i := 0; i < n; i++ {
-		b := buffer[i]
-		if (b >= 32 && b <= 126) || b == '\t' || b == '\n' || b == '\r' || b >= 128 {
-			printableCount++
+		defer file.Close()
+		sample := make([]byte, 8192)
+		n, err := io.ReadFull(file, sample)
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			return nil, err
 		}
-	}
-
-	// If more than 95% of sampled bytes are printable, consider it text
-	textRatio := float64(printableCount) / float64(n)
-	return textRatio >= 0.95, nil
+		return sample[:n], nil
+	})
 }
 
 // keywordSet is one bound keyword parameter set: the matcher built at load and
