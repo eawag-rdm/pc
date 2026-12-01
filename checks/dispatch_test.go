@@ -459,9 +459,9 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		"data.zip": {"Skipped content scan of archive:", corruptListAck},
 		"data.tar": {"Skipped content scan of archive:", corruptListAck},
 		// Listing a tar.gz costs a decompression, so over the cap dispatch refuses
-		// the archive outright: the one message it emits covers the member-name
-		// checks as well, and the content gate is never reached.
-		"data.tar.gz": {"Skipped archive checks (member-name checks and content scan):"},
+		// the archive outright: the content scan's note is every archive's, and
+		// the member-name checks get one of their own.
+		"data.tar.gz": {"Skipped content scan of archive:", "Skipped name checks of archive members: file size"},
 		// A bare .gz is no format the archive passes take: file scope owns it.
 		"data.gz":  {"Skipped content scan of file:"},
 		"data.txt": {"Skipped content scan of file:"},
@@ -504,27 +504,27 @@ func tarGzFixture(t *testing.T) model.File {
 // TestOverCapTarGzRefusedByBothArchivePasses pins the refusal end to end: a
 // .tar.gz over the content-scan cap is opened by NEITHER archive pass - its
 // member list costs a decompression - so its member draws no finding and its
-// bytes no diagnostic, and it says so ONCE, in a message covering the
-// member-name checks and the content scan together. The content clause is there
-// only when a member-scope rule had admitted the container, the only case where
-// a content scan was ever scheduled. The refusal reaches no further than those
-// two passes: the file and repository passes keep the full file set (the
-// repository-scope secret scan has its own size gate).
+// bytes no diagnostic, and it says so once per check: the content scan's note,
+// worded as for any archive over the cap, and the member-name checks' own. The
+// content note is there only when a member-scope rule had admitted the
+// container, the only case where a content scan was ever scheduled. The
+// refusal reaches no further than those two passes: the file and repository
+// passes keep the full file set (the repository-scope secret scan has its own
+// size gate).
 func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 	cases := []struct {
 		name    string
 		scope   []string
-		skipped string
+		content bool
 	}{
 		{
 			name:    "a member rule admits the container",
 			scope:   nil, // the keyword check's own scopes: file and archive-member
-			skipped: "member-name checks and content scan",
+			content: true,
 		},
 		{
-			name:    "the only keyword rule is file-scoped",
-			scope:   []string{"file"},
-			skipped: "member-name checks",
+			name:  "the only keyword rule is file-scoped",
+			scope: []string{"file"},
 		},
 	}
 	for _, tc := range cases {
@@ -568,18 +568,19 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 					t.Errorf("neither archive pass may read it, yet a diagnostic reports on it: %s", d.Message)
 				}
 			}
-			if len(got) != 1 {
-				t.Fatalf("a refused archive must produce exactly one message, got %d: %v", len(got), got)
+			want := []string{fmt.Sprintf("ArchiveFileList: Skipped name checks of archive members: file size (%d bytes) exceeds maximum (1 bytes).", info.Size())}
+			if tc.content {
+				want = append([]string{fmt.Sprintf("IsFreeOfKeywords: Skipped content scan of archive: file size (%d bytes) exceeds maximum (1 bytes).", info.Size())}, want...)
 			}
-			want := fmt.Sprintf("Skipped archive checks (%s): file size (%d bytes) exceeds maximum (1 bytes).", tc.skipped, info.Size())
-			if got[0].Content != want {
-				t.Errorf("acknowledgement is\n %q\nwant %q", got[0].Content, want)
+			var notes []string
+			for _, m := range got {
+				if !m.Skipped {
+					t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", m)
+				}
+				notes = append(notes, m.TestName+": "+m.Content)
 			}
-			if got[0].TestName != "ArchiveFileList" {
-				t.Errorf("the acknowledgement is filed under %q, want ArchiveFileList", got[0].TestName)
-			}
-			if !got[0].Skipped {
-				t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", got[0])
+			if !slices.Equal(notes, want) {
+				t.Errorf("acknowledgements are\n %q\nwant %q", notes, want)
 			}
 		})
 	}

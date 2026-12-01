@@ -8,13 +8,13 @@
 # The archive iterator: the archive as a whole.
 archive-corrupt	archive	cached	Skipped content scan of archive: archive is corrupt or not a valid archive.
 archive-damaged	archive	cached	Stopped content scan of archive: archive is corrupt or truncated; scanned only the members before the damage.
-archive-declared-size	archive	cached	Skipped content scan of archive: total declared uncompressed size exceeds 4x the total archive memory limit (20 bytes).
+archive-declared-size	archive	cached	Skipped content scan of archive: the declared size of its members exceeds the archive's decompression budget of 80 bytes (4x the total archive memory limit).
 archive-member-count	archive	cached	Skipped content scan of archive: scannable member count exceeds maximum (7).
-archive-ooxml-budget	archive	cached	Stopped content scan of OOXML members in archive: they exceed the per-archive budget (4x the total archive memory limit, 3500 bytes); the remaining OOXML members were not scanned.
+archive-ooxml-budget	archive	cached	Stopped content scan of OOXML members in archive: they exceed their budget of 14000 bytes (4x the total archive memory limit); the remaining OOXML members were not scanned.
 archive-pdf-engine	archive	transient	Stopped PDF extraction for archive: PDF engine unavailable; PDF members not scanned.
 archive-pdf-time	archive	cached	Stopped PDF extraction for archive: cumulative PDF extraction time exceeds 2m0s; remaining PDF members not scanned.
 archive-unreadable	archive	transient	Skipped content scan of archive: archive could not be read.
-archive-walk-cap	archive	cached	Stopped content scan of archive: decompressed data exceeds 4x the total archive memory limit (3000 bytes).
+archive-walk-cap	archive	cached	Stopped content scan of archive: decompressed data exceeds the archive's decompression budget of 12000 bytes (4x the total archive memory limit); members after that point were not scanned.
 
 # The archive iterator: one member.
 member-binary	member:raw/blob.bin	cached	Skipped content scan of archive member: member is binary.

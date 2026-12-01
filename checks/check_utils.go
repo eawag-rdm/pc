@@ -239,8 +239,16 @@ func refuseStreamListArchives(ctx context.Context, limit int64, listEntries, mem
 			// have scheduled.
 			scratch = newMatchScratch(memberEntries, nil)
 		}
-		if skipped := skippedArchiveWork(len(listEntries) > 0, len(scratch.match(memberEntries, file)) > 0); skipped != "" {
-			refusals = append(refusals, archiveSizeSkipMessage(file, size, limit, skipped))
+		// The same notes as for any other archive over the cap: the content
+		// scan's, from each member check that would have read it, and the name
+		// checks' of their own, as they lose the archive too.
+		for _, entry := range scratch.match(memberEntries, file) {
+			skip := oversizeSkip(file, "archive", size, limit)
+			skip.TestName = entry.Def.Name
+			refusals = append(refusals, skip)
+		}
+		if len(listEntries) > 0 {
+			refusals = append(refusals, archiveSizeSkipMessage(file, size, limit))
 		}
 	}
 	if remaining == nil {

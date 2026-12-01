@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -531,5 +532,16 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 		if len(rec.skips) != 0 {
 			t.Errorf("stopped %v: a shared walk hands the secrets scan %+v, want no binary skip", stopped, rec.skips)
 		}
+	}
+}
+
+// TestBudgetBytesSaturates: a memory limit near the int64 maximum must not
+// wrap the budget a note quotes negative.
+func TestBudgetBytesSaturates(t *testing.T) {
+	if got := budgetBytes(1 << 62); got != math.MaxInt64 {
+		t.Errorf("budgetBytes(1<<62) = %d, want MaxInt64", got)
+	}
+	if got := budgetBytes(1000); got != 4000 {
+		t.Errorf("budgetBytes(1000) = %d, want 4000", got)
 	}
 }

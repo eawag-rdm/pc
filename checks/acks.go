@@ -2,6 +2,7 @@ package checks
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/eawag-rdm/pc/model"
@@ -69,11 +70,11 @@ func ackText(noun string, s parsers.Skip) string {
 	case parsers.SkipDamaged:
 		return stopped("archive is corrupt or truncated; scanned only the members before the damage.")
 	case parsers.SkipDeclaredSize:
-		return skipped(fmt.Sprintf("total declared uncompressed size exceeds %dx the total archive memory limit (%d bytes).", budget, s.Limit))
+		return skipped("the declared size of its members " + walkBudget(s.Limit) + ".")
 	case parsers.SkipWalkCap:
-		return stopped(fmt.Sprintf("decompressed data exceeds %dx the total archive memory limit (%d bytes).", budget, s.Limit))
+		return stopped("decompressed data " + walkBudget(s.Limit) + "; members after that point were not scanned.")
 	case parsers.SkipOOXMLBudget:
-		return fmt.Sprintf("Stopped %s of OOXML members in archive: they exceed the per-archive budget (%dx the total archive memory limit, %d bytes); the remaining OOXML members were not scanned.", noun, budget, s.Limit)
+		return fmt.Sprintf("Stopped %s of OOXML members in archive: they exceed their budget of %d bytes (%dx the total archive memory limit); the remaining OOXML members were not scanned.", noun, budgetBytes(s.Limit), budget)
 	case parsers.SkipMemberCount:
 		// The maximum, not the count: for the tar family the exact total is
 		// unknowable without decompressing the whole stream.
@@ -121,6 +122,21 @@ func ackText(noun string, s parsers.Skip) string {
 	return skipped("not read.")
 }
 
+// walkBudget words what bounds the decompression of one archive, the same for
+// every format: the declared sizes of a 7z, the data a tar.gz unpacks.
+func walkBudget(memoryLimit int64) string {
+	return fmt.Sprintf("exceeds the archive's decompression budget of %d bytes (%dx the total archive memory limit)", budgetBytes(memoryLimit), parsers.DeclaredSizeBudgetMultiple)
+}
+
+// budgetBytes is a per-archive budget in bytes: DeclaredSizeBudgetMultiple
+// times the total archive memory limit, saturated as the walk saturates it.
+func budgetBytes(memoryLimit int64) int64 {
+	if memoryLimit > math.MaxInt64/parsers.DeclaredSizeBudgetMultiple {
+		return math.MaxInt64
+	}
+	return parsers.DeclaredSizeBudgetMultiple * memoryLimit
+}
+
 // The check names of the skips no check reports: the engine's, about an
 // archive's member list or an empty file set, and the server's.
 const (
@@ -144,22 +160,6 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 	skip := model.Skip(source, reason)
 	skip.TestName = name
 	return skip
-}
-
-// skippedArchiveWork names the work a refused archive loses: the member-name
-// checks when the plan schedules any, the content scan when a member-scope entry
-// admits the container. Neither means nothing was scheduled for this archive, so
-// nothing is owed an acknowledgement.
-func skippedArchiveWork(names, content bool) string {
-	switch {
-	case names && content:
-		return "member-name checks and content scan"
-	case names:
-		return "member-name checks"
-	case content:
-		return "content scan"
-	}
-	return ""
 }
 
 // archiveWalkSkipMessage acknowledges an archive whose member list busts the
@@ -195,14 +195,14 @@ func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
 	return skip
 }
 
-// archiveSizeSkipMessage acknowledges a stream-list archive the file-list and
-// member passes never see. It carries both of them: skipped names the work each
-// loses, and the content half is worded by the caller exactly when a member-scope
-// entry had admitted the container - the check that would otherwise acknowledge
-// that half is never invoked. It shares archiveWalkSkipMessage's TestName: both
-// are dispatch's word about one archive's member list, and renderers group by it.
-func archiveSizeSkipMessage(archiveFile model.File, size, limit int64, skipped string) model.Message {
-	reason := fmt.Sprintf("Skipped archive checks (%s): file size (%d bytes) exceeds maximum (%d bytes).", skipped, size, limit)
+// archiveSizeSkipMessage acknowledges the name checks of a stream-list archive
+// over the content-scan cap, whose member list cannot be had without
+// decompressing it. The content scan's note beside it is the one every
+// archive over the cap gets (oversizeSkip). It shares archiveWalkSkipMessage's
+// TestName: both are dispatch's word about one archive's member list, and
+// renderers group by it.
+func archiveSizeSkipMessage(archiveFile model.File, size, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped name checks of archive members: file size (%d bytes) exceeds maximum (%d bytes).", size, limit)
 	skip := model.Skip(archiveFile, reason)
 	skip.TestName = archiveFileListCheck
 	return skip
