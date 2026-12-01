@@ -177,8 +177,8 @@ func TestSharedPackageTotals(t *testing.T) {
 			t.Errorf("%v: want only tree.tar.gz walked and one note on data.zip, got %d walks, notes %q", o, res.walks, res.totals)
 		}
 		for _, line := range append(res.secrets, res.keywords...) {
-			if strings.Contains(line, "data.zip>") {
-				t.Errorf("%v: a member of the refused zip was scanned: %s", o, line)
+			if strings.Contains(line, "data.zip>") || strings.Contains(line, "| repository | skipped=true") {
+				t.Errorf("%v: the refused zip was scanned or got a note of its own: %s", o, line)
 			}
 		}
 	}

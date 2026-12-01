@@ -602,6 +602,11 @@ func TestArchiveTotals(t *testing.T) {
 	if got := refusedNotes(archiveTotals(lim, nil, nil, nil, files)); got != nil {
 		t.Errorf("nothing scheduled: refused %q, want none", got)
 	}
+	// Equal RelPaths: the Path decides, whatever the input order.
+	dup := func(name string) model.File { f := file(name, 6); f.RelPath = "dup.zip"; return f }
+	if _, refused := archiveTotals(lim, nil, nil, members, []model.File{dup("y.zip"), dup("x.zip")}); len(refused) != 1 || !refused[filepath.Join(dir, "y.zip")] {
+		t.Errorf("equal RelPaths: refused %v, want only y.zip", refused)
+	}
 }
 
 // fusedWalkConfig is the one-rule config the fused-walk tests run: a keyword the
