@@ -62,6 +62,8 @@ func ackText(noun string, s parsers.Skip) string {
 	switch s.Kind {
 	case parsers.SkipUnreadable:
 		return skipped(what + " could not be read.")
+	case parsers.SkipBinary:
+		return skipped(what + " is binary.")
 	case parsers.SkipCorrupt:
 		return skipped("archive is corrupt or not a valid archive.")
 	case parsers.SkipDamaged:
@@ -238,10 +240,6 @@ func unreadableSkip(src model.Source, reason string, transient bool) model.Messa
 	skip.Transient = transient
 	return skip
 }
-
-// binaryFileReason acknowledges a top-level file the keyword check takes for
-// binary and does not scan.
-const binaryFileReason = "Binary file detected"
 
 // scannerTimedOutReason acknowledges a scan stopped by its own timeoutSeconds.
 const scannerTimedOutReason = "Secrets scan did not finish: the scanner exceeded its time limit."

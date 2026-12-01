@@ -153,7 +153,7 @@ A keyword matches anywhere in the text, also inside a longer word: `root` is fou
 | `.docx` | Body text, tables, headers, footers, footnotes, endnotes, comments, text boxes, tracked deletions, field instructions and the targets of external links. A finding can therefore point at text that Word does not show. |
 | `.pdf` | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). |
 | Archive members | The same, for each member within the [archive limits](../configuration/#archive-limits). |
-| Other binary files | Not read. Listed as skipped. |
+| Other binary files | Not read. Listed as skipped: `Skipped content scan of file: file is binary.`, and inside an archive `Skipped content scan of archive member: member is binary.` |
 
 Images are not read, also not inside PDFs: a scanned document has no text for pc.
 

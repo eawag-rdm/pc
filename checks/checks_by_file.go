@@ -559,6 +559,19 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	// Thread out the skip acknowledgements the walk collected, a walk that
 	// found no scannable member included.
 	batch.run.endArchive(ctx, staging, skips)
+	if perRule && len(skips) > 0 {
+		// The walk admitted the union of the rules' filters: a member's skip
+		// stands, as its finding would, only where one rule's own filter
+		// admits the member. The secrets scan above keeps them all.
+		skips = slices.DeleteFunc(slices.Clone(skips), func(s parsers.Skip) bool {
+			if s.Level != parsers.SkipMember {
+				return false
+			}
+			pathScratch.Set(s.Member)
+			nameScratch.Set(path.Base(s.Member))
+			return !slices.ContainsFunc(rules, func(rule *BoundRule) bool { return rule.matchMember(&pathScratch, &nameScratch) })
+		})
+	}
 	messages = append(messages, acks(contentScan, file, skips)...)
 	return messages
 }
@@ -637,16 +650,9 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		lowered := lowerAll(body)
 		var src model.Source // the file boxed once, shared by every finding
 		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
-	} else {
-		// Handle binary files
-		body, skipMsg := tryReadBinary(file)
-		if skipMsg != nil {
-			messages = append(messages, *skipMsg)
-		}
-		lowered := lowerAll(body)
-		// tryReadBinary hands over an empty body, so no unit can report here and
-		// there is nothing to stamp.
-		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, nil)
+	} else if !parsers.IsSupportedArchive(file.Name) {
+		// A binary file is not scanned; an archive is left to the archive pass.
+		messages = append(messages, acks(contentScan, file, []parsers.Skip{{Kind: parsers.SkipBinary}})...)
 	}
 	return messages
 }
@@ -740,17 +746,6 @@ func lowerAll(body [][]byte) [][]byte {
 		lowered[i] = bytes.ToLower(entry)
 	}
 	return lowered
-}
-
-// tryReadBinary acknowledges genuine binary files (not archives - those go
-// through the archive checks). OOXML containers are routed before the text
-// sniff and never reach this point.
-func tryReadBinary(file model.File) ([][]byte, *model.Message) {
-	if !parsers.IsSupportedArchive(file.Name) {
-		skip := model.Skip(file, binaryFileReason)
-		return [][]byte{}, &skip
-	}
-	return [][]byte{}, nil
 }
 
 // bindValidName binds one name rule: one unit per parameter set, over the

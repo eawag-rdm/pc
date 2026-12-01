@@ -156,6 +156,10 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 			testkit.Member{"d.txt", strings.Repeat("d", 900)},
 		), "a.zip", smallLimits)
 	},
+	"member-binary": func(t *testing.T) ackRun {
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"),
+			testkit.Member{"raw/blob.bin", "\x00\x01\x02\x00\xff\xfe"}), "a.zip", smallLimits)
+	},
 	"member-nameless": func(t *testing.T) ackRun {
 		return walkAcks(namelessArchive(t, ".zip"), "nameless.zip", smallLimits)
 	},

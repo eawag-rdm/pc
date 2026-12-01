@@ -320,19 +320,20 @@ func TestIteratorExtracted(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestContentRoutedNonPDFStaysSilent(t *testing.T) {
+func TestContentRoutedNonPDFSkippedAsBinary(t *testing.T) {
 	// Binary member that merely contains the magic bytes: routed, fails to
-	// parse, and must stay as silent as any other binary member.
+	// parse, and is skipped as binary like any other binary member.
 	junk := append(bytes.Repeat([]byte{0x00, 0x13}, 64), []byte("%PDF-1.4 not really")...)
 	junk = append(junk, bytes.Repeat([]byte{0x42, 0x00}, 512)...)
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"blob.bin", string(junk)}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), testMemberLimits, nil)
 	got := drainMembers(u)
 	assert.NotContains(t, got, "blob.bin")
-	assert.Empty(t, u.skips, "content-routed non-PDF must not add ack noise")
+	assert.Equal(t, []Skip{{Kind: SkipBinary, Level: SkipMember, Member: "blob.bin", Size: int64(len(junk))}}, u.skips,
+		"a content-routed non-PDF is a binary member, not a PDF that failed")
 }
 
-func TestPDFMemberMisnamedBinarySilent(t *testing.T) {
+func TestPDFMemberMisnamedBinarySkippedAsBinary(t *testing.T) {
 	junk := bytes.Repeat([]byte{0x00, 0x13, 0x42, 0x99}, 2048) // no magic, not text
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
 		{"fake.pdf", string(junk)},
@@ -341,7 +342,7 @@ func TestPDFMemberMisnamedBinarySilent(t *testing.T) {
 	got := drainMembers(u)
 	assert.NotContains(t, got, "fake.pdf")
 	assert.Contains(t, got, "readme.txt")
-	assert.Empty(t, u.skips)
+	assert.Equal(t, []Skip{{Kind: SkipBinary, Level: SkipMember, Member: "fake.pdf", Size: int64(len(junk))}}, u.skips)
 }
 
 func TestPDFMemberMisnamedTextBuffered(t *testing.T) {
@@ -456,4 +457,32 @@ func TestZeroPDFArchiveKeepsRuntimeLazy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("child run failed: %v\n%s", err, out)
 	}
+}
+
+// TestBinaryMembersSkippedAsBinary: every member the walk drops for being
+// binary gets the one binary skip, whichever route found it binary - the
+// sniff, a misnamed .docx or .pdf, or a content-routed PDF over the PDF size
+// limit - in archive order, and text members are still yielded.
+func TestBinaryMembersSkippedAsBinary(t *testing.T) {
+	junk := string(bytes.Repeat([]byte{0x00, 0x13, 0x42, 0x99}, 64))
+	pdfJunk := "%PDF-1.4" + junk
+	limits := testMemberLimits
+	limits.MaxPDFFileSize = int64(len(pdfJunk)) - 1
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"a.bin", junk},
+		{"fake.docx", junk},
+		{"fake.pdf", junk},
+		{"routed", pdfJunk},
+		{"notes.txt", "plain text\n"}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), limits, nil)
+	assert.Equal(t, []string{"notes.txt"}, memberNames(u.drain(nil)))
+	var want []Skip
+	for _, name := range []string{"a.bin", "fake.docx", "fake.pdf", "routed"} {
+		size := int64(len(junk))
+		if name == "routed" {
+			size = int64(len(pdfJunk))
+		}
+		want = append(want, Skip{Kind: SkipBinary, Level: SkipMember, Member: name, Size: size})
+	}
+	assert.Equal(t, want, u.skips)
 }

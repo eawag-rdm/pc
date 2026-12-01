@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -489,17 +490,21 @@ func (a *archiveStage) add(m parsers.Member) {
 	a.rec.items = append(a.rec.items, stagedItem{path: p, member: m.Name, size: int64(len(m.Content))})
 }
 
-// end records the walk's skips. The record counts as finished only when the
-// caller had not cancelled: a walk broken off short stays unfinished, and the
-// repository phase walks the archive itself. The keyword check's walk - the
-// one whose record is looked up - ends early only on a cancel; the walk's own
-// stops, a member-count stop included, end it as finished. A walk that
-// panicked never gets here, and stays unfinished too.
+// end records the walk's skips, without a binary member's: the scanner reads
+// no binary file, at the top level neither, and says nothing about one there.
+// The record counts as finished only when the caller had not cancelled: a walk
+// broken off short stays unfinished, and the repository phase walks the
+// archive itself. The keyword check's walk - the one whose record is looked
+// up - ends early only on a cancel; the walk's own stops, a member-count stop
+// included, end it as finished. A walk that panicked never gets here, and
+// stays unfinished too.
 func (a *archiveStage) end(ctx context.Context, skips []parsers.Skip) {
 	switch {
 	case a.whole:
 	case a.stopped:
 		a.rec.skips = dropUnscanned(skips[:a.failSkips], a.failed)
+	case slices.ContainsFunc(skips, isBinarySkip):
+		a.rec.skips = slices.DeleteFunc(slices.Clone(skips), isBinarySkip)
 	default:
 		a.rec.skips = skips
 	}

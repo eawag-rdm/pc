@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -498,5 +499,37 @@ func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
 	got := acks(contentScan, archive, []parsers.Skip{{Kind: parsers.SkipCorrupt, Level: parsers.SkipArchive}})
 	if len(got) != 1 || got[0].Source != model.Source(archive) {
 		t.Errorf("the archive acknowledgement must be on the archive File itself, got %+v", got)
+	}
+}
+
+// TestSecretsScanHasNoBinaryNote: a binary member is skipped by the content
+// scan, but the secrets scan says nothing about it, as about a binary file at
+// the top level - on its own walk and on one it shares with the keyword check.
+func TestSecretsScanHasNoBinaryNote(t *testing.T) {
+	file := writeAckFile(t, "a.zip", testkit.Zip(t,
+		testkit.Member{"raw/blob.bin", "\x00\x01\x02\x00\xff\xfe"},
+		testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
+	want := []string{"Skipped secrets scan of archive member: size (1500 bytes) exceeds maximum archive member size (1000 bytes)."}
+	var got []string
+	for _, m := range secretsAcks(t, []model.File{file}, 0, 1<<30, nil).msgs {
+		got = append(got, m.Content)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("secrets notes %q, want %q", got, want)
+	}
+
+	// The shared walk, ended by hand as the keyword check ends it: whole, and
+	// stopped by a copy that could not be written after the binary member.
+	binary := []parsers.Skip{{Kind: parsers.SkipBinary, Level: parsers.SkipMember, Member: "raw/blob.bin"}}
+	for _, stopped := range []bool{false, true} {
+		var rec stagedFile
+		a := testRun(t, newSpool()).newArchiveStage(&rec)
+		if stopped {
+			a.stopped, a.failed, a.failSkips = true, "later.txt", 1
+		}
+		a.end(context.Background(), binary)
+		if len(rec.skips) != 0 {
+			t.Errorf("stopped %v: a shared walk hands the secrets scan %+v, want no binary skip", stopped, rec.skips)
+		}
 	}
 }

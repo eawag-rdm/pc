@@ -475,12 +475,14 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 		// Content-routed PDF: a genuine PDF whose name lacks the .pdf
 		// extension (stripped, or "report.pdf " with a trailing space that
 		// extractors normalize away) classifies as binary and would be
-		// dropped silently - the extension is the attacker's to choose.
+		// skipped as binary - the extension is the attacker's to choose.
 		// The sniff bytes are reused, so this costs nothing extra; members
-		// that then fail to parse stay silent exactly like binaries today.
+		// that then fail to parse are skipped as binary like any other.
 		if prefix := w.sniff[:w.sniffLen]; bytes.Contains(prefix, pdfMagic) {
 			w.readPDF(name, declared, r, prefix, false)
+			return
 		}
+		w.skipMember(SkipBinary, name, declared, 0)
 		return
 	}
 	if overrun {
@@ -573,6 +575,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		// Misnamed member: classify the raw bytes like the sniff path would.
 		n := min(len(data), len(w.sniff))
 		if n == 0 || !strings.HasPrefix(http.DetectContentType(data[:n]), "text/") {
+			w.skipMember(SkipBinary, name, declared, 0)
 			return
 		}
 		w.emit(name, data, false)
@@ -611,8 +614,8 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 //
 // consumed carries bytes already read from r (the caller's sniff). byName is
 // true when the .pdf extension routed the member here: content-routed members
-// that turn out not to parse stay silent, exactly like the binary members
-// they would otherwise have been.
+// that turn out too large or not to parse are skipped as binary, exactly like
+// the binary members they would otherwise have been.
 func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []byte, byName bool) {
 	if w.lim.MaxPDFPages <= 0 || w.lim.MaxPDFFileSize <= 0 {
 		return // fail closed, silently: a walk without PDF limits
@@ -622,6 +625,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if declared > w.lim.MaxPDFFileSize {
 		if byName {
 			w.skipMember(SkipPDFTooLarge, name, declared, w.lim.MaxPDFFileSize)
+		} else {
+			w.skipMember(SkipBinary, name, declared, 0)
 		}
 		return
 	}
@@ -651,7 +656,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		// Misnamed member: classify the prefix like the sniff path would.
 		n := min(len(prefix), len(w.sniff))
 		if n == 0 || !strings.HasPrefix(http.DetectContentType(prefix[:n]), "text/") {
-			return // binary: bail without decompressing the rest
+			w.skipMember(SkipBinary, name, declared, 0) // without decompressing the rest
+			return
 		}
 		if data := readRest(); data != nil {
 			w.emit(name, data, false)
@@ -715,7 +721,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 			return
 		case s.Kind == SkipPDFUnparsable:
 			if !byName {
-				return // content-routed non-PDF: silent, like any binary member
+				w.skipMember(SkipBinary, name, declared, 0) // content-routed non-PDF
+				return
 			}
 			w.warn("Cannot parse PDF member '%s' -> %v", name, err)
 		}

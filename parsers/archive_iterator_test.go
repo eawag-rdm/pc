@@ -602,7 +602,7 @@ func TestZipBinaryBombAbortedAfterSniff(t *testing.T) {
 		assert.Equal(t, text, m.Content)
 	}
 	assert.Equal(t, int64(len(text)), nfi.used, "bomb must not be charged")
-	assert.Empty(t, nfi.skips)
+	assert.Equal(t, []Skip{{Kind: SkipBinary, Level: SkipMember, Member: "bomb.bin", Size: 1 << 20}}, nfi.skips)
 }
 
 func TestArchiveIterator_7zDeclaredSizeGate(t *testing.T) {

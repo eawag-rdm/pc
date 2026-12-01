@@ -17,6 +17,7 @@ archive-unreadable	archive	transient	Skipped content scan of archive: archive co
 archive-walk-cap	archive	cached	Stopped content scan of archive: decompressed data exceeds 4x the total archive memory limit (3000 bytes).
 
 # The archive iterator: one member.
+member-binary	member:raw/blob.bin	cached	Skipped content scan of archive member: member is binary.
 member-memory	member:d.txt	cached	Skipped content scan of archive member: would exceed total archive memory limit (3000 bytes).
 member-nameless	archive	cached	Skipped content scan of archive member: member has no name.
 member-ooxml-declared	member:bomb.xlsx	cached	Skipped content scan of archive member: container declares more data than allowed (member limit 1000 bytes, total limit 3000 bytes).
@@ -55,7 +56,7 @@ file-unreadable-cached	file	cached	Skipped content scan of file: file could not 
 
 # The keyword check.
 keyword-archive-unreadable	file	transient	Skipped content scan of archive: archive could not be read.
-keyword-binary	file	cached	Binary file detected
+keyword-binary	file	cached	Skipped content scan of file: file is binary.
 keyword-file-unreadable	file	transient	Skipped content scan of file: file could not be read.
 keyword-oversize-archive	file	cached	Skipped content scan of archive: file size (2000 bytes) exceeds maximum (1000 bytes).
 keyword-oversize-file	file	cached	Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes).

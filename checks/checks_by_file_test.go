@@ -803,7 +803,18 @@ func TestIsArchiveFreeOfKeywordsWithRealArchives(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := runRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember, tt.file)
+			var result []model.Message
+			binary := 0
+			for _, m := range runRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember, tt.file) {
+				if m.Skipped && m.Content == "Skipped content scan of archive member: member is binary." {
+					binary++ // .DS_Store, the nested archives, the __MACOSX forks
+					continue
+				}
+				result = append(result, m)
+			}
+			if binary != 8 {
+				t.Errorf("expected 8 binary member skips, got %d", binary)
+			}
 			if len(result) != tt.expectedCount {
 				t.Errorf("expected %d messages, got %d", tt.expectedCount, len(result))
 				for _, r := range result {
@@ -1688,30 +1699,35 @@ func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 	// Null bytes make isTextFile report a binary file; the filename has no
 	// supported-archive extension, so the binary-skip branch fires.
-	path := tempFile(t, []byte{0x00, 0x01, 0x02, 0x00, 0xff, 0xfe})
-	defer os.Remove(path)
-
+	data := []byte{0x00, 0x01, 0x02, 0x00, 0xff, 0xfe}
+	path := tempFile(t, data)
 	file := model.File{Path: path, Name: "blob.bin", DisplayName: "blob.bin"}
 
 	// Generous size limit so the size-skip branch does not fire.
 	cfg := newKeywordConfig(1024*1024*1024, 10*1024*1024, 100*1024*1024)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
-
-	skipCount := 0
-	for _, m := range messages {
-		if m.Skipped {
-			skipCount++
-			if m.Content != "Binary file detected" {
-				t.Errorf("expected reason 'Binary file detected', got %q", m.Content)
-			}
-			if src, ok := m.Source.(model.File); !ok || src.Path != path {
-				t.Errorf("expected File source with path %q, got %+v", path, m.Source)
-			}
-		}
+	if len(messages) != 1 || !messages[0].Skipped || messages[0].Content != "Skipped content scan of file: file is binary." {
+		t.Fatalf("want one binary skip, got %+v", messages)
 	}
-	if skipCount != 1 {
-		t.Errorf("expected exactly 1 binary skip message, got %d (messages: %+v)", skipCount, messages)
+	if src, ok := messages[0].Source.(model.File); !ok || src.Path != path {
+		t.Errorf("expected File source with path %q, got %+v", path, messages[0].Source)
+	}
+
+	// The same bytes as an archive member get the same skip, on the member,
+	// in every archive format.
+	for _, format := range []string{"zip", "tar", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			archive := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format),
+				testkit.Archive(t, format, testkit.Member{"dir/blob.bin", string(data)})), "a."+format, -1, "")
+			messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
+			if len(messages) != 1 || !messages[0].Skipped || messages[0].Content != "Skipped content scan of archive member: member is binary." {
+				t.Fatalf("want one binary member skip, got %+v", messages)
+			}
+			if src, ok := messages[0].Source.(model.File); !ok || src.Name != "dir/blob.bin" || src.ArchiveName != "a."+format {
+				t.Errorf("the skip must name the member, got %+v", messages[0].Source)
+			}
+		})
 	}
 }
 
@@ -1943,5 +1959,42 @@ func TestStreamReadsNoFurtherThanTheGatedSize(t *testing.T) {
 	}
 	if msgs := streamKeywords(context.Background(), file, 2*streamChunkSize, batch, rules); len(msgs) != 1 {
 		t.Errorf("the whole file must find the keyword, got %+v", msgs)
+	}
+}
+
+// TestMemberSkipsFollowEachRulesOwnFilter: with several member rules the walk
+// runs the union of their filters and each rule's own filter is applied after
+// it. A binary member's skip - like any member skip - stands only where one
+// rule's own filter admits the member, on the subject that filter declares:
+// photo.jpg, which r1 excludes and no other rule includes, gets none, and
+// sub/data.dat stands only through r3, which matches the base name.
+func TestMemberSkipsFollowEachRulesOwnFilter(t *testing.T) {
+	binary := "\x00\x01\x02\x00\xff\xfe"
+	archive := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t,
+		testkit.Member{"photo.jpg", binary},
+		testkit.Member{"notes.bin", binary},
+		testkit.Member{"data.dat", binary},
+		testkit.Member{"sub/data.dat", binary})), "a.zip", -1, "")
+	r1 := testkit.MemberRule("r1", nil, false)
+	r1.Exclude = []string{`\.(jpg|dat)$`}
+	r2 := testkit.MemberRule("r2", []string{`^data\.dat$`}, false) // the path: data.dat only
+	r2.Params = []map[string]interface{}{{"keywords": []string{"secret"}, "info": "found"}}
+	r3 := testkit.MemberRule("r3", []string{`^data\.dat$`}, false) // the base name: both
+	r3.Subject = "name"
+	r3.Params = []map[string]interface{}{{"keywords": []string{"token"}, "info": "found"}}
+	cfg := config.Config{General: &config.GeneralConfig{}, Rules: []config.RuleSpec{r1, r2, r3}}
+
+	var got []string
+	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive) {
+		src, _ := m.Source.(model.File)
+		got = append(got, src.Name+": "+m.Content)
+	}
+	want := []string{
+		"notes.bin: Skipped content scan of archive member: member is binary.",
+		"data.dat: Skipped content scan of archive member: member is binary.",
+		"sub/data.dat: Skipped content scan of archive member: member is binary.",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("skips\n %q\nwant %q", got, want)
 	}
 }
