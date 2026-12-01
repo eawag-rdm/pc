@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/eawag-rdm/pc/config"
@@ -497,6 +498,29 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(uncapped), nameChecks, []model.File{archive})
 	if len(msgs) != 3 {
 		t.Fatalf("expected one whitespace issue per member, got %d: %v", len(msgs), msgs)
+	}
+}
+
+// TestArchiveFileListChecks_BudgetSkipsTarGz: a tar.gz listing that runs out
+// of decompression budget is acknowledged for the budget alone, never "member
+// count ... or budget" in one sentence.
+func TestArchiveFileListChecks_BudgetSkipsTarGz(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "members.tar.gz")
+	body := strings.Repeat("A", 4096)
+	testkit.WriteTarGz(t, path, testkit.Member{"a file.txt", body}, testkit.Member{"b file.txt", body}, testkit.Member{"c file.txt", body})
+	archive := model.File{Path: path, Name: "members.tar.gz", DisplayName: "members.tar.gz", IsArchive: true}
+	var nameChecks []PlanEntry
+	for _, entry := range compilePlan(t, config.Config{}).scope(ScopeArchiveFileList) {
+		if entry.Def.Name == "HasNoWhiteSpace" {
+			nameChecks = append(nameChecks, entry)
+		}
+	}
+
+	lim := limitsOf(config.Config{General: &config.GeneralConfig{MaxTotalArchiveMemory: 2048}}) // budget 8192: the third member busts it
+	msgs := archiveFileListChecks(context.Background(), &diagSink{}, lim, nameChecks, archive)
+	want := "Skipped name checks of archive members: decompressed data exceeds the archive's decompression budget of 8192 bytes (4x the total archive memory limit)."
+	if len(msgs) != 1 || msgs[0].Content != want {
+		t.Fatalf("want the one budget note\n %q\ngot %v", want, msgs)
 	}
 }
 

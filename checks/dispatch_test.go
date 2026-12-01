@@ -889,11 +889,9 @@ func TestFusedWalkTruncatedMemberListDropsNameChecks(t *testing.T) {
 	if len(skips) != 1 {
 		t.Fatalf("a partial member list is acknowledged exactly once, got %d: %v", len(skips), skips)
 	}
-	// A tar.gz listing stops on the member cap or on its decompressed-byte
-	// budget and cannot tell the two apart, so the acknowledgement names both
-	// causes with their configured numbers.
-	totalMemory := cfg.General.Limits().MaxTotalArchiveMemory
-	want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", memberCap, totalMemory)
+	// The listing names the bound it busted, in the words every archive type
+	// gets for it.
+	want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", memberCap)
 	if skips[0].Content != want {
 		t.Errorf("the acknowledgement is\n %q\nwant %q", skips[0].Content, want)
 	}

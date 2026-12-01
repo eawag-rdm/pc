@@ -153,15 +153,14 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 }
 
 // archiveWalkSkipMessage acknowledges an archive whose member list busts the
-// walk bounds, mirroring the content path's member-count skip. It must be a
-// Message, not a logger warning: warnings collapse into the generic unscanned
-// acknowledgement in server responses, hiding the reason.
-func archiveWalkSkipMessage(archiveFile model.File, maxMembers int, maxTotalMemory int64) model.Message {
-	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", maxMembers)
-	// A stream-list walk stops on the member cap OR on its decompressed-byte
-	// budget and reports both as one truncation flag, so both are named.
-	if parsers.IsStreamListArchive(archiveFile.Name) {
-		reason = fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d) or decompressed size exceeds the walk budget set by the total archive memory limit (%d bytes).", maxMembers, maxTotalMemory)
+// walk bound stop names: the member count, the same words for every archive
+// type, or the decompression budget of a tar.gz, in the content scan's words.
+// It must be a Message, not a logger warning: warnings collapse into the
+// generic unscanned acknowledgement in server responses, hiding the reason.
+func archiveWalkSkipMessage(archiveFile model.File, stop parsers.SkipKind, lim config.Limits) model.Message {
+	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", lim.MaxArchiveMemberCount)
+	if stop == parsers.SkipWalkCap {
+		reason = "Skipped name checks of archive members: decompressed data " + walkBudget(lim.DecompressionBudget()) + "."
 	}
 	skip := model.Skip(archiveFile, reason)
 	skip.TestName = archiveFileListCheck

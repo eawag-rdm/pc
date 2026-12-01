@@ -377,9 +377,16 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 
 	// The name checks' notes about an archive's member list.
-	"names-member-count":        nameAck("a.zip", func(f model.File) model.Message { return archiveWalkSkipMessage(f, 7, 3000) }),
-	"names-member-count-tar-gz": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveWalkSkipMessage(f, 7, 3000) }),
-	"names-oversize":            nameAck("a.tar.gz", func(f model.File) model.Message { return archiveSizeSkipMessage(f, 2000, 1000) }),
+	"names-member-count": nameAck("a.zip", func(f model.File) model.Message {
+		return archiveWalkSkipMessage(f, parsers.SkipMemberCount, ackLimits)
+	}),
+	"names-member-count-tar-gz": nameAck("a.tar.gz", func(f model.File) model.Message {
+		return archiveWalkSkipMessage(f, parsers.SkipMemberCount, ackLimits)
+	}),
+	"names-walk-cap": nameAck("a.tar.gz", func(f model.File) model.Message {
+		return archiveWalkSkipMessage(f, parsers.SkipWalkCap, ackLimits)
+	}),
+	"names-oversize": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveSizeSkipMessage(f, 2000, 1000) }),
 	"names-corrupt": nameAck("a.zip", func(f model.File) model.Message {
 		return archiveReadSkipMessage(f, errors.New("zip: not a valid zip file"))
 	}),

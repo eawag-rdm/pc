@@ -77,7 +77,8 @@ secrets-timed-out	repository	transient	Secrets scan did not finish: the scanner 
 # The name checks, about an archive's member list.
 names-corrupt	archive	cached	Skipped name checks of archive members: archive is corrupt or not a valid archive.
 names-member-count	archive	cached	Skipped name checks of archive members: member count exceeds maximum (7).
-names-member-count-tar-gz	archive	cached	Skipped name checks of archive members: member count exceeds maximum (7) or decompressed size exceeds the walk budget set by the total archive memory limit (3000 bytes).
+names-member-count-tar-gz	archive	cached	Skipped name checks of archive members: member count exceeds maximum (7).
+names-walk-cap	archive	cached	Skipped name checks of archive members: decompressed data exceeds the archive's decompression budget of 12000 bytes (4x the total archive memory limit).
 names-oversize	archive	cached	Skipped name checks of archive members: file size (2000 bytes) exceeds maximum (1000 bytes).
 names-unreadable	archive	transient	Skipped name checks of archive members: archive could not be read.
 names-stopped	archive	cached	Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.

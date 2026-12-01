@@ -328,7 +328,7 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limit
 	}
 	if stop != 0 {
 		// The list is partial by construction: run no checks on it.
-		return append(messages, archiveWalkSkipMessage(archiveFile, lim.MaxArchiveMemberCount, lim.MaxTotalArchiveMemory))
+		return append(messages, archiveWalkSkipMessage(archiveFile, stop, lim))
 	}
 	return archiveFileListMemberChecks(ctx, sink, entries, archiveFile, fileList)
 }
