@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/eawag-rdm/pc/config"
@@ -373,6 +375,15 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 
 	// The name checks' notes about an archive's member list.
+	"names-member-count":        nameAck("a.zip", func(f model.File) model.Message { return archiveWalkSkipMessage(f, 7, 3000) }),
+	"names-member-count-tar-gz": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveWalkSkipMessage(f, 7, 3000) }),
+	"names-oversize":            nameAck("a.tar.gz", func(f model.File) model.Message { return archiveSizeSkipMessage(f, 2000, 1000) }),
+	"names-corrupt": nameAck("a.zip", func(f model.File) model.Message {
+		return archiveReadSkipMessage(f, errors.New("zip: not a valid zip file"))
+	}),
+	"names-unreadable": nameAck("a.zip", func(f model.File) model.Message {
+		return archiveReadSkipMessage(f, &fs.PathError{Op: "read", Path: f.Path, Err: syscall.EIO})
+	}),
 	"names-stopped": nameAck("a.tar.gz", func(f model.File) model.Message { return archiveStopSkipMessage(f, false) }),
 	"names-stopped-transient": nameAck("a.tar.gz", func(f model.File) model.Message {
 		return archiveStopSkipMessage(f, true)
