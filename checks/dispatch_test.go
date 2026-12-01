@@ -569,7 +569,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 			}
 			want := []string{fmt.Sprintf("ArchiveFileList: Skipped name checks of archive members: file size (%d bytes) exceeds maximum (1 bytes).", info.Size())}
 			if tc.content {
-				want = append([]string{fmt.Sprintf("IsFreeOfKeywords: Skipped content scan of archive: file size (%d bytes) exceeds maximum (1 bytes).", info.Size())}, want...)
+				want = append([]string{"IsFreeOfKeywords: Skipped content scan of archive: larger than maxFileSize (1 bytes)."}, want...)
 			}
 			var notes []string
 			for _, m := range got {

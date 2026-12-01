@@ -562,7 +562,7 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 	file := writeAckFile(t, "a.zip", testkit.Zip(t,
 		testkit.Member{"raw/blob.bin", "\x00\x01\x02\x00\xff\xfe"},
 		testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}))
-	want := []string{"Skipped secrets scan of archive member: size (1500 bytes) exceeds maximum archive member size (1000 bytes)."}
+	want := []string{"Skipped secrets scan of archive member: larger than maxFileSize (1000 bytes)."}
 	var got []string
 	for _, m := range secretsAcks(t, []model.File{file}, 0, 1000, nil).msgs {
 		got = append(got, m.Content)

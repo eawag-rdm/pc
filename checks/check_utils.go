@@ -244,7 +244,7 @@ func refuseStreamListArchives(ctx context.Context, limit int64, listEntries, mem
 		// scan's, from each member check that would have read it, and the name
 		// checks' of their own, as they lose the archive too.
 		for _, entry := range scratch.match(memberEntries, file) {
-			skip := oversizeSkip(file, "archive", size, limit)
+			skip := oversizeSkip(file, "archive", limit)
 			skip.TestName = entry.Def.Name
 			refusals = append(refusals, skip)
 		}

@@ -84,7 +84,7 @@ func ackText(noun string, s parsers.Skip) string {
 		}
 		return skipped("PDF engine unavailable.")
 	case parsers.SkipSize:
-		return skipped(fmt.Sprintf("size (%d bytes) exceeds maximum archive member size (%d bytes).", s.Size, s.Limit))
+		return skipped(fmt.Sprintf("larger than maxFileSize (%d bytes).", s.Limit))
 	case parsers.SkipOverrun:
 		return skipped(fmt.Sprintf("content exceeds declared size (%d bytes).", s.Size))
 	case parsers.SkipNameless:
@@ -234,8 +234,8 @@ func noFilesNotice() model.Message {
 
 // oversizeSkip acknowledges content the whole-file gate refuses, so every
 // output surfaces that it was not scanned.
-func oversizeSkip(file model.File, subject string, size, limit int64) model.Message {
-	reason := fmt.Sprintf("Skipped content scan of %s: file size (%d bytes) exceeds maximum (%d bytes).", subject, size, limit)
+func oversizeSkip(file model.File, subject string, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped content scan of %s: larger than maxFileSize (%d bytes).", subject, limit)
 	return model.Skip(file, reason)
 }
 

@@ -992,7 +992,7 @@ func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
 	if m.Content == "" {
 		t.Errorf("expected non-empty Content")
 	}
-	if !strings.Contains(m.Content, "exceeds maximum") {
+	if !strings.Contains(m.Content, "larger than maxFileSize") {
 		t.Errorf("unexpected skip content: %q", m.Content)
 	}
 	if src, ok := m.Source.(model.File); !ok || src.Path != path {

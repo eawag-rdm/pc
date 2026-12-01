@@ -2040,7 +2040,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 					if _, onRepo := m.Source.(model.Repository); !onRepo || !m.Transient {
 						t.Errorf("want a Transient acknowledgement on the repository, got %+v", m)
 					}
-				case strings.Contains(m.Content, "exceeds maximum archive member size"):
+				case strings.Contains(m.Content, "larger than maxFileSize"):
 					kept++
 				default:
 					t.Errorf("unexpected message %+v", m)
@@ -2218,7 +2218,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 		t.Errorf("secrets messages differ:\nshared: %v\nalone:  %v", shared, alone)
 	}
 	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned."
-	if len(alone) != 2 || !strings.Contains(alone[0].Content, "exceeds maximum archive member size") || alone[1].Content != want {
+	if len(alone) != 2 || !strings.Contains(alone[0].Content, "larger than maxFileSize") || alone[1].Content != want {
 		t.Errorf("want big.txt's note and %q, got %v", want, alone)
 	}
 	found := false
