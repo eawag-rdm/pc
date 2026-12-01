@@ -60,16 +60,15 @@ const (
 	peakFileSize  = 9 << 20
 )
 
-// peakConfigs are the limits each form runs under. unlimited raises the
-// per-archive total and the content-scan gate (which also applies to the
-// archive on disk) over the workload, so every member is read: under the
-// defaults the walk stops at 100 MiB and the numbers would measure the stop.
-// A branch that adds a memory limit adds its arms here.
+// peakConfigs raise the per-archive total and the content-scan gate over the
+// workload so every member is read; unlimited runs in the default pool (1 GiB),
+// pool64 in the smallest, where one 9 MiB member (36 MiB held) fits at a time.
 var peakConfigs = []struct {
 	name    string
 	general config.GeneralConfig
 }{
 	{"unlimited", config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxContentScanFileSize: 1 << 30}},
+	{"pool64", config.GeneralConfig{MaxUnpackedSize: 1 << 30, MaxContentScanFileSize: 1 << 30, MaxMemory: 64 << 20}},
 }
 
 // peakForms write the workload in one form into dir and return the files a
@@ -255,7 +254,7 @@ func writePeakFiles(b *testing.B, dir string) []model.File {
 
 // writePeakArchive streams the workload into one archive at dir/name through
 // add, so the 360 MiB never sit in memory at once.
-func writePeakArchive(b *testing.B, dir, name string, add func(w io.Writer, body []byte) error) []model.File {
+func writePeakArchive(b testing.TB, dir, name string, add func(w io.Writer, body []byte) error) []model.File {
 	b.Helper()
 	path := filepath.Join(dir, name)
 	f, err := os.Create(path)
@@ -276,12 +275,17 @@ func writePeakArchive(b *testing.B, dir, name string, add func(w io.Writer, body
 }
 
 func writePeakZip(b *testing.B, dir string) []model.File {
-	return writePeakArchive(b, dir, "logs.zip", func(w io.Writer, body []byte) error {
+	return writePeakZipOf(b, dir, "logs.zip", 0, peakFileCount)
+}
+
+// writePeakZipOf writes the workload's files from up to to as one zip.
+func writePeakZipOf(b testing.TB, dir, name string, from, to int) []model.File {
+	return writePeakArchive(b, dir, name, func(w io.Writer, body []byte) error {
 		zw := zip.NewWriter(w)
 		zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
 			return flate.NewWriter(w, flate.BestSpeed)
 		})
-		for i := range peakFileCount {
+		for i := from; i < to; i++ {
 			mw, err := zw.Create(peakMember(i))
 			if err != nil {
 				return err
@@ -295,13 +299,18 @@ func writePeakZip(b *testing.B, dir string) []model.File {
 }
 
 func writePeakTarGz(b *testing.B, dir string) []model.File {
-	return writePeakArchive(b, dir, "logs.tar.gz", func(w io.Writer, body []byte) error {
+	return writePeakTarGzOf(b, dir, "logs.tar.gz", 0, peakFileCount)
+}
+
+// writePeakTarGzOf writes the workload's files from up to to as one tar.gz.
+func writePeakTarGzOf(b testing.TB, dir, name string, from, to int) []model.File {
+	return writePeakArchive(b, dir, name, func(w io.Writer, body []byte) error {
 		gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
 		if err != nil {
 			return err
 		}
 		tw := tar.NewWriter(gz)
-		for i := range peakFileCount {
+		for i := from; i < to; i++ {
 			if err := tw.WriteHeader(&tar.Header{Name: peakMember(i), Mode: 0o600, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
 				return err
 			}
