@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"hash/crc32"
+	"maps"
 	"path/filepath"
 	"testing"
 
@@ -26,8 +27,9 @@ func write7z(t *testing.T, body, next []byte) model.File {
 	return model.ToFile(path, "", -1, "")
 }
 
-// runOne runs the pipeline over one archive and returns the reasons of its
-// skip acknowledgements; any other message on the archive fails the test.
+// runOne runs the pipeline over one archive and returns its skip
+// acknowledgements as "check: reason"; any other message on the archive fails
+// the test.
 func runOne(t *testing.T, f model.File) map[string]bool {
 	t.Helper()
 	cfg := testConfig(t)
@@ -40,7 +42,7 @@ func runOne(t *testing.T, f model.File) map[string]bool {
 		if !m.Skipped || m.Transient {
 			t.Errorf("want a cached skip, got %+v", m)
 		}
-		reasons[m.Content] = true
+		reasons[m.TestName+": "+m.Content] = true
 	}
 	return reasons
 }
@@ -55,13 +57,15 @@ func TestRun_SevenZipPanicAcknowledged(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := runOne(t, write7z(t, a.body, a.next))
-			for _, want := range []string{
-				"Skipped: the check failed with an internal error on the archive members.",
-				"Skipped: the check failed with an internal error.",
-			} {
-				if !got[want] {
-					t.Errorf("missing acknowledgement %q in %v", want, got)
-				}
+			// Both passes report it, each per check, in the same words: the
+			// member-content check and every name check of the file-list pass.
+			const reason = "Skipped: the check failed with an internal error on the archive members."
+			want := map[string]bool{"IsFreeOfKeywords: " + reason: true}
+			for _, name := range []string{"HasOnlyASCII", "HasNoWhiteSpace", "IsValidName", "HasFileNameSpecialChars", "IsFileNameTooLong"} {
+				want[name+": "+reason] = true
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("acknowledgements\n %v\nwant %v", got, want)
 			}
 		})
 	}

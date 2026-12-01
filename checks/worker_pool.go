@@ -175,15 +175,20 @@ func stampTestName(messages []model.Message, name string) []model.Message {
 
 // safeRunCheck is safeRun specialized for one check over one file. It returns
 // the check's messages stamped with its name; a panic yields one skip of the
-// check for file as passed. Its panic label and skip are built inside the
-// recover branch, not handed in: building them up front costs a string and an
-// allocation for every check that did NOT panic - which is every check, on
-// every file.
+// check for file as passed - at the archive-member scope, worded as a failure
+// on the archive's members, as the file-list scope words it. Its panic label
+// and skip are built inside the recover branch, not handed in: building them
+// up front costs a string and an allocation for every check that did NOT
+// panic - which is every check, on every file.
 func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logPanic(sink, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)
-			messages = []model.Message{panicSkip(file, entry.Def.Name, checkPanicReason)}
+			reason := checkPanicReason
+			if scope == ScopeArchiveMember {
+				reason = archivePanicReason
+			}
+			messages = []model.Message{panicSkip(file, entry.Def.Name, reason)}
 			panicked = true
 		}
 	}()

@@ -213,7 +213,7 @@ func TestArchiveMemberPhaseReturnsDiagnostics(t *testing.T) {
 	if len(skips) != 1 {
 		t.Fatalf("expected one skip of the panicking check, got %v", messages)
 	}
-	assertPanicSkip(t, skips[0], "panicking", files[0], checkPanicReason)
+	assertPanicSkip(t, skips[0], "panicking", files[0], archivePanicReason)
 }
 
 // TestArchiveFileListPanicSkipsOncePerCheck pins the fold of member skips: a
@@ -299,7 +299,7 @@ func TestStreamListMemberPanicKeepsNameChecks(t *testing.T) {
 	for _, m := range messages {
 		count[m.TestName+": "+m.Content]++
 	}
-	if count["healthy: healthy ran"] != 3 || count["panicking: "+checkPanicReason] != 1 || len(messages) != 4 {
+	if count["healthy: healthy ran"] != 3 || count["panicking: "+archivePanicReason] != 1 || len(messages) != 4 {
 		t.Errorf("want the name check on all 3 members and one note for the member check, got %v", count)
 	}
 }
