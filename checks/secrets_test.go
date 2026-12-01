@@ -1378,7 +1378,7 @@ func TestIsFreeOfSecretsLinkFailure(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 
 	want := "Secrets scan incomplete: a temporary link could not be made; 1 file was not scanned."
 	var got []string
@@ -1432,7 +1432,7 @@ func TestIsFreeOfSecretsRemovedWhileLinking(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{model.ToFile(plain, "", -1, "")}}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{model.ToFile(plain, "", -1, "")}}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 	<-removed
 	if len(msgs) != 0 || fake.runs != 0 {
 		t.Errorf("want no message and no scanner run, got %v over %v", msgs, fake.dirs)
@@ -1850,7 +1850,7 @@ func TestIsFreeOfSecretsFolderFailure(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 
 	if fake.runs != 0 {
 		t.Errorf("the scanner ran without its folder: %v", fake.dirs)
@@ -1901,7 +1901,7 @@ func TestIsFreeOfSecretsOneWriteFails(t *testing.T) {
 	var logger model.Logger
 	in := scanInput{run: testRun(t, sp), logger: &logger}
 	fake := &goScanner{report: echoFinding}
-	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, fake, secretAttrs{timeoutSeconds: 5}, ackLimits, nil)
+	msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, ackLimits, nil)
 
 	want := "Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned."
 	var got []string
@@ -1978,7 +1978,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			fake := &goScanner{}
 			limits := ackLimits
 			limits.MaxTotalArchiveMemory = 1 << 20 // room for the docx members under the OOXML budget
-			msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: tt.files}, fake, secretAttrs{timeoutSeconds: 5}, limits, nil)
+			msgs := runSecretsScan(context.Background(), &in, model.Repository{Files: tt.files}, &secretAttrs{timeoutSeconds: 5, scanner: fake}, limits, nil)
 
 			if fake.runs != 0 {
 				t.Errorf("nothing was staged, yet the scanner ran over %v", fake.dirs)
@@ -2124,7 +2124,7 @@ func TestIsFreeOfSecretsOutsideARun(t *testing.T) {
 			t.Error("want a panic outside a run")
 		}
 	}()
-	isFreeOfSecrets(context.Background(), model.Repository{}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, newBatch(secretsTestConfig(nil).General), nil)
+	isFreeOfSecrets(context.Background(), model.Repository{}, &secretAttrs{timeoutSeconds: 5, scanner: &goScanner{}}, newBatch(secretsTestConfig(nil).General), nil)
 }
 
 // TestSharedWalkWriteFailure pins a failed write met during the keyword
@@ -2158,7 +2158,7 @@ func TestSharedWalkWriteFailure(t *testing.T) {
 			keywords = def.RunFile(context.Background(), zipFile, ScopeArchiveMember, &b, rules)
 		}
 		in := scanInput{run: sess}
-		secrets = runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{zipFile}}, &goScanner{}, secretAttrs{timeoutSeconds: 5}, limits, nil)
+		secrets = runSecretsScan(context.Background(), &in, model.Repository{Files: []model.File{zipFile}}, &secretAttrs{timeoutSeconds: 5, scanner: &goScanner{}}, limits, nil)
 		if walks := sess.walks.Load(); walks != 1 {
 			t.Errorf("shared=%v: want the archive walked once, got %d walks", shared, walks)
 		}

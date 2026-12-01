@@ -28,6 +28,8 @@ type secretAttrs struct {
 	timeoutSeconds int
 	maxProcs       int
 	maxFileSize    int64 // the rule's own size cap; 0 = none, the [general] limits alone
+
+	scanner secretScanner // built at bind
 }
 
 // secretAttrsFrom reads the knobs and clamps maxProcs to general's maxCores: the
@@ -100,12 +102,13 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 	if err != nil {
 		return nil, err
 	}
+	bound.scanner = scanner
 	return &BoundRule{
 		Rule:    spec.Name,
 		Rules:   []string{spec.Name},
 		secrets: &bound,
 		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message {
-			return isFreeOfSecrets(ctx, repository, scanner, bound, batch, sel)
+			return isFreeOfSecrets(ctx, repository, &bound, batch, sel)
 		},
 	}, nil
 }
@@ -144,7 +147,7 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 	return nil
 }
 
-// isFreeOfSecrets scans file contents for secrets with the given scanner. It is
+// isFreeOfSecrets scans file contents for secrets with the rule's scanner. It is
 // repository-scoped so the whole file set goes to one scanner invocation (the
 // scanner's startup cost is paid once, not per file).
 //
@@ -162,12 +165,12 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // removes it when the analysis ends; what the run staged already is reused.
 // The check runs only inside a Session: outside one it has nowhere to write,
 // and it panics - a wiring bug the engine's guard acknowledges.
-func isFreeOfSecrets(ctx context.Context, repo model.Repository, scanner secretScanner, attrs secretAttrs, batch *Batch, memberFilter *config.Selector) []model.Message {
+func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAttrs, batch *Batch, memberFilter *config.Selector) []model.Message {
 	if batch.run == nil || batch.run.spool == nil {
 		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
 	}
 	in := scanInput{run: batch.run, logger: batch.logger}
-	return runSecretsScan(ctx, &in, repo, scanner, attrs, batch.limits, memberFilter)
+	return runSecretsScan(ctx, &in, repo, attrs, batch.limits, memberFilter)
 }
 
 // secretSizeLimit is the size a file the secrets scan reads may have: the
@@ -181,7 +184,7 @@ func secretSizeLimit(attrs secretAttrs, maxContentScan int64) (int64, string) {
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in.
-func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, scanner secretScanner, attrs secretAttrs, limits config.Limits, memberFilter *config.Selector) []model.Message {
+func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, attrs *secretAttrs, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	var messages []model.Message
 
 	// The files the scan reads: oversized ones are acknowledged in one
@@ -190,7 +193,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 	//
 	// The size limit is measured on the archive CONTAINER as on any other file,
 	// before anything is extracted from it.
-	sizeLimit, limitName := secretSizeLimit(attrs, limits.MaxContentScanFileSize)
+	sizeLimit, limitName := secretSizeLimit(*attrs, limits.MaxContentScanFileSize)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
 	oversized := 0
@@ -271,7 +274,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, s
 	scanCtx, cancel := context.WithTimeout(ctx, time.Duration(attrs.timeoutSeconds)*time.Second)
 	defer cancel()
 
-	findings, err := scanner.Scan(scanCtx, dir)
+	findings, err := attrs.scanner.Scan(scanCtx, dir)
 	if err != nil {
 		if ctx.Err() != nil {
 			// The CALLER cancelled (not the scan's own timeout, which is still
