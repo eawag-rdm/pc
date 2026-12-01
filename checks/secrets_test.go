@@ -367,9 +367,9 @@ func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsRuleSizeGateArchive pins WHERE the rule's cap is measured
-// on an archive: on the container, before extraction - so an archive over the
-// cap contributes no member to the scan, however small the member is.
+// TestIsFreeOfSecretsRuleSizeGateArchive: the rule's cap does not apply to an
+// archive container (its type's package total does): a small member of an
+// archive over the cap is scanned.
 func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 	dir := t.TempDir()
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"inner/secret.txt", "token = abc\n"}}...)
@@ -378,8 +378,6 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 
 	cfg := secretsTestConfig(nil)
 	zipSize := model.FileSize(zipPath)
-	// One byte under the container's size: the member would pass every member
-	// limit, so only a gate on the container itself can keep it out.
 	secretsRuleSpec(t, &cfg).Params[0]["maxFileSize"] = zipSize - 1
 
 	files := []model.File{
@@ -389,11 +387,8 @@ func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
 
-	if len(msgs) != 1 || !msgs[0].Skipped || !strings.Contains(msgs[0].Content, "of 1 file:") {
-		t.Fatalf("expected exactly one aggregate skip message counting the archive, got %v", msgs)
-	}
-	if !slices.Equal(fake.paths, []string{plain}) {
-		t.Errorf("only the file within the rule's cap may reach the scanner, got %v", fake.paths)
+	if len(msgs) != 0 || len(fake.paths) != 2 {
+		t.Fatalf("want the file and the member scanned, no note; got %v, scanned %v", msgs, fake.paths)
 	}
 }
 

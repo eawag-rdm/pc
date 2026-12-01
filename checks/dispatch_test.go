@@ -643,8 +643,9 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	}
 
 	cfg := fusedWalkConfig()
-	// At exactly the package total the archive is still walked.
-	cfg.General.MaxSizeTarGz = info.Size()
+	// At exactly the package total the archive is still walked; maxFileSize
+	// binds its member, not the container.
+	cfg.General.MaxSizeTarGz, cfg.General.MaxFileSize = info.Size(), int64(len("a password inside"))
 
 	messages, opens := runPipeline(t, cfg, []model.File{archive})
 

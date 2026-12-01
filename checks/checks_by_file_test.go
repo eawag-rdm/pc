@@ -1018,12 +1018,9 @@ func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope pins which pass
-// acknowledges an over-cap file: an archive is skipped SILENTLY here, because
-// the archive-member pass is dispatched on the same IsArchive flag and hits the
-// same gate, which acknowledges it there - one message, not two. That the two
-// passes together leave exactly one acknowledgement is pinned end to end in
-// dispatch_test.go, where the dispatch is tested.
+// TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope: an archive over
+// maxFileSize is skipped SILENTLY here; the archive-member pass, dispatched on
+// the same IsArchive flag, reads it under the package totals instead.
 func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.zip")
 	testkit.WriteFile(t, path, []byte("password is hunter2"))
@@ -1071,32 +1068,6 @@ func TestIsFreeOfKeywords_NormalFileNotSkipped(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected the planted keyword 'password' to be reported, proving the content scan ran; got messages: %+v", messages)
-	}
-}
-
-func TestIsArchiveFreeOfKeywords_OversizedArchiveEmitsSkipMessage(t *testing.T) {
-	// Use a real archive but set MaxFileSize below its size so the
-	// archive-too-large branch fires.
-	archivePath := "../testdata/archives/complex_archive.zip"
-	info, err := os.Stat(archivePath)
-	if err != nil {
-		t.Skipf("test archive not available: %v", err)
-	}
-
-	file := model.File{Path: archivePath, Name: "complex_archive.zip", DisplayName: "complex_archive.zip", IsArchive: true}
-
-	cfg := newKeywordConfig(info.Size()-1, 100<<20)
-
-	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)
-
-	if len(messages) != 1 {
-		t.Fatalf("expected exactly 1 archive skip message, got %d: %+v", len(messages), messages)
-	}
-	if !messages[0].Skipped {
-		t.Errorf("expected Skipped=true for oversized archive")
-	}
-	if !strings.Contains(messages[0].Content, "archive") {
-		t.Errorf("unexpected archive skip content: %q", messages[0].Content)
 	}
 }
 

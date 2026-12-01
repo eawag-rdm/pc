@@ -485,12 +485,16 @@ type secretGate struct {
 // admits returns which secrets rules read f - wants[i] for gate i - by the
 // predicate its repository phase applies before it stages a file: not a
 // directory, admitted by the rule's selector, and within its size limit -
-// measured on disk, as that phase measures it. nil when none does.
+// measured on disk, as that phase measures it (an archive has none). nil when
+// none does.
 func (st *secretStage) admits(f model.File) (wants []bool) {
 	if f.IsDir || len(st.gates) == 0 {
 		return nil
 	}
-	size := model.FileSize(f.Path)
+	var size int64
+	if !f.IsArchive || !parsers.IsSupportedArchive(f.Name) {
+		size = model.FileSize(f.Path)
+	}
 	var subjects gateSubjects
 	subjects.set(f)
 	for i := range st.gates {

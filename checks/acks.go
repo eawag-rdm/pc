@@ -238,8 +238,8 @@ func noFilesNotice() model.Message {
 
 // oversizeSkip acknowledges content the whole-file gate refuses, so every
 // output surfaces that it was not scanned.
-func oversizeSkip(file model.File, subject string, limit int64) model.Message {
-	reason := fmt.Sprintf("Skipped content scan of %s: larger than maxFileSize (%d bytes).", subject, limit)
+func oversizeSkip(file model.File, limit int64) model.Message {
+	reason := fmt.Sprintf("Skipped content scan of file: larger than maxFileSize (%d bytes).", limit)
 	return model.Skip(file, reason)
 }
 

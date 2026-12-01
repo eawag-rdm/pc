@@ -400,22 +400,14 @@ func fileReadSkip(file model.File, err error) []model.Message {
 func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
 	var messages []model.Message
 
-	// Check if the archive file itself exceeds the configured maximum size for content scanning
-	// This prevents conflicting behavior where archive is listed as "skipped" but contents still scanned
-	fileInfo, err := os.Stat(file.Path)
-	if err != nil {
+	// Its size is no gate here: the package totals decided before the walk.
+	if _, err := os.Stat(file.Path); err != nil {
 		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
 		// One of a format this pass does not handle is acknowledged at file scope.
 		if !parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
 		return append(messages, unreadableSkip(file, archiveUnreadableReason, parsers.IsTransientReadError(err)))
-	}
-
-	// The acquisition reads its bounds from the batch: they belong to the whole
-	// (check, scope) entry, not to whichever rule happens to be first.
-	if fileInfo.Size() > batch.limits.MaxFileSize {
-		return append(messages, oversizeSkip(file, "archive", batch.limits.MaxFileSize))
 	}
 
 	// The run's secrets scan, when it shares this walk, stages every member the
@@ -566,8 +558,8 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	// Check if file exceeds the configured maximum size for content scanning.
 	// Emit a skip acknowledgement Message so every output (CLI plain, TUI, JSON)
 	// surfaces that the file's content was not scanned. An archive is silent
-	// here: dispatch routes it to the archive pass, whose size gate owns the
-	// acknowledgement. A keyword rule scoped to file only therefore leaves an
+	// here: dispatch routes it to the archive pass, under the package totals
+	// instead. A keyword rule scoped to file only therefore leaves an
 	// over-cap archive unacknowledged - accepted; under the cap, file scope
 	// still content-sniffs it (mislabelled text is scanned, a bare .gz acks as
 	// binary). A bare .gz is no format the archive pass takes, so it is
@@ -576,7 +568,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
-		return append(messages, oversizeSkip(file, "file", batch.limits.MaxFileSize))
+		return append(messages, oversizeSkip(file, batch.limits.MaxFileSize))
 	}
 
 	// Top-level OOXML and PDF containers are scanned through their extracted

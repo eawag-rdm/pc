@@ -278,12 +278,6 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		cfg := newKeywordConfig(1000, 3000)
 		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)), file: file}
 	},
-	"keyword-oversize-archive": func(t *testing.T) ackRun {
-		// The size gate runs before the archive is opened.
-		file := writeAckFile(t, "big.zip", bytes.Repeat([]byte("x"), 2000))
-		cfg := newKeywordConfig(1000, 3000)
-		return ackRun{msgs: skipsOnly(runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, file)), file: file}
-	},
 	"keyword-binary": func(t *testing.T) ackRun {
 		file := writeAckFile(t, "blob.bin", []byte{0, 1, 2, 3, 0xff, 0xfe, 0, 0})
 		cfg := config.Config{General: ackGeneral(), Rules: newKeywordConfig(0, 0).Rules}

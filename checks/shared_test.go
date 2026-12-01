@@ -243,7 +243,7 @@ func TestSharedInvariantMatrix(t *testing.T) {
 		{keywords: true, keywordInclude: []string{`\.docx$`}}, // both of its scopes: no shared walk
 		{keywords: true, keywordMember: []string{"inner"}},    // its member walk only: no shared walk
 	}
-	// scan.pdf (847 bytes) and data.zip (742) are over the cap.
+	// scan.pdf (847 bytes) is over the cap; an archive container has none.
 	secretsVariants := []sharedOpts{
 		{},
 		{secrets: true},
@@ -255,10 +255,10 @@ func TestSharedInvariantMatrix(t *testing.T) {
 	// variant: the keyword check's own, and the secrets scan's for what it
 	// reads and was not handed.
 	wantCounts := [4][5][2]int64{
-		{{0, 0}, {4, 2}, {3, 1}, {3, 1}, {2, 0}},
-		{{0, 0}, {4, 2}, {4, 2}, {4, 3}, {4, 2}},
-		{{0, 0}, {4, 4}, {3, 3}, {3, 3}, {2, 2}},
-		{{0, 0}, {4, 4}, {4, 3}, {4, 3}, {4, 2}},
+		{{0, 0}, {4, 2}, {3, 2}, {3, 1}, {2, 1}},
+		{{0, 0}, {4, 2}, {4, 2}, {4, 3}, {4, 3}},
+		{{0, 0}, {4, 4}, {3, 4}, {3, 3}, {2, 3}},
+		{{0, 0}, {4, 4}, {4, 4}, {4, 3}, {4, 3}},
 	}
 	var results [4][5]sharedResult
 	for ki, k := range keywordVariants {

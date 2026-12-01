@@ -155,8 +155,9 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 //
 // Size gating follows pc.toml exactly, enforced by pc rather than scanner
 // flags: top-level files larger than general.maxFileSize - or than
-// the rule's own maxFileSize, where it sets one - are skipped, archives among
-// them, and the members of the rest are extracted through the same size-gated
+// the rule's own maxFileSize, where it sets one - are skipped. Archives over
+// their type's package total are left out (Session.refused); the members of
+// the rest are extracted through the same size-gated
 // walk as the keyword checks (general.maxFileSize per member,
 // general.maxUnpackedSize per archive) into the run's temp directory.
 // Top-level pdf/xlsx/docx files are scanned through the text pc extracts from
@@ -196,9 +197,6 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	// The files the scan reads: oversized ones get one aggregate skip, an archive
 	// over its type's package total none (that step's note stands for it). The
 	// rule's selector already narrowed the file set.
-	//
-	// The size limit is measured on the archive CONTAINER as on any other file,
-	// before anything is extracted from it.
 	sizeLimit, limitName := secretSizeLimit(*rs.attrs, limits.MaxFileSize)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
@@ -209,8 +207,9 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 		if f.IsDir || in.run.refused[f.Path] {
 			continue
 		}
-		// The size on disk: a CKAN File.Size is resource metadata.
-		if model.FileSize(f.Path) > sizeLimit {
+		// The size on disk: a CKAN File.Size is resource metadata. An archive
+		// has its type's package total instead.
+		if (!f.IsArchive || !parsers.IsSupportedArchive(f.Name)) && model.FileSize(f.Path) > sizeLimit {
 			oversized++
 			continue
 		}

@@ -58,7 +58,6 @@ file-unreadable-cached	file	cached	Skipped content scan of file: file could not 
 keyword-archive-unreadable	file	transient	Skipped content scan of archive: archive could not be read.
 keyword-binary	file	cached	Skipped content scan of file: file is binary.
 keyword-file-unreadable	file	transient	Skipped content scan of file: file could not be read.
-keyword-oversize-archive	file	cached	Skipped content scan of archive: larger than maxFileSize (1000 bytes).
 keyword-oversize-file	file	cached	Skipped content scan of file: larger than maxFileSize (1000 bytes).
 
 # The secrets check.
