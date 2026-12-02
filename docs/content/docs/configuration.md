@@ -29,26 +29,23 @@ cp pc.toml.example pc.toml
 
 These limits apply to the keyword check and to the secrets scan. They exist so that one large file or a crafted archive cannot use up memory or time. A file over a limit is not read. pc lists it as skipped, with the reason.
 
-Sizes are in bytes. The column "Built-in" is the value pc uses when the key is missing. The column "Template" is the value in `pc.toml.example`.
+Sizes are in bytes. The column "Built-in" is the value pc uses when the key is missing.
 
-| Key | Built-in | Template | Meaning |
-|---|---|---|---|
-| `maxFileSize` | 20 MiB | 1 GiB | Largest file whose content is read, at the top level and in archives. A larger one is skipped; its name is still checked. Archives themselves fall under the package totals instead. |
-| `maxUnpackedSize` | 2 GiB | 2 GiB | Most data unpacked from one archive. |
-| `maxMemory` | 1 GiB | 2 GiB | Memory for file content held at once, for the whole run. At least 64 MiB. See [Memory](#memory). |
-| `maxSizeZip` | 5 GiB | 5 GiB | Package total: size on disk of all `.zip` archives whose content is scanned. See [Package totals](#package-totals). |
-| `maxSize7z` | 1 GiB | 1 GiB | The same for `.7z`. |
-| `maxSizeTar` | 5 GiB | 5 GiB | The same for `.tar`. |
-| `maxSizeTarGz` | 500 MiB | 500 MiB | The same for `.tar.gz` and `.tgz`. |
-| `maxArchiveMemberCount` | 1000 | 1000 | Most members per archive. |
-| `maxPDFPages` | 10 | 10 | A PDF with more pages is skipped whole. |
-| `maxPDFFileSize` | 1 MiB | 1 MiB | A larger PDF is not read at all. |
-| `maxCores` | 4 | 4 | CPU cores pc may use. |
-| `summaryIntroText` | a standard text | the same text | First paragraph of the copy-and-paste summary in the terminal view. `""` leaves it out. |
-| `summaryMaxIssuesBeforeTruncation` | 5 | 5 | The summary shows this many findings of a group, then "... and X more". |
-| `summaryMinGroupSizeForTruncation` | 3 | 3 | Groups smaller than this are never shortened. |
+| Key | Built-in | Meaning |
+|---|---|---|
+| `maxFileSize` | 20 MiB | Largest file whose content is read, at the top level and in archives. A larger one is skipped; its name is still checked. Archives themselves fall under the package totals instead. |
+| `maxUnpackedSize` | 2 GiB | Most data unpacked from one archive. |
+| `maxMemory` | 1 GiB | Memory for file content held at once, for the whole run. At least 64 MiB. See [Memory](#memory). |
+| `maxSizeZip`, `maxSize7z`, `maxSizeTar`, `maxSizeTarGz` | 5 GiB, 1 GiB, 5 GiB, 500 MiB | Package totals: size on disk of all archives of one type whose content is scanned (`maxSizeTarGz` also covers `.tgz`). See [Package totals](#package-totals). |
+| `maxArchiveMemberCount` | 1000 | Most members per archive. |
+| `maxPDFPages` | 10 | A PDF with more pages is skipped whole. |
+| `maxPDFFileSize` | 1 MiB | A larger PDF is not read at all. |
+| `maxCores` | 4 | CPU cores pc may use. |
+| `summaryIntroText` | a standard text | First paragraph of the copy-and-paste summary in the terminal view. `""` leaves it out. |
+| `summaryMaxIssuesBeforeTruncation` | 5 | The summary shows this many findings of a group, then "... and X more". |
+| `summaryMinGroupSizeForTruncation` | 3 | Groups smaller than this are never shortened. |
 
-For every size and count, `0` means the built-in value, never "no limit".
+For the limits above (not the summary keys), `0` means the built-in value, never "no limit". `pc.toml.example` sets `maxFileSize` to 1 GiB and `maxMemory` to 2 GiB; the other values are the built-in ones.
 
 ```toml {title="pc.toml.example"}
 [general]
@@ -67,7 +64,7 @@ maxCores = 4
 
 ### PDF limits
 
-`maxPDFFileSize` and `maxPDFPages` decide whether a PDF is read at all. A PDF over either limit is skipped whole, and the skip message names the limit. pc never reports on half a PDF.
+`maxPDFFileSize` and `maxPDFPages` decide whether a PDF is read at all. A PDF over either limit is skipped whole, and the skip message names the limit. Only the text cap below can cut a PDF short.
 
 The defaults are low: 1 MiB and 10 pages. Longer reports are not checked with them. Raise the limits if your packages contain longer PDFs. Reading more pages costs more CPU time in proportion.
 
@@ -107,13 +104,9 @@ Skipped archive checks (member-name checks and content scan): the tar.gz archive
 
 ### Memory {#memory}
 
-`maxMemory` bounds the file content pc holds in memory at once, for the whole run. Before pc reads a file, it reserves what the read may need, and gives it back when the checks on it are done. When the memory is in use, the next file waits; the result does not change.
+`maxMemory` bounds the file content pc holds in memory at once, for the whole run. With a secrets rule on, a quarter of `maxMemory` is kept for the secrets scan's copies; the rest is the memory for files. Before pc reads a file, it reserves what the read may need, and gives it back when the checks on it are done. When the memory is in use, the next file waits; the result does not change.
 
-- A top-level text file reserves 5 MiB: a file over 1 MiB is read in pieces.
-- A text member of an archive is read whole and reserves four times its size, so the largest one that can be read is a quarter of the memory for files.
-- A PDF reserves its size plus 3 MiB per page of `maxPDFPages`.
-- A top-level `.xlsx` or `.docx` reserves three times the size its parts declare. One whose parts declare more than a twelfth of `maxMemory` (85 MiB at 1 GiB) is not read, at the top level and in archives. For an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at that declared size.
-- When a secrets rule is on, a quarter of `maxMemory` is set aside for the copies of the secrets scan, and the files get the rest.
+A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a text member of an archive four times its size, a PDF its size plus 3 MiB per page of `maxPDFPages`, a top-level `.docx` or `.xlsx` three times the size its parts declare, and a `.docx` or `.xlsx` in an archive its size plus a quarter of `maxMemory` (at least four times its size). So the largest text member that can be read is a quarter of the memory for files. A `.docx` or `.xlsx` whose parts declare more than a twelfth of `maxMemory` (85 MiB at 1 GiB) is not read; for an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at that declared size.
 
 A file that needs more than the memory for files is skipped. The first note is for 1 GiB with a secrets rule on, the second for a `.docx` at 1 GiB:
 
