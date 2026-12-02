@@ -35,7 +35,7 @@ Sizes are in bytes. The column "Built-in" is the value pc uses when the key is m
 |---|---|---|
 | `maxFileSize` | 20 MiB | Largest file whose content is read, at the top level and in archives. A larger one is skipped; its name is still checked. Archives themselves fall under the package totals instead. |
 | `maxUnpackedSize` | 2 GiB | Most data unpacked from one archive. |
-| `maxMemory` | 1 GiB | Memory for file content held at once, for the whole run. At least 64 MiB. See [Memory](#memory). |
+| `maxMemory` | 1 GiB | Memory for file content held at once, for the whole run. It must hold one PDF and its worker process (about 94 MiB at the default PDF limits, about 126 MiB with a secrets rule). See [Memory](#memory). |
 | `maxSizeZip`, `maxSize7z`, `maxSizeTar`, `maxSizeTarGz` | 5 GiB, 1 GiB, 5 GiB, 500 MiB | Package totals: size on disk of all archives of one type whose content is scanned (`maxSizeTarGz` also covers `.tgz`). See [Package totals](#package-totals). |
 | `maxArchiveMemberCount` | 1000 | Most members per archive. |
 | `maxPDFPages` | 10 | A PDF with more pages is skipped whole. |
@@ -106,7 +106,7 @@ Content scan and member-name checks skipped: the tar.gz archives of this package
 
 `maxMemory` bounds the file content pc holds in memory at once, for the whole run. With a secrets rule on, a quarter of `maxMemory` is kept for the secrets scan's copies; the rest is the memory for files. Before pc reads a file, it reserves what the read may need, and gives it back when the checks on it are done. When the memory is in use, the next file waits; the result does not change.
 
-A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a text member of an archive four times its size, a PDF its size plus 3 MiB per page of `maxPDFPages`, a top-level `.docx` or `.xlsx` three times the size its parts declare, and a `.docx` or `.xlsx` in an archive its size plus a quarter of `maxMemory` (at least four times its size). So the largest text member that can be read is a quarter of the memory for files. A `.docx` or `.xlsx` whose parts declare more than a twelfth of `maxMemory` (85 MiB at 1 GiB) is not read; for an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at that declared size.
+A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a text member of an archive four times its size, a PDF its size plus 3 MiB per page of `maxPDFPages` plus its worker process, a top-level `.docx` or `.xlsx` three times the size its parts declare, and a `.docx` or `.xlsx` in an archive its size plus a quarter of `maxMemory` (at least four times its size). So the largest text member that can be read is a quarter of the memory for files. A `.docx` or `.xlsx` whose parts declare more than a twelfth of `maxMemory` (85 MiB at 1 GiB) is not read; for an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at that declared size.
 
 A file that needs more than the memory for files is skipped. The first note is for 1 GiB with a secrets rule on, the second for a `.docx` at 1 GiB:
 
@@ -115,9 +115,9 @@ Content scan skipped: needs more memory than maxMemory allows (768 MiB).
 Content scan skipped: the document needs more memory than maxMemory allows (85 MiB, a twelfth of maxMemory).
 ```
 
-pc does not start when one PDF of the largest allowed size and page count could not fit: `maxPDFFileSize` plus 3 MiB × `maxPDFPages` must not be more than the memory for files.
+pc does not start when one PDF of the largest allowed size and page count, with its worker process, could not fit in the memory for files. One PDF needs 6 × `maxPDFFileSize`, plus 55 MiB, plus about 3.3 MiB per page of `maxPDFPages`. With the defaults (1 MiB, 10 pages) that is about 94 MiB: `maxMemory` must be at least that, or about 126 MiB with a secrets rule.
 
-pc also sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless the environment variable `GOMEMLIMIT` is set. The PDF worker processes and the secrets scanner are separate processes: their memory is not part of `maxMemory`.
+pc also sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless the environment variable `GOMEMLIMIT` is set. The secrets scanner is a separate process: its memory is not part of `maxMemory`. A PDF worker process counts toward `maxMemory` while it reads a PDF.
 
 ### maxCores
 
@@ -182,7 +182,7 @@ pc checks the configuration before it scans anything. It does not start if it fi
 - a missing rule for `IsFreeOfKeywords`, `IsValidName` or `HasReadme`;
 - a retired key in `[general]` (`maxTotalArchiveMemory`, `maxContentScanFileSize`, `maxArchiveFileSize`). The message names the key that replaces it;
 - a value of the wrong type in `[general]`, for example `maxFileSize = "10MB"`;
-- a `maxMemory` under 64 MiB, or one too small for one PDF (see [Memory](#memory));
+- a `maxMemory` too small for one PDF and its worker process (see [Memory](#memory));
 - a negative size or count in `[general]`, or a negative `maxFolderDepth` or `maxFileCount` (`0` is allowed);
 - a collector `attrs` value of the wrong type, for example `maxFileCount = 1.5` or `verify = "false"`;
 - an `[operation.main]` `collector` other than `"LocalCollector"` or `"CkanCollector"`;

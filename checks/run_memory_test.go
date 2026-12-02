@@ -219,7 +219,7 @@ func TestPoolReachesEveryWalk(t *testing.T) {
 }
 
 // poolPackage is batchFiles plus PDFs at top level and in a zip: each needs
-// over 30 MiB, so a 48 MiB pool makes workers wait.
+// more than half of the 96 MiB pool, so they are read one at a time.
 func poolPackage(t *testing.T) []model.File {
 	files, dir := batchFiles(t), t.TempDir()
 	var members []testkit.Member
@@ -230,17 +230,17 @@ func poolPackage(t *testing.T) []model.File {
 	return append(files, model.NewFile(testkit.WriteFile(t, filepath.Join(dir, "docs.zip"), testkit.Zip(t, members...)), "", -1, ""))
 }
 
-// TestPoolResultsDoNotDependOnCores: one package at maxMemory 64 MiB gives the
+// TestPoolResultsDoNotDependOnCores: one package at maxMemory 128 MiB gives the
 // same messages on 1 core and on 8, and the pool is empty at the end of
 // either run.
 func TestPoolResultsDoNotDependOnCores(t *testing.T) {
 	files := poolPackage(t)
 	cfg := batchConfig(true, config.RuleSpec{Name: "one"})
-	cfg.General.MaxMemory = 64 << 20
+	cfg.General.MaxMemory = 128 << 20
 	run := func(procs int) []string {
 		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(procs))
 		r := runBatched(t, context.Background(), cfg, files, 0, batchScanners(nil))
-		if got, want := r.sess.pool.Capacity(), int64(48<<20); got != want {
+		if got, want := r.sess.pool.Capacity(), int64(96<<20); got != want {
 			t.Fatalf("pool capacity %d, want %d (3/4 with a secrets rule)", got, want)
 		}
 		if n := r.sess.pool.Used(); n != 0 {

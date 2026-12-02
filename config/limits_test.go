@@ -6,23 +6,20 @@ import (
 	"testing"
 )
 
-// TestMaxMemoryValidation pins the floor of maxMemory and that one PDF must
-// fit the pool the run will have: all of maxMemory, or 3/4 of it when an
-// enabled secrets rule takes its temporary space.
 func TestMaxMemoryValidation(t *testing.T) {
-	const mem = 64 << 20
-	pdfText := int64(3 * defaultMaxPDFPages << 20) // PDFNeed beside the file
+	need := (&GeneralConfig{}).Limits().PDFNeed(defaultMaxPDFFileSize) // default PDF limits
 	secrets := "[[rule]]\nname = \"s\"\ncheck = \"IsFreeOfSecrets\"\n"
-	tooSmall := "[general] maxMemory (67108864 bytes) is too small for maxPDFFileSize and maxPDFPages: one PDF needs up to %d bytes, the memory pool has %d"
 	for _, tc := range []struct {
 		name, toml, want string
 	}{
-		{"floor", "maxMemory = 67108863\n", "[general] maxMemory must be at least 67108864 bytes (64 MiB), got 67108863"},
-		{"at the floor", "maxMemory = 67108864\n", ""},
-		{"PDF one byte over", fmt.Sprintf("maxMemory = %d\nmaxPDFFileSize = %d\n", mem, mem-pdfText+1), fmt.Sprintf(tooSmall, mem+1, mem)},
-		{"secrets: one byte over", fmt.Sprintf("maxMemory = %d\nmaxPDFFileSize = %d\n%s", mem, mem*3/4-pdfText+1, secrets), fmt.Sprintf(tooSmall, mem*3/4+1, mem*3/4)},
-		{"pages overflow", "maxPDFPages = 4611686018427387904\n", "[general] maxPDFPages (4611686018427387904) is too large"},
-		{"disabled secrets rule takes nothing", fmt.Sprintf("maxMemory = %d\nmaxPDFFileSize = %d\n%senabled = false\n", mem, mem-pdfText, secrets), ""},
+		{"one byte under the PDF need", fmt.Sprintf("maxMemory = %d\n", need-1),
+			fmt.Sprintf("[general] maxMemory (%d bytes) is too small for maxPDFFileSize and maxPDFPages: one PDF and its PDF worker need up to %d bytes, the memory pool has %d", need-1, need, need-1)},
+		{"at the PDF need", fmt.Sprintf("maxMemory = %d\n", need), ""},
+		{"secrets rule: a quarter is taken off", fmt.Sprintf("maxMemory = %d\n%s", need, secrets), fmt.Sprintf("the memory pool has %d", need-need/4)},
+		{"secrets rule: a third more loads", fmt.Sprintf("maxMemory = %d\n%s", 4*(need/3+1), secrets), ""},
+		{"disabled secrets rule takes nothing", fmt.Sprintf("maxMemory = %d\n%senabled = false\n", need, secrets), ""},
+		{"too many pages", "maxPDFPages = 400\n", "[general] maxPDFPages (400) is too large for the memory pool (1073741824 bytes)"},
+		{"huge maxPDFFileSize", "maxPDFFileSize = 9223372036854775807\n", "one PDF and its PDF worker need up to 9223372036854775807 bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseConfig(createTempConfigFile(t, "[general]\n"+tc.toml))

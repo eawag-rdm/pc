@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // Default scan limits of [general]. Limits is the only place they apply.
 const (
@@ -57,8 +60,12 @@ func (l Limits) ContainerBudget() int64 { return l.MaxMemory / ContainerDivisor 
 // pool reserves: PDFPageText per allowed page.
 func (l Limits) PDFTextCap() int64 { return int64(l.MaxPDFPages) * PDFPageText }
 
-// PDFNeed is the pool reservation of one PDF: raw bytes plus pages, joined and lowercase text.
-func (l Limits) PDFNeed(size int64) int64 { return size + PDFTextCopies*l.PDFTextCap() }
+// PDFNeed is the pool reservation of one PDF: raw bytes, pages, joined and
+// lowercase text, and the helper process that reads it.
+func (l Limits) PDFNeed(size int64) int64 {
+	pages := int64(l.MaxPDFPages)
+	return size + PDFTextCopies*l.PDFTextCap() + PDFWorkerBase + PDFWorkerFactor*size + pages*PDFWorkerPage
+}
 
 // PoolCapacity is the run's RAM pool: MaxMemory, less SpoolBudget when a
 // secrets rule is enabled (its temp copies count as RAM).
@@ -69,18 +76,20 @@ func (l Limits) PoolCapacity(secrets bool) int64 {
 	return l.MaxMemory
 }
 
-// validateMemory checks maxMemory against its floor and the largest PDF,
-// which must fit the pool the run will have.
+// validateMemory checks that one PDF of maxPDFFileSize and maxPDFPages, with
+// its helper process, fits the pool the run will have. No product here can overflow.
 func (l Limits) validateMemory(secrets bool) error {
-	if l.MaxMemory < MinMemory {
-		return fmt.Errorf("[general] maxMemory must be at least %d bytes (64 MiB), got %d", MinMemory, l.MaxMemory)
-	}
 	pool := l.PoolCapacity(secrets)
-	if int64(l.MaxPDFPages) > pool/(PDFTextCopies*PDFPageText) { // also keeps PDFNeed from overflowing
-		return fmt.Errorf("[general] maxPDFPages (%d) is too large: each page reserves 3 MiB of the memory pool (%d bytes)", l.MaxPDFPages, pool)
+	perPage := int64(PDFTextCopies*PDFPageText + PDFWorkerPage)
+	if int64(l.MaxPDFPages) > pool/perPage {
+		return fmt.Errorf("[general] maxPDFPages (%d) is too large for the memory pool (%d bytes): each page needs %d bytes", l.MaxPDFPages, pool, perPage)
 	}
-	if need := l.PDFNeed(l.MaxPDFFileSize); l.MaxPDFFileSize > pool-PDFTextCopies*l.PDFTextCap() {
-		return fmt.Errorf("[general] maxMemory (%d bytes) is too small for maxPDFFileSize and maxPDFPages: one PDF needs up to %d bytes, the memory pool has %d", l.MaxMemory, need, pool)
+	if rest := pool - int64(l.MaxPDFPages)*perPage - PDFWorkerBase; l.MaxPDFFileSize > rest/(1+PDFWorkerFactor) {
+		need := int64(math.MaxInt64) // a maxPDFFileSize whose need would overflow
+		if l.MaxPDFFileSize <= (math.MaxInt64-int64(l.MaxPDFPages)*perPage-PDFWorkerBase)/(1+PDFWorkerFactor) {
+			need = l.PDFNeed(l.MaxPDFFileSize)
+		}
+		return fmt.Errorf("[general] maxMemory (%d bytes) is too small for maxPDFFileSize and maxPDFPages: one PDF and its PDF worker need up to %d bytes, the memory pool has %d", l.MaxMemory, need, pool)
 	}
 	return nil
 }

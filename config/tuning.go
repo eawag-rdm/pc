@@ -8,8 +8,6 @@ import "time"
 
 // Memory: the RAM pool and what each reader reserves in it.
 const (
-	// MinMemory is the smallest maxMemory accepted (bytes).
-	MinMemory = 64 << 20
 	// MemoryHeadroom is added to maxMemory for Go's soft memory limit (bytes):
 	// runtime, scratch and garbage outside the pool.
 	MemoryHeadroom = 256 << 20
@@ -87,6 +85,15 @@ const (
 	// PDFInputMax is the largest PDF a helper accepts (bytes): half the wasm
 	// memory, the other half is pdfium's working set.
 	PDFInputMax = PDFWasmMemory / 2
+	// PDFWorkerBase is the memory of one PDF helper process before its
+	// document (bytes); measured, may need tweaking.
+	PDFWorkerBase = 55 << 20
+	// PDFWorkerFactor is the helper's memory per byte of the PDF it reads;
+	// measured 4.2-4.5, may need tweaking.
+	PDFWorkerFactor = 5
+	// PDFWorkerPage is the helper's memory per page of maxPDFPages (bytes);
+	// measured 70-290 KiB, may need tweaking.
+	PDFWorkerPage = 290 << 10
 	// PDFWorkersMax caps the PDF helper processes (never more than the CPU
 	// budget); each costs a wasm runtime.
 	PDFWorkersMax = 4
