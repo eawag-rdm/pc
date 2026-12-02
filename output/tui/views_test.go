@@ -14,10 +14,6 @@ import (
 	"github.com/rivo/tview"
 )
 
-// hyperlinkName survives tview.Escape and would draw as "areport.pdf" with an
-// OSC 8 link to the URL.
-const hyperlinkName = "a[:::https://evil.example/]report.pdf"
-
 var safeTextSeeds = []string{
 	"tag[red]x.txt",
 	hyperlinkName,
@@ -168,17 +164,6 @@ func TestSafeTextPrependEndKeepsCodeTag(t *testing.T) {
 	t.Error("'y' not drawn")
 }
 
-// TestSummaryDisplayTextKeepsLines pins that the summary modal shows each
-// line literally and keeps the line structure.
-func TestSummaryDisplayTextKeepsLines(t *testing.T) {
-	const summary = "- " + hyperlinkName + "\nsecond line"
-	tv := tview.NewTextView().SetDynamicColors(true).SetRegions(true)
-	tv.SetText(summaryDisplayText(summary))
-	if got := unbreak(tv.GetText(true)); got != summary {
-		t.Errorf("summary shown as %q, want %q", got, summary)
-	}
-}
-
 // The TUI's texts for the shared fixture. Rewrite the goldens with
 // `go test ./output/tui -run 'Golden' -update`.
 
@@ -187,12 +172,6 @@ var tuiNotes = []testkit.Note{
 	{After: "== list Files ==", Contains: "results.csv: 1",
 		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart. " +
 			"Were both archives, and the second without a finding of its own, its members would be listed under the first: the report names a member's archive by its label."},
-}
-
-// fixtureReport is what main.go hands the TUI: the fixture's report.
-func fixtureReport() *report.Report {
-	f := testkit.Build()
-	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, testTime)
 }
 
 // TestViewsGolden pins the texts the view shows for the fixture at 80x24:
@@ -226,13 +205,6 @@ func TestViewsGolden(t *testing.T) {
 		}
 	}
 	testkit.Golden(t, "testdata/views.golden", sb.String(), tuiNotes)
-}
-
-// TestSummaryGolden pins summaryGenerator.generate for the fixture, with the
-// default truncation settings.
-func TestSummaryGolden(t *testing.T) {
-	sg := newSummaryGenerator(fixtureReport(), "/scan", "Intro.", 5, 3)
-	testkit.Golden(t, "testdata/summary.golden", sg.generate(), nil)
 }
 
 // TestDetailsListTheFirstEntries pins the cap of every view at config.DetailEntries
@@ -295,4 +267,50 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 	press(app, tcell.KeyLeft, 0)
 	press(app, tcell.KeyRight, 0)
 	check("a tab opened again", true)
+}
+
+// TestRulesTabShowsRuleAttribution asserts the details text after opening
+// the Rules tab, not the tab's index: only that proves the rule data reaches
+// the screen.
+func TestRulesTabShowsRuleAttribution(t *testing.T) {
+	archive := localFile("archive.zip")
+	app := newTestApp(buildReport([]model.Message{
+		found(memberOf(archive, "inner.txt"), "IsFreeOfKeywords", "Found 'PASSWORD'", "sensitive-content"),
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'SECRET'", "sensitive-content"),
+	}, archive))
+
+	rendered := view(t, app, "Rules")
+	for _, want := range []string{
+		"Rule findings (2)", // the findings that name a rule
+		"sensitive-content (2)",
+		"Check: IsFreeOfKeywords",
+		"1. archive.zip > inner.txt (1)",
+		"2. config.yaml (1)",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("Rules tab missing %q, got:\n%s", want, rendered)
+		}
+	}
+	if bar := app.tabBar.GetText(true); !strings.Contains(bar, "Rules 1") {
+		t.Errorf("tab bar missing the rule count, got:\n%s", bar)
+	}
+}
+
+func TestSkippedTabNamesCheck(t *testing.T) {
+	app := newTestApp(buildReport([]model.Message{
+		skipped(localFile("data.pdf"), "IsFreeOfKeywords", "too big"),
+		skipped(localFile("data.pdf"), "IsFreeOfSecrets", "too big"),
+		skipped(model.Repository{}, "IsFreeOfSecrets", "unnamed"),
+	}))
+	content := view(t, app, "Skipped")
+	for _, want := range []string{
+		"Skipped files (1)\n",
+		"1. data.pdf\n   Check: IsFreeOfKeywords\n",
+		"2. data.pdf\n   Check: IsFreeOfSecrets\n",
+		"3. Repository\n   Check: IsFreeOfSecrets\n   Reason: unnamed",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("Expected %q in the Skipped tab, got: %s", want, content)
+		}
+	}
 }

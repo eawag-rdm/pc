@@ -14,91 +14,6 @@ import (
 	"github.com/rivo/tview"
 )
 
-// newTestApp is the app main.go shows when a scan ends: NewScanningApp, then
-// the report UpdateData hands the event loop. Its summary copies nowhere.
-func newTestApp(data *report.Report) *App {
-	app := NewScanningApp()
-	app.copy = func(string) (string, string) { return "not copied", "" }
-	app.showReport(data)
-	return app
-}
-
-// tabNamed is the index of the tab named name.
-func tabNamed(t *testing.T, name string) int {
-	t.Helper()
-	for i := range tabs {
-		if tabs[i].name == name {
-			return i
-		}
-	}
-	t.Fatalf("no tab named %q", name)
-	return -1
-}
-
-// view opens the tab named name and returns its details as shown.
-func view(t *testing.T, a *App, name string) string {
-	t.Helper()
-	a.open(tabNamed(t, name))
-	return a.details.GetText(true)
-}
-
-// listRows is the open list as shown, each row as "<label>: <count>".
-func listRows(a *App) []string {
-	content := rows{a: a}
-	lines := make([]string, content.GetRowCount())
-	for i := range lines {
-		lines[i] = plain(content.GetCell(i, 0).Text) + ": " + plain(content.GetCell(i, 1).Text)
-	}
-	return lines
-}
-
-// cellColor is the colour of a list cell's text.
-func cellColor(cell *tview.TableCell) tcell.Color {
-	color, _, _ := cell.Style.Decompose()
-	return color
-}
-
-// press sends the app one key the way the event loop does: to the app's own
-// handler, then to the focused widget.
-func press(a *App, key tcell.Key, r rune) {
-	event := a.key(tcell.NewEventKey(key, r, tcell.ModNone))
-	if event == nil {
-		return
-	}
-	if focused := a.app.GetFocus(); focused != nil {
-		if handler := focused.InputHandler(); handler != nil {
-			handler(event, func(p tview.Primitive) { a.app.SetFocus(p) })
-		}
-	}
-}
-
-// TestRulesTabShowsRuleAttribution asserts the details text after opening
-// the Rules tab, not the tab's index: only that proves the rule data reaches
-// the screen.
-func TestRulesTabShowsRuleAttribution(t *testing.T) {
-	archive := localFile("archive.zip")
-	app := newTestApp(buildReport([]model.Message{
-		found(memberOf(archive, "inner.txt"), "IsFreeOfKeywords", "Found 'PASSWORD'", "sensitive-content"),
-		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'SECRET'", "sensitive-content"),
-	}, archive))
-
-	rendered := view(t, app, "Rules")
-	for _, want := range []string{
-		"Rule findings (2)", // the findings that name a rule
-		"sensitive-content (2)",
-		"Check: IsFreeOfKeywords",
-		"1. archive.zip > inner.txt (1)",
-		"2. config.yaml (1)",
-	} {
-		if !strings.Contains(rendered, want) {
-			t.Errorf("Rules tab missing %q, got:\n%s", want, rendered)
-		}
-	}
-	if bar := app.tabBar.GetText(true); !strings.Contains(bar, "Rules 1") {
-		t.Errorf("tab bar missing the rule count, got:\n%s", bar)
-	}
-}
-
 // TestEmptyViews pins what each view says for a clean run, and for no run
 // yet.
 func TestEmptyViews(t *testing.T) {
@@ -294,29 +209,6 @@ func TestQuitKeys(t *testing.T) {
 	}
 }
 
-// TestSummaryOmitsRuleNames guards ONE artefact: the TUI's clipboard
-// summary.
-func TestSummaryOmitsRuleNames(t *testing.T) {
-	const ruleName = "internal-only-rule-name"
-
-	data := buildReport([]model.Message{
-		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", ruleName),
-	})
-
-	sg := newSummaryGenerator(data, "my-package", "We have analyzed your data package.", 5, 3)
-	result := sg.generate()
-
-	if strings.Contains(result, ruleName) {
-		t.Errorf("Depositor summary leaked rule name %q, got:\n%s", ruleName, result)
-	}
-
-	// Sanity: the summary really did render findings, so the check above is not
-	// passing on an empty document.
-	if !strings.Contains(result, "config.yaml") {
-		t.Fatalf("Summary rendered no findings, got:\n%s", result)
-	}
-}
-
 // TestShowReportSelectsTheFirstFile pins what a report arriving does to a
 // view the user has moved in: the Files tab, its first row and its details,
 // the focus on the list.
@@ -330,65 +222,6 @@ func TestShowReportSelectsTheFirstFile(t *testing.T) {
 	}))
 	if a.tab != tabFiles || a.inDetails || a.row() != 0 || !strings.Contains(a.details.GetText(true), "first") {
 		t.Errorf("tab %d, in details %v, row %d, details:\n%s", a.tab, a.inDetails, a.row(), a.details.GetText(true))
-	}
-}
-
-// TestFileDetailsRuleMessage pins that a file's details show a rule's
-// message once, under the first finding that names the rule, and nothing for
-// a rule without one.
-func TestFileDetailsRuleMessage(t *testing.T) {
-	file := localFile("notes.txt")
-	app := newTestApp(report.Build([]model.Message{
-		found(file, "IsFreeOfKeywords", "hit 1", "words"),
-		found(file, "IsFreeOfKeywords", "hit 2", "words", "plain"),
-	}, nil, []model.File{file}, nil, map[string]model.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
-	got := app.details.GetText(false)
-	want := "   hit 1\n   [::d]words: " + safeText("Mean [it]") + "[::-]\n"
-	if !strings.Contains(got, want) || strings.Count(got, "words: ") != 1 || strings.Contains(got, "plain: ") {
-		t.Errorf("details = %q, want the words message once after hit 1", got)
-	}
-}
-
-// TestSkipsInTheFilesTab pins that a file with skips alone is listed, and
-// that a file's details show its skips after its findings.
-func TestSkipsInTheFilesTab(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{
-		found(localFile("a.pdf"), "IsValidName", "bad name"),
-		skipped(localFile("a.pdf"), "IsFreeOfKeywords", "too big"),
-		skipped(localFile("b.pdf"), "IsFreeOfSecrets", "no text"),
-		skipped(model.Repository{}, "IsFreeOfSecrets", "unnamed"),
-	}))
-	if got, want := strings.Join(listRows(app), "\n"), "a.pdf: 1\nb.pdf: skip\nRepository: skip"; got != want {
-		t.Fatalf("list:\n%s\nwant:\n%s", got, want)
-	}
-	for row, want := range []string{
-		"Findings (1)\n\n1.  Should fix  IsValidName\n   bad name\n\nSkipped (1)\n\n1. IsFreeOfKeywords\n   too big\n",
-		"Findings (0)\n\nSkipped (1)\n\n1. IsFreeOfSecrets\n   no text\n",
-		"Repository\n\nFindings (0)\n\nSkipped (1)\n\n1. IsFreeOfSecrets\n   unnamed\n",
-	} {
-		app.list.Select(row, 0)
-		if got := app.details.GetText(true); !strings.HasSuffix(got, want) {
-			t.Errorf("row %d details:\n%s\nwant the end:\n%s", row, got, want)
-		}
-	}
-}
-
-func TestSkippedTabNamesCheck(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{
-		skipped(localFile("data.pdf"), "IsFreeOfKeywords", "too big"),
-		skipped(localFile("data.pdf"), "IsFreeOfSecrets", "too big"),
-		skipped(model.Repository{}, "IsFreeOfSecrets", "unnamed"),
-	}))
-	content := view(t, app, "Skipped")
-	for _, want := range []string{
-		"Skipped files (1)\n",
-		"1. data.pdf\n   Check: IsFreeOfKeywords\n",
-		"2. data.pdf\n   Check: IsFreeOfSecrets\n",
-		"3. Repository\n   Check: IsFreeOfSecrets\n   Reason: unnamed",
-	} {
-		if !strings.Contains(content, want) {
-			t.Errorf("Expected %q in the Skipped tab, got: %s", want, content)
-		}
 	}
 }
 
@@ -421,80 +254,6 @@ func TestCounts(t *testing.T) {
 		t.Errorf("tab bar %q, want %q", bar, want)
 	}
 }
-
-// TestSameNamedMembersStaySeparate pins the identity by path: two archives of
-// one name, each with a member of one name, give two archives, and each
-// member opens its own findings.
-func TestSameNamedMembersStaySeparate(t *testing.T) {
-	zipA, zipB := localFile("a/data.zip"), localFile("b/data.zip")
-	app := newTestApp(buildReport([]model.Message{
-		found(memberOf(zipA, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'password' in line 1"),
-		found(memberOf(zipB, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'token' in line 2"),
-	}, zipA, zipB))
-
-	for _, w := range []struct{ list, archive, has, hasNot string }{
-		{"▾ a/data.zip: 1\n  └ readme.txt: 1\n▸ b/data.zip: 1", "a/data.zip", "'password'", "'token'"},
-		{"▸ a/data.zip: 1\n▾ b/data.zip: 1\n  └ readme.txt: 1", "b/data.zip", "'token'", "'password'"},
-	} {
-		if got := strings.Join(listRows(app), "\n"); got != w.list {
-			t.Errorf("list:\n%s\nwant:\n%s", got, w.list)
-		}
-		press(app, tcell.KeyDown, 0) // to the member
-		got := app.details.GetText(true)
-		if !strings.Contains(got, "Archive: "+w.archive+"\n") || !strings.Contains(got, w.has) || strings.Contains(got, w.hasNot) {
-			t.Errorf("the member of %s shows the wrong findings:\n%s", w.archive, got)
-		}
-		press(app, tcell.KeyDown, 0) // to the next archive
-	}
-}
-
-// TestRepositoryApartFromFileNamedRepository pins that a file named
-// repository and the repository are two entries with their own findings.
-func TestRepositoryApartFromFileNamedRepository(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{
-		found(localFile("repository"), "IsValidName", "File name 'repository' has no extension"),
-		found(model.Repository{}, "HasReadme", "No ReadMe file found in the package."),
-	}))
-	list := listRows(app)
-	for i, w := range []struct{ label, has, hasNot string }{
-		{"repository: 1", "IsValidName", "HasReadme"},
-		{"Repository: 1", "HasReadme", "IsValidName"},
-	} {
-		if list[i] != w.label {
-			t.Errorf("row %d is %q, want %q", i, list[i], w.label)
-		}
-		app.list.Select(i, 0)
-		if got := app.details.GetText(true); !strings.Contains(got, w.has) || strings.Contains(got, w.hasNot) {
-			t.Errorf("row %d shows the wrong findings:\n%s", i, got)
-		}
-	}
-}
-
-// TestListCountInTheMostUrgentColour pins the list's count column: a file's
-// number of findings in the colour of its most urgent one.
-func TestListCountInTheMostUrgentColour(t *testing.T) {
-	file := localFile("notes.txt")
-	app := newTestApp(report.Build([]model.Message{
-		found(file, "IsFreeOfKeywords", "hit", "words"),
-		found(file, "IsValidName", "bad", "names"),
-	}, nil, []model.File{file}, nil, map[string]model.RuleInfo{
-		"words": {Priority: model.PriorityRecommended},
-		"names": {Priority: model.PriorityMust},
-	}, testTime))
-	if cell := (rows{a: app}).GetCell(0, 1); cell.Text != "2" || cellColor(cell) != tcell.ColorRed {
-		t.Errorf("count cell %q in %v, want 2 in red", cell.Text, cellColor(cell))
-	}
-	app.open(tabChecks)
-	if cell := (rows{a: app}).GetCell(0, 1); cell.Text != "1" || cellColor(cell) != tview.Styles.PrimaryTextColor {
-		t.Errorf("a check's count cell %q in %v, want 1 in the plain colour", cell.Text, cellColor(cell))
-	}
-}
-
-// taggedName is a file name that tview would read as a hyperlink and a colour
-// tag.
-const taggedName = "a[:::https://evil.example/]tag[red]x.txt"
-
-func unbreak(s string) string { return strings.ReplaceAll(s, tagBreak, "") }
 
 // TestUntrustedTextShownLiterally feeds a tag-shaped value into every view
 // and asserts the screen shows it verbatim, not as styling.
@@ -548,65 +307,6 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	}
 }
 
-// TestTaggedFileNameResolves pins that only the displayed list text is
-// escaped: selecting the entry must still open the file's details.
-func TestTaggedFileNameResolves(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{
-		found(localFile("0first.txt"), "IsValidName", "first"),
-		found(localFile(taggedName), "IsValidName", "bad name"),
-	}))
-
-	if row := unbreak(listRows(app)[1]); row != taggedName+": 1" {
-		t.Errorf("list row shown as %q, want %q", row, taggedName+": 1")
-	}
-
-	app.list.Select(1, 0)
-	got := unbreak(app.details.GetText(true))
-	if !strings.Contains(got, "Path: "+taggedName) || !strings.Contains(got, "bad name") {
-		t.Errorf("selecting %q did not show its details, got:\n%s", taggedName, got)
-	}
-}
-
-// TestTaggedCheckNameListed pins that the checks list shows a tag-like check
-// name literally.
-func TestTaggedCheckNameListed(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{found(localFile("x.txt"), taggedName, "m")}))
-	app.open(tabChecks)
-	if row := unbreak(listRows(app)[0]); row != taggedName+": 1" {
-		t.Errorf("checks list row shown as %q, want %q", row, taggedName+": 1")
-	}
-}
-
-// screenLines is the screen's text, one string per row, trailing blanks cut.
-func screenLines(scr tcell.SimulationScreen) []string {
-	scr.Show()
-	cells, w, h := scr.GetContents()
-	lines := make([]string, h)
-	for y := range lines {
-		var sb strings.Builder
-		for x := range w {
-			sb.WriteString(string(cells[y*w+x].Runes))
-		}
-		lines[y] = strings.TrimRight(sb.String(), " ")
-	}
-	return lines
-}
-
-// draw lays the app out for a w by h screen and returns what it draws.
-func draw(t testing.TB, a *App, w, h int) []string {
-	t.Helper()
-	scr := tcell.NewSimulationScreen("UTF-8")
-	if err := scr.Init(); err != nil {
-		t.Fatal(err)
-	}
-	defer scr.Fini()
-	scr.SetSize(w, h)
-	a.resize(w, h)
-	a.root.SetRect(0, 0, w, h)
-	a.root.Draw(scr)
-	return screenLines(scr)
-}
-
 // column is the cell at which line shows text, -1 when it does not.
 func column(line, text string) int {
 	i := strings.Index(line, text)
@@ -614,16 +314,6 @@ func column(line, text string) int {
 		return -1
 	}
 	return len([]rune(line[:i]))
-}
-
-// lineWith is the first line that contains text, "" when none does.
-func lineWith(lines []string, text string) string {
-	for _, line := range lines {
-		if strings.Contains(line, text) {
-			return line
-		}
-	}
-	return ""
 }
 
 func TestFlow(t *testing.T) {
@@ -750,22 +440,6 @@ func TestLayoutSizes(t *testing.T) {
 	})
 }
 
-// TestLayoutWhileScanning pins the view before the report: the wait
-// animation in the progress line and what the details say.
-func TestLayoutWhileScanning(t *testing.T) {
-	a := NewScanningApp()
-	a.UpdateScanProgress(model.Progress{Phase: model.PhaseFileChecks, Current: 3, Total: 12})
-	draw(t, a, 80, 24) // the frame reads the line's width
-	a.frame()
-	lines := draw(t, a, 80, 24)
-	if want := "⠹ " + strings.Repeat("█", 7) + strings.Repeat("░", 23) + " 3/12  25%  Running file tests...  0:00"; lines[22] != want {
-		t.Errorf("progress line %q, want %q", lines[22], want)
-	}
-	if lineWith(lines, "No results yet.") == "" || lineWith(lines, "Scanning...") == "" {
-		t.Errorf("the view does not say that the scan runs:\n%s", strings.Join(lines, "\n"))
-	}
-}
-
 // TestScreenGolden pins the drawn screen for the fixture at two sizes.
 func TestScreenGolden(t *testing.T) {
 	for _, size := range []struct{ w, h int }{{80, 24}, {160, 48}} {
@@ -890,47 +564,13 @@ func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
 	}
 }
 
-// The tests build the TUI's input the way main.go does: report.Build over
-// the engine's messages.
-
-// testTime is the timestamp of every test report; it shows as testStamp.
-var testTime = time.Date(2024, 1, 14, 10, 30, 0, 0, time.UTC)
-
-const testStamp = "2024-01-14T10:30:00Z"
-
-// localFile is a collected local file at rel under /scan.
-func localFile(rel string) model.File {
-	name := path.Base(rel)
-	return model.File{Path: "/scan/" + rel, Name: name, RelPath: rel, DisplayName: name}
-}
-
-func memberOf(archive model.File, inner string) model.File {
-	return model.NewMember(archive, inner, 1)
-}
-
-func found(src model.Source, check, msg string, rules ...string) model.Message {
-	return model.Message{Content: msg, Source: src, Check: check, Rules: rules}
-}
-
-func skipped(src model.Source, check, reason string) model.Message {
-	return model.Message{Kind: model.Skip, Content: reason, Source: src, Check: check}
-}
-
-// buildReport is the report of msgs. The collected files are the top-level
-// files the messages name, in first-seen order, then extra (an archive whose
-// members alone have messages goes there).
-func buildReport(msgs []model.Message, extra ...model.File) *report.Report {
-	var files []model.File
-	seen := make(map[string]bool)
-	for _, f := range extra {
-		seen[f.Path] = true
+// TestSummaryDisplayTextKeepsLines pins that the summary modal shows each
+// line literally and keeps the line structure.
+func TestSummaryDisplayTextKeepsLines(t *testing.T) {
+	const summary = "- " + hyperlinkName + "\nsecond line"
+	tv := tview.NewTextView().SetDynamicColors(true).SetRegions(true)
+	tv.SetText(summaryDisplayText(summary))
+	if got := unbreak(tv.GetText(true)); got != summary {
+		t.Errorf("summary shown as %q, want %q", got, summary)
 	}
-	for _, m := range msgs {
-		if f, ok := m.Source.(model.File); ok && f.ArchiveName == "" && !seen[f.Path] {
-			seen[f.Path] = true
-			files = append(files, f)
-		}
-	}
-	files = append(files, extra...)
-	return report.Build(msgs, nil, files, nil, nil, testTime)
 }

@@ -9,13 +9,7 @@ import (
 
 	"github.com/eawag-rdm/pc/model"
 	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/tview"
 )
-
-// plain is s as a dynamic-colour TextView shows it.
-func plain(s string) string {
-	return tview.NewTextView().SetDynamicColors(true).SetText(s).GetText(true)
-}
 
 func TestProgressLine(t *testing.T) {
 	half := &model.Progress{Phase: model.PhaseFileChecks, Current: 5, Total: 10}
@@ -157,5 +151,21 @@ func TestShowReportEndsTheProgressBar(t *testing.T) {
 	a.showReport(buildReport(nil, localFile("only.txt")))
 	if got, want := a.progressBar.GetText(false), "[green]Scan complete:[-] 1 file"; got != want {
 		t.Errorf("progress line = %q, want %q", got, want)
+	}
+}
+
+// TestLayoutWhileScanning pins the view before the report: the wait
+// animation in the progress line and what the details say.
+func TestLayoutWhileScanning(t *testing.T) {
+	a := NewScanningApp()
+	a.UpdateScanProgress(model.Progress{Phase: model.PhaseFileChecks, Current: 3, Total: 12})
+	draw(t, a, 80, 24) // the frame reads the line's width
+	a.frame()
+	lines := draw(t, a, 80, 24)
+	if want := "⠹ " + strings.Repeat("█", 7) + strings.Repeat("░", 23) + " 3/12  25%  Running file tests...  0:00"; lines[22] != want {
+		t.Errorf("progress line %q, want %q", lines[22], want)
+	}
+	if lineWith(lines, "No results yet.") == "" || lineWith(lines, "Scanning...") == "" {
+		t.Errorf("the view does not say that the scan runs:\n%s", strings.Join(lines, "\n"))
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 func TestSummaryGenerator_Generate_EmptyData(t *testing.T) {
@@ -437,4 +438,34 @@ func TestSummaryCleanOutputUnchanged(t *testing.T) {
 	if got := summaryFixture("x"); got != want {
 		t.Errorf("summary changed:\ngot  %q\nwant %q", got, want)
 	}
+}
+
+// TestSummaryOmitsRuleNames guards ONE artefact: the TUI's clipboard
+// summary.
+func TestSummaryOmitsRuleNames(t *testing.T) {
+	const ruleName = "internal-only-rule-name"
+
+	data := buildReport([]model.Message{
+		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'", ruleName),
+	})
+
+	sg := newSummaryGenerator(data, "my-package", "We have analyzed your data package.", 5, 3)
+	result := sg.generate()
+
+	if strings.Contains(result, ruleName) {
+		t.Errorf("Depositor summary leaked rule name %q, got:\n%s", ruleName, result)
+	}
+
+	// Sanity: the summary really did render findings, so the check above is not
+	// passing on an empty document.
+	if !strings.Contains(result, "config.yaml") {
+		t.Fatalf("Summary rendered no findings, got:\n%s", result)
+	}
+}
+
+// TestSummaryGolden pins summaryGenerator.generate for the fixture, with the
+// default truncation settings.
+func TestSummaryGolden(t *testing.T) {
+	sg := newSummaryGenerator(fixtureReport(), "/scan", "Intro.", 5, 3)
+	testkit.Golden(t, "testdata/summary.golden", sg.generate(), nil)
 }
