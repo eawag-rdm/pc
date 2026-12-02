@@ -281,7 +281,7 @@ func TestPublisherDownloadNameAnywhere(t *testing.T) {
 		{Path: testkit.WriteZip(t, filepath.Join(dir, "papers.zip"), testkit.Member{"papers/" + elsevierName, "%PDF-1.7\n"}),
 			Name: "papers.zip", IsArchive: true},
 	}
-	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, compilePlan(t, publisherConfig()), files, nil)
+	messages, _, _ := runAll(context.Background(), &model.Logger{}, compilePlan(t, publisherConfig()), files, nil)
 	var found []model.Message
 	for _, m := range messages {
 		if slices.Equal(m.Rules, []string{"papers"}) {

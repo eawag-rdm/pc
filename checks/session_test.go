@@ -130,7 +130,7 @@ func secretFindings(messages []model.Message) int {
 
 // TestSessionLifetimeNormalRun pins the normal end: the scanner sees the
 // member's copy in the run's one directory, and the directory is gone when
-// applyAllChecks returns.
+// runAll returns.
 func TestSessionLifetimeNormalRun(t *testing.T) {
 	var copies []int
 	var r lifetimeRun

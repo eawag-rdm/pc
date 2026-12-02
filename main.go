@@ -199,7 +199,7 @@ func main() {
 	}
 
 	// Zero files is not an error: the analysis proceeds and the result carries
-	// a clear "no files to analyse" notice (added by applyAllChecks), surfaced
+	// a clear "no files to analyse" notice (added by the engine), surfaced
 	// the same way a skipped file is.
 
 	// Determine output modes. -json and -json-file print the same rendered

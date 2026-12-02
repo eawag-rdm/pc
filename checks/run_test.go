@@ -22,10 +22,10 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// TestApplyAllChecks_NoFilesNotice pins the single "no files to analyse" notice for an
+// TestRunAll_NoFilesNotice pins the single "no files to analyse" notice for an
 // empty file set: the repository scope may report its own findings there, but nothing
 // else may turn up beside the notice.
-func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
+func TestRunAll_NoFilesNotice(t *testing.T) {
 	plan := compilePlan(t, config.Config{})
 	repositoryChecks := map[string]bool{}
 	for _, entry := range plan.scope(ScopeRepository) {
@@ -37,7 +37,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	}
 	for name, progress := range cases {
 		t.Run(name, func(t *testing.T) {
-			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, nil, progress)
+			messages, _, _ := runAll(context.Background(), &model.Logger{}, plan, nil, progress)
 			var notices []model.Message
 			for _, m := range messages {
 				if m.Subtype == model.AllChecks {
@@ -176,7 +176,7 @@ func mockCheckFail(file model.File) []model.Message {
 	return []model.Message{{Content: "Check failed"}}
 }
 
-func TestApplyFileChecks(t *testing.T) {
+func TestRunFileChecks(t *testing.T) {
 	// A real file-scope check, on a name it would otherwise flag: an empty
 	// result proves the filter, not a silent check.
 	asciiEntries := func(t *testing.T, rule config.RuleSpec) []PlanEntry {
@@ -246,9 +246,9 @@ func TestApplyFileChecks(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result := applyFileChecks(context.Background(), &diagSink{}, test.entries, test.files, nil)
+			result := runFileChecks(context.Background(), &Session{}, test.entries, test.files, nil)
 			if !reflect.DeepEqual(result, test.expected) {
-				t.Errorf("%v: applyFileChecks() = %v; want %v", test.name, result, test.expected)
+				t.Errorf("%v: runFileChecks() = %v; want %v", test.name, result, test.expected)
 			}
 		})
 	}
@@ -280,7 +280,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 
 	const memberLimit = 2
 	capped := config.Config{General: &config.GeneralConfig{MaxArchiveMemberCount: memberLimit}}
-	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(capped), nameChecks, []model.File{archive})
+	msgs := runListChecks(context.Background(), &Session{}, limitsOf(capped), nameChecks, []model.File{archive})
 	if len(msgs) != 1 {
 		t.Fatalf("expected exactly the archive skip acknowledgement, got %d: %v", len(msgs), msgs)
 	}
@@ -299,7 +299,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 
 	// Same archive, limit above the member count: the member names are checked.
 	uncapped := config.Config{General: &config.GeneralConfig{MaxArchiveMemberCount: 10}}
-	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(uncapped), nameChecks, []model.File{archive})
+	msgs = runListChecks(context.Background(), &Session{}, limitsOf(uncapped), nameChecks, []model.File{archive})
 	if len(msgs) != 3 {
 		t.Fatalf("expected one whitespace issue per member, got %d: %v", len(msgs), msgs)
 	}
@@ -319,7 +319,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	if cerr := f.Close(); err != nil || cerr != nil {
 		t.Fatal(err, cerr)
 	}
-	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(uncapped), nameChecks, []model.File{{Path: big, Name: "big.zip", DisplayName: "big.zip", IsArchive: true}})
+	msgs = runListChecks(context.Background(), &Session{}, limitsOf(uncapped), nameChecks, []model.File{{Path: big, Name: "big.zip", DisplayName: "big.zip", IsArchive: true}})
 	if want := "Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed)."; len(msgs) != 1 || msgs[0].Content != want {
 		t.Errorf("want only %q, got %v", want, msgs)
 	}
@@ -341,7 +341,7 @@ func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
 	}
 
 	lim := limitsOf(config.Config{General: &config.GeneralConfig{MaxUnpackedSize: 8192}}) // the third member passes it
-	msgs := archiveFileListChecks(context.Background(), &diagSink{}, lim, nameChecks, archive)
+	msgs := archiveFileListChecks(context.Background(), &Session{}, lim, nameChecks, archive)
 	want := "Member-name checks skipped: unpacked data larger than maxUnpackedSize (8 KiB)."
 	if len(msgs) != 1 || msgs[0].Content != want {
 		t.Fatalf("want the one unpack-limit note\n %q\ngot %v", want, msgs)
@@ -378,7 +378,7 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 				}
 			}
 
-			msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(cfg), nameChecks, []model.File{archive})
+			msgs := runListChecks(context.Background(), &Session{}, limitsOf(cfg), nameChecks, []model.File{archive})
 			if len(msgs) != 1 {
 				t.Fatalf("expected the one member the gate admits to be checked, got %d: %v", len(msgs), msgs)
 			}
@@ -406,7 +406,7 @@ func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 	if len(nameChecks) == 0 {
 		t.Fatal("no HasNoWhiteSpace entry at archive-file-list scope - the test checks nothing")
 	}
-	msgs := applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(config.Config{}), nameChecks, []model.File{archive})
+	msgs := runListChecks(context.Background(), &Session{}, limitsOf(config.Config{}), nameChecks, []model.File{archive})
 	if len(msgs) != 0 {
 		t.Errorf("the nameless member must not be checked as %q, got %v", archive.Name, msgs)
 	}
@@ -510,7 +510,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 }
 
 // TestRun_ProgressReachesEngine pins the routing: a non-nil progress must
-// reach applyAllChecks.
+// reach runAll.
 func TestRun_ProgressReachesEngine(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
@@ -524,7 +524,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	}).Messages
 
 	if len(calls) == 0 {
-		t.Fatal("progress callback never fired - Run did not hand it to applyAllChecks")
+		t.Fatal("progress callback never fired - Run did not hand it to runAll")
 	}
 	last := calls[len(calls)-1]
 	if last.Total == 0 || last.Current != last.Total {
@@ -669,10 +669,10 @@ func writeTempFiles(t *testing.T, n int) []model.File {
 	return files
 }
 
-// TestApplyAllChecks_CancelledContext_ReturnsPromptly asserts the analysis hard
+// TestRunAll_CancelledContext_ReturnsPromptly asserts the analysis hard
 // timeout is real for the checks phase: with an already-expired context the
 // engine stops between files instead of scanning the whole set.
-func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
+func TestRunAll_CancelledContext_ReturnsPromptly(t *testing.T) {
 	files := writeTempFiles(t, 4)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -680,7 +680,7 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 
 	done := make(chan []model.Message, 1)
 	go func() {
-		messages, _, _ := applyAllChecks(ctx, &model.Logger{}, compilePlan(t, config.Config{}), files, nil)
+		messages, _, _ := runAll(ctx, &model.Logger{}, compilePlan(t, config.Config{}), files, nil)
 		done <- messages
 	}()
 
@@ -689,14 +689,14 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 		// Returned promptly - content does not matter (a file in progress may
 		// finish); the contract is coarse-grained early exit, not zero output.
 	case <-time.After(5 * time.Second):
-		t.Fatal("applyAllChecks did not return promptly on a cancelled context")
+		t.Fatal("runAll did not return promptly on a cancelled context")
 	}
 }
 
-// TestApplyFileChecks_CancelledMidScan_ReturnsPromptly pins that a context cancelled
+// TestRunFileChecks_CancelledMidScan_ReturnsPromptly pins that a context cancelled
 // while the pool is busy ends the collect loop once the workers exit: a hang here
 // would stall the one-analysis server slot.
-func TestApplyFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
+func TestRunFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 	// No files are created on disk: the mock check below never opens them, and
 	// dispatch selects on the name alone.
 	files := make([]model.File, 0, 200)
@@ -718,14 +718,14 @@ func TestApplyFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		applyFileChecks(ctx, &diagSink{}, []PlanEntry{slow}, files, nil)
+		runFileChecks(ctx, &Session{}, []PlanEntry{slow}, files, nil)
 		close(done)
 	}()
 
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("applyFileChecks did not return after mid-scan cancellation")
+		t.Fatal("runFileChecks did not return after mid-scan cancellation")
 	}
 	// Returning is not enough: it must have returned because the scan was cut
 	// short. Only the items already running when the cancel landed can finish,
@@ -807,12 +807,12 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []model.File) {
 
 	plan := compilePlan(t, cfg)
 
-	plain, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+	plain, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 
 	// Ticks are emitted from the pool's collect loop, which is this goroutine,
 	// so an unguarded slice is safe here. Ticking from a worker breaks it.
 	var calls []progressCall
-	withProgress, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
+	withProgress, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
@@ -872,16 +872,16 @@ func assertProgressAccounting(t *testing.T, calls []progressCall) {
 	}
 }
 
-// TestApplyAllChecks_ProgressParity pins that progress reporting does not change
+// TestRunAll_ProgressParity pins that progress reporting does not change
 // results: a nil and a non-nil callback must produce the same messages.
-func TestApplyAllChecks_ProgressParity(t *testing.T) {
+func TestRunAll_ProgressParity(t *testing.T) {
 	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
 		t.Fatalf("parse test config: %v", err)
 	}
 	files := buildParityFixture(t)
 
-	// Multi-file: applyFileChecks takes its parallel branch.
+	// Multi-file: runFileChecks takes its parallel branch.
 	assertEngineParity(t, *cfg, files)
 
 	// Single file: the same branch goes sequential (threshold is 2 files), which
@@ -908,10 +908,10 @@ func TestApplyAllChecks_ProgressParity(t *testing.T) {
 	assertEngineParity(t, fused, []model.File{tarGzFixture(t)})
 }
 
-// TestApplyAllChecks_ProgressTotalCountsDispatchedItems pins the announced total to
+// TestRunAll_ProgressTotalCountsDispatchedItems pins the announced total to
 // the dispatched work items: a file filtered out by every file-scope check is not
 // counted, or the bar sticks below 100%.
-func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
+func TestRunAll_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	const excluded = "naïve_data.csv"
 	exclude := []string{"^" + regexp.QuoteMeta(excluded) + "$"}
 	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{
@@ -955,7 +955,7 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 
 	// Ticks come from the collect loop, this goroutine - see assertEngineParity.
 	var calls []progressCall
-	applyAllChecks(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
+	runAll(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
@@ -973,10 +973,10 @@ func progressFiles(n int) []model.File {
 	return files
 }
 
-// TestApplyAllChecks_ReportsPhasesAndFileCounts pins what the engine reports: the
+// TestRunAll_ReportsPhasesAndFileCounts pins what the engine reports: the
 // phase of each report, the Start flag, and the file phase's counts, which open at
 // nothing done and end on the size of the dispatched work list.
-func TestApplyAllChecks_ReportsPhasesAndFileCounts(t *testing.T) {
+func TestRunAll_ReportsPhasesAndFileCounts(t *testing.T) {
 	files := progressFiles(6)
 	plan := NewPlan(map[Scope][]PlanEntry{
 		ScopeFile: {mockEntry("counted", func(model.File) []model.Message { return nil })},
@@ -985,7 +985,7 @@ func TestApplyAllChecks_ReportsPhasesAndFileCounts(t *testing.T) {
 	// Reports arrive on the collect loop's goroutine, which is this one, so an
 	// unguarded slice is safe here.
 	var reports []model.Progress
-	applyAllChecks(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
+	runAll(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
 		reports = append(reports, p)
 	})
 
@@ -1050,7 +1050,7 @@ func TestDiagnosticsSurviveCancellation(t *testing.T) {
 	})
 
 	plan := NewPlan(map[Scope][]PlanEntry{ScopeFile: {panicking}})
-	_, diags, _ := applyAllChecks(ctx, &model.Logger{}, plan, files, nil)
+	_, diags, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
 
 	if len(diags) == 0 {
 		t.Fatal("a cancelled run dropped the diagnostics its workers had already produced")
@@ -1087,7 +1087,7 @@ func assertPanicSkip(t *testing.T, m model.Message, check string, source model.S
 // archive, including one listed in both entry lists of the fused walk.
 func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 	// A nil rule panics in (*BoundRule).Match, called by matchRules while
-	// archiveFileListMemberChecks selects the checks for a member - before
+	// memberNameChecks selects the checks for a member - before
 	// safeRunCheck runs, so only the whole-archive guard can recover it.
 	broken := mockEntry("broken", nil)
 	broken.Rules = []*BoundRule{nil}
@@ -1097,14 +1097,14 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 	tests := []struct {
 		name    string
 		archive model.File
-		run     func(sink *diagSink, archive model.File) []model.Message
+		run     func(sess *Session, archive model.File) []model.Message
 		want    []string
 	}{
 		{
 			name:    "file-list pass",
 			archive: model.File{Path: "../testdata/archives/test.zip", Name: "test.zip", IsArchive: true},
-			run: func(sink *diagSink, archive model.File) []model.Message {
-				return applyChecksFilteredByFileOnArchiveFileList(context.Background(), sink, limitsOf(config.Config{}),
+			run: func(sess *Session, archive model.File) []model.Message {
+				return runListChecks(context.Background(), sess, limitsOf(config.Config{}),
 					[]PlanEntry{broken, healthy}, []model.File{archive})
 			},
 			want: []string{"broken", "healthy"},
@@ -1112,8 +1112,8 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 		{
 			name:    "stream-list pass",
 			archive: model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", IsArchive: true},
-			run: func(sink *diagSink, archive model.File) []model.Message {
-				return applyChecksFilteredByFileOnArchive(context.Background(), sink, limitsOf(config.Config{}),
+			run: func(sess *Session, archive model.File) []model.Message {
+				return runMemberChecks(context.Background(), sess, limitsOf(config.Config{}),
 					[]PlanEntry{broken, healthy}, []PlanEntry{healthy, memberOnly}, []model.File{archive})
 			},
 			want: []string{"broken", "healthy", "memberOnly"},
@@ -1121,9 +1121,9 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sink := &diagSink{logger: &model.Logger{}}
-			messages := tt.run(sink, tt.archive)
-			assertPanicDiagnostic(t, sink.logger.Drain())
+			sess := &Session{logger: &model.Logger{}}
+			messages := tt.run(sess, tt.archive)
+			assertPanicDiagnostic(t, sess.logger.Drain())
 
 			if len(messages) != len(tt.want) {
 				t.Fatalf("expected one skip per distinct check %v, got %v", tt.want, messages)

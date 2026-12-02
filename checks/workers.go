@@ -24,11 +24,11 @@ type workItem struct {
 }
 
 // runItems runs one phase's items inline or pooled; none starts once ctx is
-// done, and it returns after every worker exited. tick must not panic; sink
+// done, and it returns after every worker exited. tick must not panic; sess
 // must not be nil (a second panic in recover is uncaught).
-func runItems(ctx context.Context, sink *diagSink, items []workItem, workers int, tick func(int)) []model.Message {
-	if sink == nil {
-		panic("checks: runItems requires a diagnostics sink")
+func runItems(ctx context.Context, sess *Session, items []workItem, workers int, tick func(int)) []model.Message {
+	if sess == nil {
+		panic("checks: runItems requires a session")
 	}
 	if len(items) == 0 {
 		return nil
@@ -41,7 +41,7 @@ func runItems(ctx context.Context, sink *diagSink, items []workItem, workers int
 			if ctx.Err() != nil {
 				break
 			}
-			messages = append(messages, runItem(ctx, sink, item)...)
+			messages = append(messages, runItem(ctx, sess, item)...)
 			if tick != nil {
 				tick(i + 1)
 			}
@@ -59,7 +59,7 @@ func runItems(ctx context.Context, sink *diagSink, items []workItem, workers int
 				if i >= int64(len(items)) || ctx.Err() != nil {
 					return
 				}
-				results <- runItem(ctx, sink, items[i])
+				results <- runItem(ctx, sess, items[i])
 			}
 		})
 	}
@@ -97,30 +97,30 @@ func runItems(ctx context.Context, sink *diagSink, items []workItem, workers int
 // runItem applies all checks to a single file, or runs the item's own routine
 // where it brought one. All checks of one file run in the same goroutine, one
 // after the other, so they never read the same file at once.
-func runItem(ctx context.Context, sink *diagSink, item workItem) []model.Message {
+func runItem(ctx context.Context, sess *Session, item workItem) []model.Message {
 	if item.Run != nil {
 		return item.Run(ctx, item.File)
 	}
 
 	var allMessages []model.Message
 	for _, entry := range item.Checks {
-		messages, _ := safeRunCheck(ctx, sink, entry, item.File, item.Scope)
+		messages, _ := safeRunCheck(ctx, sess, entry, item.File, item.Scope)
 		allMessages = append(allMessages, messages...)
 	}
 	return allMessages
 }
 
-func logPanic(sink *diagSink, what string, file *model.File, recovered interface{}) {
+func logPanic(sess *Session, what string, file *model.File, recovered interface{}) {
 	log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-	sink.logger.Log(model.DiagError, file, "%s failed: internal error", what)
+	sess.logger.Log(model.DiagError, file, "%s failed: internal error", what)
 }
 
 // safeRun is the canonical panic guard around check execution: it runs fn and
 // converts a panic into a logged failure instead of letting it propagate.
-func safeRun(sink *diagSink, what string, file *model.File, fn func() []model.Message) (messages []model.Message, panicked bool) {
+func safeRun(sess *Session, what string, file *model.File, fn func() []model.Message) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(sink, what, file, r)
+			logPanic(sess, what, file, r)
 			messages, panicked = nil, true
 		}
 	}()
@@ -152,10 +152,10 @@ func stampTestName(messages []model.Message, name string) []model.Message {
 // safeRunCheck runs one check over one file and stamps its name on the
 // messages; a panic yields one skip of the check for the file. Label and skip
 // are built only on panic: up front they would allocate on every check.
-func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
+func safeRunCheck(ctx context.Context, sess *Session, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(sink, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)
+			logPanic(sess, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)
 			messages = []model.Message{panicSkip(file, entry.Def.Name, scope == ScopeArchiveMember)}
 			panicked = true
 		}

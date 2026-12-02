@@ -149,7 +149,7 @@ func runBatched(t *testing.T, ctx context.Context, cfg config.Config, files []mo
 			r.spool = s.spool
 		}
 	}
-	msgs, diags, _ := applyAllChecks(ctx, &model.Logger{}, plan, files, nil)
+	msgs, diags, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
 	run.diags = diags
 	for _, m := range msgs {
 		switch m.TestName {
@@ -701,7 +701,7 @@ func TestSecretBatchesRealBinary(t *testing.T) {
 				flush(ctx, copies)
 			}
 		}
-		all, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+		all, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 		for _, m := range all {
 			if strings.Contains(m.Content, tail) {
 				t.Errorf("secret value leaked into message: %s", m.Content)

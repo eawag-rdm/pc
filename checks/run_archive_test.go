@@ -112,7 +112,7 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 		{Path: readme, Name: "myreadme.md", RelPath: "myreadme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}}
-	msgs := applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.scope(ScopeRepository), repo.Files)
+	msgs := runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), repo.Files)
 	toc := 0
 	for _, m := range msgs {
 		if m.TestName == "ReadMeContainsTOC" {
@@ -148,7 +148,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	}))
 	report := func(plan *Plan) map[string]string {
 		out := map[string]string{}
-		for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.scope(ScopeRepository), files) {
+		for _, m := range runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), files) {
 			out[m.TestName] = m.Content
 		}
 		return out
@@ -198,7 +198,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	g.MaxFileSize, g.MaxSizeZip, g.MaxSize7z, g.MaxSizeTar, g.MaxSizeTarGz = 1, 1, 1, 1, 1
 	plan := compilePlan(t, cfg)
 
-	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+	messages, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 
 	// The unreadable archives draw unrelated findings and diagnostics; only the
 	// skip acknowledgements are this test's business.
@@ -276,7 +276,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 	cfg.General.MaxSizeTarGz = 1
 	plan := compilePlan(t, cfg)
 
-	messages, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
+	messages, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
 	var got, opened []model.Message
 	for _, m := range messages {
 		src, ok := m.Source.(model.File)
@@ -386,7 +386,7 @@ func runPipeline(t *testing.T, cfg config.Config, files []model.File) ([]model.M
 	plan := compilePlan(t, cfg)
 
 	before := parsers.TarGzStreamOpens()
-	messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+	messages, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 	opens := parsers.TarGzStreamOpens() - before
 	return messages, opens
 }
@@ -524,7 +524,7 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages, _, _ = applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
+	messages, _, _ = runAll(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
 	stopped := slices.IndexFunc(messages, func(m model.Message) bool { return m.Content == want[1][2:] })
 	if stopped < 0 || !messages[stopped].Transient {
 		t.Errorf("want %q, Transient, after a transient walk; got %+v", want[1][2:], messages)
@@ -619,7 +619,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 
 			cfg := fusedWalkConfig()
 			plan := compilePlan(t, cfg)
-			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
+			messages, _, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
 
 			reason := "the archive could not be read."
 			if tt.corrupt {
@@ -690,7 +690,7 @@ func TestBareGzipIsNoArchiveForTheArchivePasses(t *testing.T) {
 	cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "member-names", Check: "HasOnlyASCII", Scope: []string{"archive-file-list"}, Enabled: true})
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
 
 	for _, d := range diags {
 		if strings.Contains(d.Message, "archive") {
@@ -709,7 +709,7 @@ func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 	plan := compilePlan(t, cfg)
 
 	run := func(file model.File) []model.Diagnostic {
-		_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{file}, nil)
+		_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{file}, nil)
 		return diags
 	}
 
@@ -752,7 +752,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 				t.Fatalf("the fixture must leave %d file-list entries, got %d", wantEntries, got)
 			}
 
-			_, _, tracked := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
+			_, _, tracked := runAll(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
 
 			got := slices.ContainsFunc(tracked, func(f model.File) bool {
 				return f.ArchiveName == archive.Name && f.Name == member
@@ -793,7 +793,7 @@ func TestArchiveParallelProcessing(t *testing.T) {
 	})
 
 	// Test the function that specifically handles archives
-	messages := applyChecksFilteredByFileOnArchive(context.Background(), &diagSink{}, limitsOf(config.Config{}), nil, []PlanEntry{mockArchiveCheck}, files)
+	messages := runMemberChecks(context.Background(), &Session{}, limitsOf(config.Config{}), nil, []PlanEntry{mockArchiveCheck}, files)
 
 	// Verify that all archive files were processed
 	expectedArchiveCount := 6 // 6 archive files

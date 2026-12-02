@@ -52,7 +52,7 @@ func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 		}
 
 		done := make(chan []model.Message)
-		go func() { done <- runItems(ctx, &diagSink{}, items, workers, nil) }()
+		go func() { done <- runItems(ctx, &Session{}, items, workers, nil) }()
 		synctest.Wait() // both workers hold one item each
 		cancel()
 		close(release)
@@ -77,14 +77,14 @@ func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 		return []model.Message{{Content: "healthy ran", Source: file}}
 	})
 
-	sink := &diagSink{logger: &model.Logger{}}
+	sess := &Session{logger: &model.Logger{}}
 	file := model.File{Name: "a.txt", Path: "/tmp/a.txt"}
 	// Two items, so the pooled path runs them on worker goroutines.
 	items := []workItem{
 		{File: file, Checks: []PlanEntry{panicking, healthy}},
 		{File: file, Checks: []PlanEntry{panicking, healthy}},
 	}
-	messages := runItems(context.Background(), sink, items, 2, nil)
+	messages := runItems(context.Background(), sess, items, 2, nil)
 	if len(messages) != 4 {
 		t.Fatalf("expected each item's panic skip and healthy message, got %v", messages)
 	}
@@ -96,9 +96,9 @@ func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	}
 
 	// The failure must be acknowledged as a short, path-free error diagnostic on
-	// the RUN's sink - not silently swallowed.
+	// the run's logger - not silently swallowed.
 	found := false
-	for _, d := range sink.logger.Drain() {
+	for _, d := range sess.logger.Drain() {
 		if d.Level == model.DiagError && strings.Contains(d.Message, "internal error") {
 			found = true
 			if d.Subject != file.GetDisplayName() {

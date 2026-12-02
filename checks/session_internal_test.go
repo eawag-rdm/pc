@@ -17,11 +17,10 @@ func names(files []model.File) []string {
 	return out
 }
 
-// TestFileTracker_AddFileIfPDF pins which files count as PDFs: a name or a
-// suffix ending in ".pdf", in any case, and nothing else. The tracker keeps
-// them as added, in order.
-func TestFileTracker_AddFileIfPDF(t *testing.T) {
-	var tracker fileTracker
+// TestAddPDF pins which files count as PDFs: a name or a suffix ending in
+// ".pdf", in any case, and nothing else. The run keeps them as added, in order.
+func TestAddPDF(t *testing.T) {
+	var sess Session
 	for _, file := range []model.File{
 		{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"},
 		{Name: "named.pdf", Path: "/path/named.pdf"}, // no Suffix field
@@ -34,10 +33,10 @@ func TestFileTracker_AddFileIfPDF(t *testing.T) {
 		{Name: "mypdf"},                              // "pdf" without the dot
 		{Name: "file.pdf.backup", Suffix: ".backup"}, // ".pdf" not at the end
 	} {
-		tracker.addFileIfPDF(file)
+		sess.addPDF(file)
 	}
 
-	got := tracker.snapshotFiles()
+	got := sess.pdfFiles()
 	if want := []string{"document.pdf", "named.pdf", "document.PDF", "scan.Pdf", "docs/report.PDF", ""}; !slices.Equal(names(got), want) {
 		t.Errorf("tracked %q, want %q", names(got), want)
 	}
@@ -46,22 +45,15 @@ func TestFileTracker_AddFileIfPDF(t *testing.T) {
 	}
 }
 
-func TestFileTracker_ConcurrentAccess(t *testing.T) {
-	var tracker fileTracker
+// TestAddPDF_Concurrent: archive workers add members at once; the list loses none.
+func TestAddPDF_Concurrent(t *testing.T) {
+	var sess Session
 	var wg sync.WaitGroup
-	numGoroutines := 100
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
-			tracker.addFileIfPDF(model.File{Name: fmt.Sprintf("doc%d.pdf", id), Suffix: ".pdf"})
-		}(i)
+	for i := range 100 {
+		wg.Go(func() { sess.addPDF(model.File{Name: fmt.Sprintf("doc%d.pdf", i)}) })
 	}
-
 	wg.Wait()
-
-	if got := tracker.snapshotFiles(); len(got) != numGoroutines {
-		t.Errorf("Expected %d files, got %d", numGoroutines, len(got))
+	if got := len(sess.pdfFiles()); got != 100 {
+		t.Errorf("got %d PDFs, want 100", got)
 	}
 }

@@ -194,7 +194,7 @@ func TestRuleReportDeadRuleWarnsOnce(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "tar-only")
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-only")
@@ -223,12 +223,12 @@ func TestRuleReportOverlapOnFilteredPath(t *testing.T) {
 	// The other half: the pair really is recorded here, so the silence below is
 	// the gate's rather than a selection pass that never saw the two meet.
 	marks := newRuleMarks(entries)
-	filterChecksForFiles(entries, ScopeFile, files, marks)
+	fileItems(entries, ScopeFile, files, marks)
 	if !pairSeenIn(t, marks, entries, "HasOnlyASCII", 0, 1) {
 		t.Fatal("the filtered pass must record two rules that admitted the same file")
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-rule", "alpha-rule")
 	assertNoDeadRule(t, diags, "csv-rule")
@@ -252,7 +252,7 @@ func TestRuleReportOverlapNeedsASharedFile(t *testing.T) {
 		t.Fatal("the fixture must make the two rules scan for different things")
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "csv-secrets", "txt-tokens")
 	// Each rule did admit a file of its own, so neither is silent for being dead.
@@ -283,12 +283,12 @@ func TestRuleReportEmptyPackageStaysSilent(t *testing.T) {
 	// marked would record the pair wholesale, and the marks say so directly -
 	// the diagnostics below only report what became of it.
 	marks := newRuleMarks(entries)
-	filterChecksForFiles(entries, ScopeFile, nil, marks)
+	fileItems(entries, ScopeFile, nil, marks)
 	if pairSeenIn(t, marks, entries, "HasOnlyASCII", 0, 1) {
 		t.Error("a pass over no file must not record a pair: the two rules met on nothing")
 	}
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, nil, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, nil, nil)
 
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-one", "wide-two")
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "wide-one")
@@ -307,16 +307,16 @@ func TestRuleReportCancelledRunEmitsNothing(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, complete, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, files, nil)
+	_, complete, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 	assertRuleDiags(t, complete, model.DiagWarning, 1, "tar-only")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, plain, _ := applyAllChecks(ctx, &model.Logger{}, plan, files, nil)
+	_, plain, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
 	assertRuleDiags(t, plain, model.DiagWarning, 0, "tar-only")
 
-	_, progress, _ := applyAllChecks(ctx, &model.Logger{}, plan, files, func(model.Progress) {})
+	_, progress, _ := runAll(ctx, &model.Logger{}, plan, files, func(model.Progress) {})
 	assertRuleDiags(t, progress, model.DiagWarning, 0, "tar-only")
 }
 
@@ -333,12 +333,12 @@ func TestRuleReportUnexercisedScopeStaysSilent(t *testing.T) {
 	// No archive file: the phase returns before it reaches a member list, so its
 	// rules may not be called dead.
 	plainFiles := ruleReportFiles(t, "alpha.csv", "beta.csv")
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, plainFiles, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, plainFiles, nil)
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-dead")
 
 	// Same rule, same plan, a package whose member lists are walked: now the
 	// silence above is the scope's, not a report that never fires.
-	_, diags, _ = applyAllChecks(context.Background(), &model.Logger{}, plan, ruleReportArchives(t), nil)
+	_, diags, _ = runAll(context.Background(), &model.Logger{}, plan, ruleReportArchives(t), nil)
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "list-dead")
 }
 
@@ -363,7 +363,7 @@ func TestRuleReportArchiveFileListFold(t *testing.T) {
 	}
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, archives, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, archives, nil)
 
 	// Each rule was marked in one worker's buffer only; both must survive the join.
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-alpha")

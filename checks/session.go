@@ -11,28 +11,31 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 )
 
-// Session is one analysis run over a Plan.
+// Session is one analysis run over a Plan: the run's state, shared by its workers.
 type Session struct {
 	scopes [numScopes][]PlanEntry
 	spool  *spool       // nil when no enabled rule writes temp copies
 	stage  *secretStage // likewise
 	scans  []*ruleScan  // one per secrets rule: scans[i] is the stage's gates[i]
 	logger *model.Logger
+	rules  *ruleReport         // what the rule configuration did in this run
 	pool   *parsers.MemoryPool // the run's RAM pool for file content
 	// refused holds the archives over their type's package total, keyed by path:
 	// written by archiveTotals before any worker starts, read-only after.
 	refused map[string]bool
 
-	// extractions and walks count the top-level containers the run's checks
-	// extracted and the archives they walked, while the run has a secrets
-	// scan: they show what the checks share (export_test.go reads them).
+	pdfMu sync.Mutex
+	pdfs  []model.File // the files named like PDFs, in the order added; under pdfMu
+
+	// extractions and walks count the top-level containers the checks extracted
+	// and the archives they walked under a secrets scan (export_test.go reads them).
 	extractions, walks atomic.Int64
 }
 
 // Begin starts a run that reports its diagnostics to logger. Pair every Begin
 // with an End: it may create the run's temp directory.
 func (p *Plan) Begin(logger *model.Logger) *Session {
-	s := &Session{scopes: p.scopes, logger: logger}
+	s := &Session{scopes: p.scopes, logger: logger, rules: newRuleReport(p)}
 	var junk *junkRun
 	if p.junkMembers != nil {
 		junk = &junkRun{test: p.junkMembers}
@@ -132,40 +135,21 @@ func (s *Session) End() {
 	}
 }
 
-// diagSink is the diagnostic state of one scan: the run's logger, the rule
-// report and the PDF list. A sink is never nil.
-type diagSink struct {
-	logger *model.Logger
-	rules  *ruleReport
-	pdfs   fileTracker
-}
-
-// fileTracker lists the files named like PDFs, in the order they were added.
-// Its zero value is ready to use. Each run owns one (the engine's run state in
-// diagSink); it is safe for concurrent use.
-type fileTracker struct {
-	// files is unexported on purpose: it is mutated under mu, so an exported
-	// field would be a racy bypass of snapshotFiles.
-	files []model.File
-	mu    sync.Mutex
-}
-
-// addFileIfPDF records file if its name ends in ".pdf", ignoring case. A
+// addPDF records file if its name or suffix ends in ".pdf", ignoring case. A
 // member is recorded as the File the walk built for it, ArchiveName and all.
-func (ft *fileTracker) addFileIfPDF(file model.File) {
+func (s *Session) addPDF(file model.File) {
 	if !strings.EqualFold(file.Suffix, ".pdf") && !parsers.HasSuffixFold(file.Name, ".pdf") {
 		return
 	}
-	ft.mu.Lock()
-	ft.files = append(ft.files, file)
-	ft.mu.Unlock()
+	s.pdfMu.Lock()
+	s.pdfs = append(s.pdfs, file)
+	s.pdfMu.Unlock()
 }
 
-// snapshotFiles returns a copy of the tracked files taken under the tracker's
-// lock. It is the only way out of the tracker: ft.files is mutated under ft.mu
-// by addFileIfPDF, so any unsynchronized read would be a data race.
-func (ft *fileTracker) snapshotFiles() []model.File {
-	ft.mu.Lock()
-	defer ft.mu.Unlock()
-	return append([]model.File(nil), ft.files...)
+// pdfFiles returns a copy of the PDF list, taken under pdfMu: workers append
+// to it, so this is the only safe way to read it.
+func (s *Session) pdfFiles() []model.File {
+	s.pdfMu.Lock()
+	defer s.pdfMu.Unlock()
+	return append([]model.File(nil), s.pdfs...)
 }
