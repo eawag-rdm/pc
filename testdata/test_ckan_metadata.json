@@ -60,7 +60,7 @@
       "publicationlink_dora": "https://www.dora.lib4ri.ch/eawag/islandora/object/eawag:19834",
       "publicationlink_url": "",
       "review_level": "none",
-      "reviewed_by": "",
+      "reviewed_by": "example-reviewer",
       "spatial": "{\"type\": \"MultiPoint\", \"coordinates\": [ [8.66516, 47.36643], [9.73634, 46.42232], [9.79808, 46.45266], [8.60540, 47.13508], [9.85238, 46.49478], [8.78285, 47.14845]]}",
       "state": "active",
       "status": "complete",

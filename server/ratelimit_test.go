@@ -408,11 +408,8 @@ func TestRateLimit_CacheHitIsFree(t *testing.T) {
 	mw := h.rateLimit(http.HandlerFunc(h.analyze))
 
 	do := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{"package_id":"golden-pkg"}`))
-		req = withRequestContext(req, "REQ-CACHE", config.DefaultServerContactMessage)
-		req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
 		rr := httptest.NewRecorder()
-		mw.ServeHTTP(rr, req)
+		mw.ServeHTTP(rr, newAnalyzeRequest("golden-pkg", "tok"))
 		return rr
 	}
 	if rr := do(); rr.Code != http.StatusOK {
@@ -442,14 +439,7 @@ func TestHandler_Analyze_CacheHitSkipsTheSlot(t *testing.T) {
 	h.sem = make(chan struct{}, 1)
 	h.analysisBusyWait = 20 * time.Millisecond
 
-	do := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{"package_id":"golden-pkg"}`))
-		req = withRequestContext(req, "REQ-SLOT", config.DefaultServerContactMessage)
-		req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
-		rr := httptest.NewRecorder()
-		h.analyze(rr, req)
-		return rr
-	}
+	do := func() *httptest.ResponseRecorder { return analyzeWithToken(h, "golden-pkg", "tok") }
 	if rr := do(); rr.Code != http.StatusOK || rr.Header().Get("X-PC-Cache") != "miss" {
 		t.Fatalf("first request: status %d, X-PC-Cache %q, want 200 miss", rr.Code, rr.Header().Get("X-PC-Cache"))
 	}

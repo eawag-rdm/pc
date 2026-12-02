@@ -330,42 +330,15 @@ func TestArchiveMemberFilterSubject(t *testing.T) {
 		"subject name matches the base name")
 }
 
-func TestSkippingALotOfFiles(t *testing.T) {
-	tests := []struct {
-		name     string
-		filepath string
-	}{
-		{"A lot of empty files in ZIP", "../testdata/archives/a_lot_of_empty_files.zip"},
-		{"A lot of empty files in TAR", "../testdata/archives/a_lot_of_empty_files.tar"},
-		{"A lot of empty files in 7Z", "../testdata/archives/a_lot_of_empty_files.7z"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			parts := strings.Split(test.filepath, "/")
-			filename := parts[len(parts)-1]
-			members, _ := walkAll(context.Background(), archiveAt(test.filepath, filename), testLimits(1024), nil)
-			assert.Empty(t, members, "Expected no files in archive")
-		})
-	}
-}
-
-func TestALotOfBinaryFiles(t *testing.T) {
-	tests := []struct {
-		name     string
-		filepath string
-	}{
-		{"A lot of empty files in ZIP", "../testdata/archives/a_lot_of_binary_files.zip"},
-		{"A lot of empty files in 7z", "../testdata/archives/a_lot_of_binary_files.7z"},
-		{"A lot of empty files in TAR", "../testdata/archives/a_lot_of_binary_files.tar"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			parts := strings.Split(test.filepath, "/")
-			filename := parts[len(parts)-1]
-			members, _ := walkAll(context.Background(), archiveAt(test.filepath, filename), testLimits(1024), nil)
-			assert.Empty(t, members, "Expected only binary files in archive, so nothing to read")
+// TestArchivesOfEmptyOrBinaryMembersYieldNothing: many members, none with text to read.
+func TestArchivesOfEmptyOrBinaryMembersYieldNothing(t *testing.T) {
+	for _, name := range []string{
+		"a_lot_of_empty_files.zip", "a_lot_of_empty_files.tar", "a_lot_of_empty_files.7z",
+		"a_lot_of_binary_files.zip", "a_lot_of_binary_files.7z", "a_lot_of_binary_files.tar",
+	} {
+		t.Run(name, func(t *testing.T) {
+			members, _ := walkAll(context.Background(), archiveAt("../testdata/archives/"+name, name), testLimits(1024), nil)
+			assert.Empty(t, members, "no member holds text to read")
 		})
 	}
 }
@@ -428,62 +401,39 @@ func TestSniffThenRead(t *testing.T) {
 		assert.False(t, overrun)
 		assert.Nil(t, content)
 	})
-	t.Run("text exact declared size", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 600)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.False(t, overrun)
-		assert.Equal(t, text(600), string(content))
-	})
-	t.Run("text shorter than declared", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 1000)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.False(t, overrun)
-		assert.Equal(t, text(600), string(content))
-	})
-	t.Run("much shorter than declared releases the backing array", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 1024*1024)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.False(t, overrun)
-		assert.Equal(t, text(600), string(content))
-		assert.Equal(t, len(content), cap(content), "declared-size backing must be released")
-	})
-	t.Run("tiny text member", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(10)), "m", 10)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.False(t, overrun)
-		assert.Equal(t, text(10), string(content))
-	})
-	t.Run("stream longer than declared is overrun", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(700)), "m", 600)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.True(t, overrun)
-		assert.Nil(t, content)
-	})
-	t.Run("sample already exceeds declared is overrun", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(text(600)), "m", 10)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.True(t, overrun)
-		assert.Nil(t, content)
-	})
-	t.Run("empty stream is text, as an empty file is", func(t *testing.T) {
-		isText, content, overrun, err := it.sniffThenRead(strings.NewReader(""), "m", 100)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.False(t, overrun)
-		assert.Empty(t, content)
-	})
-	t.Run("a text name decides without the sample", func(t *testing.T) {
-		isText, content, _, err := it.sniffThenRead(strings.NewReader("a\x00b"), "notes.txt", 3)
-		assert.NoError(t, err)
-		assert.True(t, isText)
-		assert.Equal(t, "a\x00b", string(content))
-	})
+	cases := []struct {
+		name     string
+		input    string
+		member   string
+		declared int64
+		overrun  bool
+		released bool // the declared-size backing array is dropped
+	}{
+		{name: "text exact declared size", input: text(600), member: "m", declared: 600},
+		{name: "text shorter than declared", input: text(600), member: "m", declared: 1000},
+		{name: "much shorter than declared releases the backing array", input: text(600), member: "m", declared: 1024 * 1024, released: true},
+		{name: "tiny text member", input: text(10), member: "m", declared: 10},
+		{name: "stream longer than declared is overrun", input: text(700), member: "m", declared: 600, overrun: true},
+		{name: "sample already exceeds declared is overrun", input: text(600), member: "m", declared: 10, overrun: true},
+		{name: "empty stream is text, as an empty file is", member: "m", declared: 100},
+		{name: "a text name decides without the sample", input: "a\x00b", member: "notes.txt", declared: 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isText, content, overrun, err := it.sniffThenRead(strings.NewReader(tc.input), tc.member, tc.declared)
+			assert.NoError(t, err)
+			assert.True(t, isText)
+			assert.Equal(t, tc.overrun, overrun)
+			if tc.overrun {
+				assert.Nil(t, content)
+				return
+			}
+			assert.Equal(t, tc.input, string(content))
+			if tc.released {
+				assert.Equal(t, len(content), cap(content), "declared-size backing must be released")
+			}
+		})
+	}
 }
 
 // TestSevenZipUnpackLimit: opening a 7z member first decodes what lies

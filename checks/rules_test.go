@@ -379,10 +379,9 @@ func TestRuleSpecsSharesNoNamesFromAmbiguousReadmeRules(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsRefusesSiblingsBindingOneParameterSet pins that two rules of one check,
-// binding the same parameters where their gates meet, are one scan and fail the load,
-// whatever their selectors say.
-func TestRuleSpecsRefusesSiblingsBindingOneParameterSet(t *testing.T) {
+// TestRuleSpecsRefusesSiblingsDrivingOneScan pins that two rules of one check driving
+// the same scan where their gates meet fail the load, whatever their selectors say.
+func TestRuleSpecsRefusesSiblingsDrivingOneScan(t *testing.T) {
 	keywords := []map[string]any{{"keywords": []string{"password"}, "info": "found"}}
 	cases := []struct {
 		name  string
@@ -395,7 +394,7 @@ func TestRuleSpecsRefusesSiblingsBindingOneParameterSet(t *testing.T) {
 				{Name: "skip-csv", Check: "IsFreeOfKeywords", Enabled: true, Exclude: []string{`\.csv$`}, Params: keywords},
 				{Name: "only-csv", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.csv$`}, Params: keywords},
 			},
-			`rules "skip-csv" and "only-csv"`,
+			`rules "skip-csv" and "only-csv" bind the same parameters at the same scope`,
 		},
 		{
 			"a rule filtering nothing beside one that excludes",
@@ -403,7 +402,7 @@ func TestRuleSpecsRefusesSiblingsBindingOneParameterSet(t *testing.T) {
 				{Name: "every-file", Check: "IsFreeOfKeywords", Enabled: true, Params: keywords},
 				{Name: "skip-csv", Check: "IsFreeOfKeywords", Enabled: true, Exclude: []string{`\.csv$`}, Params: keywords},
 			},
-			`rules "every-file" and "skip-csv"`,
+			`rules "every-file" and "skip-csv" bind the same parameters at the same scope`,
 		},
 		{
 			"two includes of different patterns",
@@ -411,7 +410,7 @@ func TestRuleSpecsRefusesSiblingsBindingOneParameterSet(t *testing.T) {
 				{Name: "csv", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.csv$`}, Params: keywords},
 				{Name: "txt", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.txt$`}, Params: keywords},
 			},
-			`rules "csv" and "txt"`,
+			`rules "csv" and "txt" bind the same parameters at the same scope`,
 		},
 		{
 			// The repeated [[rule.params]] form declares several sets, and
@@ -423,35 +422,60 @@ func TestRuleSpecsRefusesSiblingsBindingOneParameterSet(t *testing.T) {
 				{Name: "internals", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.txt$`},
 					Params: []map[string]any{{"keywords": []string{"Q:"}, "info": "internal"}, {"keywords": []string{"token"}, "info": "token"}}},
 			},
-			`rules "credentials" and "internals"`,
+			`rules "credentials" and "internals" bind the same parameters at the same scope`,
+		},
+		{
+			// A check serving both scope classes reads the subjects once per class:
+			// at the file scope an undeclared subject means the name, as the sibling says.
+			"they meet where an undeclared subject means the name",
+			[]config.RuleSpec{
+				{Name: "by-path", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{"data/"}},
+				{Name: "by-name", Check: "IsFreeOfKeywords", Enabled: true, Subject: "name", Include: []string{"data/"}},
+			},
+			`rules "by-path" and "by-name" both drive its only scan`,
+		},
+		{
+			// The mirror image: they meet at the member path both read.
+			"they meet where an undeclared subject means the path",
+			[]config.RuleSpec{
+				{Name: "default-subject", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{"data/"}},
+				{Name: "path-subject", Check: "IsFreeOfKeywords", Enabled: true, Subject: "path", Include: []string{"data/"}},
+			},
+			`rules "default-subject" and "path-subject" both drive its only scan`,
+		},
+		{
+			"a check taking no parameters, meeting at the defaulted subject",
+			[]config.RuleSpec{
+				{Name: "skip-csv", Check: "HasOnlyASCII", Enabled: true, Exclude: []string{`\.csv$`}},
+				{Name: "only-csv", Check: "HasOnlyASCII", Enabled: true, Subject: "name", Include: []string{`\.csv$`}},
+			},
+			`rules "skip-csv" and "only-csv" both drive its only scan (no parameters declared)`,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := assembleRuleSpecs(tc.rules...)
 			if err == nil {
-				t.Fatal("two rules binding one parameter set where they gate the same strings must be refused")
+				t.Fatal("two rules driving one scan must be refused")
 			}
-			// The message must name both rules and what they share; what it goes
-			// on to advise is not this test's business.
-			want := tc.want + " bind the same parameters at the same scope"
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error must name %q: %v", want, err)
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error must name %q: %v", tc.want, err)
 			}
 		})
 	}
 }
 
-// TestRuleSpecsAllowsSiblingsBindingDifferentParameters is the counterweight: rules
-// binding different parameters are different scans, so their selectors may say anything
-// about each other.
-func TestRuleSpecsAllowsSiblingsBindingDifferentParameters(t *testing.T) {
+// TestRuleSpecsKeepsSiblingsOnDifferentScans is the counterweight: rules that cannot
+// drive one scan load, so their selectors may say anything about each other.
+func TestRuleSpecsKeepsSiblingsOnDifferentScans(t *testing.T) {
 	cases := []struct {
 		name  string
+		check string
 		rules []config.RuleSpec
 	}{
 		{
-			"one rule excludes the pattern the other includes",
+			"one rule excludes the pattern the other includes, with different parameters",
+			"IsFreeOfKeywords",
 			[]config.RuleSpec{
 				{Name: "skip-csv", Check: "IsFreeOfKeywords", Enabled: true, Exclude: []string{`\.csv$`},
 					Params: []map[string]any{{"keywords": []string{"secret"}, "info": "found"}}},
@@ -460,10 +484,10 @@ func TestRuleSpecsAllowsSiblingsBindingDifferentParameters(t *testing.T) {
 			},
 		},
 		{
-			// The groups are compared as WRITTEN, not as a scan reads them: a
-			// field the two spell differently is two parameter sets, whatever
-			// the compiled scans end up sharing.
+			// Groups are compared as WRITTEN: a field spelled differently is two
+			// parameter sets, whatever the compiled scans end up sharing.
 			"the same keywords under a different info",
+			"IsFreeOfKeywords",
 			[]config.RuleSpec{
 				{Name: "credentials", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.csv$`},
 					Params: []map[string]any{{"keywords": []string{"password"}, "info": "credential keyword"}}},
@@ -472,39 +496,18 @@ func TestRuleSpecsAllowsSiblingsBindingDifferentParameters(t *testing.T) {
 			},
 		},
 		{
-			// "No group at all" is one side's answer, not a set the other can share: the pair
-			// below gates the same files under the same folding, and only a check taking no
-			// parameters would make the two one scan.
+			// "No group at all" is no set the other can share: only a check taking
+			// no parameters would make the two one scan.
 			"a rule declaring no group beside one that declares one",
+			"IsFreeOfKeywords",
 			[]config.RuleSpec{
 				{Name: "credentials", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Include: []string{`\.csv$`},
 					Params: []map[string]any{{"keywords": []string{"password"}, "info": "credential keyword"}}},
 				{Name: "no-parameters", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Include: []string{`\.csv$`}},
 			},
 		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			specs, err := assembleRuleSpecs(tc.rules...)
-			if err != nil {
-				t.Fatalf("rules binding different parameters are different scans: %v", err)
-			}
-			if got := specsForCheck(specs, "IsFreeOfKeywords"); len(got) != 2 {
-				t.Fatalf("both rules must be kept, got %d", len(got))
-			}
-		})
-	}
-}
-
-// TestRuleSpecsAllowsSiblingsFoldingCaseDifferently pins ignoreCase as part of what a
-// pair binds: the two file sets cannot come from one rule, so the pair loads.
-func TestRuleSpecsAllowsSiblingsFoldingCaseDifferently(t *testing.T) {
-	cases := []struct {
-		name  string
-		check string
-		rules []config.RuleSpec
-	}{
 		{
+			// ignoreCase is part of what a pair binds: the two file sets cannot come from one rule.
 			"the same keywords folded differently",
 			"IsFreeOfKeywords",
 			[]config.RuleSpec{
@@ -522,108 +525,33 @@ func TestRuleSpecsAllowsSiblingsFoldingCaseDifferently(t *testing.T) {
 				{Name: "exact", Check: "HasOnlyASCII", Enabled: true, Include: []string{`\.CSV$`}},
 			},
 		},
+		{
+			"one shared empty parameter set across scopes, which never meet",
+			"IsFreeOfKeywords",
+			[]config.RuleSpec{
+				{Name: "files", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Exclude: []string{"^data/"}},
+				{Name: "members", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"archive-member"}, Include: []string{"^data/"}},
+			},
+		},
+		{
+			"a path pattern and a name pattern, which gate different files",
+			"HasOnlyASCII",
+			[]config.RuleSpec{
+				{Name: "skip-raw-paths", Check: "HasOnlyASCII", Enabled: true, Subject: "path", Exclude: []string{"^raw/"}},
+				{Name: "only-raw-names", Check: "HasOnlyASCII", Enabled: true, Subject: "name", Include: []string{"^raw/"}},
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			specs, err := assembleRuleSpecs(tc.rules...)
 			if err != nil {
-				t.Fatalf("rules folding case differently gate different files: %v", err)
+				t.Fatalf("rules on different scans must load: %v", err)
 			}
 			if got := specsForCheck(specs, tc.check); len(got) != 2 {
 				t.Fatalf("both rules must be kept, got %d", len(got))
 			}
 		})
-	}
-}
-
-// TestRuleSpecsAllowsSharedParamsAcrossScopes pins that rules of different scopes never
-// meet, so one shared (empty) parameter set loads.
-func TestRuleSpecsAllowsSharedParamsAcrossScopes(t *testing.T) {
-	specs, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "files", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Exclude: []string{"^data/"}},
-		config.RuleSpec{Name: "members", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"archive-member"}, Include: []string{"^data/"}},
-	)
-	if err != nil {
-		t.Fatalf("rules of different scopes address different phases: %v", err)
-	}
-	if got := specsForCheck(specs, "IsFreeOfKeywords"); len(got) != 2 {
-		t.Fatalf("both rules must be kept, got %d", len(got))
-	}
-}
-
-// TestRuleSpecsAllowsSharedParamsAcrossSubjects pins the same for rules of one scope
-// matched against different strings: path and base name gate different files.
-func TestRuleSpecsAllowsSharedParamsAcrossSubjects(t *testing.T) {
-	specs, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "skip-raw-paths", Check: "HasOnlyASCII", Enabled: true, Subject: "path", Exclude: []string{"^raw/"}},
-		config.RuleSpec{Name: "only-raw-names", Check: "HasOnlyASCII", Enabled: true, Subject: "name", Include: []string{"^raw/"}},
-	)
-	if err != nil {
-		t.Fatalf("a path pattern and a name pattern address different strings: %v", err)
-	}
-	if got := specsForCheck(specs, "HasOnlyASCII"); len(got) != 2 {
-		t.Fatalf("both rules must be kept, got %d", len(got))
-	}
-}
-
-// TestRuleSpecsRefusesSiblingsMeetingAtOneScope pins how far "the same
-// strings" reaches: a check serving both scope classes reads its rules'
-// subjects once per class, and ONE class they read alike is enough.
-func TestRuleSpecsRefusesSiblingsMeetingAtOneScope(t *testing.T) {
-	cases := []struct {
-		name  string
-		rules []config.RuleSpec
-		want  string
-	}{
-		{
-			// At the file scope an undeclared subject means the name, which is
-			// what the sibling spells out; at the archive-member scope the first
-			// rule reads the path instead.
-			"they meet where an undeclared subject means the name",
-			[]config.RuleSpec{
-				{Name: "by-path", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{"data/"}},
-				{Name: "by-name", Check: "IsFreeOfKeywords", Enabled: true, Subject: "name", Include: []string{"data/"}},
-			},
-			`rules "by-path" and "by-name"`,
-		},
-		{
-			// The mirror image: the two read different strings at the file
-			// scope, and the member path both read is where they meet.
-			"they meet where an undeclared subject means the path",
-			[]config.RuleSpec{
-				{Name: "default-subject", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{"data/"}},
-				{Name: "path-subject", Check: "IsFreeOfKeywords", Enabled: true, Subject: "path", Include: []string{"data/"}},
-			},
-			`rules "default-subject" and "path-subject"`,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := assembleRuleSpecs(tc.rules...)
-			if err == nil {
-				t.Fatal("one scope read alike is enough to make the pair one scan there")
-			}
-			want := tc.want + " both drive its only scan"
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error must name %q: %v", want, err)
-			}
-		})
-	}
-}
-
-// TestRuleSpecsRefusesParameterlessSiblingsAtTheDefaultedSubject pins that a check with
-// no parameters has one scan, so two of its rules are refused where their gates meet,
-// here through the defaulted subject "name".
-func TestRuleSpecsRefusesParameterlessSiblingsAtTheDefaultedSubject(t *testing.T) {
-	_, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "skip-csv", Check: "HasOnlyASCII", Enabled: true, Exclude: []string{`\.csv$`}},
-		config.RuleSpec{Name: "only-csv", Check: "HasOnlyASCII", Enabled: true, Subject: "name", Include: []string{`\.csv$`}},
-	)
-	if err == nil {
-		t.Fatal("two rules of a check taking no parameters bind its one scan twice")
-	}
-	if want := `rules "skip-csv" and "only-csv" both drive its only scan (no parameters declared)`; !strings.Contains(err.Error(), want) {
-		t.Errorf("error must name %q: %v", want, err)
 	}
 }
 

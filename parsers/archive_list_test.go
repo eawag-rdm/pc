@@ -18,34 +18,31 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// testArchiveList is what every testdata/archives/test.* archive lists.
+func testArchiveList(path, archive string) []model.File {
+	return []model.File{
+		{Path: path, Name: "test/", RelPath: "test/", DisplayName: "test/", ArchiveName: archive},
+		{Path: path, Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", ArchiveName: archive},
+		{Path: path, Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: archive},
+	}
+}
+
 func TestReadArchiveFileList(t *testing.T) {
 	tests := []struct {
 		file     model.File
 		expected []model.File
 	}{
 		{
-			file: model.File{Path: "../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"},
-			expected: []model.File{
-				{Path: "../testdata/archives/test.zip", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.zip"},
-				{Path: "../testdata/archives/test.zip", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.zip"},
-				{Path: "../testdata/archives/test.zip", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.zip"},
-			},
+			file:     model.File{Path: "../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"},
+			expected: testArchiveList("../testdata/archives/test.zip", "test.zip"),
 		},
 		{
-			file: model.File{Path: "../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"},
-			expected: []model.File{
-				{Path: "../testdata/archives/test.tar", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.tar"},
-				{Path: "../testdata/archives/test.tar", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.tar"},
-				{Path: "../testdata/archives/test.tar", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.tar"},
-			},
+			file:     model.File{Path: "../testdata/archives/test.tar", Name: "test.tar", DisplayName: "test.tar", Suffix: ".tar"},
+			expected: testArchiveList("../testdata/archives/test.tar", "test.tar"),
 		},
 		{
-			file: model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"},
-			expected: []model.File{
-				{Path: "../testdata/archives/test.tar.gz", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.tar.gz"},
-				{Path: "../testdata/archives/test.tar.gz", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.tar.gz"},
-				{Path: "../testdata/archives/test.tar.gz", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.tar.gz"},
-			},
+			file:     model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"},
+			expected: testArchiveList("../testdata/archives/test.tar.gz", "test.tar.gz"),
 		},
 		{
 			file:     model.File{Path: "../testdata/file.unsupported-suffix", Name: "config.toml.test", DisplayName: "config.toml.test", Suffix: ".test"},
@@ -130,31 +127,10 @@ func TestArchiveNameClassification(t *testing.T) {
 }
 
 func TestRead7ZipFileList(t *testing.T) {
-	tests := []struct {
-		filepath string
-		expected []model.File
-	}{
-		{
-			filepath: "../testdata/archives/test.7z",
-			expected: []model.File{
-				{Path: "../testdata/archives/test.7z", Name: "test/", RelPath: "test/", DisplayName: "test/", Size: 0, Suffix: "", ArchiveName: "test.7z"},
-				{Path: "../testdata/archives/test.7z", Name: "test/file2", RelPath: "test/file2", DisplayName: "test/file2", Size: 0, Suffix: "", ArchiveName: "test.7z"},
-				{Path: "../testdata/archives/test.7z", Name: "test/file1.txt", RelPath: "test/file1.txt", DisplayName: "test/file1.txt", Size: 6, Suffix: ".txt", ArchiveName: "test.7z"},
-			},
-		},
-	}
-	for _, test := range tests {
-		actual, stop, err := read7ZipFileList(test.filepath, filepath.Base(test.filepath), 1000, nil)
-		if err != nil {
-			t.Errorf("Error: %v", err)
-		}
-		if stop != 0 {
-			t.Errorf("unexpected truncation")
-		}
-		if !reflect.DeepEqual(actual, test.expected) {
-			assert.ElementsMatch(t, actual, test.expected)
-		}
-	}
+	actual, stop, err := read7ZipFileList("../testdata/archives/test.7z", "test.7z", 1000, nil)
+	assert.NoError(t, err)
+	assert.Zero(t, stop)
+	assert.ElementsMatch(t, testArchiveList("../testdata/archives/test.7z", "test.7z"), actual)
 }
 
 // TestReadArchiveFileListMemberCap: every format stops the walk at maxMembers

@@ -154,79 +154,39 @@ func TestModifiedAt_UnusableResults(t *testing.T) {
 // TestModifiedAt_Failures asserts a probe that could not be made
 // returns the typed error for logging - never a usable value.
 func TestModifiedAt_Failures(t *testing.T) {
-	t.Run("http error", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		defer srv.Close()
+	cases := []struct {
+		name       string
+		status     int
+		body       string
+		wantStatus int
+		wantDetail string // names the call that failed, not package_show
+	}{
+		{"http error", http.StatusInternalServerError, "", http.StatusInternalServerError, ""},
+		{"action failure in a 200 body", http.StatusOK, `{"success":false,"error":{"__type":"Validation Error"}}`, http.StatusInternalServerError, ""},
+		{"unparseable body", http.StatusOK, "<html>oops</html>", 0, unusableDetailSearchMalformedJSON},
+		{"body without a result object", http.StatusOK, `{"success":true}`, 0, unusableDetailSearchNoResult},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
 
-		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
-		if ok {
-			t.Error("a failed probe must not be usable")
-		}
-		var ckanErr *CKANError
-		if !errors.As(err, &ckanErr) {
-			t.Fatalf("expected *CKANError, got %T (%v)", err, err)
-		}
-		if ckanErr.StatusCode != http.StatusInternalServerError {
-			t.Errorf("StatusCode = %d, want 500", ckanErr.StatusCode)
-		}
-	})
-
-	t.Run("action failure in a 200 body", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			io.WriteString(w, `{"success":false,"error":{"__type":"Validation Error"}}`)
-		}))
-		defer srv.Close()
-
-		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
-		if ok {
-			t.Error("a failed probe must not be usable")
-		}
-		if err == nil {
-			t.Fatal("expected an error for success:false")
-		}
-	})
-
-	// The Detail is what the server logs, so it must name the call that
-	// actually failed - not package_show, which was never made.
-	t.Run("unparseable body", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			io.WriteString(w, "<html>oops</html>")
-		}))
-		defer srv.Close()
-
-		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
-		if ok {
-			t.Error("a failed probe must not be usable")
-		}
-		var ckanErr *CKANError
-		if !errors.As(err, &ckanErr) {
-			t.Fatalf("expected *CKANError, got %T (%v)", err, err)
-		}
-		if ckanErr.Detail != unusableDetailSearchMalformedJSON {
-			t.Errorf("Detail = %q, want %q", ckanErr.Detail, unusableDetailSearchMalformedJSON)
-		}
-	})
-
-	t.Run("body without a result object", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			io.WriteString(w, `{"success":true}`)
-		}))
-		defer srv.Close()
-
-		_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
-		if ok {
-			t.Error("a failed probe must not be usable")
-		}
-		var ckanErr *CKANError
-		if !errors.As(err, &ckanErr) {
-			t.Fatalf("expected *CKANError, got %T (%v)", err, err)
-		}
-		if ckanErr.Detail != unusableDetailSearchNoResult {
-			t.Errorf("Detail = %q, want %q", ckanErr.Detail, unusableDetailSearchNoResult)
-		}
-	})
+			_, ok, err := newClient(t, srv.URL, false).ModifiedAt(context.Background(), "pkg", "")
+			if ok {
+				t.Error("a failed probe must not be usable")
+			}
+			var ckanErr *CKANError
+			if !errors.As(err, &ckanErr) {
+				t.Fatalf("expected *CKANError, got %T (%v)", err, err)
+			}
+			if ckanErr.StatusCode != tc.wantStatus || ckanErr.Detail != tc.wantDetail {
+				t.Errorf("StatusCode, Detail = %d, %q; want %d, %q", ckanErr.StatusCode, ckanErr.Detail, tc.wantStatus, tc.wantDetail)
+			}
+		})
+	}
 }
 
 // TestCallNeverLeaksToken is a regression test for a token print once

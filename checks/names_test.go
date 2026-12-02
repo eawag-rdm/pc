@@ -9,6 +9,19 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
+// assertContents fails unless got holds the messages of want, compared by Content.
+func assertContents(t *testing.T, got, want []model.Message) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+	for i := range got {
+		if got[i].Content != want[i].Content {
+			t.Errorf("expected %v, got %v", want[i].Content, got[i].Content)
+		}
+	}
+}
+
 func TestHasOnlyASCII(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -22,17 +35,7 @@ func TestHasOnlyASCII(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := hasOnlyASCII(tt.file)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
+		t.Run(tt.name, func(t *testing.T) { assertContents(t, hasOnlyASCII(tt.file), tt.expected) })
 	}
 }
 
@@ -48,17 +51,7 @@ func TestHasNoWhiteSpace(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := hasNoWhiteSpace(tt.file)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
+		t.Run(tt.name, func(t *testing.T) { assertContents(t, hasNoWhiteSpace(tt.file), tt.expected) })
 	}
 }
 
@@ -81,17 +74,7 @@ func TestIsFileNameTooLong(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isFileNameTooLong(tt.file, 64)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
+		t.Run(tt.name, func(t *testing.T) { assertContents(t, isFileNameTooLong(tt.file, 64), tt.expected) })
 	}
 }
 
@@ -113,17 +96,7 @@ func TestHasFileNameSpecialChars(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := hasFileNameSpecialChars(tt.file)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
+		t.Run(tt.name, func(t *testing.T) { assertContents(t, hasFileNameSpecialChars(tt.file), tt.expected) })
 	}
 }
 
@@ -151,17 +124,7 @@ func TestIsValidName(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isValidNameCore(tt.file, tt.invalidFileNames)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
+		t.Run(tt.name, func(t *testing.T) { assertContents(t, isValidNameCore(tt.file, tt.invalidFileNames), tt.expected) })
 	}
 }
 

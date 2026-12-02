@@ -1658,18 +1658,6 @@ func keywordsAndSecrets(maxFileSize int64, exclude ...string) config.Config {
 	return cfg
 }
 
-// runEntry is the run's entry of check at scope.
-func runEntry(t *testing.T, sess *Session, scope Scope, check string) PlanEntry {
-	t.Helper()
-	for _, entry := range sess.scope(scope) {
-		if entry.Def.Name == check {
-			return entry
-		}
-	}
-	t.Fatalf("no %s entry at scope %s", check, scope)
-	return PlanEntry{}
-}
-
 // secretsFound counts the findings among msgs.
 func secretsFound(msgs []model.Message) int {
 	n := 0

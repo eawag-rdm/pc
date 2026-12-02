@@ -515,14 +515,14 @@ func TestSecretBatchRecordOfAnotherRule(t *testing.T) {
 	}
 	sess := plan.Begin(nil)
 	t.Cleanup(sess.End)
-	kw := runEntry(t, sess, ScopeFile, "IsFreeOfKeywords")
+	kw := planEntry(t, sess, "IsFreeOfKeywords", ScopeFile)
 	kw.Def.RunFile(context.Background(), file, ScopeFile, kw.Batch, kw.Rules)
 	// A batch scans the copy - for A, whose gate admitted the file.
 	sess.spool.mu.Lock()
 	sess.spool.flushBatch(context.Background())
 	sess.spool.mu.Unlock()
 	testkit.WriteFile(t, p, small)
-	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
+	sec := planEntry(t, sess, "IsFreeOfSecrets", ScopeRepository)
 	msgs := sec.Def.RunRepository(context.Background(), model.Repository{Files: []model.File{file}}, sec.Batch, sec.Rules)
 	var rules []string
 	for _, m := range msgs {
@@ -635,13 +635,13 @@ func TestSecretBatchStaleCopiesNotReported(t *testing.T) {
 			panic("walk")
 		}
 	}
-	kw := runEntry(t, sess, ScopeArchiveMember, "IsFreeOfKeywords")
+	kw := planEntry(t, sess, "IsFreeOfKeywords", ScopeArchiveMember)
 	func() {
 		defer func() { _ = recover() }()
 		kw.Def.RunFile(context.Background(), archive, ScopeArchiveMember, kw.Batch, kw.Rules)
 	}()
 	sess.stage.onMember = nil
-	sec := runEntry(t, sess, ScopeRepository, "IsFreeOfSecrets")
+	sec := planEntry(t, sess, "IsFreeOfSecrets", ScopeRepository)
 	msgs := sec.Def.RunRepository(context.Background(), model.Repository{Files: []model.File{archive}}, sec.Batch, sec.Rules)
 	if secretsFound(msgs) != 4 || len(msgs) != 4 {
 		t.Errorf("want the 4 members' findings once each, got %v", msgs)

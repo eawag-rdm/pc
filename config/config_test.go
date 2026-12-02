@@ -150,28 +150,17 @@ func TestParseSummaryTruncationSettings(t *testing.T) {
 		assert.Equal(t, 5, config.General.SummaryMinGroupSizeForTruncation)
 	})
 
-	t.Run("DefaultValues", func(t *testing.T) {
-		tomlContent := `
-		[general]
-		maxFileSize = 1000
-		`
-		configFile := createTempConfigFile(t, tomlContent)
-
-		config, err := parseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, defaultSummaryMaxIssuesBeforeTruncation, config.General.SummaryMaxIssuesBeforeTruncation)
-		assert.Equal(t, defaultSummaryMinGroupSizeForTruncation, config.General.SummaryMinGroupSizeForTruncation)
-	})
-
-	t.Run("NoGeneralSection", func(t *testing.T) {
-		tomlContent := ""
-		configFile := createTempConfigFile(t, tomlContent)
-
-		config, err := parseConfig(configFile)
-		assert.NoError(t, err)
-		assert.Equal(t, defaultSummaryMaxIssuesBeforeTruncation, config.General.SummaryMaxIssuesBeforeTruncation)
-		assert.Equal(t, defaultSummaryMinGroupSizeForTruncation, config.General.SummaryMinGroupSizeForTruncation)
-	})
+	for _, tc := range []struct{ name, toml string }{
+		{"DefaultValues", "[general]\nmaxFileSize = 1000\n"},
+		{"NoGeneralSection", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, err := parseConfig(createTempConfigFile(t, tc.toml))
+			assert.NoError(t, err)
+			assert.Equal(t, defaultSummaryMaxIssuesBeforeTruncation, config.General.SummaryMaxIssuesBeforeTruncation)
+			assert.Equal(t, defaultSummaryMinGroupSizeForTruncation, config.General.SummaryMinGroupSizeForTruncation)
+		})
+	}
 }
 
 func TestParseServerConfig(t *testing.T) {

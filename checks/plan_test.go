@@ -40,10 +40,10 @@ func compileAnchored(t *testing.T, cfg config.Config) *Plan {
 	return plan
 }
 
-// planEntry returns the plan entry of one check in one scope.
-func planEntry(t *testing.T, plan *Plan, name string, scope Scope) PlanEntry {
+// planEntry returns the entry of one check in one scope of a *Plan or a *Session.
+func planEntry(t *testing.T, from interface{ scope(Scope) []PlanEntry }, name string, scope Scope) PlanEntry {
 	t.Helper()
-	for _, entry := range plan.scope(scope) {
+	for _, entry := range from.scope(scope) {
 		if entry.Def.Name == name {
 			return entry
 		}

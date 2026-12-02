@@ -152,62 +152,33 @@ func decodeEnvelope(t *testing.T, rr *httptest.ResponseRecorder) errorResponse {
 	return resp
 }
 
-func TestHandler_Analyze_MissingPackageID(t *testing.T) {
-	handler := testHandler(&config.Config{}, discardLogger())
-
-	body := bytes.NewBufferString(`{}`)
-	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-MISSING", config.DefaultServerContactMessage)
-
-	rr := httptest.NewRecorder()
-	handler.analyze(rr, req)
-
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("Expected status 400, got %d", rr.Code)
+// TestHandler_Analyze_Rejects: a bad body is the client's fault (400); with no
+// collector URL configured the server fails internally (the URL is server-side only).
+func TestHandler_Analyze_Rejects(t *testing.T) {
+	cases := []struct {
+		name, body string
+		status     int
+		code       string
+	}{
+		{"missing package id", `{}`, http.StatusBadRequest, codeMissingPackage},
+		{"invalid JSON", `{invalid json}`, http.StatusBadRequest, codeInvalidRequest},
+		{"no CKAN URL configured", `{"package_id": "test-package"}`, http.StatusInternalServerError, codeInternalError},
 	}
-	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != codeMissingPackage {
-		t.Errorf("Expected code %q, got %q", codeMissingPackage, resp.Error.Code)
-	}
-}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := testHandler(&config.Config{}, discardLogger())
+			req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(tc.body))
+			req = withRequestContext(req, "REQ-BAD", config.DefaultServerContactMessage)
+			rr := httptest.NewRecorder()
+			handler.analyze(rr, req)
 
-func TestHandler_Analyze_InvalidJSON(t *testing.T) {
-	handler := testHandler(&config.Config{}, discardLogger())
-
-	body := bytes.NewBufferString(`{invalid json}`)
-	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-BADJSON", config.DefaultServerContactMessage)
-
-	rr := httptest.NewRecorder()
-	handler.analyze(rr, req)
-
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("Expected status 400, got %d", rr.Code)
-	}
-	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != codeInvalidRequest {
-		t.Errorf("Expected code %q, got %q", codeInvalidRequest, resp.Error.Code)
-	}
-}
-
-// TestHandler_Analyze_NoCKANURL: with no collector URL configured, the handler
-// fails internally (the URL is server-side only) and returns internal_error.
-func TestHandler_Analyze_NoCKANURL(t *testing.T) {
-	handler := testHandler(&config.Config{}, discardLogger())
-
-	body := bytes.NewBufferString(`{"package_id": "test-package"}`)
-	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-NOURL", config.DefaultServerContactMessage)
-
-	rr := httptest.NewRecorder()
-	handler.analyze(rr, req)
-
-	if rr.Code != http.StatusInternalServerError {
-		t.Errorf("Expected status 500, got %d", rr.Code)
-	}
-	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != codeInternalError {
-		t.Errorf("Expected code %q, got %q", codeInternalError, resp.Error.Code)
+			if rr.Code != tc.status {
+				t.Errorf("Expected status %d, got %d", tc.status, rr.Code)
+			}
+			if resp := decodeEnvelope(t, rr); resp.Error.Code != tc.code {
+				t.Errorf("Expected code %q, got %q", tc.code, resp.Error.Code)
+			}
+		})
 	}
 }
 
@@ -900,19 +871,9 @@ func countProbeRecords(t *testing.T, logOutput []byte, probeResult, packageID st
 func TestHandler_Analyze_ProbeDrift_LogsStale(t *testing.T) {
 	var mu sync.Mutex
 	calls := newCKANCalls()
-	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.record(r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		if isPackageSearch(r) {
-			// The right package, but the index reports an instant the document
-			// never carries - a search index out of step with the database.
-			io.WriteString(w, `{"success":true,"result":{"count":1,"results":[`+
-				`{"id":"drift-pkg","metadata_modified":"2026-07-28T09:00:00Z"}]}}`)
-			return
-		}
-		io.WriteString(w, `{"success":true,"result":{"name":"drift-pkg","metadata_modified":"2026-07-28T10:00:00.000000","resources":[]}}`)
-	}))
-	defer ckan.Close()
+	// The right package, but the index reports an instant the document
+	// never carries - a search index out of step with the database.
+	ckan := searchAndShowCKAN(t, calls, "drift-pkg", "2026-07-28T09:00:00Z")
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &logBuf, mu: &mu}, nil))
@@ -965,65 +926,52 @@ func TestHandler_Analyze_ProbeDrift_LogsStale(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_NoCachedEntry_SkipsProbe: with nothing stored, the probe has no entry to
-// serve, so the request does not spend a search ahead of the package_show it needs anyway.
-func TestHandler_Analyze_NoCachedEntry_SkipsProbe(t *testing.T) {
-	calls := newCKANCalls()
+// searchAndShowCKAN answers package_search with one hit for pkg modified at searched,
+// and package_show with pkg modified at 2026-07-28T10:00:00.000000, counting the calls.
+func searchAndShowCKAN(t *testing.T, calls *ckanCalls, pkg, searched string) *httptest.Server {
+	t.Helper()
 	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.record(r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		if isPackageSearch(r) {
 			io.WriteString(w, `{"success":true,"result":{"count":1,"results":[`+
-				`{"id":"cold-pkg","metadata_modified":"2026-07-28T10:00:00.000000"}]}}`)
+				`{"id":"`+pkg+`","metadata_modified":"`+searched+`"}]}}`)
 			return
 		}
-		io.WriteString(w, `{"success":true,"result":{"name":"cold-pkg","metadata_modified":"2026-07-28T10:00:00.000000","resources":[]}}`)
+		io.WriteString(w, `{"success":true,"result":{"name":"`+pkg+`","metadata_modified":"2026-07-28T10:00:00.000000","resources":[]}}`)
 	}))
-	defer ckan.Close()
-
-	handler := testHandler(ckanPCConfig(ckan.URL), discardLogger())
-	cache, err := newResultCache(t.TempDir(), 10, 0)
-	if err != nil {
-		t.Fatalf("newResultCache: %v", err)
-	}
-	handler.cache = cache
-
-	if rr := analyzeWithToken(handler, "cold-pkg", "tok"); rr.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d (body: %s)", rr.Code, rr.Body.String())
-	}
-	if got := calls.count("package_search"); got != 0 {
-		t.Errorf("package_search called %d times, want 0 - an empty cache has nothing to revalidate", got)
-	}
-	if got := calls.count("package_show"); got != 1 {
-		t.Errorf("package_show called %d times, want 1", got)
-	}
+	t.Cleanup(ckan.Close)
+	return ckan
 }
 
-// TestHandler_Analyze_CacheDisabled_NeverProbes: with no result cache there is
-// nothing to revalidate, so the request must not spend a search on it.
-func TestHandler_Analyze_CacheDisabled_NeverProbes(t *testing.T) {
-	calls := newCKANCalls()
-	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.record(r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		if isPackageSearch(r) {
-			io.WriteString(w, `{"success":true,"result":{"count":1,"results":[`+
-				`{"id":"nocache-pkg","metadata_modified":"2026-07-28T10:00:00.000000"}]}}`)
-			return
-		}
-		io.WriteString(w, `{"success":true,"result":{"name":"nocache-pkg","metadata_modified":"2026-07-28T10:00:00.000000","resources":[]}}`)
-	}))
-	defer ckan.Close()
-
-	handler := testHandler(ckanPCConfig(ckan.URL), discardLogger())
-	if rr := analyzeWithToken(handler, "nocache-pkg", "tok"); rr.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rr.Code)
-	}
-	if got := calls.count("package_search"); got != 0 {
-		t.Errorf("package_search called %d times, want 0 - no cache, no probe", got)
-	}
-	if got := calls.count("package_show"); got != 1 {
-		t.Errorf("package_show called %d times, want 1", got)
+// TestHandler_Analyze_NothingCached_NeverProbes: with no entry stored, or no result
+// cache at all, there is nothing to revalidate, so the request spends no search.
+func TestHandler_Analyze_NothingCached_NeverProbes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		withCache bool
+	}{{"empty cache", true}, {"cache disabled", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := newCKANCalls()
+			ckan := searchAndShowCKAN(t, calls, "cold-pkg", "2026-07-28T10:00:00.000000")
+			handler := testHandler(ckanPCConfig(ckan.URL), discardLogger())
+			if tc.withCache {
+				cache, err := newResultCache(t.TempDir(), 10, 0)
+				if err != nil {
+					t.Fatalf("newResultCache: %v", err)
+				}
+				handler.cache = cache
+			}
+			if rr := analyzeWithToken(handler, "cold-pkg", "tok"); rr.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d (body: %s)", rr.Code, rr.Body.String())
+			}
+			if got := calls.count("package_search"); got != 0 {
+				t.Errorf("package_search called %d times, want 0 - nothing to revalidate", got)
+			}
+			if got := calls.count("package_show"); got != 1 {
+				t.Errorf("package_show called %d times, want 1", got)
+			}
+		})
 	}
 }
 
@@ -1191,15 +1139,19 @@ func TestHandler_Analyze_MetadataInResponse(t *testing.T) {
 // analyzeWithToken drives the real analyze handler with the given package id and
 // token through a request that carries a populated request context.
 func analyzeWithToken(handler *handler, packageID, token string) *httptest.ResponseRecorder {
+	rr := httptest.NewRecorder()
+	handler.analyze(rr, newAnalyzeRequest(packageID, token))
+	return rr
+}
+
+func newAnalyzeRequest(packageID, token string) *http.Request {
 	body := bytes.NewBufferString(`{"package_id":` + mustJSON(packageID) + `}`)
 	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
 	req = withRequestContext(req, "REQ-"+packageID, config.DefaultServerContactMessage)
 	if token != "" {
 		req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, token))
 	}
-	rr := httptest.NewRecorder()
-	handler.analyze(rr, req)
-	return rr
+	return req
 }
 
 func mustJSON(s string) string {
