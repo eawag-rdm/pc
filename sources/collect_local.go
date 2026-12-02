@@ -10,10 +10,10 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// LocalCollector reads all files from a local directory; what it cannot read
+// CollectLocal reads all files from a local directory; what it cannot read
 // it reports to logger. A folder junk reports is collected but not entered;
 // a nil junk enters every folder.
-func LocalCollector(path string, attrs config.LocalConfig, junk func(model.File) bool, logger *model.Logger) ([]model.File, error) {
+func CollectLocal(path string, attrs config.LocalConfig, junk func(model.File) bool, logger *model.Logger) ([]model.File, error) {
 	cleanPath := filepath.Clean(path)
 
 	// Check if the path exists before attempting to walk it
@@ -39,7 +39,7 @@ func LocalCollector(path string, attrs config.LocalConfig, junk func(model.File)
 
 	err := filepath.WalkDir(cleanPath, func(currentPath string, d os.DirEntry, err error) error {
 		if err != nil {
-			logger.Warning("Warning: error accessing %s: %v", currentPath, err)
+			logger.Warn("Warning: error accessing %s: %v", currentPath, err)
 			return nil // Continue walking despite errors
 		}
 
@@ -50,7 +50,7 @@ func LocalCollector(path string, attrs config.LocalConfig, junk func(model.File)
 
 		// SkipAll (not a no-op continue) so the cap bounds worst-case I/O.
 		if attrs.MaxFileCount > 0 && int64(len(foundFiles)) >= attrs.MaxFileCount {
-			logger.Warning("LocalCollector: maxFileCount (%d) reached; remaining entries under '%s' are not collected", attrs.MaxFileCount, cleanPath)
+			logger.Warn("LocalCollector: maxFileCount (%d) reached; remaining entries under '%s' are not collected", attrs.MaxFileCount, cleanPath)
 			return filepath.SkipAll
 		}
 
@@ -61,7 +61,7 @@ func LocalCollector(path string, attrs config.LocalConfig, junk func(model.File)
 				// Top-level-only mode: directories are neither listed nor entered.
 				return filepath.SkipDir
 			}
-			dir := model.ToFile(currentPath, d.Name(), -1, "")
+			dir := model.NewFile(currentPath, d.Name(), -1, "")
 			dir.RelPath = rel
 			dir.IsDir = true
 			foundFiles = append(foundFiles, dir)
@@ -72,10 +72,10 @@ func LocalCollector(path string, attrs config.LocalConfig, junk func(model.File)
 		} else {
 			info, err := d.Info()
 			if err != nil {
-				logger.Warning("Warning: could not get info for file %s: %v", currentPath, err)
+				logger.Warn("Warning: could not get info for file %s: %v", currentPath, err)
 				return nil
 			}
-			file := model.ToFile(currentPath, d.Name(), info.Size(), "")
+			file := model.NewFile(currentPath, d.Name(), info.Size(), "")
 			file.RelPath = rel
 			foundFiles = append(foundFiles, file)
 		}

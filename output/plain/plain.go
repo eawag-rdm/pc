@@ -7,17 +7,9 @@ import (
 	"github.com/eawag-rdm/pc/output/report"
 )
 
-// Formatter provides plain text formatting for scan results
-type Formatter struct{}
-
-// New creates a new plain text formatter
-func New() *Formatter {
-	return &Formatter{}
-}
-
-// FormatResults formats the report as a concise plain text summary, in the
+// Render formats the report as a concise plain text summary, in the
 // report's order: files, the repository, metadata, skips, part scans, diagnostics.
-func (f *Formatter) FormatResults(location string, r *report.Report) string {
+func Render(location string, r *report.Report) string {
 	var output strings.Builder
 	s := r.Summary
 

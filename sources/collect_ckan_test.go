@@ -323,7 +323,7 @@ func TestGetLocalResourcePath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := getLocalResourcePath(tt.resourceURL, tt.ckanStoragePath)
+			got, err := localPath(tt.resourceURL, tt.ckanStoragePath)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -341,7 +341,7 @@ func TestGetLocalResourcePath(t *testing.T) {
 }
 
 // TestStorageRootRefused pins that a storage root which cannot confine resource paths (the
-// filesystem root, or a relative path) is refused at collection and by getLocalResourcePath.
+// filesystem root, or a relative path) is refused at collection and by localPath.
 func TestStorageRootRefused(t *testing.T) {
 	const url = "https://opendata.eawag.ch/dataset/d/resource/abcdef123/download/readme.md"
 	for _, tt := range []struct {
@@ -359,12 +359,12 @@ func TestStorageRootRefused(t *testing.T) {
 			if collectErr == nil || !strings.Contains(collectErr.Error(), "absolute path below the filesystem root") {
 				t.Errorf("root %q: CollectCKAN err = %v, want the root refused", tt.root, collectErr)
 			}
-			if got, err := getLocalResourcePath(url, tt.root); !errors.Is(err, ErrResourceUnreadable) {
-				t.Errorf("root %q: getLocalResourcePath = %q, %v; want the root refused", tt.root, got, err)
+			if got, err := localPath(url, tt.root); !errors.Is(err, ErrResourceUnreadable) {
+				t.Errorf("root %q: localPath = %q, %v; want the root refused", tt.root, got, err)
 			}
 			continue
 		}
-		if got, err := getLocalResourcePath(url, tt.root); err != nil || got != tt.want {
+		if got, err := localPath(url, tt.root); err != nil || got != tt.want {
 			t.Errorf("root %q: resolved %q, err %v; want %q", tt.root, got, err, tt.want)
 		}
 		if collectErr != nil {
@@ -422,13 +422,13 @@ func TestContainWithinRoot(t *testing.T) {
 }
 
 // TestGetLocalResourcePathContainment covers the containment guard as wired
-// into getLocalResourcePath. A normal resource id resolves to a
+// into localPath. A normal resource id resolves to a
 // cleaned path under the storage root.
 func TestGetLocalResourcePathContainment(t *testing.T) {
 	const root = "/srv/ckan/storage"
 
 	url := "https://opendata.eawag.ch/dataset/d/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md"
-	got, err := getLocalResourcePath(url, root)
+	got, err := localPath(url, root)
 	if err != nil {
 		if errors.Is(err, ErrResourceUnreadable) {
 			t.Fatalf("normal path was wrongly rejected as escaping: %v", err)

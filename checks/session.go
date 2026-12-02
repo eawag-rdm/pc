@@ -128,7 +128,7 @@ func (s *Session) scope(sc Scope) []PlanEntry {
 }
 
 // End removes the run's temp directory. Call it once every check of the run
-// has returned. It is idempotent, and safe beside RemoveScanTempDirs.
+// has returned. It is idempotent, and safe beside RemoveTempDirs.
 func (s *Session) End() {
 	if s.spool != nil {
 		s.spool.remove()

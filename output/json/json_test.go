@@ -239,7 +239,7 @@ func TestJSONEmptyArraysNotNull(t *testing.T) {
 // priority.
 func TestJSONEmptyFileLists(t *testing.T) {
 	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
-	msgs := []model.Message{{Source: file, TestName: "IsValidName", Content: "bad"}}
+	msgs := []model.Message{{Source: file, Check: "IsValidName", Content: "bad"}}
 	out, err := jsonformatter.RenderCompact(report.Build(msgs, nil, []model.File{file}, nil, nil, now))
 	if err != nil {
 		t.Fatal(err)

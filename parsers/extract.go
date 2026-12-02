@@ -113,7 +113,7 @@ func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File
 	failed := func(err error) ([][]byte, Reservation, []model.Cause, bool) {
 		s := ooxmlSkip(err, limits)
 		if s.Reason != model.ReasonOOXMLDeclared {
-			logger.FileWarningOf(file, "Error reading %s file '%s': %v", kind, file.Path, err)
+			logger.WarnFile(file, "Error reading %s file '%s': %v", kind, file.Path, err)
 		}
 		return nil, Reservation{}, []model.Cause{s}, true
 	}
@@ -194,7 +194,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		Timeout:      defaultPDFTimeout,
 	}
 	readAck := func(err error) []model.Cause {
-		logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
+		logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)
 		return []model.Cause{{Reason: model.ReasonUnreadable, Transient: IsTransientReadError(err)}}
 	}
 
@@ -257,9 +257,9 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		}
 		switch s.Reason {
 		case model.ReasonPDFEngine:
-			logger.FileWarningOf(file, "PDF engine unavailable: %v", err)
+			logger.WarnFile(file, "PDF engine unavailable: %v", err)
 		case model.ReasonPDFUnparsable:
-			logger.FileWarningOf(file, "Error reading PDF '%s': %v", file.Path, err)
+			logger.WarnFile(file, "Error reading PDF '%s': %v", file.Path, err)
 		}
 		return nil, Reservation{}, []model.Cause{s}, true
 	}

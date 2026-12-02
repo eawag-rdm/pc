@@ -326,10 +326,10 @@ func TestPackageReadme(t *testing.T) {
 	})
 
 	t.Run("CKAN resource is top level", func(t *testing.T) {
-		// A file built by ToFileWithDisplay, as the CKAN collector does, has the
+		// A file built by NewNamedFile, as the CKAN collector does, has the
 		// resource name as RelPath and so counts as top level.
-		readme := model.ToFileWithDisplay(otherTopPath, "readme.txt", "readme.txt", 0, "", "")
-		data := model.ToFileWithDisplay(filepath.Join(dir, "data.csv"), "data.csv", "data.csv", 0, "", "")
+		readme := model.NewNamedFile(otherTopPath, "readme.txt", "readme.txt", 0, "", "")
+		data := model.NewNamedFile(filepath.Join(dir, "data.csv"), "data.csv", "data.csv", 0, "", "")
 		repo := model.Repository{Files: []model.File{readme, data}}
 		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); msgs != nil {
 			t.Errorf("a CKAN readme resource satisfies HasReadme, got %+v", msgs)

@@ -115,13 +115,13 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 	msgs := runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), repo.Files)
 	toc := 0
 	for _, m := range msgs {
-		if m.TestName == "ReadMeContainsTOC" {
+		if m.Check == "ReadMeContainsTOC" {
 			toc++
 			if !strings.Contains(m.Content, "data.csv") {
 				t.Errorf("the TOC rule must report the file missing from the readme: %q", m.Content)
 			}
 		}
-		if m.TestName == "HasReadme" {
+		if m.Check == "HasReadme" {
 			t.Errorf("myreadme.md is the configured readme, so HasReadme must stay silent: %q", m.Content)
 		}
 	}
@@ -149,7 +149,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	report := func(plan *Plan) map[string]string {
 		out := map[string]string{}
 		for _, m := range runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), files) {
-			out[m.TestName] = m.Content
+			out[m.Check] = m.Content
 		}
 		return out
 	}
@@ -184,7 +184,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 	for _, name := range []string{"data.zip", "data.tar", "data.7z", "data.tar.gz", "data.gz", "data.txt"} {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte("password"))
-		files = append(files, model.ToFile(path, name, -1, ""))
+		files = append(files, model.NewFile(path, name, -1, ""))
 	}
 
 	cfg := planConfig([]config.RuleSpec{{
@@ -212,7 +212,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		if !ok {
 			t.Fatalf("skip acknowledgement without a file source: %+v", m)
 		}
-		if m.Content == corruptListAck && (m.TestName != "" || m.Transient) {
+		if m.Content == corruptListAck && (m.Check != "" || m.Transient) {
 			t.Errorf("%s: a corrupt archive's name-list ack is a cached skip without a check: %+v", src.Name, m)
 		}
 		acknowledged[src.Name] = append(acknowledged[src.Name], m.Content)
@@ -259,7 +259,7 @@ func tarGzFixture(t *testing.T) model.File {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
 	testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
-	return model.ToFile(path, "data.tar.gz", -1, "")
+	return model.NewFile(path, "data.tar.gz", -1, "")
 }
 
 // TestOverCapTarGzRefusedByBothArchivePasses: a .tar.gz over maxSizeTarGz is
@@ -305,7 +305,7 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 		if m.Kind == model.Finding {
 			t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", m)
 		}
-		notes = append(notes, m.TestName+": "+m.Content)
+		notes = append(notes, m.Check+": "+m.Content)
 	}
 	if !slices.Equal(notes, want) {
 		t.Errorf("acknowledgements are\n %q\nwant %q", notes, want)
@@ -320,11 +320,11 @@ func TestArchiveTotals(t *testing.T) {
 	file := func(name string, size int) model.File {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, bytes.Repeat([]byte("x"), size))
-		return model.ToFile(path, name, -1, "")
+		return model.NewFile(path, name, -1, "")
 	}
 	// c.zip is listed first but sorts after a and b; d.zip still fits after it.
 	files := []model.File{file("c.zip", 6), file("a.zip", 6), file("b.zip", 3), file("d.zip", 1), file("e.7z", 6),
-		file("f.tar.gz", 11), file("g.tar", 4), file("big.txt", 20), model.ToFile(filepath.Join(dir, "gone.zip"), "gone.zip", 0, "")}
+		file("f.tar.gz", 11), file("g.tar", 4), file("big.txt", 20), model.NewFile(filepath.Join(dir, "gone.zip"), "gone.zip", 0, "")}
 	lim := config.Limits{MaxSizeZip: 10, MaxSize7z: 5, MaxSizeTar: 3, MaxSizeTarGz: 10}
 	plan := compilePlan(t, fusedWalkConfig())
 	list, members := plan.scope(ScopeArchiveFileList), plan.scope(ScopeArchiveMember)
@@ -332,7 +332,7 @@ func TestArchiveTotals(t *testing.T) {
 		var got []string
 		for _, n := range notes {
 			src := n.Source.(model.File)
-			if !refused[src.Path] || n.TestName != "" {
+			if !refused[src.Path] || n.Check != "" {
 				t.Errorf("note %+v does not match the verdicts %v", n, refused)
 			}
 			got = append(got, src.Name+": "+n.Content)
@@ -418,7 +418,7 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 			continue
 		}
 		if src.Name == tarGzMember {
-			found[m.TestName]++
+			found[m.Check]++
 		}
 	}
 	// The whitespace in the member name is a file-list finding, the keyword in
@@ -466,7 +466,7 @@ func tarGzTree(t *testing.T, dirs, members int) model.File {
 			t.Fatalf("close tar.gz: %v", err)
 		}
 	}
-	return model.ToFile(path, "tree.tar.gz", -1, "")
+	return model.NewFile(path, "tree.tar.gz", -1, "")
 }
 
 // TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar: a tar.gz walk the
@@ -492,8 +492,8 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 		}
 		switch {
 		case m.Kind != model.Finding && src.Name == archive.Name:
-			notes = append(notes, m.TestName+": "+m.Content)
-		case m.TestName == "HasNoWhiteSpace":
+			notes = append(notes, m.Check+": "+m.Content)
+		case m.Check == "HasNoWhiteSpace":
 			names++
 		}
 	}
@@ -554,9 +554,9 @@ func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 		switch {
 		case m.Kind != model.Finding && src.Name == archive.Name:
 			skips = append(skips, m)
-		case m.TestName == "IsFreeOfKeywords" && src.ArchiveName != "":
+		case m.Check == "IsFreeOfKeywords" && src.ArchiveName != "":
 			content++
-		case m.TestName == "HasNoWhiteSpace":
+		case m.Check == "HasNoWhiteSpace":
 			names++
 		}
 	}
@@ -615,7 +615,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			archive := model.ToFile(path, tt.name, -1, "")
+			archive := model.NewFile(path, tt.name, -1, "")
 
 			cfg := fusedWalkConfig()
 			plan := compilePlan(t, cfg)
@@ -637,10 +637,10 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 				if m.Transient == tt.corrupt {
 					t.Errorf("Transient = %v, want %v (only a read failure stays uncached): %+v", m.Transient, !tt.corrupt, m)
 				}
-				if m.Content != wantContent[m.TestName] {
-					t.Errorf("%s ack = %q, want %q", m.TestName, m.Content, wantContent[m.TestName])
+				if m.Content != wantContent[m.Check] {
+					t.Errorf("%s ack = %q, want %q", m.Check, m.Content, wantContent[m.Check])
 				}
-				acks[m.TestName]++
+				acks[m.Check]++
 			}
 			if acks["IsFreeOfKeywords"] != tt.wantAcks || acks[""] != tt.wantAcks || len(acks) > 2 {
 				t.Errorf("want %d content and %d name-list ack, got %v", tt.wantAcks, tt.wantAcks, acks)
@@ -652,7 +652,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 // TestMissingBareGzipAcknowledgedOnce: a .gz the archive pass does not handle is
 // acknowledged by the file-scope content scan alone, not once per pass.
 func TestMissingBareGzipAcknowledgedOnce(t *testing.T) {
-	archive := model.ToFile(filepath.Join(t.TempDir(), "data.csv.gz"), "data.csv.gz", -1, "")
+	archive := model.NewFile(filepath.Join(t.TempDir(), "data.csv.gz"), "data.csv.gz", -1, "")
 
 	messages, _ := runPipeline(t, fusedWalkConfig(), []model.File{archive})
 
@@ -690,7 +690,7 @@ func TestBareGzipIsNoArchiveForTheArchivePasses(t *testing.T) {
 	cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "member-names", Check: "HasOnlyASCII", Scope: []string{"archive-file-list"}, Enabled: true})
 	plan := compilePlan(t, cfg)
 
-	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{model.ToFile(path, "data.csv.gz", -1, "")}, nil)
+	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{model.NewFile(path, "data.csv.gz", -1, "")}, nil)
 
 	for _, d := range diags {
 		if strings.Contains(d.Message, "archive") {
@@ -716,7 +716,7 @@ func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
 	// The refused archive leaves the scope unexercised: no verdict on its rules.
 	assertRuleDiags(t, run(tarGzFixture(t)), model.DiagWarning, 0, "list-dead")
 	// A zip over its total is still listed - and the very same rule is then reported dead.
-	zip := model.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "data.zip", -1, "")
+	zip := model.NewFile(buildNamedZip(t, []string{"alpha.txt"}), "data.zip", -1, "")
 	assertRuleDiags(t, run(zip), model.DiagWarning, 1, "list-dead")
 }
 
@@ -727,7 +727,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 	// The PDF list classifies by name, so the member only has to be NAMED like a
 	// PDF - buildNamedZip's one-byte bodies are what it holds.
 	const member = "inner.pdf"
-	archive := model.ToFile(buildNamedZip(t, []string{member}), "bundle.zip", -1, "")
+	archive := model.NewFile(buildNamedZip(t, []string{member}), "bundle.zip", -1, "")
 
 	// The checks that read an archive's member NAMES: switching all of them off
 	// is what empties the file-list scope, one of them back on is what fills it.

@@ -17,7 +17,7 @@ import (
 // anchoredChecks must each be DECLARED or the load fails: these checks'
 // parameters are load-bearing enough that a config silent about them is a
 // mistake, not a default. Every other check synthesizes a default rule.
-var anchoredChecks = []string{"IsFreeOfKeywords", "IsValidName", "HasReadme"}
+var anchoredChecks = []string{FreeOfKeywords, ValidName, Readme}
 
 // AnchoredChecks returns, as a copy, the checks that must be explicitly
 // configured for a config to load.
@@ -48,7 +48,7 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 			// "What counts as the readme" must have exactly one definition; a
 			// second HasReadme rule would declare a second one, switched off
 			// today or not.
-			if def.Name == "HasReadme" && len(rules) > 1 {
+			if def.Name == Readme && len(rules) > 1 {
 				errs = append(errs, fmt.Errorf("check %q allows exactly one rule (it defines what counts as the readme), got %d", def.Name, len(rules)))
 			}
 			// The refused rules are assembled anyway, so their other faults are
@@ -67,7 +67,7 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 		case slices.Contains(anchoredChecks, def.Name):
 			errs = append(errs, fmt.Errorf("check %q is not configured: declare a [[rule]] for it", def.Name))
 		default:
-			if def.Name == "ReadMeContainsTOC" {
+			if def.Name == ReadmeTOC {
 				tocSynthesized = true
 			}
 			specs = append(specs, defaultRuleSpec(def.Name))
@@ -300,7 +300,7 @@ func shareReadmeNames(specs []config.RuleSpec, tocSynthesized bool) []error {
 	readme := electReadme(specs)
 	for i := range specs {
 		spec := &specs[i]
-		if spec.Check != "ReadMeContainsTOC" {
+		if spec.Check != ReadmeTOC {
 			continue
 		}
 		if len(spec.Params) > 0 {
@@ -325,7 +325,7 @@ func electReadme(specs []config.RuleSpec) *config.RuleSpec {
 	var readme *config.RuleSpec
 	declared := 0
 	for i := range specs {
-		if specs[i].Check != "HasReadme" {
+		if specs[i].Check != Readme {
 			continue
 		}
 		declared++
@@ -342,7 +342,7 @@ func electReadme(specs []config.RuleSpec) *config.RuleSpec {
 // defaultRuleSpec synthesizes the default rule of a check no config names,
 // under a name outside the operator's namespace.
 func defaultRuleSpec(name string) config.RuleSpec {
-	return config.RuleSpec{Name: config.DefaultRulePrefix + name, Check: name, Enabled: name != "IsFreeOfSecrets" && name != "IsNotPublisherPDF"}
+	return config.RuleSpec{Name: config.DefaultRulePrefix + name, Check: name, Enabled: name != FreeOfSecrets && name != NotPublisherPDF}
 }
 
 // ruleSelectors is one rule's compiled filters for one scope: the dispatch

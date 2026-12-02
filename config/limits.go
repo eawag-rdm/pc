@@ -89,7 +89,7 @@ func (l Limits) validateMemory(secrets bool) error {
 
 func secretsEnabled(rules []RuleSpec) bool {
 	for _, r := range rules {
-		if r.Enabled && r.Check == "IsFreeOfSecrets" {
+		if r.Enabled && r.Check == SecretsCheck {
 			return true
 		}
 	}

@@ -345,15 +345,15 @@ func addNote(skipped, incomplete *[]Note, m *model.Message) {
 	if m.Kind == model.Warning {
 		to = incomplete
 	}
-	*to = append(*to, Note{Type: m.Type(), Check: m.TestName, Reason: m.Content})
+	*to = append(*to, Note{Type: m.Type(), Check: m.Check, Reason: m.Content})
 }
 
 // checkName is m's check, "Unknown" when it has none.
 func checkName(m *model.Message) string {
-	if m.TestName == "" {
+	if m.Check == "" {
 		return "Unknown"
 	}
-	return m.TestName
+	return m.Check
 }
 
 // finding is m as a Finding. Its Rules is a copy: the message's slice belongs
@@ -425,7 +425,7 @@ func (b *builder) locate(f model.File) (p place, name, rel, arch string) {
 	p.abs = f.Path
 	if f.ArchiveName == "" {
 		p.top, p.topFold = f.RelPath, strings.ToLower(f.RelPath)
-		return p, relative(f.GetDisplayName()), relative(f.RelPath), ""
+		return p, relative(f.Label()), relative(f.RelPath), ""
 	}
 	a := b.archive(f)
 	p.top, p.topFold = a.rel, a.fold

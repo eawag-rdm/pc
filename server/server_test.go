@@ -635,10 +635,10 @@ func fixturePlan(f testkit.Fixture) *checks.Plan {
 		if _, isMeta := m.Source.(*model.Entity); isMeta {
 			continue
 		}
-		if _, seen := byCheck[m.TestName]; !seen {
-			order = append(order, m.TestName)
+		if _, seen := byCheck[m.Check]; !seen {
+			order = append(order, m.Check)
 		}
-		byCheck[m.TestName] = append(byCheck[m.TestName], m)
+		byCheck[m.Check] = append(byCheck[m.Check], m)
 	}
 	var entries []checks.PlanEntry
 	for i, name := range order {
@@ -653,9 +653,9 @@ func fixturePlan(f testkit.Fixture) *checks.Plan {
 						// The logger carries only warnings; the response
 						// does not show the level.
 						if d.File != nil {
-							batch.Logger().FileWarningOf(*d.File, "%s", d.Message)
+							batch.Logger().WarnFile(*d.File, "%s", d.Message)
 						} else {
-							batch.Logger().Warning("%s", d.Message)
+							batch.Logger().Warn("%s", d.Message)
 						}
 					}
 				}

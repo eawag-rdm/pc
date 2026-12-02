@@ -5,8 +5,8 @@ import "github.com/eawag-rdm/pc/sources"
 // FromCKAN maps a CKAN package_show result to one "package" entity plus one
 // "resource" entity per resource, with the Eawag publication checks
 // registered against them.
-func FromCKAN(p *sources.Package) *CKANMetadata {
-	m := &CKANMetadata{}
+func FromCKAN(p *sources.Package) *Package {
+	m := &Package{}
 
 	pkg := m.Entity("package", p.Name.Text())
 	pkg.Field("title", one(p.Title.Text()), Required(), titleFormat())

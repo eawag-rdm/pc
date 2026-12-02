@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-func TestArchiveNameCollectorAtCapKeepsNames(t *testing.T) {
+func TestMemberListAtCapKeepsNames(t *testing.T) {
 	// The cap is what the archive may hold, not one less: an archive with
 	// exactly max members keeps its list.
-	c := NewArchiveNameCollector(3)
+	c := NewMemberList(3)
 	c.BeginFill()
 	noted := []File{{Name: "test/"}, {Name: "test/file2"}, {Name: "test/file1.txt", Size: 6}}
 	for _, f := range noted {
@@ -25,10 +25,10 @@ func TestArchiveNameCollectorAtCapKeepsNames(t *testing.T) {
 	}
 }
 
-func TestArchiveNameCollectorCapKeepsFirstNames(t *testing.T) {
+func TestMemberListCapKeepsFirstNames(t *testing.T) {
 	// The third Note busts a cap of two: the first two stay, nothing later is
 	// kept, and the list is truncated, never complete.
-	c := NewArchiveNameCollector(2)
+	c := NewMemberList(2)
 	c.BeginFill()
 	c.Note(File{Name: "test/"})
 	c.Note(File{Name: "test/file2"})

@@ -23,7 +23,7 @@ const writeTimeoutMargin = 30 * time.Second
 // margin" arithmetic shared by the socket WriteTimeout and DrainTimeout, so the
 // drain-covers-WriteTimeout invariant cannot drift apart by edit.
 func paddedRequestTimeout(cfg *config.Config) time.Duration {
-	return configuredRequestTimeout(cfg) + writeTimeoutMargin
+	return requestTimeout(cfg) + writeTimeoutMargin
 }
 
 // Server wraps the HTTP server with PC functionality
@@ -61,7 +61,7 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 
 	// slog JSON handler to stdout for request/access logging. A run's
 	// diagnostics are buffered per request and reach it as scan_diagnostic
-	// records (convertScanDiagnostics).
+	// records (diagnosticSkips).
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	handler, err := newHandler(pcConfig, logger, plan, ckan)

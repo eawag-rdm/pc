@@ -119,7 +119,7 @@ func writePeakArchive(b testing.TB, dir, name string, add func(w io.Writer, body
 	if err := f.Close(); err != nil {
 		b.Fatal(err)
 	}
-	return []model.File{model.ToFile(path, "", -1, "")}
+	return []model.File{model.NewFile(path, "", -1, "")}
 }
 
 // writePeakZipOf writes the workload's files from up to to as one zip.
@@ -204,7 +204,7 @@ func TestSecretsExtractionUsesPool(t *testing.T) {
 // TestPoolReachesEveryWalk: a run's pool reaches the keyword walk and the
 // secrets scan's own walk (secrets alone): each words the member's pool note.
 func TestPoolReachesEveryWalk(t *testing.T) {
-	zip := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t, testkit.Member{"m.txt", strings.Repeat("x", 1000)})), "", -1, "")
+	zip := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t, testkit.Member{"m.txt", strings.Repeat("x", 1000)})), "", -1, "")
 	for _, keywords := range []bool{true, false} {
 		cfg := batchConfig(keywords, config.RuleSpec{Name: "one"})
 		cfg.General.MaxMemory = 4000 // a 3000-byte pool beside the secrets spool; the member needs 4000
@@ -225,9 +225,9 @@ func poolPackage(t *testing.T) []model.File {
 	var members []testkit.Member
 	for i := range 6 {
 		members = append(members, testkit.Member{fmt.Sprintf("p%d.pdf", i), string(testkit.PDF(fmt.Sprintf("token SECRET %d", i)))})
-		files = append(files, model.ToFile(testkit.WriteFile(t, filepath.Join(dir, fmt.Sprintf("top%d.pdf", i)), testkit.PDF("token here")), "", -1, ""))
+		files = append(files, model.NewFile(testkit.WriteFile(t, filepath.Join(dir, fmt.Sprintf("top%d.pdf", i)), testkit.PDF("token here")), "", -1, ""))
 	}
-	return append(files, model.ToFile(testkit.WriteFile(t, filepath.Join(dir, "docs.zip"), testkit.Zip(t, members...)), "", -1, ""))
+	return append(files, model.NewFile(testkit.WriteFile(t, filepath.Join(dir, "docs.zip"), testkit.Zip(t, members...)), "", -1, ""))
 }
 
 // TestPoolResultsDoNotDependOnCores: one package at maxMemory 64 MiB gives the

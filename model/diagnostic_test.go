@@ -14,8 +14,8 @@ func TestLogger_ConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			logger.Warning("Warning from %d", id)
-			logger.FileWarningOf(File{Name: "a.txt"}, "File warning from %d", id)
+			logger.Warn("Warning from %d", id)
+			logger.WarnFile(File{Name: "a.txt"}, "File warning from %d", id)
 		}(i)
 	}
 
@@ -27,24 +27,24 @@ func TestLogger_ConcurrentAccess(t *testing.T) {
 	}
 }
 
-// TestFileWarning_SubjectTagging asserts FileWarningOf buffers the same
-// message text as Warning but tagged with a subject, and that a plain
-// Warning stays subject-less (the omitempty JSON contract).
-func TestFileWarning_SubjectTagging(t *testing.T) {
+// TestWarnFile_SubjectTagging asserts WarnFile buffers the same
+// message text as Warn but tagged with a subject, and that a plain
+// Warn stays subject-less (the omitempty JSON contract).
+func TestWarnFile_SubjectTagging(t *testing.T) {
 	logger := &Logger{}
 
-	logger.FileWarningOf(File{Path: "/some/path", Name: "data.csv"}, "Error reading file '%s': %v", "/some/path", "boom")
-	logger.Warning("plain warning")
+	logger.WarnFile(File{Path: "/some/path", Name: "data.csv"}, "Error reading file '%s': %v", "/some/path", "boom")
+	logger.Warn("plain warning")
 
 	msgs := logger.Drain()
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(msgs))
 	}
 	if msgs[0].Subject != "data.csv" || msgs[0].Level != "warning" || msgs[0].Message != "Error reading file '/some/path': boom" {
-		t.Errorf("FileWarningOf mis-buffered: %+v", msgs[0])
+		t.Errorf("WarnFile mis-buffered: %+v", msgs[0])
 	}
 	if msgs[1].Subject != "" {
-		t.Errorf("plain Warning must stay subject-less: %+v", msgs[1])
+		t.Errorf("plain Warn must stay subject-less: %+v", msgs[1])
 	}
 }
 
@@ -53,7 +53,7 @@ func TestFileWarning_SubjectTagging(t *testing.T) {
 // cannot re-report the same diagnostic into another run's results.
 func TestDrain_TakesAndClearsAtomically(t *testing.T) {
 	logger := &Logger{}
-	logger.Warning("first run")
+	logger.Warn("first run")
 
 	drained := logger.Drain()
 	if len(drained) != 1 || drained[0].Message != "first run" {
@@ -66,7 +66,7 @@ func TestDrain_TakesAndClearsAtomically(t *testing.T) {
 		t.Errorf("second Drain re-reported %v", again)
 	}
 
-	logger.Warning("second run")
+	logger.Warn("second run")
 	if got := logger.Drain(); len(got) != 1 || got[0].Message != "second run" {
 		t.Errorf("buffer did not restart cleanly, got %v", got)
 	}
@@ -75,15 +75,15 @@ func TestDrain_TakesAndClearsAtomically(t *testing.T) {
 	}
 }
 
-// TestFileWarningOf_CarriesFile asserts FileWarningOf tags the display name
+// TestWarnFile_CarriesFile asserts WarnFile tags the display name
 // as the subject and carries a copy of the File without its MemberNames.
-func TestFileWarningOf_CarriesFile(t *testing.T) {
+func TestWarnFile_CarriesFile(t *testing.T) {
 	logger := &Logger{}
 	file := File{Path: "/scan/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
 	withNames := file
-	withNames.MemberNames = NewArchiveNameCollector(1)
+	withNames.MemberNames = NewMemberList(1)
 
-	logger.FileWarningOf(withNames, "Error reading file '%s'", file.Path)
+	logger.WarnFile(withNames, "Error reading file '%s'", file.Path)
 
 	msgs := logger.Drain()
 	if len(msgs) != 1 {

@@ -233,9 +233,7 @@ func TestDetailsNeedASelection(t *testing.T) {
 func TestSummaryKeys(t *testing.T) {
 	app := newTestApp(buildReport([]model.Message{found(localFile("a[b].txt"), "IsValidName", "bad name")}))
 	app.SetLocation("/scan")
-	app.SetSummaryIntroText("Intro.")
-	app.SetSummaryMaxIssuesBeforeTruncation(5)
-	app.SetSummaryMinGroupSizeForTruncation(3)
+	app.SetSummary("Intro.", 5, 3)
 	var copied string
 	app.copy = func(text string) (string, string) {
 		copied = text
@@ -506,7 +504,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	msgs := []model.Message{
 		found(member, "IsValidName", taggedName, taggedName),
 		skipped(member, "IsValidName", taggedName),
-		{Content: taggedName, Source: &model.Entity{Kind: taggedName, Name: taggedName}, TestName: "IsValidName"},
+		{Content: taggedName, Source: &model.Entity{Kind: taggedName, Name: taggedName}, Check: "IsValidName"},
 	}
 	diags := []model.Diagnostic{
 		{Level: model.DiagError, Message: taggedName, Timestamp: testStamp},
@@ -634,18 +632,18 @@ func TestFlow(t *testing.T) {
 		width int
 		want  string
 	}{
-		{80, "[red]one[-] two [::b]three[::-] a-part-wider-than-the-line four"},
-		{13, "[red]one[-] two [::b]three[::-]\na-part-wider-than-the-line\nfour"},
-		{12, "[red]one[-] two\n[::b]three[::-]\na-part-wider-than-the-line\nfour"},
+		{80, "[red]one[-]  two  [::b]three[::-]  a-part-wider-than-the-line  four"},
+		{15, "[red]one[-]  two  [::b]three[::-]\na-part-wider-than-the-line\nfour"},
+		{14, "[red]one[-]  two\n[::b]three[::-]\na-part-wider-than-the-line\nfour"},
 		{0, "[red]one[-]\ntwo\n[::b]three[::-]\na-part-wider-than-the-line\nfour"},
 	}
 	for _, tt := range tests {
-		got, n := flow(parts, " ", tt.width)
+		got, n := flow(parts, tt.width)
 		if got != tt.want || n != strings.Count(tt.want, "\n")+1 {
 			t.Errorf("flow at width %d = %q in %d lines, want %q", tt.width, got, n, tt.want)
 		}
 	}
-	if got, n := flow(nil, " ", 10); got != "" || n != 1 {
+	if got, n := flow(nil, 10); got != "" || n != 1 {
 		t.Errorf("flow of nothing = %q in %d lines", got, n)
 	}
 }
@@ -911,11 +909,11 @@ func memberOf(archive model.File, inner string) model.File {
 }
 
 func found(src model.Source, check, msg string, rules ...string) model.Message {
-	return model.Message{Content: msg, Source: src, TestName: check, Rules: rules}
+	return model.Message{Content: msg, Source: src, Check: check, Rules: rules}
 }
 
 func skipped(src model.Source, check, reason string) model.Message {
-	return model.Message{Kind: model.Skip, Content: reason, Source: src, TestName: check}
+	return model.Message{Kind: model.Skip, Content: reason, Source: src, Check: check}
 }
 
 // buildReport is the report of msgs. The collected files are the top-level

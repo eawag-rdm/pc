@@ -67,13 +67,13 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 		t.Fatalf("compile: %v", err)
 	}
 	files := []model.File{
-		model.ToFile(plain, "", -1, ""),
-		model.ToFile(archive, "", -1, ""),
+		model.NewFile(plain, "", -1, ""),
+		model.NewFile(archive, "", -1, ""),
 	}
 	return lifetimeRun{tmp: tmp, cfg: cfg, plan: plan, files: files}
 }
 
-func (r lifetimeRun) run(ctx context.Context, progress checks.ProgressCallback) []model.Message {
+func (r lifetimeRun) run(ctx context.Context, progress checks.ProgressFunc) []model.Message {
 	return checks.Run(ctx, &model.Logger{}, r.plan, r.files, nil, progress).Messages
 }
 
@@ -194,7 +194,7 @@ func countedRun(t *testing.T, secretsRules int) (extractions, walks int64) {
 	r := newLifetimeRun(t, secretsRules, nil)
 	docx := filepath.Join(t.TempDir(), "notes.docx")
 	testkit.WriteZip(t, docx, testkit.Member{"word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`})
-	r.files = []model.File{model.ToFile(docx, "", -1, ""), r.files[1]}
+	r.files = []model.File{model.NewFile(docx, "", -1, ""), r.files[1]}
 	var sess *checks.Session
 	checks.OnBeginForTest(r.plan, func(s *checks.Session) { sess = s })
 	r.run(context.Background(), nil)
@@ -230,7 +230,7 @@ func sharedFiles(t *testing.T) []model.File {
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
 		testkit.WriteFile(t, p, data)
-		files = append(files, model.ToFile(p, "", -1, ""))
+		files = append(files, model.NewFile(p, "", -1, ""))
 	}
 	write("notes.docx", docx)
 	write("broken.docx", testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument}, testkit.Member{"word/document.xml", sharedDocument}))
@@ -325,7 +325,7 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	}
 	res.extractions, res.walks = sess.CountsForTest()
 	for _, m := range messages {
-		switch m.TestName {
+		switch m.Check {
 		case "IsFreeOfKeywords":
 			res.keywords = append(res.keywords, render(m))
 		case "IsFreeOfSecrets":
@@ -490,7 +490,7 @@ func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 		write := func(name string, data []byte) {
 			path := filepath.Join(dir, name)
 			testkit.WriteFile(t, path, data)
-			files = append(files, model.ToFile(path, "", -1, ""))
+			files = append(files, model.NewFile(path, "", -1, ""))
 		}
 		write(p+".txt", []byte("token = abc\n"))
 		write(p+".docx", docx)
@@ -547,7 +547,7 @@ func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 	}
 	got := map[string][]string{}
 	for _, m := range messages {
-		if m.TestName != "IsFreeOfSecrets" {
+		if m.Check != "IsFreeOfSecrets" {
 			continue
 		}
 		src := "repository"

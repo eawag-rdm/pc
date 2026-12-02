@@ -73,7 +73,7 @@ func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *B
 		defer windows.Put(buf) // every finding copies what it keeps
 		var err error
 		if ends, err = readEnds(file.Path, *buf); err != nil {
-			batch.logger.FileWarningOf(file, "IsNotPublisherPDF: cannot read '%s': %v", file.Path, err)
+			batch.logger.WarnFile(file, "IsNotPublisherPDF: cannot read '%s': %v", file.Path, err)
 		}
 		// 1028 mirrors pdfMagicWindow in parsers/pdf.go: "%PDF" at any offset up to 1024.
 		if len(ends) > 0 && !bytes.Contains(ends[0][:min(len(ends[0]), 1028)], pdfHeader) {

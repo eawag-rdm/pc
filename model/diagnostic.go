@@ -30,20 +30,20 @@ func (l *Logger) log(level DiagLevel, subject string, file *File, format string,
 	l.mu.Unlock()
 }
 
-// Warning buffers a warning.
-func (l *Logger) Warning(format string, args ...interface{}) {
+// Warn buffers a warning.
+func (l *Logger) Warn(format string, args ...interface{}) {
 	l.log(DiagWarning, "", nil, format, args...)
 }
 
-// FileWarningOf is Warning about one file: the subject is its display name
+// WarnFile is Warn about one file: the subject is its display name
 // (never a path), and the diagnostic carries the File, so the server can
 // acknowledge that file and two files of one name stay two.
-func (l *Logger) FileWarningOf(file File, format string, args ...interface{}) {
+func (l *Logger) WarnFile(file File, format string, args ...interface{}) {
 	l.Log(DiagWarning, &file, format, args...)
 }
 
 // Log buffers a message at level. file is the file it is about, kept as
-// FileWarningOf keeps it, or nil for a run-wide message.
+// WarnFile keeps it, or nil for a run-wide message.
 func (l *Logger) Log(level DiagLevel, file *File, format string, args ...interface{}) {
 	if file == nil {
 		l.log(level, "", nil, format, args...)
@@ -51,7 +51,7 @@ func (l *Logger) Log(level DiagLevel, file *File, format string, args ...interfa
 	}
 	f := *file
 	f.MemberNames = nil
-	l.log(level, f.GetDisplayName(), &f, format, args...)
+	l.log(level, f.Label(), &f, format, args...)
 }
 
 // Drain takes the captured messages and clears the buffer in one critical

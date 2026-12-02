@@ -136,7 +136,7 @@ func main() {
 	var (
 		files          []model.File
 		filesErr       error
-		metadataResult *metadata.CKANMetadata
+		metadataResult *metadata.Package
 		// scanLog holds the run's diagnostics, from the collectors on;
 		// checks.Run drains it into the result.
 		scanLog = &model.Logger{}
@@ -154,7 +154,7 @@ func main() {
 		if depth != nil {
 			generalConfig.Local.MaxFolderDepth = *depth
 		}
-		files, filesErr = sources.LocalCollector(*folder_or_url, generalConfig.Local, plan.JunkFolder, scanLog)
+		files, filesErr = sources.CollectLocal(*folder_or_url, generalConfig.Local, plan.JunkFolder, scanLog)
 		if filesErr != nil {
 			outputError("collector_error", filesErr.Error())
 			os.Exit(1)
@@ -218,9 +218,8 @@ func main() {
 		// TUI mode (default behavior)
 		app := tui.NewScanningApp()
 		app.SetLocation(*folder_or_url)
-		app.SetSummaryIntroText(generalConfig.General.SummaryIntroText)
-		app.SetSummaryMaxIssuesBeforeTruncation(generalConfig.General.SummaryMaxIssuesBeforeTruncation)
-		app.SetSummaryMinGroupSizeForTruncation(generalConfig.General.SummaryMinGroupSizeForTruncation)
+		g := generalConfig.General
+		app.SetSummary(g.SummaryIntroText, g.SummaryMaxIssuesBeforeTruncation, g.SummaryMinGroupSizeForTruncation)
 
 		// A signal closes the viewer; the exit below then abandons the scan.
 		go func() {
@@ -333,9 +332,7 @@ func main() {
 		if *jsonOutput {
 			fmt.Println(string(doc))
 		} else if *plainOutput {
-			plainFormatter := plainformatter.New()
-			plainResult := plainFormatter.FormatResults(*folder_or_url, rep)
-			fmt.Print(plainResult)
+			fmt.Print(plainformatter.Render(*folder_or_url, rep))
 		}
 		// If only --no-tui (with or without file outputs), no stdout output
 	}
@@ -391,7 +388,7 @@ func scanContext(exit func(int)) (ctx context.Context, stop context.CancelFunc) 
 // never happen.
 func abandonScan(cancel context.CancelFunc) {
 	cancel()
-	checks.RemoveScanTempDirs()
+	checks.RemoveTempDirs()
 }
 
 // scanOutcome reports, without waiting, how the TUI scan ended: nil when it
@@ -421,13 +418,13 @@ func fileOutputs(htmlPath, jsonPath, plainPath, location string) []fileOutput {
 	var outputs []fileOutput
 	for _, o := range []fileOutput{
 		{htmlPath, "HTML", "html_error", func(rep *report.Report, _ []byte, path string) error {
-			return htmlformatter.New().GenerateReport(rep, path)
+			return htmlformatter.Write(rep, path)
 		}},
 		{jsonPath, "JSON", "json_error", func(_ *report.Report, doc []byte, path string) error {
 			return writeFile(path, append(doc, '\n'))
 		}},
 		{plainPath, "plain text", "plain_error", func(rep *report.Report, _ []byte, path string) error {
-			return writeFile(path, []byte(plainformatter.New().FormatResults(location, rep)))
+			return writeFile(path, []byte(plainformatter.Render(location, rep)))
 		}},
 	} {
 		if o.path != "" {

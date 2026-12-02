@@ -43,7 +43,7 @@ func TestNewFile(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := ToFile(tt.fpath, tt.name, tt.size, tt.suffix)
+		got := NewFile(tt.fpath, tt.name, tt.size, tt.suffix)
 		if got.Path != tt.want.Path || got.Name != tt.want.Name || got.Size != tt.want.Size || got.Suffix != tt.want.Suffix || got.IsArchive != tt.want.IsArchive {
 			t.Errorf("newFile(%q, %q, %d, %q) = %+v; want %+v", tt.fpath, tt.name, tt.size, tt.suffix, got, tt.want)
 		}

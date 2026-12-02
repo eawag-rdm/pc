@@ -373,7 +373,7 @@ func (p *pdfWorkerPool) retire(w *pdfWorker) {
 // a race report inside the child would leave no trace anywhere.
 func (p *pdfWorkerPool) discard(w *pdfWorker, cause string, logger *model.Logger) {
 	w.kill()
-	logger.Warning("PDF worker %s%s", cause, w.epitaph())
+	logger.Warn("PDF worker %s%s", cause, w.epitaph())
 	p.spawn <- struct{}{}
 }
 
@@ -598,7 +598,7 @@ func (w *pdfWorker) waitHello(timeout time.Duration, logger *model.Logger) error
 	// A worker that started, but not on the terms it wanted: usable, and this
 	// is the only place an operator hears what it settled for.
 	if hello.Note != "" {
-		pdfCacheNoteOnce.Do(func() { logger.Warning("PDF worker: %s", hello.Note) })
+		pdfCacheNoteOnce.Do(func() { logger.Warn("PDF worker: %s", hello.Note) })
 	}
 	return nil
 }

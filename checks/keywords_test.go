@@ -46,7 +46,7 @@ var smallLimits = config.Limits{
 func namedFile(t *testing.T, name string, data []byte) model.File {
 	t.Helper()
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), name), data)
-	return model.ToFile(path, name, -1, "")
+	return model.NewFile(path, name, -1, "")
 }
 
 func TestIsFreeOfKeywords(t *testing.T) {
@@ -316,7 +316,7 @@ func newKeywordConfig(maxFileSize, maxUnpacked int64) config.Config {
 func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.txt")
 	testkit.WriteFile(t, path, []byte("password = x\n"))
-	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0), ScopeFile, model.ToFile(path, "notes.txt", -1, ""))
+	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0), ScopeFile, model.NewFile(path, "notes.txt", -1, ""))
 	if len(msgs) != 1 || msgs[0].Kind != model.Finding {
 		t.Fatalf("want one finding and no skip, got %+v", msgs)
 	}
@@ -330,7 +330,7 @@ func TestTopLevelGatesAtTheLimit(t *testing.T) {
 		path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "readme.md"), body)
 		cfg := readmeTestConfig()
 		cfg.General = &config.GeneralConfig{MaxFileSize: int64(len(body)) - over}
-		keywords := runRule(t, "IsFreeOfKeywords", newKeywordConfig(int64(len(body))-over, 0), ScopeFile, model.ToFile(path, "readme.md", -1, ""))
+		keywords := runRule(t, "IsFreeOfKeywords", newKeywordConfig(int64(len(body))-over, 0), ScopeFile, model.NewFile(path, "readme.md", -1, ""))
 		toc := runRepoRule(t, "ReadMeContainsTOC", cfg, model.Repository{Files: []model.File{{Name: "readme.md", Path: path}, {Name: "file1.txt"}, {Name: "file2.txt"}}})
 		wants := map[string]string{
 			"keywords": "Content scan skipped: larger than maxFileSize (23 bytes).",
@@ -482,7 +482,7 @@ func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
 	testkit.WriteFile(t, path, []byte("password is hunter2"))
 	// Built the way the collectors build it, so the suffix decides IsArchive
 	// here exactly as it does in a real run.
-	file := model.ToFile(path, "data.zip", -1, "")
+	file := model.NewFile(path, "data.zip", -1, "")
 
 	// MaxFileSize of 1 byte forces the size-skip branch.
 	cfg := newKeywordConfig(1, 100<<20)
@@ -591,7 +591,7 @@ func TestUnreadableArchiveAtFileScope(t *testing.T) {
 		{lock("data.csv.gz"), true},
 	}
 	for _, tt := range tests {
-		file := model.ToFile(tt.path, "", 0, "")
+		file := model.NewFile(tt.path, "", 0, "")
 		msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 		if !tt.wantAck {
 			if len(msgs) != 0 {
@@ -908,7 +908,7 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 func memberZip(t *testing.T, members ...testkit.Member) model.File {
 	t.Helper()
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "bundle.zip"), members...)
-	return model.ToFile(path, "bundle.zip", -1, "")
+	return model.NewFile(path, "bundle.zip", -1, "")
 }
 
 // memberKeywordConfig is the config the two archive-member cases below share:
@@ -1037,7 +1037,7 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 	// in every archive format.
 	for _, format := range []string{"zip", "tar", "tar.gz"} {
 		t.Run(format, func(t *testing.T) {
-			archive := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format),
+			archive := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format),
 				testkit.Archive(t, format, testkit.Member{"dir/blob.bin", string(data)})), "a."+format, -1, "")
 			messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
 			if len(messages) != 1 || messages[0].Kind == model.Finding || messages[0].Content != "Content scan skipped: binary file." {
@@ -1244,7 +1244,7 @@ func TestStreamReadsNoFurtherThanTheGatedSize(t *testing.T) {
 // after it.
 func TestMemberSkipsFollowEachRulesOwnFilter(t *testing.T) {
 	binary := "\x00\x01\x02\x00\xff\xfe"
-	archive := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t,
+	archive := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t,
 		testkit.Member{"photo.jpg", binary},
 		testkit.Member{"notes.bin", binary},
 		testkit.Member{"data.dat", binary},
@@ -1384,7 +1384,7 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 		testkit.Member{"big_a.txt", strings.Repeat("x", 4096)},
 		testkit.Member{"big_b.txt", strings.Repeat("y", 4096)},
 	)
-	archive := model.ToFile(path, "budget.zip", -1, "")
+	archive := model.NewFile(path, "budget.zip", -1, "")
 
 	// A member cap of 1KB leaves the two big members unscanned, so the iterator
 	// records one skip acknowledgement each - the per-archive budget made

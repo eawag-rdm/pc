@@ -1851,9 +1851,9 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	// Two diagnostics for the SAME file, one for another file, one subject-less.
 	// data.csv's File is named by its name alone, like a name-only diagnostic's.
 	dataCSV := model.File{Path: "data.csv", Name: "data.csv", RelPath: "data.csv"}
-	logger.FileWarningOf(dataCSV, "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
-	logger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
-	logger.Warning("CKAN request failed with status code 500")
+	logger.WarnFile(dataCSV, "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
+	logger.WarnFile(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
+	logger.Warn("CKAN request failed with status code 500")
 
 	// checks.Run hands the handler the run's WHOLE diagnostic set: the three
 	// above plus the two name-only ones below. Both classes must be split the
@@ -1867,7 +1867,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	)
 
 	h := testHandler(&config.Config{}, discardLogger())
-	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)
+	soft := h.diagnosticSkips(context.Background(), "pkg-x", diags)
 
 	if len(soft) != 3 {
 		t.Fatalf("expected 3 deduplicated soft skips, got %d: %v", len(soft), soft)
@@ -1912,7 +1912,7 @@ func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 	archive := model.File{Path: "/store/data.zip", Name: "data.zip", RelPath: "data.zip", DisplayName: "data.zip"}
 	member := model.NewMember(archive, "data.zip", 1)
 	diag := func(f model.File, msg string) model.Diagnostic {
-		return model.Diagnostic{Level: model.DiagWarning, Message: msg, Subject: f.GetDisplayName(), File: &f}
+		return model.Diagnostic{Level: model.DiagWarning, Message: msg, Subject: f.Label(), File: &f}
 	}
 	diags := []model.Diagnostic{
 		diag(notesA, "first"), diag(notesB, "second"), diag(notesA, "again"),
@@ -1920,7 +1920,7 @@ func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 	}
 
 	h := testHandler(&config.Config{}, discardLogger())
-	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)
+	soft := h.diagnosticSkips(context.Background(), "pkg-x", diags)
 
 	var got []string
 	for _, m := range soft {

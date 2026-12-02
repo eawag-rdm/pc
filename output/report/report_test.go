@@ -54,7 +54,7 @@ func top(rel string) model.File {
 }
 
 func hit(src model.File, check, msg string) model.Message {
-	return model.Message{Source: src, TestName: check, Content: msg}
+	return model.Message{Source: src, Check: check, Content: msg}
 }
 
 // TestBuildOrder: case-insensitive first, then exact; members after their
@@ -168,10 +168,10 @@ func TestBuildArchiveFallback(t *testing.T) {
 func TestBuildNotes(t *testing.T) {
 	file := top("f.txt")
 	msgs := []model.Message{
-		{Source: file, TestName: "C", Content: "z", Kind: model.Skip},
-		{Source: file, TestName: "", Content: "b", Kind: model.Skip},
-		{Source: file, TestName: "C", Content: "a", Kind: model.Skip},
-		{Source: file, TestName: "C", Content: "w", Kind: model.Warning, Subtype: model.ContentScan},
+		{Source: file, Check: "C", Content: "z", Kind: model.Skip},
+		{Source: file, Check: "", Content: "b", Kind: model.Skip},
+		{Source: file, Check: "C", Content: "a", Kind: model.Skip},
+		{Source: file, Check: "C", Content: "w", Kind: model.Warning, Subtype: model.ContentScan},
 	}
 	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
 	want := []Note{{Type: "Skipped", Reason: "b"}, {Type: "Skipped", Check: "C", Reason: "a"}, {Type: "Skipped", Check: "C", Reason: "z"}}
@@ -187,12 +187,12 @@ func TestBuildNotes(t *testing.T) {
 }
 
 // TestBuildRepositoryFile: a file named repository and the repository stay
-// apart; an empty TestName is "Unknown" as in the old JSON.
+// apart; an empty Check is "Unknown" as in the old JSON.
 func TestBuildRepositoryFile(t *testing.T) {
 	file := top("repository")
 	msgs := []model.Message{
 		hit(file, "", "file"),
-		{Source: model.Repository{}, TestName: "HasReadme", Content: "repo"},
+		{Source: model.Repository{}, Check: "HasReadme", Content: "repo"},
 	}
 	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
 	if len(r.Files) != 1 || r.Files[0].Findings[0].Check != "Unknown" || r.Files[0].Findings[0].Message != "file" {
@@ -212,7 +212,7 @@ func TestBuildNoticeNames(t *testing.T) {
 	archive := top("a/data.zip")
 	member := model.NewMember(archive, "docs/x.txt", 1)
 	diags := []model.Diagnostic{
-		{Level: model.DiagWarning, Message: "m", Subject: member.GetDisplayName(), File: &member},
+		{Level: model.DiagWarning, Message: "m", Subject: member.Label(), File: &member},
 		{Level: model.DiagError, Message: "n", Subject: "only.txt"},
 	}
 	r := Build(nil, diags, []model.File{archive}, nil, nil, now)
@@ -232,7 +232,7 @@ func TestBuildDirectories(t *testing.T) {
 	msgs := []model.Message{
 		hit(named, "HasOnlyASCII", "non-ASCII name"),
 		hit(file, "HasOnlyASCII", "non-ASCII name"),
-		{Source: skipped, TestName: "C", Content: "skipped", Kind: model.Skip},
+		{Source: skipped, Check: "C", Content: "skipped", Kind: model.Skip},
 	}
 	r := Build(msgs, nil, []model.File{named, file, skipped}, nil, nil, now)
 	if len(r.Files) != 3 {
@@ -249,7 +249,7 @@ func TestBuildDirectories(t *testing.T) {
 // its rules included, but its priority is model.MetadataPriority.
 func TestBuildMetadataFinding(t *testing.T) {
 	ent := &model.Entity{Kind: "package", Name: "p"}
-	msgs := []model.Message{{Source: ent, TestName: "Required", Content: "missing", Rules: []string{"meta"}}}
+	msgs := []model.Message{{Source: ent, Check: "Required", Content: "missing", Rules: []string{"meta"}}}
 	r := Build(msgs, nil, nil, nil, nil, now)
 	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}, Priority: model.MetadataPriority}
 	if len(r.Metadata) != 1 || len(r.Metadata[0].Findings) != 1 || !reflect.DeepEqual(r.Metadata[0].Findings[0], want) {
@@ -295,14 +295,14 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 // know, the default; a metadata finding model.MetadataPriority.
 func TestBuildPriority(t *testing.T) {
 	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
-	md := &metadata.CKANMetadata{}
+	md := &metadata.Package{}
 	md.Entity("package", "p").Field("author", nil, metadata.Required())
 	msgs := append(metadata.Check(md),
-		model.Message{Content: "strict first", Source: file, TestName: "A", Rules: []string{"strict", "loose"}},
-		model.Message{Content: "loose first", Source: file, TestName: "B", Rules: []string{"loose", "strict"}},
-		model.Message{Content: "loose and nice", Source: file, TestName: "C", Rules: []string{"loose", "nice"}},
-		model.Message{Content: "no rule", Source: file, TestName: "D"},
-		model.Message{Content: "unknown rule", Source: model.Repository{}, TestName: "E", Rules: []string{"gone"}},
+		model.Message{Content: "strict first", Source: file, Check: "A", Rules: []string{"strict", "loose"}},
+		model.Message{Content: "loose first", Source: file, Check: "B", Rules: []string{"loose", "strict"}},
+		model.Message{Content: "loose and nice", Source: file, Check: "C", Rules: []string{"loose", "nice"}},
+		model.Message{Content: "no rule", Source: file, Check: "D"},
+		model.Message{Content: "unknown rule", Source: model.Repository{}, Check: "E", Rules: []string{"gone"}},
 		model.Message{Kind: model.Skip, Content: "skipped", Source: file},
 		model.Message{Kind: model.Skip, Content: "skipped", Source: model.Repository{}},
 	)

@@ -101,7 +101,7 @@ func main() {
 			log.Printf("Could not gracefully shutdown the server: %v", err)
 			// The process exits with an analysis still running, whose own
 			// cleanup would never run: remove its temp copies now.
-			checks.RemoveScanTempDirs()
+			checks.RemoveTempDirs()
 		} else {
 			// Only on a drain that finished: then no worker is mid-job.
 			parsers.ClosePDFWorkers()
@@ -124,7 +124,7 @@ func main() {
 // copies of a secrets scan still running - os.Exit runs no deferred cleanup -
 // and calls exit(1). exit is os.Exit outside the tests.
 func forceExit(exit func(int)) {
-	checks.RemoveScanTempDirs()
+	checks.RemoveTempDirs()
 	exit(1)
 }
 

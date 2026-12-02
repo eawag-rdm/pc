@@ -254,7 +254,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 
 	// Its size is no gate here: the package totals decided before the walk.
 	if _, err := os.Stat(file.Path); err != nil {
-		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
+		batch.logger.WarnFile(file, "Error getting file info '%s': %v", file.Path, err)
 		// One of a format this pass does not handle is acknowledged at file scope.
 		if !file.IsArchive {
 			return messages
@@ -387,7 +387,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 
 	fileInfo, err := os.Stat(file.Path)
 	if err != nil {
-		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
+		batch.logger.WarnFile(file, "Error getting file info '%s': %v", file.Path, err)
 		return append(messages, fileReadSkip(file, err)...)
 	}
 	// Collectors list directories and special files too; only a regular file has
@@ -427,7 +427,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 
 	isText, err := isTextFile(file.Path, file.Name)
 	if err != nil {
-		batch.logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
+		batch.logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)
 		return append(messages, fileReadSkip(file, err)...)
 	}
 
@@ -443,7 +443,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		}
 		content, err := os.ReadFile(file.Path)
 		if err != nil {
-			batch.logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
+			batch.logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)
 			return append(messages, fileReadSkip(file, err)...)
 		}
 		body := [][]byte{content}
@@ -514,7 +514,7 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 		messages = append(messages, tag(s.names, found)...)
 	}
 	if err != nil {
-		batch.logger.FileWarningOf(file, "Error streaming file '%s': %v", file.Path, err)
+		batch.logger.WarnFile(file, "Error streaming file '%s': %v", file.Path, err)
 		messages = append(messages, fileReadSkip(file, err)...)
 	}
 	return messages

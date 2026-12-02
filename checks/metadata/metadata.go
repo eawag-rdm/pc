@@ -46,14 +46,14 @@ func (e *Entity) Field(name string, values []string, rules ...Rule) {
 	}
 }
 
-// CKANMetadata is the collection of entities for one data package.
-type CKANMetadata struct {
+// Package is the collection of entities for one data package.
+type Package struct {
 	Entities []*Entity
 }
 
 // Entity creates an entity of the given kind, registers it on m, and returns
 // it so the collector can attach fields and checks.
-func (m *CKANMetadata) Entity(kind, name string) *Entity {
+func (m *Package) Entity(kind, name string) *Entity {
 	e := &Entity{Entity: &model.Entity{Kind: kind, Name: name, Fields: map[string][]string{}}}
 	m.Entities = append(m.Entities, e)
 	return e
@@ -61,7 +61,7 @@ func (m *CKANMetadata) Entity(kind, name string) *Entity {
 
 // Check runs every rule registered on every entity of m and returns one
 // Message per failure.
-func Check(m *CKANMetadata) []model.Message {
+func Check(m *Package) []model.Message {
 	if m == nil {
 		return nil
 	}
@@ -73,7 +73,7 @@ func Check(m *CKANMetadata) []model.Message {
 				continue
 			}
 			m := model.NewFinding(e.Entity, fmt.Sprintf("%s %q, field %q: %s", e.Kind, e.Name, bc.field, problem))
-			m.TestName = bc.rule.Name
+			m.Check = bc.rule.Name
 			messages = append(messages, m)
 		}
 	}

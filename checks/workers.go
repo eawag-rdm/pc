@@ -135,16 +135,16 @@ func panicSkip(source model.Source, name string, members bool) model.Message {
 		c.Level = model.CauseMember
 	}
 	m := model.NewSkip(source, model.CheckRun, c)
-	m.TestName = name
+	m.Check = name
 	return m
 }
 
-// stampTestName names the check that produced messages on each of them. It is
-// the one place a check's returned messages get their TestName: safeRunCheck
+// stampCheck names the check that produced messages on each of them. It is
+// the one place a check's returned messages get their Check: safeRunCheck
 // and the repository phase call it on what a check returns.
-func stampTestName(messages []model.Message, name string) []model.Message {
+func stampCheck(messages []model.Message, name string) []model.Message {
 	for i := range messages {
-		messages[i].TestName = name
+		messages[i].Check = name
 	}
 	return messages
 }
@@ -166,5 +166,5 @@ func safeRunCheck(ctx context.Context, sess *Session, entry PlanEntry, file mode
 		// recover turns it into a logged internal error rather than bad results.
 		panic("check " + entry.Def.Name + " does not serve scope " + scope.String())
 	}
-	return stampTestName(entry.Def.RunFile(ctx, file, scope, entry.Batch, entry.Rules), entry.Def.Name), false
+	return stampCheck(entry.Def.RunFile(ctx, file, scope, entry.Batch, entry.Rules), entry.Def.Name), false
 }

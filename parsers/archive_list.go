@@ -28,7 +28,7 @@ func TarGzStreamOpens() int64 {
 	return tarGzStreamOpens.Load()
 }
 
-func readZipFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, model.Reason, error) {
+func listZip(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, model.Reason, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -141,7 +141,7 @@ func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, dirBytes int64, ok
 	return n, size - int64(dirOffset), true
 }
 
-func readTarFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, model.Reason, error) {
+func listTar(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, model.Reason, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -166,10 +166,10 @@ func readTarFileList(filePath string, archiveDisplayName string, maxMembers int,
 	return fileList, 0, nil
 }
 
-// readTarGzFileList reads the file list with archive display name, bounded by
+// listTarGz reads the file list with archive display name, bounded by
 // maxMembers and, as the content walk is, by maxUnpacked
 // (config.Limits.MaxUnpackedSize).
-func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers int, maxUnpacked int64, junk *junkFolders) ([]model.File, model.Reason, error) {
+func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUnpacked int64, junk *junkFolders) ([]model.File, model.Reason, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -211,7 +211,7 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 	return fileList, 0, nil
 }
 
-func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, model.Reason, error) {
+func list7Zip(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, model.Reason, error) {
 	r, err := open7z(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -269,11 +269,11 @@ func HasSuffixFold(s, suffix string) bool {
 	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
-// ReadArchiveFileList lists an archive's members for the name checks, under
+// ListArchive lists an archive's members for the name checks, under
 // lim; non-positive limits fail closed, never "unlimited".
-func ReadArchiveFileList(file model.File, lim config.Limits, junk func(folder string) bool) ([]model.File, model.Reason, error) {
+func ListArchive(file model.File, lim config.Limits, junk func(folder string) bool) ([]model.File, model.Reason, error) {
 	maxMembers := lim.MaxArchiveMemberCount
-	archiveDisplayName := file.GetDisplayName()
+	archiveDisplayName := file.Label()
 	if archiveDisplayName == "" {
 		archiveDisplayName = path.Base(file.Path)
 	}
@@ -281,13 +281,13 @@ func ReadArchiveFileList(file model.File, lim config.Limits, junk func(folder st
 	jf := newJunkFolders(junk)
 	switch model.ArchiveKindOf(file.Name) {
 	case model.ArchiveZip:
-		return readZipFileList(file.Path, archiveDisplayName, maxMembers, jf)
+		return listZip(file.Path, archiveDisplayName, maxMembers, jf)
 	case model.ArchiveTar:
-		return readTarFileList(file.Path, archiveDisplayName, maxMembers, jf)
+		return listTar(file.Path, archiveDisplayName, maxMembers, jf)
 	case model.Archive7z:
-		return read7ZipFileList(file.Path, archiveDisplayName, maxMembers, jf)
+		return list7Zip(file.Path, archiveDisplayName, maxMembers, jf)
 	case model.ArchiveTarGz:
-		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, lim.MaxUnpackedSize, jf)
+		return listTarGz(file.Path, archiveDisplayName, maxMembers, lim.MaxUnpackedSize, jf)
 	default:
 		return []model.File{}, 0, nil
 	}

@@ -873,7 +873,7 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 }
 
 func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
-	archive := model.ToFile("/data/data.zip", "", 100, "")
+	archive := model.NewFile("/data/data.zip", "", 100, "")
 	in := scanInput{files: []model.File{archive}}
 	in.add(stagedItem{path: "/tmp/pc-secrets-x/00000_secret.txt", member: "inner/secret.txt", size: 12})
 	// A finding names the copy's link in the run's folder.
@@ -1169,7 +1169,7 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			cfg := secretsTestConfig(nil)
-			file := model.ToFile(path, "", -1, "")
+			file := model.NewFile(path, "", -1, "")
 			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, model.Repository{Files: []model.File{file}})
 			found := false
 			for _, m := range msgs {
@@ -1205,7 +1205,7 @@ func TestIsFreeOfSecretsRealBinaryLinkedFiles(t *testing.T) {
 	for _, rel := range []string{"a b/Zugangsdaten ö.txt", "plain.txt", ".git/config", ".git_/config", "node_modules/x/conf.js", "logo.png", "deep/er/ä/.env"} {
 		p := filepath.Join(pkg, rel)
 		testkit.WriteFile(t, p, content)
-		f := model.ToFile(p, "", -1, "")
+		f := model.NewFile(p, "", -1, "")
 		f.RelPath = rel
 		files = append(files, f)
 	}
@@ -1267,7 +1267,7 @@ func TestIsFreeOfSecretsLinkFallbacks(t *testing.T) {
 	plain := filepath.Join(dir, "plain.txt")
 	testkit.WriteFile(t, plain, []byte("token = abc\n"))
 	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"inner.txt", "token = a\n"}}...)
-	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(plain, "", -1, "")}
+	files := []model.File{model.NewFile(archive, "", -1, ""), model.NewFile(plain, "", -1, "")}
 	fake := &goScanner{report: echoFinding}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 
@@ -1338,7 +1338,7 @@ func TestIsFreeOfSecretsCopiesInOneFolder(t *testing.T) {
 		{"a.txt", "token = a\n"}, {"sub/b.txt", "token = b\n"}, {"c d ü.txt", "token = c\n"},
 	}...)
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token = d")}}...)
-	files := []model.File{model.ToFile(archive, "", -1, ""), model.ToFile(docx, "", -1, "")}
+	files := []model.File{model.NewFile(archive, "", -1, ""), model.NewFile(docx, "", -1, "")}
 	fake := &goScanner{report: echoFinding}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 
@@ -1646,7 +1646,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	// A link that could not be made is worded apart from a copy.
 	setLinkers(t, failLink, failLink)
 	t.Setenv("TMPDIR", t.TempDir())
-	plain := model.ToFile(write("plain.txt", []byte("token = abc\n")), "", -1, "")
+	plain := model.NewFile(write("plain.txt", []byte("token = abc\n")), "", -1, "")
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{plain}}, &goScanner{})
 	want := "Secrets scan skipped for 1 file: a temporary link could not be made (retry later)."
 	if len(msgs) != 1 || msgs[0].Content != want || !msgs[0].Transient {

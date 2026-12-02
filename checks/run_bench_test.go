@@ -86,12 +86,12 @@ func benchPipelineTree(b *testing.B, n int) []model.File {
 	write := func(name, content string) {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(b, path, []byte(content))
-		files = append(files, model.ToFile(path, "", -1, ""))
+		files = append(files, model.NewFile(path, "", -1, ""))
 	}
 	writeTarGz := func(name string, body []byte) {
 		path := filepath.Join(dir, name)
 		testkit.WriteTarGz(b, path, testkit.Member{"member one.txt", string(body)})
-		files = append(files, model.ToFile(path, "", -1, ""))
+		files = append(files, model.NewFile(path, "", -1, ""))
 	}
 
 	body := strings.Repeat("lorem ipsum dolor sit amet ", 12) // ~324 B
@@ -99,8 +99,8 @@ func benchPipelineTree(b *testing.B, n int) []model.File {
 	write("naïve_data.csv", "a,b\n1,2\n"+body)
 	write(".Rhistory", body)
 
-	files = append(files, model.ToFile(writeZipFixture(b, dir), "", -1, "")) // member-name walk + content scan
-	writeTarGz("notes.tar.gz", []byte(body))                                 // under the cap: one fused walk serves both archive scopes
+	files = append(files, model.NewFile(writeZipFixture(b, dir), "", -1, "")) // member-name walk + content scan
+	writeTarGz("notes.tar.gz", []byte(body))                                  // under the cap: one fused walk serves both archive scopes
 	// Over the cap, so dispatch hands it to neither pass. Incompressible bytes:
 	// the gate reads the archive's size ON DISK, which gzip must not shrink.
 	incompressible := make([]byte, 2*benchContentScanCap)
@@ -200,7 +200,7 @@ func benchContainerTree(b *testing.B) []model.File {
 	write := func(name string, data []byte) {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(b, path, data)
-		files = append(files, model.ToFile(path, "", -1, ""))
+		files = append(files, model.NewFile(path, "", -1, ""))
 	}
 	for i := range 10 {
 		write(fmt.Sprintf("report_%02d.docx", i), docx)
@@ -276,7 +276,7 @@ func benchRun(b *testing.B, plan *Plan, files []model.File) Result {
 func countFindings(msgs []model.Message, check string) int {
 	n := 0
 	for _, m := range msgs {
-		if m.TestName == check && m.Kind == model.Finding {
+		if m.Check == check && m.Kind == model.Finding {
 			n++
 		}
 	}

@@ -31,9 +31,9 @@ func init() {
 	}
 }
 
-// hasFileNameSpecialChars returns a non-empty slice if file.Name contains
+// hasSpecialChars returns a non-empty slice if file.Name contains
 // any invalid/special characters.
-func hasFileNameSpecialChars(file model.File) []model.Message {
+func hasSpecialChars(file model.File) []model.Message {
 	for i := 0; i < len(file.Name); i++ {
 		if invalidFileNameChars[file.Name[i]] {
 			return []model.Message{model.NewFinding(file, fmt.Sprintf("File name contains invalid character: %q", file.Name[i]))}
@@ -42,9 +42,9 @@ func hasFileNameSpecialChars(file model.File) []model.Message {
 	return []model.Message{}
 }
 
-// isFileNameTooLong measures the last path component of file.Name, cut at the
+// nameTooLong measures the last path component of file.Name, cut at the
 // last separator of either kind.
-func isFileNameTooLong(file model.File, maxLength int) []model.Message {
+func nameTooLong(file model.File, maxLength int) []model.Message {
 	name := folderName(file.Name)
 	if len(name[strings.LastIndexAny(name, "/\\")+1:]) > maxLength {
 		return []model.Message{model.NewFinding(file, "File name is too long.")}
@@ -92,7 +92,7 @@ func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundR
 		Rules: []string{spec.Name},
 		units: []unit{{
 			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
-				return isFileNameTooLong(file, maxLength)
+				return nameTooLong(file, maxLength)
 			},
 			// Two rules with the same limit are one scan.
 			key: unitKeyOf(maxLength),

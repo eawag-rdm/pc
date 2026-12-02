@@ -134,7 +134,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxFileSize 
 	content, err := os.ReadFile(readmeFile.Path)
 
 	if err != nil {
-		logger.FileWarningOf(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
+		logger.WarnFile(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
 		return []model.Message{model.NewSkip(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeUnreadable, Transient: parsers.IsTransientReadError(err)})}
 	}
 

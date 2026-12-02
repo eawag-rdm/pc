@@ -42,8 +42,8 @@ type Message struct {
 	// Content is the finding's text, or the note's sentence from the text table.
 	Content string
 	Source  Source
-	// TestName is the check that produced the message; empty on engine notes.
-	TestName string
+	// Check is the check that produced the message; empty on engine notes.
+	Check string
 	// Rules names every configured rule a finding came from.
 	Rules []string
 	// Transient marks a scan that could not read something it should have been

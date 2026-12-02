@@ -911,7 +911,7 @@ enabled = false
 	}
 	toc := 0
 	for _, m := range runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), files) {
-		if m.TestName == "ReadMeContainsTOC" && strings.Contains(m.Content, "data.csv") {
+		if m.Check == "ReadMeContainsTOC" && strings.Contains(m.Content, "data.csv") {
 			toc++
 		}
 	}

@@ -116,13 +116,13 @@ func loadResult(t *testing.T, file string) *sources.Package {
 func countByTest(msgs []model.Message) map[string]int {
 	out := map[string]int{}
 	for _, m := range msgs {
-		out[m.TestName]++
+		out[m.Check]++
 	}
 	return out
 }
 
-// TestCKANMetadataFixtures counts the findings per check on two real packages.
-func TestCKANMetadataFixtures(t *testing.T) {
+// TestPackageFixtures counts the findings per check on two real packages.
+func TestPackageFixtures(t *testing.T) {
 	cases := []struct {
 		name     string
 		file     string

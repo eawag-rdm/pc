@@ -101,7 +101,7 @@ func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	for _, d := range sess.logger.Drain() {
 		if d.Level == model.DiagError && strings.Contains(d.Message, "internal error") {
 			found = true
-			if d.Subject != file.GetDisplayName() {
+			if d.Subject != file.Label() {
 				t.Errorf("panic notice must be tagged with the file's display name, got %q", d.Subject)
 			}
 			if strings.Contains(d.Message, "/tmp/") {

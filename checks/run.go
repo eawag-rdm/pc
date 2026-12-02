@@ -254,7 +254,7 @@ func archivePanicSkips(archiveFile model.File, entryLists ...[]PlanEntry) []mode
 	for _, entries := range entryLists {
 		for _, entry := range entries {
 			name := entry.Def.Name
-			if slices.ContainsFunc(skips, func(m model.Message) bool { return m.TestName == name }) {
+			if slices.ContainsFunc(skips, func(m model.Message) bool { return m.Check == name }) {
 				continue
 			}
 			skips = append(skips, panicSkip(archiveFile, name, true))
@@ -267,9 +267,9 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 	var messages []model.Message
 
 	junk := junkOf(entries)
-	fileList, stop, err := parsers.ReadArchiveFileList(archiveFile, lim, junk.listTest())
+	fileList, stop, err := parsers.ListArchive(archiveFile, lim, junk.listTest())
 	if err != nil {
-		sess.logger.FileWarningOf(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
+		sess.logger.WarnFile(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		c := model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive}
 		if parsers.IsTransientReadError(err) {
 			c.Reason, c.Transient = model.ReasonUnreadable, true
@@ -333,7 +333,7 @@ func memberNameChecks(ctx context.Context, sess *Session, entries []PlanEntry, a
 	}
 	if panicked != nil {
 		messages = slices.DeleteFunc(messages, func(m model.Message) bool {
-			return slices.ContainsFunc(panicked, func(p PlanEntry) bool { return p.Def.Name == m.TestName })
+			return slices.ContainsFunc(panicked, func(p PlanEntry) bool { return p.Def.Name == m.Check })
 		})
 		messages = append(messages, archivePanicSkips(archiveFile, panicked)...)
 	}
@@ -401,10 +401,10 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 	// The collector rides one walk, so it is used only when exactly one entry
 	// matched and a file-list check will read the names.
 	maxMembers := lim.MaxArchiveMemberCount
-	var collector *model.ArchiveNameCollector
+	var collector *model.MemberList
 	handed := archiveFile
 	if len(matched) == 1 && len(listEntries) > 0 {
-		collector = model.NewArchiveNameCollector(maxMembers)
+		collector = model.NewMemberList(maxMembers)
 		handed.MemberNames = collector
 	}
 
@@ -430,7 +430,7 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 			transient := model.AnyTransient(messages)
 			// The walk labels its members with the archive's Name, the
 			// file-list reader with its display name.
-			display := archiveFile.GetDisplayName()
+			display := archiveFile.Label()
 			for i := range members {
 				members[i].ArchiveName = display
 			}
@@ -469,25 +469,25 @@ func runRepositoryChecks(ctx context.Context, sess *Session, entries []PlanEntry
 		if ctx.Err() != nil {
 			return messages
 		}
-		testName := entry.Def.Name
-		ret, panicked := safeRun(sess, "Check "+testName, nil, func() []model.Message {
-			return stampTestName(entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules), testName)
+		name := entry.Def.Name
+		ret, panicked := safeRun(sess, "Check "+name, nil, func() []model.Message {
+			return stampCheck(entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules), name)
 		})
 		if panicked {
-			ret = []model.Message{panicSkip(model.Repository{}, testName, false)}
+			ret = []model.Message{panicSkip(model.Repository{}, name, false)}
 		}
 		messages = append(messages, ret...)
 	}
 	return messages
 }
 
-// ProgressCallback reports scan progress. It is never called concurrently.
-type ProgressCallback func(model.Progress)
+// ProgressFunc reports scan progress. It is never called concurrently.
+type ProgressFunc func(model.Progress)
 
 // runAll runs every scope of the plan over the collected files and
 // returns the messages, the diagnostics and the run's PDF list. A cancelled ctx
 // stops the scan at the next cancellation point; the result is then partial.
-func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, progress ProgressCallback) ([]model.Message, []model.Diagnostic, []model.File) {
+func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, progress ProgressFunc) ([]model.Message, []model.Diagnostic, []model.File) {
 	if plan == nil {
 		panic("checks: runAll requires a compiled *Plan")
 	}
@@ -602,7 +602,7 @@ type Result struct {
 // server. files hold nothing below a junk folder (Plan.JunkFolder); md and
 // progress may be nil. A cancelled ctx gives a partial result without a
 // marker: the caller reads ctx.Err().
-func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *metadata.CKANMetadata, progress ProgressCallback) Result {
+func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *metadata.Package, progress ProgressFunc) Result {
 	messages := metadata.Check(md)
 	fileMessages, diagnostics, pdfs := runAll(ctx, logger, plan, files, progress)
 	messages = append(messages, fileMessages...)

@@ -95,7 +95,7 @@ type WalkRequest struct {
 	// Names is the collector dispatch hands over, so the member names this walk
 	// already sees do not have to be decompressed a second time for the name
 	// checks.
-	Names *model.ArchiveNameCollector
+	Names *model.MemberList
 
 	// Junk reports whether a folder, named by its member path with the trailing
 	// separator, is junk: the members below it are not read and do not count
@@ -148,9 +148,9 @@ type walker struct {
 	pdfTime time.Duration
 	pdfAck  bool
 
-	counter *countingReader             // tar.gz: counts the gzip stream into unpacked; nil otherwise
-	member  countingReader              // the member being read, reused: one per walk, not per member
-	names   *model.ArchiveNameCollector // a claimed fill, open until the end of the archive; nil otherwise
+	counter *countingReader   // tar.gz: counts the gzip stream into unpacked; nil otherwise
+	member  countingReader    // the member being read, reused: one per walk, not per member
+	names   *model.MemberList // a claimed fill, open until the end of the archive; nil otherwise
 	skips   []model.Cause
 
 	// sniff is per-member scratch for content-type detection; sniffLen is how
@@ -170,7 +170,7 @@ func newWalker(ctx context.Context, logger *model.Logger, archive model.File, re
 		unpacked: unpackCount{limit: req.Limits.MaxUnpackedSize}, junk: newJunkFolders(req.Junk), pool: req.Pool}
 }
 
-func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool) {
+func (w *walker) walk(names *model.MemberList, yield func(Member) bool) {
 	w.yield = yield
 	switch kind := model.ArchiveKindOf(w.archive.Name); kind {
 	case model.ArchiveZip:
@@ -198,7 +198,7 @@ func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool
 
 // warn reports a diagnostic about the archive.
 func (w *walker) warn(format string, args ...interface{}) {
-	w.logger.FileWarningOf(w.archive, format, args...)
+	w.logger.WarnFile(w.archive, format, args...)
 }
 
 // openFailed reports and records an archive that could not be opened.
@@ -347,7 +347,7 @@ func (w *walker) emit(name string, content []byte, extracted bool) {
 }
 
 // tar opens a tar or tar.gz archive and walks its stream.
-func (w *walker) tar(gz bool, names *model.ArchiveNameCollector) {
+func (w *walker) tar(gz bool, names *model.MemberList) {
 	file, err := os.Open(w.archive.Path)
 	if err != nil {
 		what := "opening tar file"

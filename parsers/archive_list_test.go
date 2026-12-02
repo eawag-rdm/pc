@@ -27,7 +27,7 @@ func testArchiveList(path, archive string) []model.File {
 	}
 }
 
-func TestReadArchiveFileList(t *testing.T) {
+func TestListArchive(t *testing.T) {
 	tests := []struct {
 		file     model.File
 		expected []model.File
@@ -50,7 +50,7 @@ func TestReadArchiveFileList(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, stop, err := ReadArchiveFileList(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+		actual, stop, err := ListArchive(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -81,7 +81,7 @@ func TestStreamListMatchesDispatch(t *testing.T) {
 	}
 	for _, test := range fixtures {
 		t.Run(test.file.Name, func(t *testing.T) {
-			list, stop, err := ReadArchiveFileList(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 1}, nil)
+			list, stop, err := ListArchive(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 1}, nil)
 			assert.NoError(t, err)
 			want := model.Reason(0)
 			if model.ArchiveKindOf(test.file.Name) == model.ArchiveTarGz {
@@ -94,16 +94,16 @@ func TestStreamListMatchesDispatch(t *testing.T) {
 	}
 }
 
-func TestRead7ZipFileList(t *testing.T) {
-	actual, stop, err := read7ZipFileList("../testdata/archives/test.7z", "test.7z", 1000, nil)
+func TestList7Zip(t *testing.T) {
+	actual, stop, err := list7Zip("../testdata/archives/test.7z", "test.7z", 1000, nil)
 	assert.NoError(t, err)
 	assert.Zero(t, stop)
 	assert.ElementsMatch(t, testArchiveList("../testdata/archives/test.7z", "test.7z"), actual)
 }
 
-// TestReadArchiveFileListMemberCap: every format stops the walk at maxMembers
+// TestListArchiveMemberCap: every format stops the walk at maxMembers
 // and reports it, and the fixtures list completely one member above the cap.
-func TestReadArchiveFileListMemberCap(t *testing.T) {
+func TestListArchiveMemberCap(t *testing.T) {
 	// Each fixture holds 3 entries.
 	fixtures := []model.File{
 		{Path: "../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"},
@@ -113,12 +113,12 @@ func TestReadArchiveFileListMemberCap(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			list, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 2, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: 2, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 			assert.NoError(t, err)
 			assert.Equal(t, model.ReasonMemberCount, stop, "3 members must bust a limit of 2")
 			assert.Nil(t, list, "a truncated walk must not hand back a partial list")
 
-			list, stop, err = ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 3, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err = ListArchive(f, config.Limits{MaxArchiveMemberCount: 3, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 			assert.NoError(t, err)
 			assert.Zero(t, stop)
 			assert.Len(t, list, 3)
@@ -157,9 +157,9 @@ func poisonedTar(t *testing.T, memberCount int, intactMembers int, payloadSize i
 	return raw
 }
 
-// TestReadArchiveFileListStopsAtMemberCap: the member cap ENDS the walk, it
+// TestListArchiveStopsAtMemberCap: the member cap ENDS the walk, it
 // does not filter a full read.
-func TestReadArchiveFileListStopsAtMemberCap(t *testing.T) {
+func TestListArchiveStopsAtMemberCap(t *testing.T) {
 	const capMembers = 10
 
 	dir := t.TempDir()
@@ -182,14 +182,14 @@ func TestReadArchiveFileListStopsAtMemberCap(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			list, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: capMembers, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: capMembers, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 			assert.NoError(t, err, "the walk must stop at the cap, short of the unreadable tail")
 			assert.Equal(t, model.ReasonMemberCount, stop)
 			assert.Nil(t, list)
 
 			// A cap of 1000 never fires, so the same walk runs into the poisoned
 			// tail and errors - that is what makes the NoError above meaningful.
-			_, _, err = ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			_, _, err = ListArchive(f, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 			assert.ErrorIs(t, err, tar.ErrHeader)
 		})
 	}
@@ -219,10 +219,10 @@ func poisonedZip(t *testing.T, memberCount int) []byte {
 	return raw
 }
 
-// TestReadZipFileListChecksTheCountFirst: the zip member cap is checked
+// TestListZipChecksTheCountFirst: the zip member cap is checked
 // against the entry count of the end-of-central-directory record, before the
 // central directory is read.
-func TestReadZipFileListChecksTheCountFirst(t *testing.T) {
+func TestListZipChecksTheCountFirst(t *testing.T) {
 	// 70000 members take a zip64 end record; its 16-bit count reads 0xffff,
 	// under the cap of 66000, so only the zip64 count trips the cap.
 	for _, tt := range []struct{ n, cap int }{{100, 10}, {70000, 66000}} {
@@ -232,32 +232,32 @@ func TestReadZipFileListChecksTheCountFirst(t *testing.T) {
 			assert.NoError(t, os.WriteFile(path, poisonedZip(t, n), 0o600))
 			f := model.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip", Suffix: ".zip"}
 
-			list, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: tt.cap, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: tt.cap, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 			assert.NoError(t, err, "the count must be checked before the directory is read")
 			assert.Equal(t, model.ReasonMemberCount, stop)
 			assert.Nil(t, list)
 
 			// Under the cap, the same list reads the directory and fails: that
 			// is what makes the NoError above meaningful.
-			_, _, err = ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: n, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			_, _, err = ListArchive(f, config.Limits{MaxArchiveMemberCount: n, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 			assert.Error(t, err)
 		})
 	}
 }
 
-// TestReadArchiveFileListFailsClosed: a non-positive limit means "nothing
+// TestListArchiveFailsClosed: a non-positive limit means "nothing
 // qualifies", never "unlimited".
-func TestReadArchiveFileListFailsClosed(t *testing.T) {
+func TestListArchiveFailsClosed(t *testing.T) {
 	f := model.File{Path: "../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}
-	_, stop, err := ReadArchiveFileList(f, config.Limits{MaxArchiveMemberCount: 0, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+	_, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: 0, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, model.ReasonMemberCount, stop)
 }
 
-// TestReadTarGzFileListUnpackLimit: a small .tar.gz whose members declare a
+// TestListTarGzUnpackLimit: a small .tar.gz whose members declare a
 // huge expansion stops the walk on the unpack limit, before the member cap
 // could ever fire - the gzip-bomb case a member count alone never catches.
-func TestReadTarGzFileListUnpackLimit(t *testing.T) {
+func TestListTarGzUnpackLimit(t *testing.T) {
 	members := []testkit.Member{}
 	for _, name := range []string{"m1.txt", "m2.txt", "m3.txt", "m4.txt"} {
 		members = append(members, testkit.Member{name, strings.Repeat("A", 100*1024)})
@@ -266,22 +266,22 @@ func TestReadTarGzFileListUnpackLimit(t *testing.T) {
 	testkit.WriteTarGz(t, path, members...)
 
 	// Limit 256 KiB: the third member's declared size passes it.
-	list, stop, err := readTarGzFileList(path, "bomb.tar.gz", 1000, 256*1024, nil)
+	list, stop, err := listTarGz(path, "bomb.tar.gz", 1000, 256*1024, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, model.ReasonUnpackLimit, stop)
 	assert.Nil(t, list)
 
 	// Same archive, room for all of it: the walk completes.
-	list, stop, err = readTarGzFileList(path, "bomb.tar.gz", 1000, 4*1024*1024, nil)
+	list, stop, err = listTarGz(path, "bomb.tar.gz", 1000, 4*1024*1024, nil)
 	assert.NoError(t, err)
 	assert.Zero(t, stop)
 	assert.Len(t, list, 4)
 }
 
-// TestReadTarGzFileListUnpackLimitDuringRead: many tiny members against a
+// TestListTarGzUnpackLimitDuringRead: many tiny members against a
 // tiny limit pass it on headers and padding alone (they count too), which
 // must read as a limit stop at the next header, not an error.
-func TestReadTarGzFileListUnpackLimitDuringRead(t *testing.T) {
+func TestListTarGzUnpackLimitDuringRead(t *testing.T) {
 	var members []testkit.Member
 	for i := 0; i < 8; i++ {
 		members = append(members, testkit.Member{fmt.Sprintf("m%d.txt", i), "x"})
@@ -289,7 +289,7 @@ func TestReadTarGzFileListUnpackLimitDuringRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "many.tar.gz")
 	testkit.WriteTarGz(t, path, members...)
 
-	list, stop, err := readTarGzFileList(path, "many.tar.gz", 1000, 2000, nil)
+	list, stop, err := listTarGz(path, "many.tar.gz", 1000, 2000, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, model.ReasonUnpackLimit, stop)
 	assert.Nil(t, list)

@@ -322,7 +322,7 @@ func (in *scanInput) lostMessage() (model.Message, bool) {
 	case err == nil:
 		cause, err = model.ReasonTempLink, in.linkErr
 	}
-	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(n), err)
+	in.logger.Warn("IsFreeOfSecrets: %s not scanned: %v", fileCount(n), err)
 	return model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: cause, Count: n, Transient: true}), true
 }
 

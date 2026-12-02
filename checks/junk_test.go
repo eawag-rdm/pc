@@ -102,7 +102,7 @@ func runJunkUnder(t *testing.T, general config.GeneralConfig, root string, rules
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := sources.LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, plan.JunkFolder, nil)
+	files, err := sources.CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1}, plan.JunkFolder, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestJunkFolders(t *testing.T) {
 				}
 				key := junkKey(f)
 				seen[key] = true
-				if m.TestName == "IsValidName" && strings.HasPrefix(m.Content, "Folder has an invalid name: ") {
+				if m.Check == "IsValidName" && strings.HasPrefix(m.Content, "Folder has an invalid name: ") {
 					got = append(got, key)
 					if want := "Folder has an invalid name: " + f.Name + ". Its contents were not checked."; m.Content != want {
 						t.Errorf("%s: %q, want %q", key, m.Content, want)
@@ -292,7 +292,7 @@ func TestNameChecksSeeFolderNames(t *testing.T) {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		return model.ToFile(path, name, -1, "")
+		return model.NewFile(path, name, -1, "")
 	}
 	zipOf := func(folder zip.FileHeader) []byte {
 		var buf bytes.Buffer
@@ -357,10 +357,10 @@ func TestNameChecksSeeFolderNames(t *testing.T) {
 	got := map[string][]string{} // archive -> "check member: message"
 	for _, m := range res.Messages {
 		f, ok := m.Source.(model.File)
-		if !ok || f.ArchiveName == "" || (m.TestName != "IsFileNameTooLong" && m.TestName != "IsValidName") {
+		if !ok || f.ArchiveName == "" || (m.Check != "IsFileNameTooLong" && m.Check != "IsValidName") {
 			continue
 		}
-		got[f.ArchiveName] = append(got[f.ArchiveName], m.TestName+" "+f.RelPath+": "+m.Content)
+		got[f.ArchiveName] = append(got[f.ArchiveName], m.Check+" "+f.RelPath+": "+m.Content)
 	}
 	for _, a := range archives {
 		// A folder stored without its separator is listed with "/".

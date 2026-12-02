@@ -26,7 +26,7 @@ type File struct {
 	// MemberNames is dispatch's hand-off for the single-walk fusion: dispatch
 	// sets it only on the File it passes to the archive-member check and it is
 	// nil everywhere else.
-	MemberNames *ArchiveNameCollector
+	MemberNames *MemberList
 }
 
 // FileSize returns the size of the file at path file, or 0 when it cannot be
@@ -39,12 +39,12 @@ func FileSize(file string) int64 {
 	return fi.Size()
 }
 
-func ToFile(fpath string, name string, size int64, suffix string) File {
-	return ToFileWithDisplay(fpath, name, "", size, suffix, "")
+func NewFile(fpath string, name string, size int64, suffix string) File {
+	return NewNamedFile(fpath, name, "", size, suffix, "")
 }
 
-// ToFileWithDisplay creates a File with explicit display name and archive context
-func ToFileWithDisplay(fpath string, name string, displayName string, size int64, suffix string, archiveName string) File {
+// NewNamedFile creates a File with explicit display name and archive context
+func NewNamedFile(fpath string, name string, displayName string, size int64, suffix string, archiveName string) File {
 	if fpath == "" {
 		panic("file path cannot be empty")
 	}
@@ -83,7 +83,7 @@ func NewMember(container File, name string, size int64) File {
 		Size:        size,
 		Suffix:      filepath.Ext(name),
 		IsArchive:   ArchiveKindOf(name) != ArchiveNone,
-		ArchiveName: container.GetDisplayName(),
+		ArchiveName: container.Label(),
 	}
 }
 
@@ -132,8 +132,8 @@ func ArchiveKindOf(name string) ArchiveKind {
 	return ArchiveNone
 }
 
-// GetDisplayName returns the display name, falling back to Name if not set
-func (f File) GetDisplayName() string {
+// Label returns the display name, falling back to Name if not set
+func (f File) Label() string {
 	if f.DisplayName != "" {
 		return f.DisplayName
 	}

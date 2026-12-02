@@ -65,11 +65,11 @@ func benchWalkZip(b *testing.B, names []string) string {
 func BenchmarkArchiveNameWalk1000(b *testing.B) {
 	names := benchMemberNames(1000)
 	path := benchWalkZip(b, names)
-	archive := model.ToFile(path, "walk1000.zip", -1, "")
+	archive := model.NewFile(path, "walk1000.zip", -1, "")
 
 	b.ReportAllocs()
 	for b.Loop() {
-		list, stop, err := ReadArchiveFileList(archive, config.Limits{MaxArchiveMemberCount: 10000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+		list, stop, err := ListArchive(archive, config.Limits{MaxArchiveMemberCount: 10000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 		if err != nil || stop != 0 || len(list) != len(names) {
 			b.Fatalf("walk returned %d members (stop %v): %v", len(list), stop, err)
 		}

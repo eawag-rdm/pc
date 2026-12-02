@@ -13,7 +13,7 @@ import (
 )
 
 // Defaults for the secrets check's parameter set. The scanner's default binary
-// is betterleaks.go's.
+// is secrets_scanner.go's.
 const (
 	defaultSecretMaxProcs = 4
 	// secretMaxLinesShown caps the line numbers listed per rule in one message.
@@ -130,7 +130,7 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 	return nil
 }
 
-// isFreeOfSecrets scans copies in the Session's temp folder in batches (secrets_batch.go): pdf/xlsx/docx
+// isFreeOfSecrets scans copies in the Session's temp folder in batches (secrets_spool.go): pdf/xlsx/docx
 // as extracted text, files over maxFileSize (or the rule's) skipped, archives over their package total
 // left out, the rest's members walked as the keyword check walks them. Outside a Session it panics.
 func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAttrs, batch *Batch, memberFilter *config.Selector) []model.Message {
@@ -214,7 +214,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	}
 
 	if in.run.spool.removed() {
-		// RemoveScanTempDirs took the directory: the process is on its way
+		// RemoveTempDirs took the directory: the process is on its way
 		// out. What was staged is gone, so the scanner is not run, and the
 		// writes it refused are not reported.
 		return messages
@@ -257,7 +257,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 				return messages
 			}
 			if in.run.spool.removed() {
-				// RemoveScanTempDirs took the folder from under the scanner:
+				// RemoveTempDirs took the folder from under the scanner:
 				// the process is on its way out, as above.
 				return messages
 			}
@@ -294,7 +294,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
-		in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
+		in.logger.WarnFile(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
 		return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
 	}
 	if !fi.Mode().IsRegular() {
@@ -308,7 +308,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	defer held.Release()
 	if !ok {
 		if err := in.addFile(i); err != nil {
-			in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
+			in.logger.WarnFile(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
 			return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
 		}
 		return nil
@@ -384,7 +384,7 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Mes
 			} else {
 				// Never name the path: it may be a temp copy, which means
 				// nothing to the reader and is gone once the run ends.
-				in.logger.Warning("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
+				in.logger.Warn("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
 				hits.pos, hits.source = len(in.inputs), model.Repository{}
 			}
 			perFile[fd.Path] = hits

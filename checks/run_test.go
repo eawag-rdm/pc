@@ -32,7 +32,7 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 	for _, entry := range plan.scope(ScopeRepository) {
 		repositoryChecks[entry.Def.Name] = true
 	}
-	cases := map[string]ProgressCallback{
+	cases := map[string]ProgressFunc{
 		"nil progress":     nil,
 		"non-nil progress": func(model.Progress) {},
 	}
@@ -45,8 +45,8 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 					notices = append(notices, m)
 					continue
 				}
-				if !repositoryChecks[m.TestName] {
-					t.Errorf("empty set produced %q from check %q - only the notice and the repository checks may report here", m.Content, m.TestName)
+				if !repositoryChecks[m.Check] {
+					t.Errorf("empty set produced %q from check %q - only the notice and the repository checks may report here", m.Content, m.Check)
 				}
 			}
 			if len(notices) != 1 {
@@ -203,13 +203,13 @@ func TestRunFileChecks(t *testing.T) {
 			name:     "Single file, single check pass",
 			entries:  []PlanEntry{mockEntry("mockCheckPass", mockCheckPass)},
 			files:    []model.File{{Name: "test.txt"}},
-			expected: []model.Message{{Content: "Check passed", TestName: "mockCheckPass"}},
+			expected: []model.Message{{Content: "Check passed", Check: "mockCheckPass"}},
 		},
 		{
 			name:     "Single file, single check fail",
 			entries:  []PlanEntry{mockEntry("mockCheckFail", mockCheckFail)},
 			files:    []model.File{{Name: "test.txt"}},
-			expected: []model.Message{{Content: "Check failed", TestName: "mockCheckFail"}},
+			expected: []model.Message{{Content: "Check failed", Check: "mockCheckFail"}},
 		},
 		{
 			name: "Multiple files, multiple checks",
@@ -219,10 +219,10 @@ func TestRunFileChecks(t *testing.T) {
 			},
 			files: []model.File{{Name: "test1.txt"}, {Name: "test2.txt"}},
 			expected: []model.Message{
-				{Content: "Check passed", TestName: "mockCheckPass"},
-				{Content: "Check failed", TestName: "mockCheckFail"},
-				{Content: "Check passed", TestName: "mockCheckPass"},
-				{Content: "Check failed", TestName: "mockCheckFail"},
+				{Content: "Check passed", Check: "mockCheckPass"},
+				{Content: "Check failed", Check: "mockCheckFail"},
+				{Content: "Check passed", Check: "mockCheckPass"},
+				{Content: "Check failed", Check: "mockCheckFail"},
 			},
 		},
 		{
@@ -423,7 +423,7 @@ func buildFiles(t *testing.T) []model.File {
 	write := func(name, content string) model.File {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte(content))
-		return model.ToFile(path, "", -1, "")
+		return model.NewFile(path, "", -1, "")
 	}
 
 	return []model.File{
@@ -434,8 +434,8 @@ func buildFiles(t *testing.T) []model.File {
 
 // buildMetadata returns metadata whose checks all fail, so RunChecks yields a
 // known, non-empty message set.
-func buildMetadata() *metadata.CKANMetadata {
-	md := &metadata.CKANMetadata{}
+func buildMetadata() *metadata.Package {
+	md := &metadata.Package{}
 	md.Entity("package", "pkg-one").Field("author", nil, metadata.Required())
 	md.Entity("resource", "res-one").Field("description", nil, metadata.Required())
 	return md
@@ -495,9 +495,9 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 		t.Fatalf("got %d messages, want more than the %d metadata ones", len(messages), len(want))
 	}
 	for i, m := range want {
-		if messages[i].Content != m.Content || messages[i].TestName != m.TestName {
+		if messages[i].Content != m.Content || messages[i].Check != m.Check {
 			t.Fatalf("message %d: got %q/%q, want the metadata message %q/%q",
-				i, messages[i].TestName, messages[i].Content, m.TestName, m.Content)
+				i, messages[i].Check, messages[i].Content, m.Check, m.Content)
 		}
 	}
 	for i, m := range messages[len(want):] {
@@ -545,10 +545,10 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name string) (res Result, fromCollector, fromWalk, fromEngine int) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
-	logger.FileWarningOf(model.File{Path: "/collected/" + collected, Name: collected}, "planted by a collector")
+	logger.WarnFile(model.File{Path: "/collected/" + collected, Name: collected}, "planted by a collector")
 	broken := filepath.Join(t.TempDir(), name)
 	testkit.WriteFile(t, broken, []byte("not a zip at all"))
-	files = append(files, model.ToFile(broken, "", -1, ""))
+	files = append(files, model.NewFile(broken, "", -1, ""))
 
 	res = Run(context.Background(), logger, planFor(t, cfg), files, nil, nil)
 
@@ -746,7 +746,7 @@ func buildParityFixture(t *testing.T) []model.File {
 	write := func(name, content string) model.File {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte(content))
-		return model.ToFile(path, "", -1, "")
+		return model.NewFile(path, "", -1, "")
 	}
 
 	zipPath := writeZipFixture(t, dir)
@@ -756,7 +756,7 @@ func buildParityFixture(t *testing.T) []model.File {
 		write("naïve_data.csv", "a,b\n1,2\n"),      // non-ASCII name
 		write(strings.Repeat("x", 70)+".txt", "x"), // over-long name
 		write(".Rhistory", "history"),              // disallowed name
-		model.ToFile(zipPath, "", -1, ""),          // archive: name walk + content scan
+		model.NewFile(zipPath, "", -1, ""),         // archive: name walk + content scan
 	}
 }
 
@@ -783,7 +783,7 @@ func messageKey(m model.Message) string {
 	default:
 		source = fmt.Sprintf("%T", m.Source)
 	}
-	return strings.Join([]string{m.TestName, m.Content, fmt.Sprint(m.Kind != model.Finding), source}, "\x1e")
+	return strings.Join([]string{m.Check, m.Content, fmt.Sprint(m.Kind != model.Finding), source}, "\x1e")
 }
 
 func messageMultiset(messages []model.Message) map[string]int {
@@ -794,7 +794,7 @@ func messageMultiset(messages []model.Message) map[string]int {
 	return counts
 }
 
-// progressCall records one ProgressCallback invocation.
+// progressCall records one ProgressFunc invocation.
 type progressCall struct {
 	current int
 	total   int
@@ -1078,7 +1078,7 @@ func assertPanicDiagnostic(t *testing.T, diags []model.Diagnostic) {
 // on source: a non-transient skip, so the result is cached like any verdict.
 func assertPanicSkip(t *testing.T, m model.Message, check string, source model.Source, reason string) {
 	t.Helper()
-	if m.Kind == model.Finding || m.Transient || m.TestName != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
+	if m.Kind == model.Finding || m.Transient || m.Check != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
 		t.Errorf("expected a non-transient skip of %s on %+v, got %+v", check, source, m)
 	}
 }
@@ -1130,12 +1130,12 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 				t.Fatalf("expected one skip per distinct check %v, got %v", tt.want, messages)
 			}
 			for _, check := range tt.want {
-				if !slices.ContainsFunc(messages, func(m model.Message) bool { return m.TestName == check }) {
+				if !slices.ContainsFunc(messages, func(m model.Message) bool { return m.Check == check }) {
 					t.Errorf("expected a skip of %s, got %v", check, messages)
 				}
 			}
 			for _, m := range messages {
-				assertPanicSkip(t, m, m.TestName, tt.archive, m.TestName+" skipped for the archive members: internal error in the check.")
+				assertPanicSkip(t, m, m.Check, tt.archive, m.Check+" skipped for the archive members: internal error in the check.")
 			}
 		})
 	}

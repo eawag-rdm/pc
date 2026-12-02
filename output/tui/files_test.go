@@ -120,7 +120,7 @@ func TestArchiveRowCountsItsMembers(t *testing.T) {
 
 	// An archive whose member was only scanned in part says so too.
 	zip := localFile("p.zip")
-	part := model.Message{Kind: model.Warning, Content: "cut", Source: memberOf(zip, "x.pdf"), TestName: "IsFreeOfKeywords"}
+	part := model.Message{Kind: model.Warning, Content: "cut", Source: memberOf(zip, "x.pdf"), Check: "IsFreeOfKeywords"}
 	if got, want := strings.Join(listRows(newTestApp(buildReport([]model.Message{part}, zip))), "\n"), "▾ p.zip: part\n  └ x.pdf: part"; got != want {
 		t.Errorf("list:\n%s\nwant:\n%s", got, want)
 	}

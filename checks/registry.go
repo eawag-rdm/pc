@@ -3,7 +3,22 @@ package checks
 import (
 	"context"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+)
+
+// The check names, as configs spell them.
+const (
+	OnlyASCII       = "HasOnlyASCII"
+	NoWhiteSpace    = "HasNoWhiteSpace"
+	FreeOfKeywords  = "IsFreeOfKeywords"
+	ValidName       = "IsValidName"
+	SpecialChars    = "HasFileNameSpecialChars"
+	NameTooLong     = "IsFileNameTooLong"
+	FreeOfSecrets   = config.SecretsCheck
+	Readme          = "HasReadme"
+	ReadmeTOC       = "ReadMeContainsTOC"
+	NotPublisherPDF = "IsNotPublisherPDF"
 )
 
 // Registry holds every registered check.
@@ -34,18 +49,18 @@ func (r Registry) len() int { return len(r.defs) }
 // init()-populated global, so a caller always knows where it came from.
 func NewRegistry() Registry {
 	defs := []CheckType{
-		{Name: "HasOnlyASCII", Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindNoParams(hasOnlyASCII), RunFile: runNameRules},
+		{Name: OnlyASCII, Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindNoParams(hasOnlyASCII), RunFile: runNameRules},
 		// Archive members only: CKAN replaces spaces in resource names on download.
-		{Name: "HasNoWhiteSpace", Scopes: ScopesOf(ScopeArchiveFileList), Bind: bindNoParams(hasNoWhiteSpace), RunFile: runNameRules},
-		{Name: "IsFreeOfKeywords", Scopes: ScopesOf(ScopeFile, ScopeArchiveMember), Bind: bindKeywords, RunFile: runKeywords},
-		{Name: "IsValidName", Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindValidName, RunFile: runNameRules},
-		{Name: "HasFileNameSpecialChars", Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindNoParams(hasFileNameSpecialChars), RunFile: runNameRules},
-		{Name: "IsFileNameTooLong", Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindFileNameTooLong, RunFile: runNameRules},
-		{Name: "IsFreeOfSecrets", Scopes: ScopesOf(ScopeRepository), Bind: bindSecrets, RunRepository: runRepositoryRules},
-		{Name: "HasReadme", Scopes: ScopesOf(ScopeRepository), Bind: bindHasReadme, RunRepository: runRepositoryRules},
-		{Name: "ReadMeContainsTOC", Scopes: ScopesOf(ScopeRepository), Bind: bindReadMeContainsTOC, RunRepository: runRepositoryRules},
+		{Name: NoWhiteSpace, Scopes: ScopesOf(ScopeArchiveFileList), Bind: bindNoParams(hasNoWhiteSpace), RunFile: runNameRules},
+		{Name: FreeOfKeywords, Scopes: ScopesOf(ScopeFile, ScopeArchiveMember), Bind: bindKeywords, RunFile: runKeywords},
+		{Name: ValidName, Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindValidName, RunFile: runNameRules},
+		{Name: SpecialChars, Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindNoParams(hasSpecialChars), RunFile: runNameRules},
+		{Name: NameTooLong, Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindFileNameTooLong, RunFile: runNameRules},
+		{Name: FreeOfSecrets, Scopes: ScopesOf(ScopeRepository), Bind: bindSecrets, RunRepository: runRepositoryRules},
+		{Name: Readme, Scopes: ScopesOf(ScopeRepository), Bind: bindHasReadme, RunRepository: runRepositoryRules},
+		{Name: ReadmeTOC, Scopes: ScopesOf(ScopeRepository), Bind: bindReadMeContainsTOC, RunRepository: runRepositoryRules},
 		// Appended last, so its finding comes last per file.
-		{Name: "IsNotPublisherPDF", Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindPublisherPDF, RunFile: runPublisherPDF},
+		{Name: NotPublisherPDF, Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindPublisherPDF, RunFile: runPublisherPDF},
 	}
 	index := make(map[string]int, len(defs))
 	for i, def := range defs {

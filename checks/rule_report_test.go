@@ -81,7 +81,7 @@ func ruleReportFiles(t *testing.T, names ...string) []model.File {
 	for _, name := range names {
 		path := filepath.Join(dir, name)
 		testkit.WriteFile(t, path, []byte("harmless\n"))
-		files = append(files, model.ToFile(path, name, -1, ""))
+		files = append(files, model.NewFile(path, name, -1, ""))
 	}
 	return files
 }
@@ -91,8 +91,8 @@ func ruleReportFiles(t *testing.T, names ...string) []model.File {
 func ruleReportArchives(t *testing.T) []model.File {
 	t.Helper()
 	archives := []model.File{
-		model.ToFile(buildNamedZip(t, []string{"alpha.txt"}), "a.zip", -1, ""),
-		model.ToFile(buildNamedZip(t, []string{"beta.txt"}), "b.zip", -1, ""),
+		model.NewFile(buildNamedZip(t, []string{"alpha.txt"}), "a.zip", -1, ""),
+		model.NewFile(buildNamedZip(t, []string{"beta.txt"}), "b.zip", -1, ""),
 	}
 	// The disjointness is the fixture's contract, so it is checked rather than
 	// assumed: a shared member would silently defuse every fold assertion below.
@@ -119,7 +119,7 @@ func ruleReportArchives(t *testing.T) []model.File {
 func ruleReportMembers(t *testing.T, archive model.File) []string {
 	t.Helper()
 	limits := limitsOf(planConfig(nil))
-	list, stop, err := parsers.ReadArchiveFileList(archive, limits, nil)
+	list, stop, err := parsers.ListArchive(archive, limits, nil)
 	if err != nil || stop != 0 {
 		t.Fatalf("archive %q must be readable and untruncated: stop %v, err %v", archive.Name, stop, err)
 	}

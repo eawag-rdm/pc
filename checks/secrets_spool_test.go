@@ -62,7 +62,7 @@ func batchFiles(t *testing.T) []model.File {
 	write := func(name string, data []byte) {
 		p := filepath.Join(dir, name)
 		testkit.WriteFile(t, p, data)
-		files = append(files, model.ToFile(p, "", -1, ""))
+		files = append(files, model.NewFile(p, "", -1, ""))
 	}
 	member := func(i int) string {
 		body := fmt.Sprintf("line one of %d\n", i)
@@ -152,7 +152,7 @@ func runBatched(t *testing.T, ctx context.Context, cfg config.Config, files []mo
 	msgs, diags, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
 	run.diags = diags
 	for _, m := range msgs {
-		switch m.TestName {
+		switch m.Check {
 		case "IsFreeOfSecrets":
 			run.secrets = append(run.secrets, renderSecret(m))
 		case "IsFreeOfKeywords":
@@ -304,7 +304,7 @@ func zipOf(t *testing.T, n, size int) model.File {
 		members = append(members, testkit.Member{fmt.Sprintf("m%02d.txt", i), body + strings.Repeat("x", size-len(body))})
 	}
 	p := testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), members...)
-	return model.ToFile(p, "", -1, "")
+	return model.NewFile(p, "", -1, "")
 }
 
 // failRun fails the scanner's run number n.
@@ -323,7 +323,7 @@ func failRun(n int) func(context.Context, int) error {
 func TestSecretBatchFailureLosesOnlyItsFiles(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	archives := []model.File{zipOf(t, 4, 50), zipOf(t, 4, 50), zipOf(t, 4, 50)}
-	plain := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "p.txt"), []byte("SECRET\n")), "", -1, "")
+	plain := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "p.txt"), []byte("SECRET\n")), "", -1, "")
 	fake := &goScanner{hook: failRun(1)}
 	// 200 bytes: one archive's four members per batch.
 	msgs, _ := runAlone(t, context.Background(), append(archives, plain), 200, 60, fake)
@@ -510,7 +510,7 @@ func TestSecretBatchRecordOfAnotherRule(t *testing.T) {
 	big := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("SECRET token", strings.Join(filler, " "))})
 	p := filepath.Join(dir, "notes.docx")
 	testkit.WriteFile(t, p, big)
-	file := model.ToFile(p, "", -1, "")
+	file := model.NewFile(p, "", -1, "")
 	limitB := int64(len(small)) + 1
 	if int64(len(big)) <= limitB {
 		t.Fatalf("the big docx (%d bytes) must be over rule B's limit (%d)", len(big), limitB)
@@ -625,7 +625,7 @@ func TestSpoolBatchesConcurrentWriters(t *testing.T) {
 // which the rule walks again - are not reported.
 func TestSecretBatchStaleCopiesNotReported(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	archive := model.ToFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"),
+	archive := model.NewFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"),
 		testkit.Member{"a.txt", "SECRET abc\n"}, testkit.Member{"b.txt", "SECRET abc\n"},
 		testkit.Member{"c.txt", "SECRET abc\n"}, testkit.Member{"d.txt", "SECRET abc\n"}), "", -1, "")
 	fake := batchScanners(nil)
@@ -679,9 +679,9 @@ func TestSecretBatchesRealBinary(t *testing.T) {
 		members = append(members, testkit.Member{fmt.Sprintf("conf/m%02d.txt", i), body})
 	}
 	files := []model.File{
-		model.ToFile(testkit.WriteZip(t, filepath.Join(dir, "data.zip"), members...), "", -1, ""),
-		model.ToFile(testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), testkit.Member{"word/document.xml", docxXML("github_token = " + token)}), "", -1, ""),
-		model.ToFile(testkit.WriteFile(t, filepath.Join(dir, "plain.txt"), []byte("github_token = \""+token+"\"\n")), "", -1, ""),
+		model.NewFile(testkit.WriteZip(t, filepath.Join(dir, "data.zip"), members...), "", -1, ""),
+		model.NewFile(testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), testkit.Member{"word/document.xml", docxXML("github_token = " + token)}), "", -1, ""),
+		model.NewFile(testkit.WriteFile(t, filepath.Join(dir, "plain.txt"), []byte("github_token = \""+token+"\"\n")), "", -1, ""),
 	}
 	cfg := keywordsAndSecrets(0)
 	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
@@ -706,7 +706,7 @@ func TestSecretBatchesRealBinary(t *testing.T) {
 			if strings.Contains(m.Content, tail) {
 				t.Errorf("secret value leaked into message: %s", m.Content)
 			}
-			if m.TestName == "IsFreeOfSecrets" {
+			if m.Check == "IsFreeOfSecrets" {
 				src, _ := m.Source.(model.File)
 				msgs = append(msgs, src.ArchiveName+">"+src.Name+": "+m.Content)
 			}

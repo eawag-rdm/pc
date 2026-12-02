@@ -17,6 +17,9 @@ import (
 // rules, so synthesis can never collide with an operator's rule name.
 const DefaultRulePrefix = "default:"
 
+// SecretsCheck is the secrets scan's check name; checks.FreeOfSecrets is it.
+const SecretsCheck = "IsFreeOfSecrets"
+
 // RuleSpec is the declarative form of one rule: a named instance of a check
 // with its own parameters and its own file selector.
 type RuleSpec struct {
@@ -262,17 +265,17 @@ func parseConfig(filename string) (*Config, error) {
 		add(tomlSize(s, generalData, "maxFileSize", &c.General.MaxFileSize))
 		add(tomlSize(s, generalData, "maxUnpackedSize", &c.General.MaxUnpackedSize))
 		add(tomlSize(s, generalData, "maxMemory", &c.General.MaxMemory))
-		add(tomlCount(s, generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
-		add(tomlCount(s, generalData, "maxPDFPages", &c.General.MaxPDFPages))
+		add(tomlCount(generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
+		add(tomlCount(generalData, "maxPDFPages", &c.General.MaxPDFPages))
 		add(tomlSize(s, generalData, "maxPDFFileSize", &c.General.MaxPDFFileSize))
-		add(tomlCount(s, generalData, "maxCores", &c.General.MaxCores))
+		add(tomlCount(generalData, "maxCores", &c.General.MaxCores))
 		add(tomlSize(s, generalData, "maxSizeZip", &c.General.MaxSizeZip))
 		add(tomlSize(s, generalData, "maxSize7z", &c.General.MaxSize7z))
 		add(tomlSize(s, generalData, "maxSizeTar", &c.General.MaxSizeTar))
 		add(tomlSize(s, generalData, "maxSizeTarGz", &c.General.MaxSizeTarGz))
 		add(tomlString(s, generalData, "summaryIntroText", &c.General.SummaryIntroText))
-		add(tomlCount(s, generalData, "summaryMaxIssuesBeforeTruncation", &c.General.SummaryMaxIssuesBeforeTruncation))
-		add(tomlCount(s, generalData, "summaryMinGroupSizeForTruncation", &c.General.SummaryMinGroupSizeForTruncation))
+		add(tomlCount(generalData, "summaryMaxIssuesBeforeTruncation", &c.General.SummaryMaxIssuesBeforeTruncation))
+		add(tomlCount(generalData, "summaryMinGroupSizeForTruncation", &c.General.SummaryMinGroupSizeForTruncation))
 	}
 
 	// [server] ranges are checked by the server itself (package server), which the
@@ -658,10 +661,10 @@ func tomlInt(label string, m map[string]interface{}, key string, dst *int) error
 	return nil
 }
 
-// tomlCount is tomlInt for counts, which must not be negative.
-func tomlCount(label string, m map[string]interface{}, key string, dst *int) error {
+// tomlCount is tomlInt for [general] counts, which must not be negative.
+func tomlCount(m map[string]interface{}, key string, dst *int) error {
 	n := int64(*dst)
-	if err := tomlSize(label, m, key, &n); err != nil {
+	if err := tomlSize("[general]", m, key, &n); err != nil {
 		return err
 	}
 	*dst = int(n)
@@ -752,7 +755,7 @@ func secretsTimeoutWithinRequestBudget(c *Config) error {
 		return nil
 	}
 	for _, rule := range c.Rules {
-		if rule.Check != "IsFreeOfSecrets" {
+		if rule.Check != SecretsCheck {
 			continue
 		}
 		declared := false

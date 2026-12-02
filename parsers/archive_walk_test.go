@@ -40,7 +40,7 @@ func walkAll(ctx context.Context, archive model.File, lim config.Limits, admit *
 
 // drain runs w to its end, filling names, and returns the members it handed
 // over, in walk order. A test that reads the walk's state afterwards uses it.
-func (w *walker) drain(names *model.ArchiveNameCollector) []Member {
+func (w *walker) drain(names *model.MemberList) []Member {
 	var got []Member
 	w.walk(names, func(m Member) bool {
 		got = append(got, m)
@@ -753,11 +753,11 @@ func TestMemberTransientReadErrorNotCached(t *testing.T) {
 
 func TestTarGzMemberNamesMatchFileList(t *testing.T) {
 	archive := model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}
-	want, stop, err := ReadArchiveFileList(archive, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+	want, stop, err := ListArchive(archive, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
 	require.NoError(t, err)
 	require.Zero(t, stop)
 
-	collector := model.NewArchiveNameCollector(1000)
+	collector := model.NewMemberList(1000)
 	nfi := newWalker(context.Background(), nil, archive,
 		WalkRequest{Limits: testLimits(1024 * 1024)})
 	nfi.drain(collector)
@@ -778,7 +778,7 @@ func TestTarGzMemberNamesCapTruncates(t *testing.T) {
 	}
 	testkit.WriteTarGz(t, path, members...)
 
-	collector := model.NewArchiveNameCollector(3)
+	collector := model.NewMemberList(3)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "capped.tar.gz"),
 		WalkRequest{Limits: testLimits(1024 * 1024)})
 	count := len(nfi.drain(collector))
@@ -804,7 +804,7 @@ func TestTarGzMemberNamesTruncatedStreamYieldsNoList(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Truncate(path, info.Size()-40))
 
-	collector := model.NewArchiveNameCollector(1000)
+	collector := model.NewMemberList(1000)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "cut.tar.gz"),
 		WalkRequest{Limits: testLimits(1024 * 1024)})
 	nfi.drain(collector)
@@ -820,7 +820,7 @@ func TestTarGzMemberNamesIncludeTheMemberPastTheLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "budget.tar.gz")
 	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "small\n"}, {"big.txt", strings.Repeat("x", 8192)}, {"c.txt", "small\n"}}...)
 
-	collector := model.NewArchiveNameCollector(1000)
+	collector := model.NewMemberList(1000)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "budget.tar.gz"),
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 4 * 1024, MaxArchiveMemberCount: 1000}})
 	nfi.drain(collector)

@@ -428,7 +428,7 @@ func TestWriteOutputs(t *testing.T) {
 	if got, _ := os.ReadFile(jsonPath); string(got) != string(doc)+"\n" {
 		t.Errorf("%s = %q, want the JSON document and a newline", jsonPath, got)
 	}
-	if got, _ := os.ReadFile(plainPath); string(got) != plainformatter.New().FormatResults("loc", rep) {
+	if got, _ := os.ReadFile(plainPath); string(got) != plainformatter.Render("loc", rep) {
 		t.Errorf("%s = %q, want the plain summary", plainPath, got)
 	}
 

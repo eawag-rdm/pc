@@ -125,7 +125,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 			path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format), testkit.Archive(t, format, junkArchive...))
 			archive := archiveAt(path, "a."+format)
 
-			list, stop, err := ReadArchiveFileList(archive, testMemberLimits, junk)
+			list, stop, err := ListArchive(archive, testMemberLimits, junk)
 			if err != nil || stop != 0 {
 				t.Fatalf("listing: stop %v, err %v", stop, err)
 			}
@@ -133,7 +133,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 				t.Errorf("listed %q, want %q", got, wantList)
 			}
 
-			names := model.NewArchiveNameCollector(1000)
+			names := model.NewMemberList(1000)
 			var read []string
 			skips := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: testMemberLimits, Junk: junk, Names: names}, func(m Member) bool {
 				read = append(read, m.Name)
@@ -153,7 +153,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 			}
 
 			// No junk test: everything is listed and read, as before.
-			list, _, _ = ReadArchiveFileList(archive, testMemberLimits, nil)
+			list, _, _ = ListArchive(archive, testMemberLimits, nil)
 			if len(list) != len(junkArchive) {
 				t.Errorf("without a junk test %d members listed, want %d", len(list), len(junkArchive))
 			}
@@ -163,7 +163,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 	// 7z stores folder entries after their contents.
 	t.Run("7z", func(t *testing.T) {
 		archive := archiveAt("../testdata/archives/complex_archive.7z", "complex_archive.7z")
-		list, stop, err := ReadArchiveFileList(archive, testMemberLimits, junkNamed("nested", "__MACOSX"))
+		list, stop, err := ListArchive(archive, testMemberLimits, junkNamed("nested", "__MACOSX"))
 		if err != nil || stop != 0 {
 			t.Fatalf("listing: stop %v, err %v", stop, err)
 		}
@@ -206,11 +206,11 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 			path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format), testkit.Archive(t, format, members...))
 			archive := archiveAt(path, "a."+format)
 			junk := junkNamed("venv")
-			list, stop, err := ReadArchiveFileList(archive, lim, junk)
+			list, stop, err := ListArchive(archive, lim, junk)
 			if err != nil || stop != 0 || len(list) != 3 {
 				t.Errorf("listing: %d members, stop %v, err %v; want 3 and no stop", len(list), stop, err)
 			}
-			if _, stop, _ := ReadArchiveFileList(archive, lim, nil); stop != model.ReasonMemberCount {
+			if _, stop, _ := ListArchive(archive, lim, nil); stop != model.ReasonMemberCount {
 				t.Errorf("without a junk test: stop %v, want the member count", stop)
 			}
 			if skips := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: lim, Junk: junk}, func(Member) bool { return true }); len(skips) != 0 {
@@ -226,7 +226,7 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 func TestJunkAfterTruncatedNames(t *testing.T) {
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.tar.gz"), testkit.TarGz(t,
 		testkit.Member{"venv/early.py", "x"}, testkit.Member{"a.txt", "x"}, testkit.Member{"__pycache__/late.pyc", "x"}))
-	names := model.NewArchiveNameCollector(2) // venv/ and a.txt
+	names := model.NewMemberList(2) // venv/ and a.txt
 	var read []string
 	WalkArchive(context.Background(), nil, archiveAt(path, "a.tar.gz"), WalkRequest{Limits: testMemberLimits, Junk: junkNamed("venv", "__pycache__"), Names: names}, func(m Member) bool {
 		read = append(read, m.Name)
@@ -246,20 +246,20 @@ func TestJunkAfterTruncatedNames(t *testing.T) {
 func TestJunkMembersDoNotCount7z(t *testing.T) {
 	archive := archiveAt("../testdata/archives/complex_archive.7z", "complex_archive.7z")
 	junk := junkNamed("nested", "__MACOSX")
-	all, _, err := ReadArchiveFileList(archive, testMemberLimits, nil)
+	all, _, err := ListArchive(archive, testMemberLimits, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, _, err := ReadArchiveFileList(archive, testMemberLimits, junk)
+	kept, _, err := ListArchive(archive, testMemberLimits, junk)
 	if err != nil || len(kept) >= len(all) {
 		t.Fatalf("%d of %d members kept (err %v): the fixture has no junk", len(kept), len(all), err)
 	}
 	lim := testMemberLimits
 	lim.MaxArchiveMemberCount = len(kept)
-	if list, stop, err := ReadArchiveFileList(archive, lim, junk); err != nil || stop != 0 || len(list) != len(kept) {
+	if list, stop, err := ListArchive(archive, lim, junk); err != nil || stop != 0 || len(list) != len(kept) {
 		t.Errorf("with the junk test: %d members, stop %v, err %v; want %d and no stop", len(list), stop, err, len(kept))
 	}
-	if _, stop, _ := ReadArchiveFileList(archive, lim, nil); stop != model.ReasonMemberCount {
+	if _, stop, _ := ListArchive(archive, lim, nil); stop != model.ReasonMemberCount {
 		t.Errorf("without a junk test: stop %v, want the member count", stop)
 	}
 }

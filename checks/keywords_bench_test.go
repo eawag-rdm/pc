@@ -103,7 +103,7 @@ func benchTextFile(b *testing.B) model.File {
 	b.Helper()
 	path := filepath.Join(b.TempDir(), "measurements.txt")
 	testkit.WriteFile(b, path, benchTextBody())
-	return model.ToFile(path, "measurements.txt", -1, "")
+	return model.NewFile(path, "measurements.txt", -1, "")
 }
 
 // benchArchiveMembers is the member count the archive gates are stated against.
@@ -130,7 +130,7 @@ func benchArchiveFile(b *testing.B) model.File {
 		members = append(members, testkit.Member{name, content})
 	}
 	path := testkit.WriteZip(b, filepath.Join(b.TempDir(), "campaign.zip"), members...)
-	return model.ToFile(path, "campaign.zip", -1, "")
+	return model.NewFile(path, "campaign.zip", -1, "")
 }
 
 func benchmarkIsFreeOfKeywords(b *testing.B, ruleCount int) {
@@ -167,7 +167,7 @@ func benchStreamFile(b *testing.B, size int, nonASCII bool) model.File {
 	}
 	path := filepath.Join(b.TempDir(), "series.txt")
 	testkit.WriteFile(b, path, buf.Bytes())
-	return model.ToFile(path, "series.txt", -1, "")
+	return model.NewFile(path, "series.txt", -1, "")
 }
 
 // benchmarkIsFreeOfKeywordsStream is the gate on the STREAMED acquisition: the
@@ -213,6 +213,3 @@ func benchmarkIsArchiveFreeOfKeywords(b *testing.B, ruleCount int) {
 }
 
 func BenchmarkIsArchiveFreeOfKeywordsRules3(b *testing.B) { benchmarkIsArchiveFreeOfKeywords(b, 3) }
-
-// benchNameFiles is a data publication's order of magnitude, and enough
-// names that one pass outweighs the timer.

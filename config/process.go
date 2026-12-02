@@ -1,4 +1,4 @@
-// cpucap.go applies the operator's CPU ceiling to this process.
+// process.go applies the operator's CPU ceiling to this process.
 
 package config
 

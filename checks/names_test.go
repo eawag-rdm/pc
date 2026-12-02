@@ -55,7 +55,7 @@ func TestHasNoWhiteSpace(t *testing.T) {
 	}
 }
 
-func TestIsFileNameTooLong(t *testing.T) {
+func TestNameTooLong(t *testing.T) {
 	tests := []struct {
 		name     string
 		file     model.File
@@ -74,11 +74,11 @@ func TestIsFileNameTooLong(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) { assertContents(t, isFileNameTooLong(tt.file, 64), tt.expected) })
+		t.Run(tt.name, func(t *testing.T) { assertContents(t, nameTooLong(tt.file, 64), tt.expected) })
 	}
 }
 
-func TestHasFileNameSpecialChars(t *testing.T) {
+func TestHasSpecialChars(t *testing.T) {
 	tests := []struct {
 		name     string
 		file     model.File
@@ -96,7 +96,7 @@ func TestHasFileNameSpecialChars(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) { assertContents(t, hasFileNameSpecialChars(tt.file), tt.expected) })
+		t.Run(tt.name, func(t *testing.T) { assertContents(t, hasSpecialChars(tt.file), tt.expected) })
 	}
 }
 

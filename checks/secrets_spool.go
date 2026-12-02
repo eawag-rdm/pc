@@ -87,11 +87,11 @@ var errCopyTooLarge = errors.New("copy exceeds the temporary space")
 var errSpoolRemoved = errors.New("temporary directory already removed")
 
 // liveSpools is the one process global of the secrets scan: every spool from
-// newSpool to remove, and whether RemoveScanTempDirs has run.
+// newSpool to remove, and whether RemoveTempDirs has run.
 var liveSpools struct {
 	mu      sync.Mutex
 	all     map[*spool]struct{}
-	removed bool // set by RemoveScanTempDirs: newSpool creates no directory after it
+	removed bool // set by RemoveTempDirs: newSpool creates no directory after it
 }
 
 // newSpool creates the directory, pc-secrets-* under $TMPDIR, and registers it.
@@ -118,10 +118,10 @@ func newSpool(budget int64, flush func(context.Context, []spoolCopy)) *spool {
 	return s
 }
 
-// RemoveScanTempDirs removes the temp directory of every secrets scan still
+// RemoveTempDirs removes the temp directory of every secrets scan still
 // running, and from then on newSpool creates none. It is for forced exits,
 // where os.Exit skips the run's cleanup; best effort against a run still going.
-func RemoveScanTempDirs() {
+func RemoveTempDirs() {
 	liveSpools.mu.Lock()
 	liveSpools.removed = true
 	live := make([]*spool, 0, len(liveSpools.all))
@@ -432,7 +432,7 @@ func (s *Session) flushBatch(ctx context.Context, copies []spoolCopy) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("IsFreeOfSecrets scan of a batch panicked: %v\n%s", r, debug.Stack())
-			s.logger.Warning("IsFreeOfSecrets: the scan of a batch failed: internal error")
+			s.logger.Warn("IsFreeOfSecrets: the scan of a batch failed: internal error")
 			for _, rs := range s.scans[next:] {
 				for _, p := range rs.batchPaths(copies) {
 					rs.flushed = true
@@ -535,7 +535,7 @@ func (rs *ruleScan) warn(logger *model.Logger, err error) {
 		}
 		rs.spent = true
 	}
-	logger.Warning("IsFreeOfSecrets: %v", err)
+	logger.Warn("IsFreeOfSecrets: %v", err)
 }
 
 // lose records that a batch left the copy at path unscanned, for why; err is

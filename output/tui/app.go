@@ -174,10 +174,10 @@ func (a *App) layout() {
 	}
 
 	parts := a.tabParts()
-	text, n := flow(parts, "  ", a.w)
+	text, n := flow(parts, a.w)
 	if a.h < minInfoHeight {
 		// One line, the one with the open tab: no counts name it otherwise.
-		_, m := flow(parts[:a.tab+1], "  ", a.w)
+		_, m := flow(parts[:a.tab+1], a.w)
 		text, n = strings.Split(text, "\n")[m-1], 1
 	}
 	a.tabBar.SetText(text)
@@ -203,7 +203,7 @@ func (a *App) layout() {
 	a.root.AddItem(a.progressBar, 1, 0, false)
 
 	if a.h >= roomyHeight {
-		text, n := flow(a.keyParts(), "  ", a.w)
+		text, n := flow(a.keyParts(), a.w)
 		a.keys.SetText(text)
 		a.root.AddItem(a.keys, n, 0, false)
 	}
@@ -228,9 +228,11 @@ func borderColor(focused bool) tcell.Color {
 	return tview.Styles.BorderColor
 }
 
-// flow joins parts with sep into lines of at most width cells. It returns the
-// text and the number of its lines; a part wider than a line has its own.
-func flow(parts []string, sep string, width int) (string, int) {
+// flow joins parts, two spaces apart, into lines of at most width cells. It
+// returns the text and the number of its lines; a part wider than a line
+// has its own.
+func flow(parts []string, width int) (string, int) {
+	const sep = "  "
 	var sb strings.Builder
 	lines, used := 1, 0
 	for i, part := range parts {
@@ -281,13 +283,13 @@ func (a *App) infoText(width int) (string, int) {
 		tile(s.FilesIncomplete, "Scanned in part"),
 		tile(len(a.data.Warnings), "Warnings"),
 		tile(len(a.data.Errors), "Errors"),
-	}, "  ", width)
+	}, width)
 	levels := make([]string, 0, len(s.ByPriority)+1)
 	for _, level := range s.ByPriority {
 		levels = append(levels, badge(level.Priority, fmt.Sprintf("%s %d", level.Priority.Label(), level.Findings)))
 	}
 	levels = append(levels, "[::d]"+stamp(a.data.Timestamp)+"[::-]")
-	priorities, m := flow(levels, "  ", width)
+	priorities, m := flow(levels, width)
 	return priorities + "\n" + counts, n + m
 }
 
@@ -474,21 +476,10 @@ func (a *App) SetLocation(location string) {
 	a.info.SetTitle(" pc: " + safeText(location) + " ")
 }
 
-// SetSummaryIntroText sets the text at the top of the summary.
-func (a *App) SetSummaryIntroText(text string) {
-	a.intro = text
-}
-
-// SetSummaryMaxIssuesBeforeTruncation sets the number of issues the summary
-// shows of a group before it truncates.
-func (a *App) SetSummaryMaxIssuesBeforeTruncation(n int) {
-	a.maxIssues = n
-}
-
-// SetSummaryMinGroupSizeForTruncation sets the smallest group the summary
-// truncates.
-func (a *App) SetSummaryMinGroupSizeForTruncation(n int) {
-	a.minGroupSize = n
+// SetSummary sets the summary's intro text, the issues it shows of a group
+// before it truncates, and the smallest group it truncates.
+func (a *App) SetSummary(intro string, maxIssues, minGroup int) {
+	a.intro, a.maxIssues, a.minGroupSize = intro, maxIssues, minGroup
 }
 
 // showSummary generates the copy-paste summary, copies it to the clipboard

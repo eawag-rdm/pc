@@ -62,19 +62,19 @@ func ckan(path, name string) model.File {
 }
 
 func finding(src model.Source, check, content string, rules ...string) model.Message {
-	return model.Message{Content: content, Source: src, TestName: check, Rules: rules}
+	return model.Message{Content: content, Source: src, Check: check, Rules: rules}
 }
 
 // checkNote is a skip or warning of check: newNote is model.NewSkip or model.NewWarning.
 func checkNote(newNote func(model.Source, model.Subtype, model.Cause) model.Message, src model.Source, check string, what model.Subtype, c model.Cause) model.Message {
 	m := newNote(src, what, c)
-	m.TestName = check
+	m.Check = check
 	return m
 }
 
 // Build returns the fixture.
 func Build() Fixture {
-	md := &metadata.CKANMetadata{}
+	md := &metadata.Package{}
 	md.Entity("package", "pkg-one").Field("author", nil, metadata.Required())
 	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, metadata.Required(), metadata.Equals("public"))
 	msgs := metadata.Check(md)

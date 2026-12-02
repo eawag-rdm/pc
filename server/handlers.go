@@ -214,7 +214,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	// 5. Apply the hard request timeout via a context deadline so a
 	// runaway analysis returns a clean envelope before the server WriteTimeout
 	// fires. Client disconnects propagate through the same context.
-	ctx, cancel := context.WithTimeout(r.Context(), configuredRequestTimeout(h.pcConfig))
+	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout(h.pcConfig))
 	defer cancel()
 
 	// 6-9. Answer from the cache, or run the CKAN package_show + analysis in
@@ -332,15 +332,15 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	w.Write(body)
 }
 
-// configuredRequestTimeout derives the hard request upper bound from
+// requestTimeout derives the hard request upper bound from
 // the [server] requestTimeoutSeconds setting.
-func configuredRequestTimeout(pcConfig *config.Config) time.Duration {
+func requestTimeout(pcConfig *config.Config) time.Duration {
 	return time.Duration(pcConfig.Server.RequestTimeoutSeconds) * time.Second
 }
 
-// configuredCKANRequestTimeout derives the upper bound for the CKAN
+// ckanTimeout derives the upper bound for the CKAN
 // package_show call from [server] ckanRequestTimeoutSeconds.
-func configuredCKANRequestTimeout(pcConfig *config.Config) time.Duration {
+func ckanTimeout(pcConfig *config.Config) time.Duration {
 	return time.Duration(pcConfig.Server.CKANRequestTimeoutSeconds) * time.Second
 }
 
@@ -359,7 +359,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 
 	// The package data comes from one call: package_show.
 	ckanStart := time.Now()
-	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCKANRequestTimeout(h.pcConfig))
+	ckanCtx, ckanCancel := context.WithTimeout(ctx, ckanTimeout(h.pcConfig))
 	pkg, err := h.ckan.PackageShow(ckanCtx, packageID, token)
 	ckanCancel()
 
@@ -400,7 +400,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 
 	// Server responses carry no internal paths and no raw diagnostics: convert
 	// them first.
-	soft := h.convertScanDiagnostics(ctx, packageID, res.Diagnostics)
+	soft := h.diagnosticSkips(ctx, packageID, res.Diagnostics)
 	messages = append(messages, soft...)
 	// res.Transient covers the run's messages. The acknowledgements above are
 	// built with model.Skip, which never sets Transient today; the OR keeps
@@ -444,7 +444,7 @@ func (h *handler) cachedIfFresh(ctx context.Context, packageID, token string) ([
 		return nil, false
 	}
 	start := time.Now()
-	probeCtx, probeCancel := context.WithTimeout(ctx, min(configuredCKANRequestTimeout(h.pcConfig), ckanProbeTimeoutCap))
+	probeCtx, probeCancel := context.WithTimeout(ctx, min(ckanTimeout(h.pcConfig), ckanProbeTimeoutCap))
 	modified, ok, err := h.ckan.ModifiedAt(probeCtx, packageID, token)
 	probeCancel()
 
@@ -476,8 +476,8 @@ const (
 	probeResultFailed   = "failed"
 )
 
-// convertScanDiagnostics splits this analysis's diagnostics by audience.
-func (h *handler) convertScanDiagnostics(ctx context.Context, packageID string, diags []model.Diagnostic) []model.Message {
+// diagnosticSkips splits this analysis's diagnostics by audience.
+func (h *handler) diagnosticSkips(ctx context.Context, packageID string, diags []model.Diagnostic) []model.Message {
 	if len(diags) == 0 {
 		return nil
 	}

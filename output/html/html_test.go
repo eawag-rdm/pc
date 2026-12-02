@@ -469,8 +469,8 @@ func TestHTMLScriptFilter(t *testing.T) {
 func generate(t *testing.T, r *report.Report) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "report.html")
-	if err := New().GenerateReport(r, path); err != nil {
-		t.Fatalf("GenerateReport failed: %v", err)
+	if err := Write(r, path); err != nil {
+		t.Fatalf("Write failed: %v", err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -484,7 +484,7 @@ func fixtureReport() *report.Report {
 	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
 }
 
-func TestGenerateReport_EmptyData(t *testing.T) {
+func TestWrite_EmptyData(t *testing.T) {
 	htmlContent := generate(t, report.Build(nil, nil, nil, nil, nil, time.Time{}))
 
 	if !strings.Contains(htmlContent, "Package Checker Scanner Report") {
@@ -496,19 +496,19 @@ func TestGenerateReport_EmptyData(t *testing.T) {
 	}
 }
 
-func TestGenerateReport_InvalidOutputPath(t *testing.T) {
+func TestWrite_InvalidOutputPath(t *testing.T) {
 	// /dev/null is a device, not a directory, so /dev/null/anything will always fail
-	if err := New().GenerateReport(&report.Report{}, "/dev/null/report.html"); err == nil {
+	if err := Write(&report.Report{}, "/dev/null/report.html"); err == nil {
 		t.Error("Expected error for invalid output path, but got none")
 	}
 }
 
-func TestGenerateReport_DirectoryCreation(t *testing.T) {
+func TestWrite_DirectoryCreation(t *testing.T) {
 	// Create nested directory path that doesn't exist yet
 	outputPath := filepath.Join(t.TempDir(), "reports", "2023", "test_report.html")
 
-	if err := New().GenerateReport(&report.Report{}, outputPath); err != nil {
-		t.Fatalf("GenerateReport failed to create nested directories: %v", err)
+	if err := Write(&report.Report{}, outputPath); err != nil {
+		t.Fatalf("Write failed to create nested directories: %v", err)
 	}
 	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
 		t.Fatal("HTML report file was not created in nested directory")

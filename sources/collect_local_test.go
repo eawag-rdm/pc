@@ -10,7 +10,7 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-func TestLocalCollector(t *testing.T) {
+func TestCollectLocal(t *testing.T) {
 	tempDir := t.TempDir()
 
 	// Create some temporary files
@@ -30,10 +30,10 @@ func TestLocalCollector(t *testing.T) {
 		}
 	}
 
-	// Call the LocalCollector function
-	collectedFiles, err := LocalCollector(tempDir, config.LocalConfig{}, nil, nil)
+	// Call CollectLocal
+	collectedFiles, err := CollectLocal(tempDir, config.LocalConfig{}, nil, nil)
 	if err != nil {
-		t.Fatalf("LocalCollector returned an error: %v", err)
+		t.Fatalf("CollectLocal returned an error: %v", err)
 	}
 
 	// Check the number of collected files
@@ -75,10 +75,10 @@ func collectedNames(files []model.File) []string {
 	return names
 }
 
-// TestLocalCollectorFolderDepth pins depth 0, the top level only; depth 1 and
-// unlimited are pinned by TestLocalCollectorRelPath.
-func TestLocalCollectorFolderDepth(t *testing.T) {
-	files, err := LocalCollector(depthTestTree(t), config.LocalConfig{MaxFolderDepth: 0}, nil, nil)
+// TestCollectLocalFolderDepth pins depth 0, the top level only; depth 1 and
+// unlimited are pinned by TestCollectLocalRelPath.
+func TestCollectLocalFolderDepth(t *testing.T) {
+	files, err := CollectLocal(depthTestTree(t), config.LocalConfig{MaxFolderDepth: 0}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,10 +87,10 @@ func TestLocalCollectorFolderDepth(t *testing.T) {
 	}
 }
 
-// TestLocalCollectorRelPath asserts RelPath carries the slash-separated path
+// TestCollectLocalRelPath asserts RelPath carries the slash-separated path
 // relative to the scanned root, for the unlimited and the depth-limited walk
 // alike; a top-level entry's RelPath equals its Name.
-func TestLocalCollectorRelPath(t *testing.T) {
+func TestCollectLocalRelPath(t *testing.T) {
 	root := depthTestTree(t)
 
 	// Keyed by RelPath, which is unique within a scan (Name is not); the value
@@ -115,7 +115,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	}
 
 	t.Run("unlimited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, nil, nil)
+		files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +134,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	})
 
 	t.Run("depth-limited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1}, nil, nil)
+		files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: 1}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +154,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(dir)
-		files, err := LocalCollector(".", config.LocalConfig{}, nil, nil)
+		files, err := CollectLocal(".", config.LocalConfig{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,9 +162,9 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	})
 }
 
-func TestLocalCollectorMaxFileCount(t *testing.T) {
+func TestCollectLocalMaxFileCount(t *testing.T) {
 	root := depthTestTree(t)
-	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil, nil)
+	files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,13 +173,13 @@ func TestLocalCollectorMaxFileCount(t *testing.T) {
 	}
 }
 
-// TestLocalCollectorJunk: a junk folder is collected but not entered, so its
+// TestCollectLocalJunk: a junk folder is collected but not entered, so its
 // files do not use up maxFileCount.
-func TestLocalCollectorJunk(t *testing.T) {
+func TestCollectLocalJunk(t *testing.T) {
 	root := depthTestTree(t)
 	junk := func(f model.File) bool { return f.IsDir && f.Name == "d1" && f.RelPath == "d1" }
 	logger := &model.Logger{}
-	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, junk, logger)
+	files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, junk, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

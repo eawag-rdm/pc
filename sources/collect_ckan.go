@@ -87,8 +87,8 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 					resourceDisplayLabel(res), pkgName,
 				)}
 			}
-			// Use ToFileWithDisplay to preserve CKAN resource name as DisplayName
-			file := model.ToFileWithDisplay(
+			// Use NewNamedFile to preserve CKAN resource name as DisplayName
+			file := model.NewNamedFile(
 				resURL, // path (will be converted to local path later)
 				name,   // name
 				name,   // displayName (CKAN resource name)
@@ -107,9 +107,9 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 	return files, ids, nil
 }
 
-// getLocalResourcePath translates a CKAN resource download URL into the local
+// localPath translates a CKAN resource download URL into the local
 // FileStore path (resources/<id[:3]>/<id[3:6]>/<id[6:]>).
-func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, error) {
+func localPath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	parsedURL, err := neturl.Parse(resourceURL)
 	if err != nil {
@@ -176,7 +176,7 @@ func containWithinRoot(root, resolved string) (string, bool) {
 // resolveLocalResource resolves an upload resource's local path and confirms
 // the file exists on disk.
 func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath string) (string, error) {
-	path, err := getLocalResourcePath(resourceURL, ckanStoragePath)
+	path, err := localPath(resourceURL, ckanStoragePath)
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +217,7 @@ func CollectCKAN(pkg *Package, cc *config.CKANConfig) ([]model.File, error) {
 		return nil, err
 	}
 	for i, file := range files {
-		localPath, err := resolveLocalResource(file.Path, file.GetDisplayName(), ids[i], cc.StoragePath)
+		localPath, err := resolveLocalResource(file.Path, file.Label(), ids[i], cc.StoragePath)
 		if err != nil {
 			return nil, err
 		}
