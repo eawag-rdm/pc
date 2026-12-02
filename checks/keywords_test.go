@@ -591,7 +591,7 @@ func TestUnreadableArchiveAtFileScope(t *testing.T) {
 		{lock("data.csv.gz"), true},
 	}
 	for _, tt := range tests {
-		file := model.File{Path: tt.path, Name: filepath.Base(tt.path), IsArchive: true}
+		file := model.ToFile(tt.path, "", 0, "")
 		msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 		if !tt.wantAck {
 			if len(msgs) != 0 {

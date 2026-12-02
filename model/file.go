@@ -67,7 +67,7 @@ func ToFileWithDisplay(fpath string, name string, displayName string, size int64
 		DisplayName: displayName,
 		Size:        size,
 		Suffix:      suffix,
-		IsArchive:   hasArchiveExt(name),
+		IsArchive:   ArchiveKindOf(name) != ArchiveNone,
 		ArchiveName: archiveName,
 	}
 }
@@ -82,27 +82,54 @@ func NewMember(container File, name string, size int64) File {
 		DisplayName: name,
 		Size:        size,
 		Suffix:      filepath.Ext(name),
-		IsArchive:   hasArchiveExt(name),
+		IsArchive:   ArchiveKindOf(name) != ArchiveNone,
 		ArchiveName: container.GetDisplayName(),
 	}
 }
 
-// hasArchiveExt reports whether name ends in an archive extension, ignoring case.
-func hasArchiveExt(name string) bool {
-	ext := path.Ext(name)
-	if ext == "" {
-		return false
+// ArchiveKind is an archive format as told by the file name.
+type ArchiveKind uint8
+
+const (
+	ArchiveNone ArchiveKind = iota
+	ArchiveZip
+	ArchiveTar
+	ArchiveTarGz
+	Archive7z
+)
+
+// String returns "zip", "tar", "tar.gz", "7z", or "" for ArchiveNone.
+func (k ArchiveKind) String() string {
+	return [...]string{"", "zip", "tar", "tar.gz", "7z"}[k]
+}
+
+// ArchiveKindOf classifies a name by its suffix, ignoring case. A bare .gz is
+// no archive: nothing in pc unpacks it.
+func ArchiveKindOf(name string) ArchiveKind {
+	n := len(name)
+	ends := func(s string) bool { return n >= len(s) && strings.EqualFold(name[n-len(s):], s) }
+	if n == 0 {
+		return ArchiveNone
 	}
-	// The last byte rules out most non-archives before any comparison.
-	switch ext[len(ext)-1] | 0x20 {
+	// The last byte rules out most names before any comparison.
+	switch name[n-1] | 0x20 {
 	case 'p':
-		return strings.EqualFold(ext, ".zip")
+		if ends(".zip") {
+			return ArchiveZip
+		}
 	case 'r':
-		return strings.EqualFold(ext, ".tar")
+		if ends(".tar") {
+			return ArchiveTar
+		}
 	case 'z':
-		return strings.EqualFold(ext, ".gz") || strings.EqualFold(ext, ".tgz") || strings.EqualFold(ext, ".7z")
+		switch {
+		case ends(".7z"):
+			return Archive7z
+		case ends(".tar.gz"), ends(".tgz"):
+			return ArchiveTarGz
+		}
 	}
-	return false
+	return ArchiveNone
 }
 
 // GetDisplayName returns the display name, falling back to Name if not set

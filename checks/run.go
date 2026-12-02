@@ -173,9 +173,8 @@ func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEnt
 	var counted []model.File
 	scratch := newMatchScratch(memberEntries, nil)
 	for _, f := range files {
-		kind := parsers.ArchiveKind(f.Name)
-		if f.IsArchive && kind != "" && (len(scratch.match(memberEntries, f)) > 0 ||
-			stage != nil && stage.admits(f) != nil || kind == "tar.gz" && len(listEntries) > 0) {
+		if f.IsArchive && (len(scratch.match(memberEntries, f)) > 0 || stage != nil && stage.admits(f) != nil ||
+			model.ArchiveKindOf(f.Name) == model.ArchiveTarGz && len(listEntries) > 0) {
 			counted = append(counted, f)
 		}
 	}
@@ -184,9 +183,9 @@ func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEnt
 	})
 	var notes []model.Message
 	var refused map[string]bool
-	sums := map[string]int64{}
+	sums := map[model.ArchiveKind]int64{}
 	for _, f := range counted {
-		kind := parsers.ArchiveKind(f.Name)
+		kind := model.ArchiveKindOf(f.Name)
 		limit := packageTotal(lim, kind)
 		if size := model.FileSize(f.Path); sums[kind]+size <= limit {
 			sums[kind] += size
@@ -198,21 +197,21 @@ func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEnt
 		refused[f.Path] = true
 		// A tar.gz loses its name checks too: listing it costs a decompression.
 		what := model.ContentScan
-		if kind == "tar.gz" && len(listEntries) > 0 {
+		if kind == model.ArchiveTarGz && len(listEntries) > 0 {
 			what = model.ContentAndNameChecks
 		}
-		notes = append(notes, model.NewSkip(f, what, model.Cause{Reason: model.ReasonArchiveTotal, Name: kind, Limit: limit}))
+		notes = append(notes, model.NewSkip(f, what, model.Cause{Reason: model.ReasonArchiveTotal, Name: kind.String(), Limit: limit}))
 	}
 	return notes, refused
 }
 
-func packageTotal(lim config.Limits, kind string) int64 {
+func packageTotal(lim config.Limits, kind model.ArchiveKind) int64 {
 	switch kind {
-	case "zip":
+	case model.ArchiveZip:
 		return lim.MaxSizeZip
-	case "7z":
+	case model.Archive7z:
 		return lim.MaxSize7z
-	case "tar":
+	case model.ArchiveTar:
 		return lim.MaxSizeTar
 	}
 	return lim.MaxSizeTarGz
@@ -226,9 +225,8 @@ func runListChecks(ctx context.Context, sess *Session, lim config.Limits, entrie
 		return []model.Message{}
 	}
 
-	// One work item per archive the walk can open (a bare .gz is none), minus
-	// the stream-list ones: listing those costs a decompression, and the member
-	// phase owns their listing instead (streamListChecks).
+	// One work item per archive, minus the tar.gz ones: listing those costs a
+	// decompression, and the member phase owns their listing (streamListChecks).
 	var workItems []workItem
 	// One guard around the whole listing: it parses untrusted archive bytes on a worker goroutine.
 	run := func(ctx context.Context, archiveFile model.File) []model.Message {
@@ -241,7 +239,7 @@ func runListChecks(ctx context.Context, sess *Session, lim config.Limits, entrie
 		return messages
 	}
 	for _, file := range files {
-		if file.IsArchive && parsers.IsSupportedArchive(file.Name) && !parsers.IsStreamListArchive(file.Name) {
+		if file.IsArchive && model.ArchiveKindOf(file.Name) != model.ArchiveTarGz {
 			workItems = append(workItems, workItem{File: file, Scope: ScopeArchiveFileList, Run: run})
 		}
 	}
@@ -343,13 +341,12 @@ func memberNameChecks(ctx context.Context, sess *Session, entries []PlanEntry, a
 
 // runMemberChecks is the archive-member phase.
 func runMemberChecks(ctx context.Context, sess *Session, lim config.Limits, listEntries, memberEntries []PlanEntry, files []model.File) []model.Message {
-	// Filter to only archive files the walk can open (a bare .gz is none).
 	var archiveFiles, streamList []model.File
 	for _, file := range files {
-		if !file.IsArchive || !parsers.IsSupportedArchive(file.Name) {
+		if !file.IsArchive {
 			continue
 		}
-		if parsers.IsStreamListArchive(file.Name) {
+		if model.ArchiveKindOf(file.Name) == model.ArchiveTarGz {
 			streamList = append(streamList, file)
 			continue
 		}
@@ -524,7 +521,7 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 	var begin func(int) func(int)
 	if progress != nil {
 		for _, file := range files {
-			if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
+			if file.IsArchive {
 				archives++
 			}
 		}

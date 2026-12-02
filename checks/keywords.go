@@ -243,7 +243,7 @@ func runKeywords(ctx context.Context, file model.File, scope Scope, batch *Batch
 // fileReadSkip notes a file whose content could not be read; an archive is
 // left to the archive pass.
 func fileReadSkip(file model.File, err error) []model.Message {
-	if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
+	if file.IsArchive {
 		return nil
 	}
 	return []model.Message{model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
@@ -256,7 +256,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	if _, err := os.Stat(file.Path); err != nil {
 		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
 		// One of a format this pass does not handle is acknowledged at file scope.
-		if !parsers.IsSupportedArchive(file.Name) {
+		if !file.IsArchive {
 			return messages
 		}
 		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: parsers.IsTransientReadError(err)}))
@@ -397,10 +397,10 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	}
 
 	// A file over maxFileSize is acknowledged. An archive is silent here: the
-	// archive pass reads it under the package totals; a bare .gz is acknowledged
-	// here. Under the cap, file scope still content-sniffs an archive.
+	// archive pass reads it under the package totals. Under the cap, file scope
+	// still content-sniffs an archive.
 	if fileInfo.Size() > batch.limits.MaxFileSize {
-		if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
+		if file.IsArchive {
 			return messages
 		}
 		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonSize, Limit: batch.limits.MaxFileSize}))
@@ -450,7 +450,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		lowered := lowerAll(body)
 		var src model.Source // the file boxed once, shared by every finding
 		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
-	} else if !parsers.IsSupportedArchive(file.Name) {
+	} else if !file.IsArchive {
 		// A binary file is not scanned; an archive is left to the archive pass.
 		messages = append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonBinary}))
 	}

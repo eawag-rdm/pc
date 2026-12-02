@@ -63,10 +63,9 @@ func TestReadArchiveFileList(t *testing.T) {
 	}
 }
 
-// TestIsStreamListArchiveMatchesDispatch keeps the stream-archive predicate and
-// ReadArchiveFileList's format dispatch in step: a one-byte unpack limit truncates exactly
-// the walks that decompress a stream, and the predicate must claim those names.
-func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
+// TestStreamListMatchesDispatch: a one-byte unpack limit truncates exactly the
+// listings that decompress a stream, which are the names of kind tar.gz.
+func TestStreamListMatchesDispatch(t *testing.T) {
 	fixtures := []struct {
 		file    model.File
 		members int // what a complete listing returns; 0 where the walk stops or the format is not listed
@@ -78,7 +77,6 @@ func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
 		// A bare .gz matches no branch of the dispatch, so the path behind the
 		// name is never opened.
 		{file: model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.gz", DisplayName: "test.gz", Suffix: ".gz"}},
-		// .tgz is a tar.gz: both the dispatch and the predicate claim it.
 		{file: model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tgz", DisplayName: "test.tgz", Suffix: ".tgz"}},
 	}
 	for _, test := range fixtures {
@@ -86,43 +84,13 @@ func TestIsStreamListArchiveMatchesDispatch(t *testing.T) {
 			list, stop, err := ReadArchiveFileList(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 1}, nil)
 			assert.NoError(t, err)
 			want := model.Reason(0)
-			if IsStreamListArchive(test.file.Name) {
+			if model.ArchiveKindOf(test.file.Name) == model.ArchiveTarGz {
 				want = model.ReasonUnpackLimit
 			}
 			assert.Equal(t, want, stop,
 				"a one-byte unpack limit must stop exactly the listings that decompress")
 			assert.Len(t, list, test.members)
 		})
-	}
-}
-
-func TestArchiveNameClassification(t *testing.T) {
-	tests := []struct {
-		name      string
-		supported bool
-		stream    bool
-	}{
-		{"a.zip", true, false},
-		{"B.ZIP", true, false},
-		{"x.Zip", true, false},
-		{"a.tar", true, false},
-		{"A.7Z", true, false},
-		{"data.TAR.GZ", true, true},
-		{"data.Tar.Gz", true, true},
-		{"data.tgz", true, true},
-		{"DATA.TGZ", true, true},
-		{"data.gz", false, false},
-		{"data.txt", false, false},
-		{"script.R", false, false},
-		{"notes.cpp", false, false},
-		{"data.npz", false, false},
-		{"x.gz", false, false},
-		{"7z", false, false},
-		{"", false, false},
-	}
-	for _, tt := range tests {
-		assert.Equal(t, tt.supported, IsSupportedArchive(tt.name), "IsSupportedArchive(%q)", tt.name)
-		assert.Equal(t, tt.stream, IsStreamListArchive(tt.name), "IsStreamListArchive(%q)", tt.name)
 	}
 }
 

@@ -81,7 +81,7 @@ func (st *secretStage) admits(f model.File) (wants []bool) {
 		return nil
 	}
 	var size int64
-	if !f.IsArchive || !parsers.IsSupportedArchive(f.Name) {
+	if !f.IsArchive {
 		size = model.FileSize(f.Path)
 	}
 	var subjects gateSubjects

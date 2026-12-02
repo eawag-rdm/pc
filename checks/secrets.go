@@ -174,7 +174,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 		}
 		// The size on disk: a CKAN File.Size is resource metadata. An archive
 		// has its type's package total instead.
-		if (!f.IsArchive || !parsers.IsSupportedArchive(f.Name)) && model.FileSize(f.Path) > sizeLimit {
+		if !f.IsArchive && model.FileSize(f.Path) > sizeLimit {
 			oversized++
 			continue
 		}
@@ -196,10 +196,8 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 			return messages
 		}
 		f := repo.Files[i]
-		// Only a format the walk opens is walked; a bare .gz is a plain file.
-		walk := f.IsArchive && parsers.IsSupportedArchive(f.Name)
 		index := stage.files
-		if walk {
+		if f.IsArchive {
 			index = stage.archives
 		}
 		if rec := stage.staged(index, f.Path); rec != nil {
@@ -208,7 +206,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 				continue
 			}
 		}
-		if walk {
+		if f.IsArchive {
 			messages = append(messages, walkArchive(ctx, in, i, limits, memberFilter)...)
 		} else {
 			messages = append(messages, stageFile(ctx, in, i, limits)...)

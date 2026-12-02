@@ -172,8 +172,8 @@ func newWalker(ctx context.Context, logger *model.Logger, archive model.File, re
 
 func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool) {
 	w.yield = yield
-	switch kind := archiveKindOf(w.archive.Name); kind {
-	case archiveZip:
+	switch kind := model.ArchiveKindOf(w.archive.Name); kind {
+	case model.ArchiveZip:
 		r, err := zip.OpenReader(w.archive.Path)
 		if err != nil {
 			w.openFailed("opening zip file", err)
@@ -181,7 +181,7 @@ func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool
 		}
 		defer r.Close()
 		walkIndexed(w, r.File, zipMeta, nil)
-	case archive7z:
+	case model.Archive7z:
 		r, err := open7z(w.archive.Path)
 		if err != nil {
 			w.openFailed("opening 7z file", err)
@@ -189,8 +189,8 @@ func (w *walker) walk(names *model.ArchiveNameCollector, yield func(Member) bool
 		}
 		defer r.Close()
 		walkIndexed(w, r.File, sevenZipMeta, func(f *sevenzip.File) int { return f.Stream })
-	case archiveTar, archiveTarGz:
-		w.tar(kind == archiveTarGz, names)
+	case model.ArchiveTar, model.ArchiveTarGz:
+		w.tar(kind == model.ArchiveTarGz, names)
 	default:
 		w.warn("Unsupported archive type '%s'", w.archive.Name)
 	}

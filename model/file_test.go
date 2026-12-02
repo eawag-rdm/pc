@@ -40,20 +40,6 @@ func TestNewFile(t *testing.T) {
 			suffix: "",
 			want:   File{Path: "/path/to/file.zip", Name: "file.zip", Size: 0, Suffix: ".zip", IsArchive: true},
 		},
-		{
-			fpath:  "/path/to/FILE.ZIP",
-			name:   "FILE.ZIP",
-			size:   0,
-			suffix: "",
-			want:   File{Path: "/path/to/FILE.ZIP", Name: "FILE.ZIP", Size: 0, Suffix: ".ZIP", IsArchive: true},
-		},
-		{
-			fpath:  "/path/to/file.tgz",
-			name:   "file.tgz",
-			size:   0,
-			suffix: "",
-			want:   File{Path: "/path/to/file.tgz", Name: "file.tgz", Size: 0, Suffix: ".tgz", IsArchive: true},
-		},
 	}
 
 	for _, tt := range tests {
@@ -80,5 +66,20 @@ func TestNewMemberNamelessStaysNameless(t *testing.T) {
 	want := File{Path: "/data/sub/a.zip", Size: 3, ArchiveName: "Field data"}
 	if got := NewMember(container, "", 3); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// TestArchiveKindOf: the suffix decides, in any case; a bare .gz is no archive.
+func TestArchiveKindOf(t *testing.T) {
+	for name, want := range map[string]ArchiveKind{
+		"a.zip": ArchiveZip, "B.ZIP": ArchiveZip, ".zip": ArchiveZip, "v1.2.data.Zip": ArchiveZip,
+		"a.tar": ArchiveTar, "A.7Z": Archive7z,
+		"data.TAR.GZ": ArchiveTarGz, "data.Tar.Gz": ArchiveTarGz, "data.tgz": ArchiveTarGz, "DATA.TGZ": ArchiveTarGz,
+		"data.gz": ArchiveNone, "data.csv.GZ": ArchiveNone, "data.txt": ArchiveNone, "script.R": ArchiveNone,
+		"notes.cpp": ArchiveNone, "data.npz": ArchiveNone, "7z": ArchiveNone, "a.zip.txt": ArchiveNone, "": ArchiveNone,
+	} {
+		if got := ArchiveKindOf(name); got != want {
+			t.Errorf("ArchiveKindOf(%q) = %q, want %q", name, got, want)
+		}
 	}
 }

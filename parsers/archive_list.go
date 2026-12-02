@@ -264,74 +264,9 @@ func open7z(path string) (*sevenzip.ReadCloser, error) {
 	return sevenzip.OpenReader(path)
 }
 
-// archiveKind is an archive format as told by the file name.
-type archiveKind uint8
-
-const (
-	archiveNone archiveKind = iota
-	archiveZip
-	archiveTar
-	archiveTarGz
-	archive7z
-)
-
 // HasSuffixFold reports whether s ends in suffix, ignoring case, without allocating.
 func HasSuffixFold(s, suffix string) bool {
 	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
-}
-
-// archiveKindOf classifies a name by its extension, ignoring case. A bare .gz
-// is not an archive kind.
-func archiveKindOf(name string) archiveKind {
-	if name == "" {
-		return archiveNone
-	}
-	// The last byte rules out most non-archives before any suffix comparison.
-	switch name[len(name)-1] | 0x20 {
-	case 'p':
-		if HasSuffixFold(name, ".zip") {
-			return archiveZip
-		}
-	case 'r':
-		if HasSuffixFold(name, ".tar") {
-			return archiveTar
-		}
-	case 'z':
-		switch {
-		case HasSuffixFold(name, ".7z"):
-			return archive7z
-		case HasSuffixFold(name, ".tar.gz"), HasSuffixFold(name, ".tgz"):
-			return archiveTarGz
-		}
-	}
-	return archiveNone
-}
-
-// ArchiveKind names the archive format of a file name: "zip", "tar", "tar.gz",
-// "7z", or "" for none.
-func ArchiveKind(name string) string {
-	switch archiveKindOf(name) {
-	case archiveZip:
-		return "zip"
-	case archiveTar:
-		return "tar"
-	case archiveTarGz:
-		return "tar.gz"
-	case archive7z:
-		return "7z"
-	}
-	return ""
-}
-
-func IsSupportedArchive(filePath string) bool {
-	return archiveKindOf(filePath) != archiveNone
-}
-
-// IsStreamListArchive reports whether listing this archive's members costs a
-// decompression of the stream, which of the supported formats only .tar.gz does
-// (zip and 7z carry an index, tar seeks over member bodies).
-func IsStreamListArchive(filePath string) bool {
-	return archiveKindOf(filePath) == archiveTarGz
 }
 
 // ReadArchiveFileList lists an archive's members for the name checks, under
@@ -344,14 +279,14 @@ func ReadArchiveFileList(file model.File, lim config.Limits, junk func(folder st
 	}
 
 	jf := newJunkFolders(junk)
-	switch archiveKindOf(file.Name) {
-	case archiveZip:
+	switch model.ArchiveKindOf(file.Name) {
+	case model.ArchiveZip:
 		return readZipFileList(file.Path, archiveDisplayName, maxMembers, jf)
-	case archiveTar:
+	case model.ArchiveTar:
 		return readTarFileList(file.Path, archiveDisplayName, maxMembers, jf)
-	case archive7z:
+	case model.Archive7z:
 		return read7ZipFileList(file.Path, archiveDisplayName, maxMembers, jf)
-	case archiveTarGz:
+	case model.ArchiveTarGz:
 		return readTarGzFileList(file.Path, archiveDisplayName, maxMembers, lim.MaxUnpackedSize, jf)
 	default:
 		return []model.File{}, 0, nil
