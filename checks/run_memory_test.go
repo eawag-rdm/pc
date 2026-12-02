@@ -172,13 +172,13 @@ func TestTextFileReservesFlat(t *testing.T) {
 	b := *batch
 	b.pool = parsers.NewMemoryPool(textFileReserve - 1)
 	runInPool := func(f model.File) []model.Message { return def.RunFile(context.Background(), f, ScopeFile, &b, rules) }
-	msgs := runInPool(writeAckFile(t, "small.txt", []byte("password = x\n")))
-	want := fmt.Sprintf("Skipped content scan of file: it needs more memory than the memory pool allows (%d bytes, from maxMemory).", textFileReserve-1)
+	msgs := runInPool(namedFile(t, "small.txt", []byte("password = x\n")))
+	want := "Content scan skipped: needs more memory than maxMemory allows (5 MiB)."
 	if len(msgs) != 1 || msgs[0].Content != want {
 		t.Errorf("one byte short: want the pool note, got %+v", msgs)
 	}
 	b.pool = parsers.NewMemoryPool(1)
-	if msgs := runInPool(writeAckFile(t, "blob.bin", []byte{0, 1, 2, 3, 0xff, 0xfe, 0, 0})); len(msgs) != 1 || !strings.Contains(msgs[0].Content, "binary") {
+	if msgs := runInPool(namedFile(t, "blob.bin", []byte{0, 1, 2, 3, 0xff, 0xfe, 0, 0})); len(msgs) != 1 || !strings.Contains(msgs[0].Content, "binary") {
 		t.Errorf("a binary file reserves nothing: got %+v", msgs)
 	}
 }
@@ -186,16 +186,16 @@ func TestTextFileReservesFlat(t *testing.T) {
 // TestSecretsExtractionUsesPool: the secrets scan's own extraction draws from
 // the run's pool and words its note as a secrets-scan skip.
 func TestSecretsExtractionUsesPool(t *testing.T) {
-	pdf := writeAckFile(t, "a.pdf", testkit.PDF("text"))
+	pdf := namedFile(t, "a.pdf", testkit.PDF("text"))
 	in := testInput(t, newSpool(0, nil), pdf)
 	in.run.pool = parsers.NewMemoryPool(100)
-	msgs := stageFile(context.Background(), &in, 0, ackLimits)
-	want := "Skipped secrets scan of file: it needs more memory than the memory pool allows (100 bytes, from maxMemory)."
+	msgs := stageFile(context.Background(), &in, 0, smallLimits)
+	want := "Secrets scan skipped: needs more memory than maxMemory allows (100 bytes)."
 	if len(msgs) != 1 || msgs[0].Content != want {
 		t.Errorf("want %q, got %+v", want, msgs)
 	}
 	in.run.pool = parsers.NewMemoryPool(1 << 30) // fits: released once staged
-	stageFile(context.Background(), &in, 0, ackLimits)
+	stageFile(context.Background(), &in, 0, smallLimits)
 	if n := in.run.pool.Used(); n != 0 {
 		t.Errorf("%d bytes still reserved", n)
 	}
@@ -210,8 +210,8 @@ func TestPoolReachesEveryWalk(t *testing.T) {
 		cfg.General.MaxMemory = 4000 // a 3000-byte pool beside the secrets spool; the member needs 4000
 		r := runBatched(t, context.Background(), cfg, []model.File{zip}, 0, batchScanners(nil))
 		got := fmt.Sprint(r.secrets, r.keywords)
-		for _, scan := range map[bool][]string{true: {"content", "secrets"}, false: {"secrets"}}[keywords] {
-			if want := "Skipped " + scan + " scan of archive member: it needs more memory than the memory pool allows (3000 bytes"; !strings.Contains(got, want) {
+		for _, scan := range map[bool][]string{true: {"Content", "Secrets"}, false: {"Secrets"}}[keywords] {
+			if want := scan + " scan skipped: needs more memory than maxMemory allows (2.9 KiB)"; !strings.Contains(got, want) {
 				t.Errorf("keywords %v: no %q in\n%s", keywords, want, got)
 			}
 		}

@@ -195,7 +195,7 @@ func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte) [
 // finding words the keywords one subject matched, sorted: one message for the
 // set, however many of its keywords were found.
 func (set keywordSet) finding(matches []string) model.Message {
-	return model.Message{Content: set.info + " '" + joinMatches(matches) + "'"}
+	return model.NewFinding(nil, set.info+" '"+joinMatches(matches)+"'")
 }
 
 // sourceAll stamps the file one acquisition scanned onto its findings, boxing
@@ -240,12 +240,13 @@ func runKeywords(ctx context.Context, file model.File, scope Scope, batch *Batch
 	return keywordsInFile(ctx, file, batch, rules)
 }
 
-// fileReadSkip is unreadableSkip at file scope.
+// fileReadSkip notes a file whose content could not be read; an archive is
+// left to the archive pass.
 func fileReadSkip(file model.File, err error) []model.Message {
 	if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 		return nil
 	}
-	return []model.Message{unreadableSkip(file, fileUnreadableReason, parsers.IsTransientReadError(err))}
+	return []model.Message{model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
 }
 
 func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
@@ -258,7 +259,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		if !parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
-		return append(messages, unreadableSkip(file, archiveUnreadableReason, parsers.IsTransientReadError(err)))
+		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: parsers.IsTransientReadError(err)}))
 	}
 
 	// The run's secrets scan, when it shares this walk, stages every member the
@@ -368,7 +369,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 			return !slices.ContainsFunc(rules, func(rule *BoundRule) bool { return rule.matchMember(&pathScratch, &nameScratch) })
 		})
 	}
-	messages = append(messages, acks(contentScan, file, skips)...)
+	messages = append(messages, model.CauseNotes(model.ContentScan, file, skips)...)
 	return messages
 }
 
@@ -402,7 +403,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 			return messages
 		}
-		return append(messages, oversizeSkip(file, batch.limits.MaxFileSize))
+		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonSize, Limit: batch.limits.MaxFileSize}))
 	}
 
 	// Top-level OOXML and PDF containers are scanned through their extracted
@@ -411,7 +412,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	defer held.Release()
 	batch.run.offerText(ctx, batch, file, text, skips, ok)
 	if ok {
-		notes := acks(contentScan, file, skips)
+		notes := model.CauseNotes(model.ContentScan, file, skips)
 		if len(text) == 0 {
 			return notes
 		}
@@ -434,7 +435,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		// Whole or streamed, a text file holds at most textFileReserve.
 		held, skips, ok := parsers.ReserveFile(ctx, batch.pool, textFileReserve)
 		if !ok { // a pool under 5 MiB (tests only), or cancelled
-			return append(messages, acks(contentScan, file, skips)...)
+			return append(messages, model.CauseNotes(model.ContentScan, file, skips)...)
 		}
 		defer held.Release()
 		if fileInfo.Size() > streamChunkSize {
@@ -451,7 +452,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
 	} else if !parsers.IsSupportedArchive(file.Name) {
 		// A binary file is not scanned; an archive is left to the archive pass.
-		messages = append(messages, acks(contentScan, file, []model.Cause{{Reason: model.ReasonBinary}})...)
+		messages = append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonBinary}))
 	}
 	return messages
 }

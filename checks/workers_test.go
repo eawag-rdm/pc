@@ -89,7 +89,7 @@ func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 		t.Fatalf("expected each item's panic skip and healthy message, got %v", messages)
 	}
 	for i := 0; i < len(messages); i += 2 {
-		assertPanicSkip(t, messages[i], "panicking", file, checkPanicReason)
+		assertPanicSkip(t, messages[i], "panicking", file, "panicking skipped: internal error in the check.")
 		if messages[i+1].Content != "healthy ran" {
 			t.Errorf("expected the healthy check's message after the skip, got %v", messages[i+1])
 		}

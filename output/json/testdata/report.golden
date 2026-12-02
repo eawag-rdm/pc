@@ -62,7 +62,7 @@
       "skipped": [
         {
           "check": "IsFreeOfKeywords",
-          "reason": "Skipped content scan of archive member: member could not be read."
+          "reason": "Content scan skipped: the member could not be read."
         }
       ]
     },
@@ -153,7 +153,7 @@
       "skipped": [
         {
           "check": "IsFreeOfKeywords",
-          "reason": "Skipped content scan of file: file could not be read."
+          "reason": "Content scan skipped: the file could not be read."
         }
       ]
     },
@@ -188,7 +188,7 @@
       "skipped": [
         {
           "check": "IsFreeOfKeywords",
-          "reason": "Binary file detected"
+          "reason": "Content scan skipped: binary file."
         }
       ]
     },
@@ -230,11 +230,11 @@
       "skipped": [
         {
           "check": "IsFreeOfKeywords",
-          "reason": "Skipped content scan of file: container could not be parsed."
+          "reason": "Content scan skipped: the document could not be read as docx/xlsx."
         },
         {
           "check": "IsFreeOfSecrets",
-          "reason": "Skipped secrets scan of file: container could not be parsed."
+          "reason": "Secrets scan skipped: the document could not be read as docx/xlsx."
         }
       ]
     }
@@ -253,7 +253,7 @@
     "skipped": [
       {
         "check": "IsFreeOfSecrets",
-        "reason": "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes)."
+        "reason": "Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes)."
       }
     ]
   },

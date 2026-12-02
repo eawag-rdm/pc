@@ -174,7 +174,7 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 		})
 		// A scan that did not run measures staging without the scanner.
 		for _, m := range benchPipelineMessages {
-			if strings.Contains(m.Content, "did not run") || strings.Contains(m.Content, "did not finish") {
+			if strings.Contains(m.Content, "the scanner failed") || strings.Contains(m.Content, "the scanner took longer") {
 				b.Fatalf("the secrets scan did not run: %s", m.Content)
 			}
 		}
@@ -280,7 +280,7 @@ func benchRun(b *testing.B, plan *Plan, files []model.File) Result {
 func countFindings(msgs []model.Message, check string) int {
 	n := 0
 	for _, m := range msgs {
-		if m.TestName == check && !m.Skipped {
+		if m.TestName == check && m.Kind == model.Finding {
 			n++
 		}
 	}
@@ -292,7 +292,7 @@ func countFindings(msgs []model.Message, check string) int {
 func requireNoSkips(b *testing.B, msgs []model.Message) {
 	b.Helper()
 	for _, m := range msgs {
-		if m.Skipped {
+		if m.Kind != model.Finding {
 			b.Fatalf("unexpected skip - the benchmark measures a refusal: %s", m.Content)
 		}
 	}

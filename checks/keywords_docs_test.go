@@ -49,7 +49,7 @@ func TestKeywordDetectedInPDF(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
 			found = true
 		}
 	}
@@ -59,7 +59,7 @@ func TestKeywordDetectedInPDF(t *testing.T) {
 
 	// Negative control.
 	for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeFile, file) {
-		if !m.Skipped {
+		if m.Kind == model.Finding {
 			t.Errorf("no finding expected for absent keyword, got %v", m)
 		}
 	}
@@ -75,10 +75,10 @@ func TestPDFOverPageCountSkippedWhole(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 	foundKeyword, foundSkip := false, false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
 			foundKeyword = true
 		}
-		if m.Skipped && strings.Contains(m.Content, "maximum page count") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "more pages than maxPDFPages") {
 			foundSkip = true
 			if m.Transient {
 				t.Errorf("a page-count skip is deterministic and must stay cacheable, got %+v", m)
@@ -96,7 +96,7 @@ func TestPDFOverPageCountSkippedWhole(t *testing.T) {
 	cfg.General.MaxPDFPages = 3
 	found := false
 	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file) {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
 			found = true
 		}
 	}
@@ -113,10 +113,10 @@ func TestPDFOverSizeLimitSkipped(t *testing.T) {
 
 	foundKeyword, foundSkip := false, false
 	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file) {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
 			foundKeyword = true
 		}
-		if m.Skipped && strings.Contains(m.Content, "maximum PDF size") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "larger than maxPDFFileSize") {
 			foundSkip = true
 		}
 	}
@@ -136,7 +136,7 @@ func TestPDFJunkPrefixStillParsed(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
 			found = true
 		}
 	}
@@ -151,7 +151,7 @@ func TestMisnamedTextPDFFallsBack(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
 			found = true
 		}
 	}
@@ -179,7 +179,7 @@ func TestKeywordDetectedInArchivedPDF(t *testing.T) {
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
 			found := false
 			for _, m := range msgs {
-				if m.Skipped {
+				if m.Kind != model.Finding {
 					continue
 				}
 				src, ok := m.Source.(model.File)
@@ -199,7 +199,7 @@ func TestKeywordDetectedInArchivedPDF(t *testing.T) {
 
 			none := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeArchiveMember, archive)
 			for _, m := range none {
-				if !m.Skipped {
+				if m.Kind == model.Finding {
 					t.Errorf("[%s] no finding expected for absent keyword, got %v", format, m)
 				}
 			}
@@ -217,10 +217,10 @@ func TestArchivedPDFOverPageCountSkippedWhole(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
 	foundKeyword, foundSkip := false, false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(strings.ToLower(m.Content), "password") {
+		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
 			foundKeyword = true
 		}
-		if m.Skipped && strings.Contains(m.Content, "maximum page count") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "more pages than maxPDFPages") {
 			foundSkip = true
 		}
 	}
@@ -243,10 +243,10 @@ func TestArchivedPDFOverSizeLimitSkipped(t *testing.T) {
 
 	foundKeyword, foundSkip := false, false
 	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive) {
-		if !m.Skipped && strings.Contains(strings.ToLower(m.Content), "password") {
+		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
 			foundKeyword = true
 		}
-		if m.Skipped && strings.Contains(m.Content, "maximum PDF size") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "larger than maxPDFFileSize") {
 			foundSkip = true
 		}
 	}
@@ -265,7 +265,7 @@ func TestArchivedMisnamedTextPDFStillScanned(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
 	found := false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(strings.ToLower(m.Content), "password") {
+		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
 			found = true
 		}
 	}
@@ -283,7 +283,7 @@ func TestArchivedMalformedPDFEmitsMemberAck(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
 	found := false
 	for _, m := range msgs {
-		if m.Skipped && strings.Contains(m.Content, "PDF could not be parsed") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "the PDF could not be read") {
 			found = true
 		}
 	}
@@ -306,7 +306,7 @@ func TestPDFMagicWindowBoundary(t *testing.T) {
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"endstream"}), ScopeFile, file)
 			raw := false
 			for _, m := range msgs {
-				if !m.Skipped && strings.Contains(m.Content, "endstream") {
+				if m.Kind == model.Finding && strings.Contains(m.Content, "endstream") {
 					raw = true
 				}
 			}
@@ -323,7 +323,7 @@ func TestImageOnlyPDFEmitsSkipAck(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
-		if m.Skipped && strings.Contains(m.Content, "no extractable text") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "the PDF has no text") {
 			found = true
 		}
 	}
@@ -343,7 +343,7 @@ func TestUnreadablePDFEmitsSkipAck(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
-		if m.Skipped && m.Transient && strings.Contains(m.Content, "could not be read") {
+		if m.Kind != model.Finding && m.Transient && strings.Contains(m.Content, "could not be read") {
 			found = true
 		}
 	}
@@ -358,7 +358,7 @@ func TestMalformedPDFEmitsSkipAck(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
 	found := false
 	for _, m := range msgs {
-		if m.Skipped && strings.Contains(m.Content, "could not be parsed") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "the PDF could not be read") {
 			found = true
 		}
 	}
@@ -373,7 +373,7 @@ func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
 
 	found := false
 	for _, m := range def.RunFile(context.Background(), file, ScopeFile, batch, rules) {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
 			found = true
 		}
 	}
@@ -393,7 +393,7 @@ func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
 func TestCancelledScanOfPDFStopsBeforeTheSizeAck(t *testing.T) {
 	// The gate before the whole-document read is silent, so it shows only where
 	// a LATER gate would have spoken: under a size limit below the fixture, a
-	// scan that gets past it acknowledges "maximum PDF size".
+	// scan that gets past it acknowledges "larger than maxPDFFileSize".
 	data := testkit.PDF("the password lives here")
 	file := writePDFFixture(t, data)
 	cfg := keywordConfig([]string{"password"})
@@ -402,7 +402,7 @@ func TestCancelledScanOfPDFStopsBeforeTheSizeAck(t *testing.T) {
 
 	found := false
 	for _, m := range def.RunFile(context.Background(), file, ScopeFile, batch, rules) {
-		if m.Skipped && strings.Contains(m.Content, "maximum PDF size") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "larger than maxPDFFileSize") {
 			found = true
 		}
 	}
@@ -451,7 +451,7 @@ func TestKeywordDetectedInTopLevelOOXML(t *testing.T) {
 			msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 			found := false
 			for _, m := range msgs {
-				if !m.Skipped && strings.Contains(strings.ToLower(m.Content), tt.keyword) {
+				if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), tt.keyword) {
 					found = true
 				}
 			}
@@ -462,7 +462,7 @@ func TestKeywordDetectedInTopLevelOOXML(t *testing.T) {
 			// Negative control: an absent keyword yields no findings.
 			none := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeFile, file)
 			for _, m := range none {
-				if !m.Skipped {
+				if m.Kind == model.Finding {
 					t.Errorf("no finding expected for absent keyword, got %v", m)
 				}
 			}
@@ -499,7 +499,7 @@ func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
 
 			foundXLSX, foundDOCX := false, false
 			for _, m := range msgs {
-				if m.Skipped {
+				if m.Kind != model.Finding {
 					continue
 				}
 				src, ok := m.Source.(model.File)
@@ -527,7 +527,7 @@ func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
 			// Negative control: absent keyword yields no findings at all.
 			none := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeArchiveMember, archive)
 			for _, m := range none {
-				if !m.Skipped {
+				if m.Kind == model.Finding {
 					t.Errorf("[%s] no finding expected for absent keyword, got %v", format, m)
 				}
 			}
@@ -535,18 +535,31 @@ func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
 	}
 }
 
+const xlsxNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+
+// partialXLSX has a row the library cannot parse, beside a readable one.
+func partialXLSX(t *testing.T) []byte {
+	return testkit.Zip(t,
+		testkit.Member{"xl/workbook.xml", `<workbook ` + xlsxNS + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>`},
+		testkit.Member{"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`},
+		testkit.Member{"xl/styles.xml", `<styleSheet ` + xlsxNS + `/>`},
+		testkit.Member{"xl/sharedStrings.xml", `<sst><si><t>password</t></si></sst>`},
+		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + xlsxNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>99</v></c></row></sheetData></worksheet>`},
+	)
+}
+
 func TestTopLevelXLSXRowErrorAck(t *testing.T) {
 	// Row 2 of partialXLSX indexes past the shared strings, so the library drops it.
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "partial.xlsx"), partialXLSX(t))
 
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: "partial.xlsx"})
-	const ack = "Content scan of file incomplete: parts of the workbook could not be read; scanned the rest."
+	const ack = "Content scan incomplete: some parts of the workbook could not be read; the rest was scanned."
 	acks, found := 0, false
 	for _, m := range msgs {
-		if m.Skipped && m.Content == ack {
+		if m.Kind != model.Finding && m.Content == ack {
 			acks++
 		}
-		if !m.Skipped && strings.Contains(strings.ToLower(m.Content), "password") {
+		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
 			found = true
 		}
 	}
@@ -562,7 +575,7 @@ func findingsOf(t *testing.T, name string, data []byte) []string {
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), name), data)
 	var out []string
 	for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password", "root"}), ScopeFile, model.File{Path: path, Name: name}) {
-		if !m.Skipped {
+		if m.Kind == model.Finding {
 			out = append(out, m.Content)
 		}
 	}
@@ -579,12 +592,12 @@ func TestTopLevelOOXMLReportsLikeTextFile(t *testing.T) {
 
 	docx := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("a Password here", "nothing", "PASSWORD again", "root and password")})
 	xlsx := testkit.Zip(t,
-		testkit.Member{"xl/workbook.xml", `<workbook ` + ackXLSXNS + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="A" r:id="rId1"/><sheet name="B" r:id="rId2"/></sheets></workbook>`},
+		testkit.Member{"xl/workbook.xml", `<workbook ` + xlsxNS + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="A" r:id="rId1"/><sheet name="B" r:id="rId2"/></sheets></workbook>`},
 		testkit.Member{"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>`},
-		testkit.Member{"xl/styles.xml", `<styleSheet ` + ackXLSXNS + `/>`},
+		testkit.Member{"xl/styles.xml", `<styleSheet ` + xlsxNS + `/>`},
 		testkit.Member{"xl/sharedStrings.xml", `<sst><si><t>a Password here</t></si><si><t>PASSWORD again</t></si><si><t>root and password</t></si></sst>`},
-		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + ackXLSXNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>`},
-		testkit.Member{"xl/worksheets/sheet2.xml", `<worksheet ` + ackXLSXNS + `><sheetData><row r="1"><c r="A1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c></row></sheetData></worksheet>`},
+		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + xlsxNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>`},
+		testkit.Member{"xl/worksheets/sheet2.xml", `<worksheet ` + xlsxNS + `><sheetData><row r="1"><c r="A1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c></row></sheetData></worksheet>`},
 	)
 	for name, data := range map[string][]byte{"notes.docx": docx, "notes.xlsx": xlsx} {
 		got := findingsOf(t, name, data)

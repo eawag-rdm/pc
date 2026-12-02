@@ -123,12 +123,12 @@ const licenceAdvice = " Check its licence before republishing; otherwise use the
 func scanPublisherPDF(_ context.Context, file model.File, ends, _ [][]byte) []model.Message {
 	if doi := publisherDOI(ends); doi != "" {
 		publisher := publishers[doi[:strings.IndexByte(doi, '/')]]
-		return []model.Message{{Content: "Looks like the publisher's version of an article (" + publisher + ", DOI " + doi + ")." + licenceAdvice}}
+		return []model.Message{model.NewFinding(nil, "Looks like the publisher's version of an article ("+publisher+", DOI "+doi+")."+licenceAdvice)}
 	}
 	base := filepath.Base(file.Name)
 	for _, d := range downloads {
 		if d.name.MatchString(base) {
-			return []model.Message{{Content: "File name looks like a publisher's download (" + d.publisher + ")." + licenceAdvice}}
+			return []model.Message{model.NewFinding(nil, "File name looks like a publisher's download ("+d.publisher+")."+licenceAdvice)}
 		}
 	}
 	return nil

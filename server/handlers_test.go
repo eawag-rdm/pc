@@ -393,7 +393,7 @@ func TestHandler_Analyze_NoUploadResources_OK(t *testing.T) {
 	skipped := repository.Skipped
 	found := false
 	for _, s := range skipped {
-		if strings.Contains(s.Reason, "No files were found to analyse") {
+		if strings.Contains(s.Reason, "no files found in the package") {
 			found = true
 		}
 	}
@@ -729,7 +729,7 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 					mu.Lock()
 					runs++
 					mu.Unlock()
-					return []model.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: tt.transient}}
+					return []model.Message{{Content: "skipped", Source: repo, Kind: model.Skip, Transient: tt.transient}}
 				},
 			}
 			plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
@@ -1840,8 +1840,8 @@ func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 }
 
 // unscannedReason is the response's acknowledgement of a file a diagnostic
-// names (checks.UnscannedSkip), as docs/content/docs/server.md promises it.
-const unscannedReason = "The file could not be fully scanned."
+// names.
+const unscannedReason = "Some checks skipped: the file could not be fully checked (details in the server log)."
 
 // TestConvertScanDiagnostics asserts the server split of raw scan diagnostics: one soft skip
 // acknowledgement per distinct affected file, and subject-less diagnostics stay log-only.
@@ -1874,7 +1874,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	}
 	subjects := map[string]bool{}
 	for _, m := range soft {
-		if !m.Skipped {
+		if m.Kind == model.Finding {
 			t.Errorf("soft acknowledgement must be a skip entry, got %+v", m)
 		}
 		if m.Content != unscannedReason {

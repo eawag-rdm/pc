@@ -328,7 +328,7 @@ func tag(names []string, messages []model.Message) []model.Message {
 		return messages
 	}
 	for i := range messages {
-		if messages[i].Skipped {
+		if messages[i].Kind != model.Finding {
 			continue
 		}
 		messages[i].Rules = names

@@ -314,18 +314,16 @@ func (in *scanInput) lostMessage() (model.Message, bool) {
 		return model.Message{}, false
 	}
 	sp := in.run.spool
-	var cause string
+	cause := model.ReasonTempCopy
 	err := sp.writeErr()
 	switch {
 	case sp.err != nil:
-		cause, err = "no temporary directory could be created", sp.err
-	case err != nil:
-		cause = "a temporary copy could not be written"
-	default:
-		cause, err = "a temporary link could not be made", in.linkErr
+		cause, err = model.ReasonTempDir, sp.err
+	case err == nil:
+		cause, err = model.ReasonTempLink, in.linkErr
 	}
 	in.logger.Warning("IsFreeOfSecrets: %s not scanned: %v", fileCount(n), err)
-	return secretsLostSkip(cause, n), true
+	return model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: cause, Count: n, Transient: true}), true
 }
 
 // addStaged hands the scanner what the stage holds of in.files[i], a top-level
@@ -347,9 +345,13 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 		item.file = int32(i)
 		in.add(item)
 	}
-	msgs = acks(secretsScan, in.files[i], rec.skips)
+	msgs = model.CauseNotes(model.SecretsScan, in.files[i], rec.skips)
 	for _, t := range rec.tooLarge {
-		msgs = append(msgs, secretsCopyTooLargeSkip(in.files[i], t.member, t.size, in.run.spool.budget))
+		var subject model.Source = in.files[i]
+		if t.member != "" {
+			subject = model.NewMember(in.files[i], t.member, t.size)
+		}
+		msgs = append(msgs, model.NewSkip(subject, model.SecretsScan, model.Cause{Reason: model.ReasonTempSpace, Size: t.size}))
 	}
 	return msgs, true
 }

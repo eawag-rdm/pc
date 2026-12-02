@@ -76,10 +76,9 @@ func finding(src model.Source, check, content string, rules ...string) model.Mes
 	return model.Message{Content: content, Source: src, TestName: check, Rules: rules}
 }
 
-func skip(src model.Source, check, reason string, transient bool) model.Message {
-	m := model.Skip(src, reason)
+func skip(src model.Source, check string, what model.Subtype, c model.Cause) model.Message {
+	m := model.NewSkip(src, what, c)
 	m.TestName = check
-	m.Transient = transient
 	return m
 }
 
@@ -111,12 +110,12 @@ func Build() Fixture {
 		finding(repoFile, "IsValidName", "File name 'repository' has no extension", "names"),
 		finding(repo, "HasReadme", "No ReadMe file found in the package.", "readme"),
 
-		skip(bigXLSX, "IsFreeOfKeywords", "Skipped content scan of file: container could not be parsed.", false),
-		skip(bigXLSX, "IsFreeOfSecrets", "Skipped secrets scan of file: container could not be parsed.", false),
-		skip(repo, "IsFreeOfSecrets", "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).", false),
-		skip(secretA, "IsFreeOfKeywords", "Skipped content scan of archive member: member could not be read.", false),
-		skip(notesB, "IsFreeOfKeywords", "Skipped content scan of file: file could not be read.", true),
-		skip(repoFile, "IsFreeOfKeywords", "Binary file detected", false),
+		skip(bigXLSX, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
+		skip(bigXLSX, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
+		skip(repo, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonSize, Limit: 1000, Count: 1}),
+		skip(secretA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseMember}),
+		skip(notesB, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: true}),
+		skip(repoFile, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
 	)
 
 	return Fixture{

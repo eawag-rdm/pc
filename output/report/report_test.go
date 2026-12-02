@@ -167,12 +167,12 @@ func TestBuildArchiveFallback(t *testing.T) {
 func TestBuildSkipOrder(t *testing.T) {
 	file := top("f.txt")
 	msgs := []model.Message{
-		{Source: file, TestName: "C", Content: "z", Skipped: true},
-		{Source: file, TestName: "", Content: "b", Skipped: true},
-		{Source: file, TestName: "C", Content: "a", Skipped: true},
+		{Source: file, TestName: "C", Content: "z", Kind: model.Skip},
+		{Source: file, TestName: "", Content: "b", Kind: model.Skip},
+		{Source: file, TestName: "C", Content: "a", Kind: model.Skip},
 	}
 	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
-	want := []Skip{{Check: "C", Reason: "a"}, {Check: "C", Reason: "z"}, {Check: "Unknown", Reason: "b"}}
+	want := []Skip{{Check: "", Reason: "b"}, {Check: "C", Reason: "a"}, {Check: "C", Reason: "z"}}
 	if !slices.Equal(r.Files[0].Skipped, want) {
 		t.Errorf("skips = %+v, want %+v", r.Files[0].Skipped, want)
 	}
@@ -233,7 +233,7 @@ func TestBuildDirectories(t *testing.T) {
 	msgs := []model.Message{
 		hit(named, "HasOnlyASCII", "non-ASCII name"),
 		hit(file, "HasOnlyASCII", "non-ASCII name"),
-		{Source: skipped, TestName: "C", Content: "skipped", Skipped: true},
+		{Source: skipped, TestName: "C", Content: "skipped", Kind: model.Skip},
 	}
 	r := Build(msgs, nil, []model.File{named, file, skipped}, nil, nil, now)
 	if len(r.Files) != 3 {
@@ -304,8 +304,8 @@ func TestBuildPriority(t *testing.T) {
 		model.Message{Content: "loose and nice", Source: file, TestName: "C", Rules: []string{"loose", "nice"}},
 		model.Message{Content: "no rule", Source: file, TestName: "D"},
 		model.Message{Content: "unknown rule", Source: model.Repository{}, TestName: "E", Rules: []string{"gone"}},
-		model.Skip(file, "skipped"),
-		model.Skip(model.Repository{}, "skipped"),
+		model.Message{Kind: model.Skip, Content: "skipped", Source: file},
+		model.Message{Kind: model.Skip, Content: "skipped", Source: model.Repository{}},
 	)
 	rules := map[string]checks.RuleInfo{
 		"strict": {Priority: model.PriorityMust},

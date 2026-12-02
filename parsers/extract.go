@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
@@ -81,7 +82,7 @@ func pdfSkip(err error, limits pdfLimits) (s model.Cause, ok bool) {
 	case errors.Is(err, errPDFRuntime):
 		return model.Cause{Reason: model.ReasonPDFEngine, Transient: true}, true
 	case errors.Is(err, errPDFTimeout):
-		return model.Cause{Reason: model.ReasonPDFTimeout}, true
+		return model.Cause{Reason: model.ReasonPDFTimeout, Limit: int64(limits.Timeout / time.Second)}, true
 	case errors.Is(err, errPDFWorkerCrashed):
 		return model.Cause{Reason: model.ReasonPDFCrashed}, true
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
@@ -99,7 +100,7 @@ func pdfTextSkip(n int, truncated bool, limits pdfLimits) (s model.Cause, ok boo
 		// the image), so it must not read as "scanned and clean".
 		return model.Cause{Reason: model.ReasonPDFNoText}, true
 	case truncated:
-		return model.Cause{Reason: model.ReasonPDFTruncated, Limit: int64(limits.MaxPages), Limit2: limits.MaxTextBytes}, true
+		return model.Cause{Reason: model.ReasonPDFTruncated, Limit: limits.MaxTextBytes}, true
 	}
 	return model.Cause{}, false
 }

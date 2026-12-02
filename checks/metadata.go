@@ -80,12 +80,9 @@ func RunMetadataChecks(m *CKANMetadata) []model.Message {
 			if problem == "" {
 				continue
 			}
-			messages = append(messages, model.Message{
-				Content: fmt.Sprintf("%s %q, field %q: %s",
-					e.Kind, e.Name, bc.field, problem),
-				Source:   e,
-				TestName: bc.rule.Name,
-			})
+			m := model.NewFinding(e, fmt.Sprintf("%s %q, field %q: %s", e.Kind, e.Name, bc.field, problem))
+			m.TestName = bc.rule.Name
+			messages = append(messages, m)
 		}
 	}
 	return messages

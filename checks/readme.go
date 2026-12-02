@@ -113,7 +113,7 @@ func hasReadme(repository model.Repository, names []string) []model.Message {
 	if _, ok := packageReadme(repository.Files, names); ok {
 		return nil
 	}
-	return []model.Message{{Content: "No ReadMe file at the top level of the repository.", Source: repository}}
+	return []model.Message{model.NewFinding(repository, "No ReadMe file at the top level of the repository.")}
 }
 
 // readMeContainsTOC reports the package files whose names the top-level readme
@@ -128,14 +128,14 @@ func readMeContainsTOC(repository model.Repository, names []string, maxFileSize 
 
 	// A stat error is left to the read below, which reports it.
 	if info, err := os.Stat(readmeFile.Path); err == nil && info.Size() > maxFileSize {
-		return []model.Message{tocOversizeSkip(readmeFile, maxFileSize)}
+		return []model.Message{model.NewSkip(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeSize, Limit: maxFileSize})}
 	}
 
 	content, err := os.ReadFile(readmeFile.Path)
 
 	if err != nil {
 		logger.FileWarningOf(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
-		return []model.Message{unreadableSkip(readmeFile, tocUnreadableReason, parsers.IsTransientReadError(err))}
+		return []model.Message{model.NewSkip(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeUnreadable, Transient: parsers.IsTransientReadError(err)})}
 	}
 
 	missing_files := []string{}
@@ -153,7 +153,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxFileSize 
 		}
 	}
 	if len(missing_files) > 0 {
-		return []model.Message{{Content: tocIncomplete(missing_files), Source: repository}}
+		return []model.Message{model.NewFinding(repository, tocIncomplete(missing_files))}
 	}
 	return nil
 }

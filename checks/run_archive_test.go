@@ -202,30 +202,30 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 
 	// The unreadable archives draw unrelated findings and diagnostics; only the
 	// skip acknowledgements are this test's business.
-	const corruptListAck = "Skipped name checks of archive members: archive is corrupt or not a valid archive."
+	const corruptListAck = "Member-name checks skipped: the archive is corrupt or not a valid archive."
 	acknowledged := map[string][]string{}
 	for _, m := range messages {
-		if !strings.HasPrefix(m.Content, "Skipped ") {
+		if m.Kind != model.Skip {
 			continue
 		}
 		src, ok := m.Source.(model.File)
 		if !ok {
 			t.Fatalf("skip acknowledgement without a file source: %+v", m)
 		}
-		if m.Content == corruptListAck && (m.TestName != "ArchiveFileList" || m.Transient) {
-			t.Errorf("%s: a corrupt archive's name-list ack is a cached ArchiveFileList skip: %+v", src.Name, m)
+		if m.Content == corruptListAck && (m.TestName != "" || m.Transient) {
+			t.Errorf("%s: a corrupt archive's name-list ack is a cached skip without a check: %+v", src.Name, m)
 		}
 		acknowledged[src.Name] = append(acknowledged[src.Name], m.Content)
 	}
 	want := map[string][]string{
-		"data.zip": {"Skipped content scan of archive: the zip archives", corruptListAck},
-		"data.tar": {"Skipped content scan of archive: the tar archives", corruptListAck},
-		"data.7z":  {"Skipped content scan of archive: the 7z archives", corruptListAck},
+		"data.zip": {"Content scan skipped: the zip archives", corruptListAck},
+		"data.tar": {"Content scan skipped: the tar archives", corruptListAck},
+		"data.7z":  {"Content scan skipped: the 7z archives", corruptListAck},
 		// Listing a tar.gz costs a decompression: it loses its name checks too.
-		"data.tar.gz": {"Skipped archive checks (member-name checks and content scan): the tar.gz"},
+		"data.tar.gz": {"Content scan and member-name checks skipped: the tar.gz"},
 		// A bare .gz is no format the archive passes take: file scope owns it.
-		"data.gz":  {"Skipped content scan of file:"},
-		"data.txt": {"Skipped content scan of file:"},
+		"data.gz":  {"Content scan skipped:"},
+		"data.txt": {"Content scan skipped:"},
 	}
 	for name, prefixes := range want {
 		got := acknowledged[name]
@@ -299,10 +299,10 @@ func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
 			t.Errorf("neither archive pass may read it, yet a diagnostic reports on it: %s", d.Message)
 		}
 	}
-	want := []string{"ArchiveTotals: Skipped archive checks (member-name checks and content scan): the tar.gz archives of this package exceed maxSizeTarGz (1 bytes) in total."}
+	want := []string{": Content scan and member-name checks skipped: the tar.gz archives of this package are larger than maxSizeTarGz (1 byte) in total."}
 	var notes []string
 	for _, m := range got {
-		if !m.Skipped {
+		if m.Kind == model.Finding {
 			t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", m)
 		}
 		notes = append(notes, m.TestName+": "+m.Content)
@@ -332,10 +332,10 @@ func TestArchiveTotals(t *testing.T) {
 		var got []string
 		for _, n := range notes {
 			src := n.Source.(model.File)
-			if !refused[src.Path] || n.TestName != "ArchiveTotals" {
+			if !refused[src.Path] || n.TestName != "" {
 				t.Errorf("note %+v does not match the verdicts %v", n, refused)
 			}
-			got = append(got, src.Name+": "+strings.SplitN(n.Content, " exceed ", 2)[1])
+			got = append(got, src.Name+": "+n.Content)
 		}
 		if len(refused) != len(got) {
 			t.Errorf("%d verdicts, %d notes", len(refused), len(got))
@@ -343,12 +343,14 @@ func TestArchiveTotals(t *testing.T) {
 		return got
 	}
 
-	want := []string{"c.zip: maxSizeZip (10 bytes) in total; member names were checked.", "e.7z: maxSize7z (5 bytes) in total; member names were checked.",
-		"f.tar.gz: maxSizeTarGz (10 bytes) in total.", "g.tar: maxSizeTar (3 bytes) in total; member names were checked."}
+	want := []string{"c.zip: Content scan skipped: the zip archives of this package are larger than maxSizeZip (10 bytes) in total.",
+		"e.7z: Content scan skipped: the 7z archives of this package are larger than maxSize7z (5 bytes) in total.",
+		"f.tar.gz: Content scan and member-name checks skipped: the tar.gz archives of this package are larger than maxSizeTarGz (10 bytes) in total.",
+		"g.tar: Content scan skipped: the tar archives of this package are larger than maxSizeTar (3 bytes) in total."}
 	if got := refusedNotes(archiveTotals(lim, nil, list, members, files)); !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q", got, want)
 	}
-	noNames := []string{"c.zip: maxSizeZip (10 bytes) in total.", "e.7z: maxSize7z (5 bytes) in total.", want[2], "g.tar: maxSizeTar (3 bytes) in total."}
+	noNames := []string{want[0], want[1], "f.tar.gz: Content scan skipped: the tar.gz archives of this package are larger than maxSizeTarGz (10 bytes) in total.", want[3]}
 	if got := refusedNotes(archiveTotals(lim, nil, nil, members, files)); !slices.Equal(got, noNames) {
 		t.Errorf("no name checks: refused %q, want %q", got, noNames)
 	}
@@ -411,7 +413,7 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 		if !ok {
 			continue
 		}
-		if m.Skipped {
+		if m.Kind != model.Finding {
 			t.Errorf("an archive under the cap must not be acknowledged as skipped: %q", m.Content)
 			continue
 		}
@@ -489,7 +491,7 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 			continue
 		}
 		switch {
-		case m.Skipped && src.Name == archive.Name:
+		case m.Kind != model.Finding && src.Name == archive.Name:
 			notes = append(notes, m.TestName+": "+m.Content)
 		case m.TestName == "HasNoWhiteSpace":
 			names++
@@ -499,14 +501,33 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 		t.Errorf("the names before the stop must be checked and none after it, got %d of %d", names, members)
 	}
 	want := []string{
-		"IsFreeOfKeywords: Stopped content scan of archive: unpacked data exceeds maxUnpackedSize (4096 bytes); the remaining members were not scanned.",
-		"ArchiveFileList: Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.",
+		"IsFreeOfKeywords: Content scan incomplete: unpacked data larger than maxUnpackedSize (4 KiB); the remaining members were not scanned.",
+		": Member-name checks incomplete: unpacking stopped before the end of the archive; later names were not checked.",
 	}
 	if !slices.Equal(notes, want) {
 		t.Errorf("notes\n %q\nwant %q", notes, want)
 	}
 	if opens != 1 {
 		t.Errorf("the archive's stream was decompressed %d times, want 1", opens)
+	}
+
+	// A transient problem in the walk makes the list note transient too: the
+	// server must not cache it.
+	reg := NewRegistry()
+	i := reg.index["IsFreeOfKeywords"]
+	run := reg.defs[i].RunFile
+	reg.defs[i].RunFile = func(ctx context.Context, f model.File, s Scope, b *Batch, r []*BoundRule) []model.Message {
+		return append(run(ctx, f, s, b, r), model.Message{Kind: model.Skip, Transient: true})
+	}
+	cfg = withRequiredAnchors(cfg)
+	plan, err := Compile(&cfg, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _, _ = applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
+	stopped := slices.IndexFunc(messages, func(m model.Message) bool { return m.Content == want[1][2:] })
+	if stopped < 0 || !messages[stopped].Transient {
+		t.Errorf("want %q, Transient, after a transient walk; got %+v", want[1][2:], messages)
 	}
 }
 
@@ -531,7 +552,7 @@ func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 			continue
 		}
 		switch {
-		case m.Skipped && src.Name == archive.Name:
+		case m.Kind != model.Finding && src.Name == archive.Name:
 			skips = append(skips, m)
 		case m.TestName == "IsFreeOfKeywords" && src.ArchiveName != "":
 			content++
@@ -550,7 +571,7 @@ func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 	if len(skips) != 1 {
 		t.Fatalf("a partial member list is acknowledged exactly once, got %d: %v", len(skips), skips)
 	}
-	want := fmt.Sprintf("Stopped name checks of archive members: member count exceeds maximum (%d); the names after that point were not checked.", memberCap)
+	want := fmt.Sprintf("Member-name checks incomplete: more members than maxArchiveMemberCount (%d); later names were not checked.", memberCap)
 	if skips[0].Content != want {
 		t.Errorf("the acknowledgement is\n %q\nwant %q", skips[0].Content, want)
 	}
@@ -600,17 +621,17 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 			plan := compilePlan(t, cfg)
 			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
 
-			reason := "archive could not be read."
+			reason := "the archive could not be read."
 			if tt.corrupt {
-				reason = "archive is corrupt or not a valid archive."
+				reason = "the archive is corrupt or not a valid archive."
 			}
 			wantContent := map[string]string{
-				"IsFreeOfKeywords": "Skipped content scan of archive: " + reason,
-				"ArchiveFileList":  "Skipped name checks of archive members: " + reason,
+				"IsFreeOfKeywords": "Content scan skipped: " + reason,
+				"":                 "Member-name checks skipped: " + reason,
 			}
 			acks := map[string]int{}
 			for _, m := range messages {
-				if !m.Skipped {
+				if m.Kind == model.Finding {
 					continue
 				}
 				if m.Transient == tt.corrupt {
@@ -621,7 +642,7 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 				}
 				acks[m.TestName]++
 			}
-			if acks["IsFreeOfKeywords"] != tt.wantAcks || acks["ArchiveFileList"] != tt.wantAcks || len(acks) > 2 {
+			if acks["IsFreeOfKeywords"] != tt.wantAcks || acks[""] != tt.wantAcks || len(acks) > 2 {
 				t.Errorf("want %d content and %d name-list ack, got %v", tt.wantAcks, tt.wantAcks, acks)
 			}
 		})
@@ -637,11 +658,11 @@ func TestMissingBareGzipAcknowledgedOnce(t *testing.T) {
 
 	var acks []model.Message
 	for _, m := range messages {
-		if m.Skipped {
+		if m.Kind != model.Finding {
 			acks = append(acks, m)
 		}
 	}
-	if len(acks) != 1 || !acks[0].Transient || acks[0].Content != "Skipped content scan of file: file could not be read." {
+	if len(acks) != 1 || !acks[0].Transient || acks[0].Content != "Content scan skipped: the file could not be read." {
 		t.Errorf("want one transient file read skip ack, got %+v", acks)
 	}
 }

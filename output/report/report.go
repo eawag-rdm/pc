@@ -189,15 +189,15 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 		m := &msgs[i]
 		file, isFile := m.Source.(model.File)
 		switch {
-		case isFile && m.Skipped:
+		case isFile && m.Kind != model.Finding:
 			e := b.subject(file)
-			e.Skipped = append(e.Skipped, Skip{Check: checkName(m), Reason: m.Content})
+			e.Skipped = append(e.Skipped, Skip{Check: m.TestName, Reason: m.Content})
 		case isFile:
 			e := b.subject(file)
 			e.Findings = append(e.Findings, b.finding(m))
-		case m.Skipped:
+		case m.Kind != model.Finding:
 			// The repository's own skips, and any skip without a file.
-			r.Repository.Skipped = append(r.Repository.Skipped, Skip{Check: checkName(m), Reason: m.Content})
+			r.Repository.Skipped = append(r.Repository.Skipped, Skip{Check: m.TestName, Reason: m.Content})
 		default:
 			ent, ok := m.Source.(*checks.MetaEntity)
 			if !ok {

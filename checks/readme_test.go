@@ -177,8 +177,8 @@ func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
 
 	result := runRepoRule(t, "ReadMeContainsTOC", cfg, repository)
 
-	want := "Skipped table-of-contents check: ReadMe larger than maxFileSize (10 bytes)."
-	if len(result) != 1 || !result[0].Skipped || result[0].Transient || result[0].Content != want {
+	want := "Table-of-contents check skipped: the ReadMe is larger than maxFileSize (10 bytes)."
+	if len(result) != 1 || result[0].Kind == model.Finding || result[0].Transient || result[0].Content != want {
 		t.Fatalf("want one cached skip %q, got %+v", want, result)
 	}
 	if src, ok := result[0].Source.(model.File); !ok || src.Path != readmePath {
@@ -205,13 +205,13 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 	if len(result) != 1 {
 		t.Fatalf("expected exactly 1 skip message, got %d: %+v", len(result), result)
 	}
-	if !result[0].Skipped {
+	if result[0].Kind == model.Finding {
 		t.Errorf("expected Skipped=true, got %+v", result[0])
 	}
 	if result[0].Transient {
 		t.Errorf("a directory fails every read alike, so its skip stays cacheable: %+v", result[0])
 	}
-	if result[0].Content != "Skipped table-of-contents check: the ReadMe could not be read." {
+	if result[0].Content != "Table-of-contents check skipped: the ReadMe could not be read." {
 		t.Errorf("unexpected skip reason: %q", result[0].Content)
 	}
 	if src, ok := result[0].Source.(model.File); !ok || src.Path != readmePath {
@@ -229,7 +229,7 @@ func TestReadMeContainsTOCReadFailureIsTransient(t *testing.T) {
 
 	result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repository)
 
-	if len(result) != 1 || !result[0].Skipped || !result[0].Transient {
+	if len(result) != 1 || result[0].Kind == model.Finding || !result[0].Transient {
 		t.Errorf("want one transient skip ack, got %+v", result)
 	}
 }

@@ -304,7 +304,7 @@ func render(m model.Message) string {
 	case model.Repository:
 		src = "repository"
 	}
-	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Skipped, m.Transient, m.Rules)
+	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Kind != model.Finding, m.Transient, m.Rules)
 }
 
 // runShared runs the analysis of o over files.
@@ -330,7 +330,7 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 			res.keywords = append(res.keywords, render(m))
 		case "IsFreeOfSecrets":
 			res.secrets = append(res.secrets, render(m))
-		case "ArchiveTotals":
+		case "":
 			res.totals = append(res.totals, render(m))
 		}
 	}

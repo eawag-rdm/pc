@@ -59,7 +59,7 @@ Archive: a/data.zip
 [green]Skipped (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Skipped content scan of archive member: member could not be read.
+   Content scan skipped: the member could not be read.
 == Files 3: a/notes.txt: 2 ==
 [yellow::b]a/notes.txt[-::-]
 Name: notes.txt
@@ -125,7 +125,7 @@ Path: b/notes.txt
 [green]Skipped (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Skipped content scan of file: file could not be read.
+   Content scan skipped: the file could not be read.
 == Files 8: readme.txt: 1 ==
 [yellow::b]readme.txt[-::-]
 Name: readme.txt
@@ -150,7 +150,7 @@ Path: repository
 [green]Skipped (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Binary file detected
+   Content scan skipped: binary file.
 == Files 10: results.csv: 1 ==
 [yellow::b]results.csv[-::-]
 Name: results.csv
@@ -181,10 +181,10 @@ Path: tables/big.xlsx
 [green]Skipped (2)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Skipped content scan of file: container could not be parsed.
+   Content scan skipped: the document could not be read as docx/xlsx.
 
 [aqua]2. IsFreeOfSecrets[-]
-   Skipped secrets scan of file: container could not be parsed.
+   Secrets scan skipped: the document could not be read as docx/xlsx.
 == Files 13: Repository: 1 ==
 [yellow::b]Repository[-::-]
 
@@ -197,7 +197,7 @@ Path: tables/big.xlsx
 [green]Skipped (1)[-]
 
 [aqua]1. IsFreeOfSecrets[-]
-   Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).
+   Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
 == list Checks ==
 HasReadme: 1
 IsFreeOfKeywords: 7
@@ -310,27 +310,27 @@ Every package needs a readme at the top level that explains its files.
 
 [aqua]1.[-] a/data.zip > secret.txt
    [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Skipped content scan of archive member: member could not be read.[::-]
+   [::d]Reason: Content scan skipped: the member could not be read.[::-]
 
 [aqua]2.[-] b/notes.txt
    [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Skipped content scan of file: file could not be read.[::-]
+   [::d]Reason: Content scan skipped: the file could not be read.[::-]
 
 [aqua]3.[-] repository
    [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Binary file detected[::-]
+   [::d]Reason: Content scan skipped: binary file.[::-]
 
 [aqua]4.[-] tables/big.xlsx
    [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Skipped content scan of file: container could not be parsed.[::-]
+   [::d]Reason: Content scan skipped: the document could not be read as docx/xlsx.[::-]
 
 [aqua]5.[-] tables/big.xlsx
    [::d]Check: IsFreeOfSecrets[::-]
-   [::d]Reason: Skipped secrets scan of file: container could not be parsed.[::-]
+   [::d]Reason: Secrets scan skipped: the document could not be read as docx/xlsx.[::-]
 
 [aqua]6.[-] Repository
    [::d]Check: IsFreeOfSecrets[::-]
-   [::d]Reason: Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).[::-]
+   [::d]Reason: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).[::-]
 == tab PDFs ==
 [yellow::b]PDF files (2)[-::-]
 

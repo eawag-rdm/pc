@@ -75,12 +75,12 @@ Rules:
   • secrets (Must fix): 1
 
 ⏭️  Skipped:
-  • a/data.zip > secret.txt [IsFreeOfKeywords]: Skipped content scan of archive member: member could not be read.
-  • b/notes.txt [IsFreeOfKeywords]: Skipped content scan of file: file could not be read.
-  • repository [IsFreeOfKeywords]: Binary file detected
-  • tables/big.xlsx [IsFreeOfKeywords]: Skipped content scan of file: container could not be parsed.
-  • tables/big.xlsx [IsFreeOfSecrets]: Skipped secrets scan of file: container could not be parsed.
-  • (repository) [IsFreeOfSecrets]: Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes).
+  • a/data.zip > secret.txt [IsFreeOfKeywords]: Content scan skipped: the member could not be read.
+  • b/notes.txt [IsFreeOfKeywords]: Content scan skipped: the file could not be read.
+  • repository [IsFreeOfKeywords]: Content scan skipped: binary file.
+  • tables/big.xlsx [IsFreeOfKeywords]: Content scan skipped: the document could not be read as docx/xlsx.
+  • tables/big.xlsx [IsFreeOfSecrets]: Secrets scan skipped: the document could not be read as docx/xlsx.
+  • (repository) [IsFreeOfSecrets]: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
 
 === Diagnostics ===
   ERROR   results.csv: open /store/resources/abc/def/0123456789: permission denied

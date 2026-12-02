@@ -286,7 +286,7 @@ func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
 		if strings.HasPrefix(m.Content, "Folder has an invalid name") {
 			t.Errorf("%s: %q, but the listing was refused", junkKey(f), m.Content)
 		}
-		refused = refused || strings.Contains(m.Content, "Skipped name checks of archive members: member count exceeds maximum (5)")
+		refused = refused || strings.Contains(m.Content, "Member-name checks skipped: more members than maxArchiveMemberCount (5).")
 	}
 	if !refused {
 		t.Fatal("the listing was not refused: the test measures nothing")

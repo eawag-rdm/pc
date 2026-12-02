@@ -187,7 +187,7 @@ func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEnt
 	sums := map[string]int64{}
 	for _, f := range counted {
 		kind := parsers.ArchiveKind(f.Name)
-		limit, key := packageTotal(lim, kind)
+		limit := packageTotal(lim, kind)
 		if size := model.FileSize(f.Path); sums[kind]+size <= limit {
 			sums[kind] += size
 			continue
@@ -196,21 +196,26 @@ func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEnt
 			refused = map[string]bool{}
 		}
 		refused[f.Path] = true
-		notes = append(notes, archiveTotalSkip(f, kind, key, limit, len(listEntries) > 0))
+		// A tar.gz loses its name checks too: listing it costs a decompression.
+		what := model.ContentScan
+		if kind == "tar.gz" && len(listEntries) > 0 {
+			what = model.ContentAndNameChecks
+		}
+		notes = append(notes, model.NewSkip(f, what, model.Cause{Reason: model.ReasonArchiveTotal, Name: kind, Limit: limit}))
 	}
 	return notes, refused
 }
 
-func packageTotal(lim config.Limits, kind string) (int64, string) {
+func packageTotal(lim config.Limits, kind string) int64 {
 	switch kind {
 	case "zip":
-		return lim.MaxSizeZip, "maxSizeZip"
+		return lim.MaxSizeZip
 	case "7z":
-		return lim.MaxSize7z, "maxSize7z"
+		return lim.MaxSize7z
 	case "tar":
-		return lim.MaxSizeTar, "maxSizeTar"
+		return lim.MaxSizeTar
 	}
-	return lim.MaxSizeTarGz, "maxSizeTarGz"
+	return lim.MaxSizeTarGz
 }
 
 func applyChecksFilteredByFileOnArchiveFileList(ctx context.Context, sink *diagSink, lim config.Limits, entries []PlanEntry, files []model.File) []model.Message {
@@ -253,7 +258,7 @@ func archivePanicSkips(archiveFile model.File, entryLists ...[]PlanEntry) []mode
 			if slices.ContainsFunc(skips, func(m model.Message) bool { return m.TestName == name }) {
 				continue
 			}
-			skips = append(skips, panicSkip(archiveFile, name, archivePanicReason))
+			skips = append(skips, panicSkip(archiveFile, name, true))
 		}
 	}
 	return skips
@@ -266,11 +271,22 @@ func archiveFileListChecks(ctx context.Context, sink *diagSink, lim config.Limit
 	fileList, stop, err := parsers.ReadArchiveFileList(archiveFile, lim, junk.listTest())
 	if err != nil {
 		sink.logger.FileWarningOf(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
-		return append(messages, archiveReadSkipMessage(archiveFile, err))
+		c := model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive}
+		if parsers.IsTransientReadError(err) {
+			c.Reason, c.Transient = model.ReasonUnreadable, true
+		}
+		return append(messages, model.NewSkip(archiveFile, model.NameChecks, c))
 	}
 	if stop != 0 {
 		// The list is partial by construction: run no checks on it.
-		return append(messages, archiveWalkSkipMessage(archiveFile, stop, lim))
+		c := model.Cause{Reason: stop, Limit: int64(lim.MaxArchiveMemberCount)}
+		switch stop {
+		case model.ReasonUnpackLimit:
+			c.Limit = lim.MaxUnpackedSize
+		case model.ReasonZipDirectory:
+			c.Limit = parsers.MaxZipDirectory
+		}
+		return append(messages, model.NewSkip(archiveFile, model.NameChecks, c))
 	}
 	messages, checked := archiveFileListMemberChecks(ctx, sink, entries, archiveFile, fileList)
 	if checked {
@@ -427,9 +443,9 @@ func streamListArchiveChecks(ctx context.Context, sink *diagSink, lim config.Lim
 			}
 			switch {
 			case collector.Truncated():
-				messages = append(messages, archiveCountStopMessage(archiveFile, maxMembers))
+				messages = append(messages, model.NewWarning(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonMemberCountStop, Limit: int64(maxMembers)}))
 			case !complete:
-				messages = append(messages, archiveStopSkipMessage(archiveFile, transient))
+				messages = append(messages, model.NewWarning(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListStopped, Transient: transient}))
 			}
 			return messages
 		}
@@ -460,7 +476,7 @@ func applyChecksFilteredByRepository(ctx context.Context, sink *diagSink, entrie
 			return stampTestName(entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules), testName)
 		})
 		if panicked {
-			ret = []model.Message{panicSkip(model.Repository{}, testName, checkPanicReason)}
+			ret = []model.Message{panicSkip(model.Repository{}, testName, false)}
 		}
 		messages = append(messages, ret...)
 	}
@@ -557,7 +573,7 @@ func applyAllChecks(ctx context.Context, logger *model.Logger, plan *Plan, files
 		progress(model.Progress{Phase: model.PhaseFinalizing, Current: testsRun, Total: totalTests, Start: true})
 	}
 	if len(files) == 0 {
-		messages = append(messages, noFilesNotice())
+		messages = append(messages, model.NewSkip(model.Repository{}, model.AllChecks, model.Cause{Reason: model.ReasonNoFiles}))
 	}
 
 	// Drained HERE, once, after every phase has returned: each phase's runner

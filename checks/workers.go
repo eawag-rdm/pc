@@ -127,6 +127,18 @@ func safeRun(sink *diagSink, what string, file *model.File, fn func() []model.Me
 	return fn(), false
 }
 
+// panicSkip notes check name as skipped on source after a panic; members
+// says it panicked on an archive's members. Not Transient: a panic is a verdict.
+func panicSkip(source model.Source, name string, members bool) model.Message {
+	c := model.Cause{Reason: model.ReasonInternal, Name: name}
+	if members {
+		c.Level = model.CauseMember
+	}
+	m := model.NewSkip(source, model.CheckRun, c)
+	m.TestName = name
+	return m
+}
+
 // stampTestName names the check that produced messages on each of them. It is
 // the one place a check's returned messages get their TestName: safeRunCheck
 // and the repository phase call it on what a check returns.
@@ -144,11 +156,7 @@ func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file mod
 	defer func() {
 		if r := recover(); r != nil {
 			logPanic(sink, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)
-			reason := checkPanicReason
-			if scope == ScopeArchiveMember {
-				reason = archivePanicReason
-			}
-			messages = []model.Message{panicSkip(file, entry.Def.Name, reason)}
+			messages = []model.Message{panicSkip(file, entry.Def.Name, scope == ScopeArchiveMember)}
 			panicked = true
 		}
 	}()

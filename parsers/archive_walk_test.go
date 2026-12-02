@@ -1047,10 +1047,10 @@ func TestOOXMLMemberMisnamedTextFallback(t *testing.T) {
 	assert.Equal(t, "csv,misnamed,as,xlsx\nplain,text\n", string(members[0].Content), "misnamed text member must be scanned raw")
 }
 
-func countMemberCountAcks(skips []model.Cause) int {
+func countAcks(skips []model.Cause, reason model.Reason) int {
 	n := 0
 	for _, m := range skips {
-		if m.Reason == model.ReasonMemberCount {
+		if m.Reason == reason {
 			n++
 		}
 	}
@@ -1065,7 +1065,7 @@ func TestMemberCountLimitZip7z(t *testing.T) {
 			nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
 				WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 5}})
 			assert.Empty(t, nfi.drain(nil))
-			assert.Equal(t, 1, countMemberCountAcks(nfi.skips))
+			assert.Equal(t, 1, countAcks(nfi.skips, model.ReasonMemberCount))
 			assert.Equal(t, int64(0), nfi.unpacked.used, "over-limit archive must have zero member reads")
 		})
 		t.Run("at limit "+ext, func(t *testing.T) {
@@ -1073,7 +1073,7 @@ func TestMemberCountLimitZip7z(t *testing.T) {
 				WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10}})
 			count := len(nfi.drain(nil))
 			assert.Equal(t, 10, count)
-			assert.Equal(t, 0, countMemberCountAcks(nfi.skips))
+			assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCount))
 		})
 	}
 }
@@ -1101,7 +1101,7 @@ func TestMemberCountLimitFilteredMembersDoNotCount(t *testing.T) {
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 5}, Admit: mustMemberFilter(t, memberSpec(nil, []string{`\.blst`}))})
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 4, count)
-	assert.Equal(t, 0, countMemberCountAcks(nfi.skips))
+	assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCount))
 }
 
 func TestMemberCountLimitTarInline(t *testing.T) {
@@ -1111,7 +1111,7 @@ func TestMemberCountLimitTarInline(t *testing.T) {
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 5}})
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 5, count, "members before the limit stay scanned")
-	assert.Equal(t, 1, countMemberCountAcks(nfi.skips))
+	assert.Equal(t, 1, countAcks(nfi.skips, model.ReasonMemberCountStop))
 }
 
 func TestMemberCountLimitTarGz(t *testing.T) {
@@ -1127,7 +1127,7 @@ func TestMemberCountLimitTarGz(t *testing.T) {
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 3}})
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 3, count)
-	assert.Equal(t, 1, countMemberCountAcks(nfi.skips))
+	assert.Equal(t, 1, countAcks(nfi.skips, model.ReasonMemberCountStop))
 }
 
 func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
@@ -1135,7 +1135,7 @@ func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
 	nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/only_folders.zip", "only_folders.zip"),
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 1}})
 	assert.Empty(t, nfi.drain(nil))
-	assert.Equal(t, 0, countMemberCountAcks(nfi.skips), "folder-only archives must not trip the member count")
+	assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCount), "folder-only archives must not trip the member count")
 }
 
 func TestSkipAckPrecedence(t *testing.T) {

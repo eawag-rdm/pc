@@ -915,9 +915,7 @@ func found(src model.Source, check, msg string, rules ...string) model.Message {
 }
 
 func skipped(src model.Source, check, reason string) model.Message {
-	m := model.Skip(src, reason)
-	m.TestName = check
-	return m
+	return model.Message{Kind: model.Skip, Content: reason, Source: src, TestName: check}
 }
 
 // buildReport is the report of msgs. The collected files are the top-level

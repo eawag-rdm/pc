@@ -127,7 +127,7 @@ func renderSecret(m model.Message) string {
 	if f, ok := m.Source.(model.File); ok {
 		src = f.ArchiveName + ">" + f.Name
 	}
-	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Skipped, m.Transient, m.Rules)
+	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Kind != model.Finding, m.Transient, m.Rules)
 }
 
 // runBatched runs cfg over files with the secrets scan's temporary space set
@@ -290,7 +290,7 @@ func runAlone(t *testing.T, ctx context.Context, files []model.File, budget int6
 	sess.logger = logger
 	sess.spool = newSpool(budget, sess.flushBatch)
 	in := scanInput{run: sess, logger: logger}
-	msgs := runScan(ctx, &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: timeoutSeconds, scanner: fake}, ackLimits, nil)
+	msgs := runScan(ctx, &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: timeoutSeconds, scanner: fake}, smallLimits, nil)
 	return msgs, logger.Drain()
 }
 
@@ -333,7 +333,7 @@ func TestSecretBatchFailureLosesOnlyItsFiles(t *testing.T) {
 	if found := secretsFound(msgs); found != 9 { // the first and third archive, and p.txt
 		t.Errorf("want 9 findings, got %d: %v", found, msgs)
 	}
-	want := "Secrets scan incomplete: the scanner failed; 1 file was not scanned."
+	want := "Secrets scan skipped for 1 file: the scanner failed."
 	if last := msgs[len(msgs)-1]; last.Content != want || !last.Transient {
 		t.Errorf("want %q, Transient, last; got %v", want, msgs)
 	}
@@ -354,12 +354,12 @@ func TestSecretBatchLastBatchFailure(t *testing.T) {
 	if found := secretsFound(msgs); found != 4 {
 		t.Errorf("want the first batch's 4 findings, got %v", msgs)
 	}
-	if want := "Secrets scan incomplete: the scanner failed; 1 file was not scanned."; msgs[len(msgs)-1].Content != want {
+	if want := "Secrets scan skipped for 1 file: the scanner failed."; msgs[len(msgs)-1].Content != want {
 		t.Errorf("want %q last, got %v", want, msgs)
 	}
 	msgs, _ = runAlone(t, context.Background(), []model.File{archive}, 0, 60, &goScanner{hook: failRun(0)})
-	if len(msgs) != 1 || msgs[0].Content != scannerFailedReason || !msgs[0].Transient {
-		t.Errorf("one batch: want only %q, got %v", scannerFailedReason, msgs)
+	if len(msgs) != 1 || msgs[0].Content != "Secrets scan skipped: the scanner failed." || !msgs[0].Transient {
+		t.Errorf("one batch: want only %q, got %v", "Secrets scan skipped: the scanner failed.", msgs)
 	}
 }
 
@@ -397,9 +397,17 @@ func TestSecretBatchTimeoutIsTotal(t *testing.T) {
 		if found := secretsFound(msgs); found != 4 {
 			t.Errorf("want the first two batches' 4 findings, got %v", msgs)
 		}
-		want := "Secrets scan incomplete: the scanner exceeded its time limit; 3 files were not scanned."
+		want := "Secrets scan skipped for 3 files: the scanner took longer than timeoutSeconds (1 s)."
 		if last := msgs[len(msgs)-1]; last.Content != want || !last.Transient {
 			t.Errorf("want %q last, Transient; got %v", want, msgs)
+		}
+
+		// One batch that runs out of time: nothing was scanned.
+		fake = &goScanner{hook: func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() }}
+		msgs, _ = runAlone(t, context.Background(), archives[:1], 100, 2, fake)
+		want = "Secrets scan skipped: the scanner took longer than timeoutSeconds (2 s)."
+		if len(msgs) != 1 || msgs[0].Content != want || !msgs[0].Transient {
+			t.Errorf("one batch: want only %q, Transient; got %v", want, msgs)
 		}
 	})
 }
@@ -421,7 +429,7 @@ func TestSecretBatchFileCountedOnce(t *testing.T) {
 				return ctx.Err()
 			}}
 			msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 1, fake)
-			want := "Secrets scan incomplete: the scanner failed; 1 file was not scanned."
+			want := "Secrets scan skipped for 1 file: the scanner failed."
 			if len(msgs) != 1 || msgs[0].Content != want {
 				t.Errorf("want only %q, got %v", want, msgs)
 			}
@@ -434,7 +442,7 @@ func TestSecretBatchFileCountedOnce(t *testing.T) {
 		removeCopy = func(string) error { return fs.ErrPermission }
 		t.Cleanup(func() { removeCopy = os.Remove })
 		msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 60, &goScanner{hook: failRun(0)})
-		want := "Secrets scan incomplete: the scanner failed; 1 file was not scanned."
+		want := "Secrets scan skipped for 1 file: the scanner failed."
 		if len(msgs) != 1 || msgs[0].Content != want {
 			t.Errorf("want only %q, got %v", want, msgs)
 		}
@@ -449,7 +457,7 @@ func TestSecretBatchFileCountedOnce(t *testing.T) {
 				return ctx.Err()
 			}}
 			msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 1, fake)
-			want := "Secrets scan incomplete: a temporary copy could not be written; 1 file was not scanned."
+			want := "Secrets scan skipped for 1 file: a temporary copy could not be written (retry later)."
 			if len(msgs) != 1 || msgs[0].Content != want {
 				t.Errorf("want only %q, got %v", want, msgs)
 			}

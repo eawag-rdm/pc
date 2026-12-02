@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,21 +22,6 @@ import (
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
-
-// ackGoldenPath is the one table of expected acknowledgement sentences,
-// shared by the parsers and the checks tests.
-const (
-	ackGoldenPath = "../testdata/acks.golden"
-	ackSkipsPath  = "../testdata/acks_skips.golden"
-)
-
-// formatAckSkip is a skip as ackSkipsPath holds it, after the id, with size
-// in its column: the Cause's kind and level by name, member, size, limit and
-// limit2.
-func formatAckSkip(s model.Cause, size string) string {
-	return strings.Join([]string{s.Reason.String(), s.Level.String(), s.Member, size,
-		strconv.FormatInt(s.Limit, 10), strconv.FormatInt(s.Limit2, 10)}, "\t")
-}
 
 // ackRun is what one producer hands back: the skips of one walk, and the
 // member's size where it is the length of a compressed fixture.
@@ -119,6 +103,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		}
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), members...), "many.zip", smallLimits)
 	},
+
 	"archive-pdf-time": func(t *testing.T) ackRun {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))})
 		u := newWalker(context.Background(), nil, archiveAt(path, "pdfs.zip"), WalkRequest{Limits: testMemberLimits})
@@ -243,42 +228,52 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	},
 }
 
-// TestReaderAcksMatchGolden pins every skip the archive iterator records to
-// the typed table the checks tests word into the golden sentences, and its
-// subject and Transient flag to the golden table itself.
-func TestReaderAcksMatchGolden(t *testing.T) {
-	golden := testkit.LoadAckGolden(t, ackGoldenPath)
-	typed := testkit.LoadTable(t, ackSkipsPath)
-	for id := range typed {
-		if readerAckProducers[id] == nil {
-			t.Errorf("typed skip %q has no producer", id)
-		}
-	}
+// readerAckWants is the one cause each producer's walk records; a fixture
+// producer's Size is the fixture's length.
+var readerAckWants = map[string]model.Cause{
+	"archive-corrupt":                  {Reason: model.ReasonCorrupt, Level: model.CauseArchive},
+	"archive-damaged":                  {Reason: model.ReasonDamaged, Level: model.CauseArchive},
+	"archive-member-count":             {Reason: model.ReasonMemberCount, Level: model.CauseArchive, Limit: 7},
+	"archive-pdf-engine":               {Reason: model.ReasonPDFEngineMembers, Level: model.CauseArchive, Transient: true},
+	"archive-pdf-time":                 {Reason: model.ReasonPDFTime, Level: model.CauseArchive, Limit: 120},
+	"archive-unpack-limit":             {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
+	"archive-unpack-limit-tar-gz":      {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
+	"archive-unreadable":               {Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: true},
+	"member-binary":                    {Reason: model.ReasonBinary, Level: model.CauseMember, Member: "raw/blob.bin", Size: 6},
+	"member-nameless":                  {Reason: model.ReasonNameless, Level: model.CauseMember, Size: 16},
+	"member-ooxml-declared":            {Reason: model.ReasonOOXMLDeclared, Level: model.CauseMember, Member: "bomb.xlsx", Size: 182, Limit: 10000},
+	"member-ooxml-incomplete-document": {Reason: model.ReasonDocumentIncomplete, Level: model.CauseMember, Member: "report.docx"},
+	"member-ooxml-incomplete-workbook": {Reason: model.ReasonWorkbookIncomplete, Level: model.CauseMember, Member: "bad.xlsx"},
+	"member-ooxml-truncated":           {Reason: model.ReasonTextTruncated, Level: model.CauseMember, Member: "big.xlsx", Limit: 31588},
+	"member-ooxml-unparsable":          {Reason: model.ReasonOOXMLUnparsable, Level: model.CauseMember, Member: "dup.docx"},
+	"member-overrun":                   {Reason: model.ReasonOverrun, Level: model.CauseMember, Member: "m.txt", Size: 77},
+	"member-pdf-crashed":               {Reason: model.ReasonPDFCrashed, Level: model.CauseMember, Member: "a.pdf", Size: 579},
+	"member-pdf-no-text":               {Reason: model.ReasonPDFNoText, Level: model.CauseMember, Member: "scan.pdf", Size: 828},
+	"member-pdf-pages":                 {Reason: model.ReasonPDFPages, Level: model.CauseMember, Member: "two.pdf", Size: 834, Limit: 1},
+	"member-pdf-timeout":               {Reason: model.ReasonPDFTimeout, Level: model.CauseMember, Member: "slow.pdf", Size: 584}, // 1 ns left: Limit 0
+	"member-pdf-too-large":             {Reason: model.ReasonPDFTooLarge, Level: model.CauseMember, Member: "big.pdf", Size: 579, Limit: 100},
+	"member-pdf-truncated":             {Reason: model.ReasonPDFTruncated, Level: model.CauseMember, Member: "dense.pdf", Limit: 1 << 20},
+	"member-pdf-unparsable":            {Reason: model.ReasonPDFUnparsable, Level: model.CauseMember, Member: "bad.pdf", Size: 32},
+	"member-pool":                      {Reason: model.ReasonPool, Level: model.CauseMember, Member: "big.txt", Size: 900, Limit: 3599},
+	"member-size":                      {Reason: model.ReasonSize, Level: model.CauseMember, Member: "dir/big.txt", Size: 1500, Limit: 1000},
+	"member-unreadable":                {Reason: model.ReasonUnreadable, Level: model.CauseMember, Member: "a.txt", Size: 18},
+	"member-unreadable-transient":      {Reason: model.ReasonUnreadable, Level: model.CauseMember, Member: "m.txt", Size: 5, Transient: true},
+}
+
+// TestReaderAcks pins the one cause the archive iterator records for each
+// fixture.
+func TestReaderAcks(t *testing.T) {
+	require.Len(t, readerAckProducers, len(readerAckWants))
 	for id, produce := range readerAckProducers {
 		t.Run(id, func(t *testing.T) {
-			want, ok := golden[id]
-			require.True(t, ok, "no golden line for %q", id)
+			want, ok := readerAckWants[id]
+			require.True(t, ok, "no expected cause for %q", id)
 			run := produce(t)
 			require.Len(t, run.skips, 1, "%+v", run.skips)
-			s := run.skips[0]
-			size := strconv.FormatInt(s.Size, 10)
 			if run.fixtureSize != 0 {
-				assert.Equal(t, run.fixtureSize, s.Size, "the member size is the fixture's length")
-				size = "fixture"
+				want.Size = run.fixtureSize
 			}
-			assert.Equal(t, strings.Join(typed[id], "\t"), formatAckSkip(s, size), "typed skip of %q", id)
-			assert.Equal(t, want.Transient, s.Transient)
-			switch {
-			case want.Subject == "archive":
-				// The archive itself, or a member without a name, which has
-				// nothing else to be named by; the typed table pins the level.
-				assert.Empty(t, s.Member)
-			case strings.HasPrefix(want.Subject, "member:"):
-				assert.Equal(t, model.CauseMember, s.Level)
-				assert.Equal(t, strings.TrimPrefix(want.Subject, "member:"), s.Member)
-			default:
-				t.Fatalf("subject %q is not one the iterator records", want.Subject)
-			}
+			assert.Equal(t, want, run.skips[0])
 		})
 	}
 }
@@ -378,5 +373,34 @@ func TestIsTransientReadError(t *testing.T) {
 		if got := IsTransientReadError(tt.err); got != tt.want {
 			t.Errorf("%s: IsTransientReadError = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// TestExtractTextCauses pins the causes of a top-level container that no
+// other test reaches at file level.
+func TestExtractTextCauses(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir.pdf")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	long := buildXLSX(t, zip.Deflate, `<sst><si><t>`+strings.Repeat("words ", 400)+`</t></si></sst>`,
+		[]string{strings.Repeat(`<row><c t="s"><v>0</v></c></row>`, 20)}, 1)
+	onePage := smallLimits
+	onePage.MaxPDFPages, onePage.MaxPDFFileSize = 1, 1<<20
+	for name, tt := range map[string]struct {
+		file   model.File
+		limits config.Limits
+		want   model.Reason
+	}{
+		"a directory is unreadable on every retry": {model.File{Path: dir, Name: "dir.pdf"}, smallLimits, model.ReasonUnreadable},
+		"xlsx text past its parts is cut":          {model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "long.xlsx"), long), Name: "long.xlsx"}, smallLimits, model.ReasonTextTruncated},
+		"PDF text past its cap is cut":             {model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "long.pdf"), densePDF(t)), Name: "long.pdf"}, onePage, model.ReasonPDFTruncated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, held, skips, ok := ExtractText(t.Context(), nil, tt.file, tt.limits, nil)
+			held.Release()
+			require.True(t, ok)
+			require.Len(t, skips, 1, "%+v", skips)
+			assert.Equal(t, tt.want, skips[0].Reason)
+			assert.False(t, skips[0].Transient)
+		})
 	}
 }

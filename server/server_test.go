@@ -711,7 +711,7 @@ func fixturePaths(f outputtest.Fixture) []string {
 
 // TestServerBodyGolden pins the response body for the fixture, in its own
 // order, the timestamp masked. No path is absolute, errors and warnings are
-// empty, and each file a diagnostic named got one Readability skip.
+// empty, and each file a diagnostic named got one skip without a check.
 func TestServerBodyGolden(t *testing.T) {
 	handler, storage := contractHandler(t, false)
 	rr := analyzeWithToken(handler, "golden-pkg", "tok")

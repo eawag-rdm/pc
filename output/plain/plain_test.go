@@ -32,21 +32,21 @@ func TestFormatter_FormatResults_SkippedNamesItsCheck(t *testing.T) {
 	zip := local("a.zip")
 	repoFile := local("repository")
 	messages := []model.Message{
-		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
-		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Skipped: true},
-		{Content: "no files", Source: model.Repository{}, TestName: "HasReadme", Skipped: true},
-		{Content: "binary", Source: repoFile, TestName: "IsFreeOfKeywords", Skipped: true},
-		{Content: "unnamed", Source: file, Skipped: true},
-		{Content: "too big", Source: model.NewMember(zip, "x.csv", 1), TestName: "IsFreeOfKeywords", Skipped: true},
+		{Content: "too big", Source: file, TestName: "IsFreeOfKeywords", Kind: model.Skip},
+		{Content: "too big", Source: file, TestName: "IsFreeOfSecrets", Kind: model.Skip},
+		{Content: "no files", Source: model.Repository{}, TestName: "HasReadme", Kind: model.Skip},
+		{Content: "binary", Source: repoFile, TestName: "IsFreeOfKeywords", Kind: model.Skip},
+		{Content: "unnamed", Source: file, Kind: model.Skip},
+		{Content: "too big", Source: model.NewMember(zip, "x.csv", 1), TestName: "IsFreeOfKeywords", Kind: model.Skip},
 	}
 
 	result := render("test/path", messages, nil, []model.File{file, zip, repoFile})
 
 	want := "\n⏭️  Skipped:\n" +
 		"  • a.zip > x.csv [IsFreeOfKeywords]: too big\n" +
+		"  • docs/data.pdf: unnamed\n" +
 		"  • docs/data.pdf [IsFreeOfKeywords]: too big\n" +
 		"  • docs/data.pdf [IsFreeOfSecrets]: too big\n" +
-		"  • docs/data.pdf [Unknown]: unnamed\n" +
 		"  • repository [IsFreeOfKeywords]: binary\n" +
 		"  • (repository) [HasReadme]: no files\n"
 	if !strings.Contains(result, want) {
@@ -89,7 +89,7 @@ func TestFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T) {
 			{Content: "single " + name, Source: file, TestName: "HasNoWhiteSpace", Rules: []string{"rule " + name}},
 			{Content: "multi " + name, Source: file, TestName: "check " + name},
 			{Content: "multi again " + name, Source: file, TestName: "check " + name},
-			{Content: "too big: " + name, Source: file, TestName: "IsFreeOfKeywords", Skipped: true},
+			{Content: "too big: " + name, Source: file, TestName: "IsFreeOfKeywords", Kind: model.Skip},
 			{Content: "member " + name, Source: member, TestName: "IsFreeOfKeywords"},
 		}
 		diagnostics := []model.Diagnostic{
@@ -126,7 +126,7 @@ func TestFormatter_FormatResults_SkippedOnly(t *testing.T) {
 	huge := local("huge.bin")
 	reason := "Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes)."
 	messages := []model.Message{
-		{Content: reason, Source: huge, TestName: "IsFreeOfKeywords", Skipped: true},
+		{Content: reason, Source: huge, TestName: "IsFreeOfKeywords", Kind: model.Skip},
 	}
 
 	result := render("test/path", messages, nil, []model.File{huge})

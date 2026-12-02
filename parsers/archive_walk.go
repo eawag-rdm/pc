@@ -440,7 +440,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		// size-skipped; members already yielded stay scanned.
 		w.candidates++
 		if w.candidates > w.lim.MaxArchiveMemberCount {
-			w.skipArchive(model.ReasonMemberCount, int64(w.lim.MaxArchiveMemberCount))
+			w.skipArchive(model.ReasonMemberCountStop, int64(w.lim.MaxArchiveMemberCount))
 			return
 		}
 		// Truncated members yield their truncated content (tar errors are
@@ -711,7 +711,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if remainingBudget <= 0 {
 		if !w.pdfAck {
 			w.pdfAck = true
-			w.skipArchive(model.ReasonPDFTime, 0)
+			w.skipArchive(model.ReasonPDFTime, int64(MaxArchivePDFTime/time.Second))
 		}
 		return
 	}
@@ -758,7 +758,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 			// failure for every PDF in the archive.
 			if !w.pdfAck {
 				w.pdfAck = true
-				w.skipArchive(model.ReasonPDFEngine, 0).Transient = true
+				w.skipArchive(model.ReasonPDFEngineMembers, 0).Transient = true
 			}
 			return
 		case s.Reason == model.ReasonPDFUnparsable:

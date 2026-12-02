@@ -512,7 +512,7 @@ func (h *handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 			continue
 		}
 		seen[id] = struct{}{}
-		soft = append(soft, checks.UnscannedSkip(source))
+		soft = append(soft, model.NewSkip(source, model.SomeChecks, model.Cause{Reason: model.ReasonNotFullyChecked}))
 	}
 	return soft
 }

@@ -143,12 +143,12 @@ func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAt
 
 // secretSizeLimit is the size a file the secrets scan reads may have: the
 // lower of [general] maxFileSize and the rule's own maxFileSize, and the
-// limit's name for the acknowledgement.
-func secretSizeLimit(attrs secretAttrs, general int64) (int64, string) {
+// reason a note on a file over it gives.
+func secretSizeLimit(attrs secretAttrs, general int64) (int64, model.Reason) {
 	if attrs.maxFileSize > 0 && attrs.maxFileSize < general {
-		return attrs.maxFileSize, "the rule's maxFileSize"
+		return attrs.maxFileSize, model.ReasonRuleSize
 	}
-	return general, "maxFileSize"
+	return general, model.ReasonSize
 }
 
 // runSecretsScan is isFreeOfSecrets over the scanner input in, for the rule
@@ -162,7 +162,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	// The files the scan reads: oversized ones get one aggregate skip, an archive
 	// over its type's package total none (that step's note stands for it). The
 	// rule's selector already narrowed the file set.
-	sizeLimit, limitName := secretSizeLimit(*rs.attrs, limits.MaxFileSize)
+	sizeLimit, sizeReason := secretSizeLimit(*rs.attrs, limits.MaxFileSize)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
 	oversized := 0
@@ -181,7 +181,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 		read = append(read, i)
 	}
 	if oversized > 0 {
-		messages = append(messages, secretsOversizeSkip(oversized, limitName, sizeLimit))
+		messages = append(messages, model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: sizeReason, Limit: sizeLimit, Count: oversized}))
 	}
 
 	// Each file in repository order: what the run's other checks staged of it
@@ -267,15 +267,15 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 			// paths: it goes to the log, and the acknowledgement gets a fixed
 			// text.
 			rs.warn(in.logger, err)
-			reason, why := scannerFailedReason, lossFailed
+			reason, why := model.ReasonScannerFailed, lossFailed
 			if timedOut {
-				reason, why = scannerTimedOutReason, lossTimedOut
+				reason, why = model.ReasonScanTimeout, lossTimedOut
 			}
 			if !rs.flushed {
 				// The one batch: nothing was scanned. Transient for every
 				// failure - a timeout, a crash, a bad exit: a run that
 				// scanned nothing must not be cached as clean.
-				return append(append(messages, lost()...), unreadableSkip(model.Repository{}, reason, true))
+				return append(append(messages, lost()...), model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: reason, Limit: int64(rs.attrs.timeoutSeconds), Transient: true}))
 			}
 			findings = nil
 			for _, pos := range in.links {
@@ -297,9 +297,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	fi, err := os.Stat(f.Path)
 	if err != nil {
 		in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
-		skip := model.Skip(f, fileStatFailedReason)
-		skip.Transient = parsers.IsTransientReadError(err)
-		return []model.Message{skip}
+		return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
 	}
 	if !fi.Mode().IsRegular() {
 		return nil
@@ -313,9 +311,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	if !ok {
 		if err := in.addFile(i); err != nil {
 			in.logger.FileWarningOf(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
-			skip := model.Skip(f, fileStatFailedReason)
-			skip.Transient = parsers.IsTransientReadError(err)
-			return []model.Message{skip}
+			return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
 		}
 		return nil
 	}
@@ -427,10 +423,7 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Mes
 		if found == 1 {
 			head = "Possible secret detected: "
 		}
-		messages = append(messages, model.Message{
-			Content: head + strings.Join(parts, "; "),
-			Source:  hits.source,
-		})
+		messages = append(messages, model.NewFinding(hits.source, head+strings.Join(parts, "; ")))
 	}
 	return messages
 }

@@ -33,6 +33,22 @@ func tempFile(t *testing.T, content []byte) string {
 	return testkit.WriteFile(t, filepath.Join(t.TempDir(), "content"), content)
 }
 
+// smallLimits are distinct small numbers, so a note shows which limit it names.
+var smallLimits = config.Limits{
+	MaxFileSize:           1000,
+	MaxUnpackedSize:       3000,
+	MaxMemory:             120000, // containers: 10000 declared bytes
+	MaxArchiveMemberCount: 7,
+	MaxPDFPages:           5,
+	MaxPDFFileSize:        64 * 1024,
+}
+
+func namedFile(t *testing.T, name string, data []byte) model.File {
+	t.Helper()
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), name), data)
+	return model.ToFile(path, name, -1, "")
+}
+
 func TestIsFreeOfKeywords(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -162,7 +178,7 @@ func TestIsArchiveFreeOfKeywordsMemberFilterWiring(t *testing.T) {
 	archive := model.File{Path: "../testdata/archives/one_of_each.zip", Name: "one_of_each.zip", DisplayName: "one_of_each.zip", IsArchive: true}
 	hits := map[string]int{}
 	for _, m := range runRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember, archive) {
-		if f, ok := m.Source.(model.File); ok && !m.Skipped {
+		if f, ok := m.Source.(model.File); ok && m.Kind == model.Finding {
 			hits[f.Name]++
 		}
 	}
@@ -233,7 +249,7 @@ func TestIsArchiveFreeOfKeywordsWithRealArchives(t *testing.T) {
 			var result []model.Message
 			binary := 0
 			for _, m := range runRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember, tt.file) {
-				if m.Skipped && m.Content == "Skipped content scan of archive member: member is binary." {
+				if m.Kind != model.Finding && m.Content == "Content scan skipped: binary file." {
 					binary++ // .DS_Store, the nested archives, the __MACOSX forks
 					continue
 				}
@@ -301,7 +317,7 @@ func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.txt")
 	testkit.WriteFile(t, path, []byte("password = x\n"))
 	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0), ScopeFile, model.ToFile(path, "notes.txt", -1, ""))
-	if len(msgs) != 1 || msgs[0].Skipped {
+	if len(msgs) != 1 || msgs[0].Kind != model.Finding {
 		t.Fatalf("want one finding and no skip, got %+v", msgs)
 	}
 }
@@ -316,9 +332,14 @@ func TestTopLevelGatesAtTheLimit(t *testing.T) {
 		cfg.General = &config.GeneralConfig{MaxFileSize: int64(len(body)) - over}
 		keywords := runRule(t, "IsFreeOfKeywords", newKeywordConfig(int64(len(body))-over, 0), ScopeFile, model.ToFile(path, "readme.md", -1, ""))
 		toc := runRepoRule(t, "ReadMeContainsTOC", cfg, model.Repository{Files: []model.File{{Name: "readme.md", Path: path}, {Name: "file1.txt"}, {Name: "file2.txt"}}})
+		wants := map[string]string{
+			"keywords": "Content scan skipped: larger than maxFileSize (23 bytes).",
+			"toc":      "Table-of-contents check skipped: the ReadMe is larger than maxFileSize (23 bytes).",
+		}
 		for name, msgs := range map[string][]model.Message{"keywords": keywords, "toc": toc} {
-			if len(msgs) != 1 || msgs[0].Skipped != (over == 1) {
-				t.Errorf("%s, %d byte(s) over the limit: want one message, skipped %v; got %+v", name, over, over == 1, msgs)
+			skipped := len(msgs) == 1 && msgs[0].Kind != model.Finding
+			if len(msgs) != 1 || skipped != (over == 1) || skipped && msgs[0].Content != wants[name] {
+				t.Errorf("%s, %d byte(s) over the limit: want one message, skipped %v (%q); got %+v", name, over, over == 1, wants[name], msgs)
 			}
 		}
 	}
@@ -333,7 +354,7 @@ func TestOOXMLGateEmitsSkipAck(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "bomb.xlsx"})
 	found := false
 	for _, m := range msgs {
-		if m.Skipped && strings.Contains(m.Content, "container declares more data") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "needs more memory than maxMemory allows") {
 			found = true
 		}
 	}
@@ -351,7 +372,7 @@ func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "odd.xlsx"})
 	found := false
 	for _, m := range msgs {
-		if m.Skipped && strings.Contains(m.Content, "could not be parsed") {
+		if m.Kind != model.Finding && strings.Contains(m.Content, "could not be read as docx/xlsx") {
 			found = true
 		}
 	}
@@ -370,8 +391,8 @@ func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 // empty header is skipped: the body's finding stays, beside an incomplete ack.
 func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
 	doc := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>password</w:t></w:r></w:p></w:body></w:document>`
-	const parseAck = "Skipped content scan of file: container could not be parsed."
-	const incompleteAck = "Content scan of file incomplete: parts of the document could not be read; scanned the rest."
+	const parseAck = "Content scan skipped: the document could not be read as docx/xlsx."
+	const incompleteAck = "Content scan incomplete: some parts of the document could not be read; the rest was scanned."
 	tests := []struct {
 		name     string
 		parts    []string // entry names; word/document.xml gets doc, any other is empty
@@ -398,7 +419,7 @@ func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
 		var acks []string
 		var findings int
 		for _, m := range msgs {
-			if m.Skipped {
+			if m.Kind != model.Finding {
 				acks = append(acks, m.Content)
 			} else {
 				findings++
@@ -430,7 +451,7 @@ func TestOOXMLUnreadableEmitsReadSkipAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: "locked.xlsx"})
-	if len(msgs) != 1 || !msgs[0].Skipped || !msgs[0].Transient || msgs[0].Content != fileUnreadableReason {
+	if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
 		t.Errorf("want one transient read skip ack, got %+v", msgs)
 	}
 }
@@ -444,7 +465,7 @@ func TestOOXMLMisnamedTextFileStillScanned(t *testing.T) {
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "data.xlsx"})
 	found := false
 	for _, m := range msgs {
-		if !m.Skipped && strings.Contains(m.Content, "Possible credentials") {
+		if m.Kind == model.Finding && strings.Contains(m.Content, "Possible credentials") {
 			found = true
 		}
 	}
@@ -497,7 +518,7 @@ func TestUnreadableFileEmitsTransientSkipAck(t *testing.T) {
 				}
 			}
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: tt.name})
-			if len(msgs) != 1 || !msgs[0].Skipped || !msgs[0].Transient || msgs[0].Content != fileUnreadableReason {
+			if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
 				t.Errorf("want one transient read skip ack, got %+v", msgs)
 			}
 		})
@@ -578,7 +599,7 @@ func TestUnreadableArchiveAtFileScope(t *testing.T) {
 			}
 			continue
 		}
-		if len(msgs) != 1 || !msgs[0].Skipped || !msgs[0].Transient || msgs[0].Content != fileUnreadableReason {
+		if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
 			t.Errorf("%s: want one transient read skip ack, got %+v", file.Name, msgs)
 		}
 	}
@@ -603,7 +624,7 @@ func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
 			}
 			file := model.File{Path: path, Name: name, IsArchive: true}
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, file)
-			if len(msgs) != 1 || !msgs[0].Skipped || !msgs[0].Transient || msgs[0].Content != archiveUnreadableReason {
+			if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the archive could not be read." {
 				t.Errorf("want one transient archive read skip ack, got %+v", msgs)
 			}
 		})
@@ -611,7 +632,7 @@ func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		file := model.File{Path: filepath.Join(t.TempDir(), "gone.zip"), Name: "gone.zip", IsArchive: true}
 		msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, file)
-		if len(msgs) != 1 || !msgs[0].Skipped || !msgs[0].Transient || msgs[0].Content != archiveUnreadableReason {
+		if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the archive could not be read." {
 			t.Errorf("want one transient archive read skip ack, got %+v", msgs)
 		}
 	})
@@ -724,7 +745,7 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 
 			var got []string
 			for _, m := range messages {
-				if m.Skipped {
+				if m.Kind != model.Finding {
 					t.Fatalf("unexpected skip message: %q", m.Content)
 				}
 				got = append(got, m.Content)
@@ -781,7 +802,7 @@ func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
 	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 
 	msgs := streamKeywords(context.Background(), model.File{Path: failingReadPath(t), Name: "big.txt"}, streamChunkSize+1, batch, rules)
-	if len(msgs) != 1 || !msgs[0].Transient || msgs[0].Content != fileUnreadableReason {
+	if len(msgs) != 1 || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
 		t.Errorf("failed read: want one transient read skip ack, got %+v", msgs)
 	}
 }
@@ -808,7 +829,7 @@ func TestStreamedDedupIsPerUnit(t *testing.T) {
 
 	reported := map[string]int{}
 	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file) {
-		if m.Skipped {
+		if m.Kind != model.Finding {
 			t.Fatalf("unexpected skip message: %q", m.Content)
 		}
 		if m.Content != "Keywords found: 'password'" {
@@ -926,7 +947,7 @@ func TestArchiveMemberSharedUnitNamesEveryMatchingRule(t *testing.T) {
 	// the whole entry - the selection happens per MEMBER, inside.
 	found := map[string][]string{} // member -> the rules its finding names
 	for _, m := range def.RunFile(context.Background(), archive, ScopeArchiveMember, batch, rules) {
-		if m.Skipped {
+		if m.Kind != model.Finding {
 			continue
 		}
 		src, ok := m.Source.(model.File)
@@ -973,7 +994,7 @@ func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 	)
 	scanned := map[string]int{}
 	for _, m := range def.RunFile(context.Background(), archive, ScopeArchiveMember, batch, rules) {
-		if m.Skipped {
+		if m.Kind != model.Finding {
 			continue
 		}
 		src, ok := m.Source.(model.File)
@@ -1005,7 +1026,7 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 	cfg := newKeywordConfig(1<<30, 100<<20)
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
-	if len(messages) != 1 || !messages[0].Skipped || messages[0].Content != "Skipped content scan of file: file is binary." {
+	if len(messages) != 1 || messages[0].Kind == model.Finding || messages[0].Content != "Content scan skipped: binary file." {
 		t.Fatalf("want one binary skip, got %+v", messages)
 	}
 	if src, ok := messages[0].Source.(model.File); !ok || src.Path != path {
@@ -1019,7 +1040,7 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 			archive := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format),
 				testkit.Archive(t, format, testkit.Member{"dir/blob.bin", string(data)})), "a."+format, -1, "")
 			messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
-			if len(messages) != 1 || !messages[0].Skipped || messages[0].Content != "Skipped content scan of archive member: member is binary." {
+			if len(messages) != 1 || messages[0].Kind == model.Finding || messages[0].Content != "Content scan skipped: binary file." {
 				t.Fatalf("want one binary member skip, got %+v", messages)
 			}
 			if src, ok := messages[0].Source.(model.File); !ok || src.Name != "dir/blob.bin" || src.ArchiveName != "a."+format {
@@ -1062,7 +1083,7 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{tt.keyword}), ScopeFile, file)
 			found := false
 			for _, m := range msgs {
-				if !m.Skipped && strings.Contains(strings.ToLower(m.Content), tt.keyword) {
+				if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), tt.keyword) {
 					found = true
 				}
 			}
@@ -1073,7 +1094,7 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 				return
 			}
 			for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{tt.raw}), ScopeFile, file) {
-				if !m.Skipped {
+				if m.Kind == model.Finding {
 					t.Errorf("%s at an extensionless path was scanned raw: %v", tt.name, m)
 				}
 			}
@@ -1152,7 +1173,7 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			findings := 0
 			for _, m := range runRule(t, "IsFreeOfKeywords", tt.cfg, tt.scope, tt.file) {
-				if m.Skipped {
+				if m.Kind != model.Finding {
 					continue
 				}
 				findings++
@@ -1243,9 +1264,9 @@ func TestMemberSkipsFollowEachRulesOwnFilter(t *testing.T) {
 		got = append(got, src.Name+": "+m.Content)
 	}
 	want := []string{
-		"notes.bin: Skipped content scan of archive member: member is binary.",
-		"data.dat: Skipped content scan of archive member: member is binary.",
-		"sub/data.dat: Skipped content scan of archive member: member is binary.",
+		"notes.bin: Content scan skipped: binary file.",
+		"data.dat: Content scan skipped: binary file.",
+		"sub/data.dat: Content scan skipped: binary file.",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("skips\n %q\nwant %q", got, want)
@@ -1296,7 +1317,7 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 	findings := func(ctx context.Context) []string {
 		var out []string
 		for _, message := range def.RunFile(ctx, archive, ScopeArchiveMember, batch, rules) {
-			if message.Skipped {
+			if message.Kind != model.Finding {
 				continue // iterator acknowledgements are not findings
 			}
 			out = append(out, message.Content)
@@ -1389,7 +1410,7 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 		}
 		batch := mergedBatch(t, general, rules...)
 		for _, m := range def.RunFile(context.Background(), archive, ScopeArchiveMember, batch, rules) {
-			if m.Skipped {
+			if m.Kind != model.Finding {
 				skips++
 			} else {
 				findings++

@@ -593,7 +593,7 @@ func (in *scanInput) leftUnscanned(why batchLoss, i int32) {
 func (in *scanInput) unscannedMessages() []model.Message {
 	var msgs []model.Message
 	if n := len(in.failed); n > 0 {
-		msgs = append(msgs, secretsLostSkip("the scanner failed", n))
+		msgs = append(msgs, model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: model.ReasonScannerFailed, Count: n, Transient: true}))
 	}
 	n := 0
 	for i := range in.timedOut {
@@ -604,7 +604,7 @@ func (in *scanInput) unscannedMessages() []model.Message {
 		}
 	}
 	if n > 0 {
-		msgs = append(msgs, secretsLostSkip("the scanner exceeded its time limit", n))
+		msgs = append(msgs, model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: model.ReasonScanTimeout, Limit: int64(in.rs.attrs.timeoutSeconds), Count: n, Transient: true}))
 	}
 	return msgs
 }

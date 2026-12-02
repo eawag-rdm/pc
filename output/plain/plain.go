@@ -143,7 +143,11 @@ func writeSkippedSection(output *strings.Builder, r *report.Report) {
 			output.WriteString("\n⏭️  Skipped:\n")
 			rendered = true
 		}
-		output.WriteString(fmt.Sprintf("  • %s [%s]: %s\n", pcoutput.TermSafe(name), pcoutput.TermSafe(sk.Check), pcoutput.TermSafe(sk.Reason)))
+		check := ""
+		if sk.Check != "" {
+			check = " [" + pcoutput.TermSafe(sk.Check) + "]"
+		}
+		output.WriteString(fmt.Sprintf("  • %s%s: %s\n", pcoutput.TermSafe(name), check, pcoutput.TermSafe(sk.Reason)))
 	}
 	for _, file := range r.Files {
 		for _, sk := range file.Skipped {

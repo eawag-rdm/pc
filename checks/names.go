@@ -36,10 +36,7 @@ func init() {
 func hasFileNameSpecialChars(file model.File) []model.Message {
 	for i := 0; i < len(file.Name); i++ {
 		if invalidFileNameChars[file.Name[i]] {
-			return []model.Message{{
-				Content: fmt.Sprintf("File name contains invalid character: %q", file.Name[i]),
-				Source:  file,
-			}}
+			return []model.Message{model.NewFinding(file, fmt.Sprintf("File name contains invalid character: %q", file.Name[i]))}
 		}
 	}
 	return []model.Message{}
@@ -50,7 +47,7 @@ func hasFileNameSpecialChars(file model.File) []model.Message {
 func isFileNameTooLong(file model.File, maxLength int) []model.Message {
 	name := folderName(file.Name)
 	if len(name[strings.LastIndexAny(name, "/\\")+1:]) > maxLength {
-		return []model.Message{{Content: "File name is too long.", Source: file}}
+		return []model.Message{model.NewFinding(file, "File name is too long.")}
 	}
 	return []model.Message{}
 }
@@ -111,7 +108,7 @@ func hasOnlyASCII(file model.File) []model.Message {
 		}
 	}
 	if nonASCII != "" {
-		return []model.Message{{Content: "File name contains non-ASCII character: " + nonASCII, Source: file}}
+		return []model.Message{model.NewFinding(file, "File name contains non-ASCII character: "+nonASCII)}
 	}
 	return []model.Message{}
 }
@@ -120,7 +117,7 @@ func hasOnlyASCII(file model.File) []model.Message {
 func hasNoWhiteSpace(file model.File) []model.Message {
 	for i := 0; i < len(file.Name); i++ {
 		if file.Name[i] == ' ' {
-			return []model.Message{{Content: "File name contains spaces.", Source: file}}
+			return []model.Message{model.NewFinding(file, "File name contains spaces.")}
 		}
 	}
 	return []model.Message{}
@@ -170,15 +167,15 @@ func isValidNameCore(file model.File, invalidFileNames []string) []model.Message
 		if !disallowedName(name, invalidFileNames) {
 			return nil
 		}
-		return []model.Message{{Content: "Folder has an invalid name: " + file.Name + ". Its contents were not checked.", Source: file}}
+		return []model.Message{model.NewFinding(file, "Folder has an invalid name: "+file.Name+". Its contents were not checked.")}
 	}
 	var messages []model.Message
 	for _, invalidFileName := range invalidFileNames {
 		// Check 'exact' match, then the suffix; both ignore case
 		if strings.EqualFold(name, invalidFileName) {
-			messages = append(messages, model.Message{Content: "File or Folder has an invalid name: " + file.Name, Source: file})
+			messages = append(messages, model.NewFinding(file, "File or Folder has an invalid name: "+file.Name))
 		} else if parsers.HasSuffixFold(name, invalidFileName) {
-			messages = append(messages, model.Message{Content: "File has an invalid suffix: " + file.Name, Source: file})
+			messages = append(messages, model.NewFinding(file, "File has an invalid suffix: "+file.Name))
 		}
 	}
 	return messages

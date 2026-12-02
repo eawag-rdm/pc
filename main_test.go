@@ -800,7 +800,7 @@ func TestEmptyDirectory(t *testing.T) {
 	found := false
 	for _, s := range skipped {
 		if m, ok := s.(map[string]interface{}); ok {
-			if reason, _ := m["reason"].(string); strings.Contains(reason, "No files were found to analyse") {
+			if reason, _ := m["reason"].(string); strings.Contains(reason, "no files found in the package") {
 				found = true
 			}
 		}

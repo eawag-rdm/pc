@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -38,7 +40,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 			messages, _, _ := applyAllChecks(context.Background(), &model.Logger{}, plan, nil, progress)
 			var notices []model.Message
 			for _, m := range messages {
-				if m.TestName == "FilesPresent" {
+				if m.Subtype == model.AllChecks {
 					notices = append(notices, m)
 					continue
 				}
@@ -50,7 +52,7 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 				t.Fatalf("expected exactly one no-files notice for an empty set, got %d: %v", len(notices), notices)
 			}
 			notice := notices[0]
-			if !notice.Skipped {
+			if notice.Kind == model.Finding {
 				t.Error("no-files notice must be Skipped (a non-issue acknowledgement)")
 			}
 			if notice.Content == "" {
@@ -282,13 +284,13 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("expected exactly the archive skip acknowledgement, got %d: %v", len(msgs), msgs)
 	}
-	if !msgs[0].Skipped || msgs[0].Content == "" {
+	if msgs[0].Kind == model.Finding || msgs[0].Content == "" {
 		t.Errorf("walk-cap message must be a skip acknowledgement with a reason: %+v", msgs[0])
 	}
 	// The full sentence: a zip walk has no byte budget to bust, so its
 	// acknowledgement names the member cap and nothing else - and cannot be
 	// satisfied by the content pass's own member-count message.
-	if want := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", memberLimit); msgs[0].Content != want {
+	if want := fmt.Sprintf("Member-name checks skipped: more members than maxArchiveMemberCount (%d).", memberLimit); msgs[0].Content != want {
 		t.Errorf("skip reason is\n %q\nwant %q", msgs[0].Content, want)
 	}
 	if src, ok := msgs[0].Source.(model.File); !ok || src.Name != archive.Name {
@@ -300,6 +302,26 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(uncapped), nameChecks, []model.File{archive})
 	if len(msgs) != 3 {
 		t.Fatalf("expected one whitespace issue per member, got %d: %v", len(msgs), msgs)
+	}
+
+	// A zip whose end record puts its file list over the fixed cap: a sparse
+	// file, the end record after MaxZipDirectory bytes.
+	end := make([]byte, 22)
+	binary.LittleEndian.PutUint32(end, 0x06054b50)
+	binary.LittleEndian.PutUint16(end[10:], 1)
+	binary.LittleEndian.PutUint32(end[12:], 46)
+	big := testkit.WriteFile(t, filepath.Join(t.TempDir(), "big.zip"), nil)
+	f, err := os.OpenFile(big, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt(end, parsers.MaxZipDirectory+1)
+	if cerr := f.Close(); err != nil || cerr != nil {
+		t.Fatal(err, cerr)
+	}
+	msgs = applyChecksFilteredByFileOnArchiveFileList(context.Background(), &diagSink{}, limitsOf(uncapped), nameChecks, []model.File{{Path: big, Name: "big.zip", DisplayName: "big.zip", IsArchive: true}})
+	if want := "Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed)."; len(msgs) != 1 || msgs[0].Content != want {
+		t.Errorf("want only %q, got %v", want, msgs)
 	}
 }
 
@@ -320,7 +342,7 @@ func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
 
 	lim := limitsOf(config.Config{General: &config.GeneralConfig{MaxUnpackedSize: 8192}}) // the third member passes it
 	msgs := archiveFileListChecks(context.Background(), &diagSink{}, lim, nameChecks, archive)
-	want := "Skipped name checks of archive members: unpacked data exceeds maxUnpackedSize (8192 bytes)."
+	want := "Member-name checks skipped: unpacked data larger than maxUnpackedSize (8 KiB)."
 	if len(msgs) != 1 || msgs[0].Content != want {
 		t.Fatalf("want the one unpack-limit note\n %q\ngot %v", want, msgs)
 	}
@@ -617,7 +639,7 @@ func TestRun_Transient(t *testing.T) {
 			Name:   "skipRepo",
 			Scopes: ScopesOf(ScopeRepository),
 			RunRepository: func(_ context.Context, repo model.Repository, _ *Batch, _ []*BoundRule) []model.Message {
-				return []model.Message{{Content: "skipped", Source: repo, Skipped: true, Transient: transient}}
+				return []model.Message{{Content: "skipped", Source: repo, Kind: model.Skip, Transient: transient}}
 			},
 		}
 		plan := NewPlan(map[Scope][]PlanEntry{ScopeRepository: {{
@@ -760,7 +782,7 @@ func messageKey(m model.Message) string {
 	default:
 		source = fmt.Sprintf("%T", m.Source)
 	}
-	return strings.Join([]string{m.TestName, m.Content, fmt.Sprint(m.Skipped), source}, "\x1e")
+	return strings.Join([]string{m.TestName, m.Content, fmt.Sprint(m.Kind != model.Finding), source}, "\x1e")
 }
 
 func messageMultiset(messages []model.Message) map[string]int {
@@ -1055,7 +1077,7 @@ func assertPanicDiagnostic(t *testing.T, diags []model.Diagnostic) {
 // on source: a non-transient skip, so the result is cached like any verdict.
 func assertPanicSkip(t *testing.T, m model.Message, check string, source model.Source, reason string) {
 	t.Helper()
-	if !m.Skipped || m.Transient || m.TestName != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
+	if m.Kind == model.Finding || m.Transient || m.TestName != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
 		t.Errorf("expected a non-transient skip of %s on %+v, got %+v", check, source, m)
 	}
 }
@@ -1112,7 +1134,7 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 				}
 			}
 			for _, m := range messages {
-				assertPanicSkip(t, m, m.TestName, tt.archive, archivePanicReason)
+				assertPanicSkip(t, m, m.TestName, tt.archive, m.TestName+" skipped for the archive members: internal error in the check.")
 			}
 		})
 	}
