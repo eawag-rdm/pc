@@ -1751,3 +1751,235 @@ func TestHandler_Analyze_SlowCKAN_TimesOutAsUnavailable(t *testing.T) {
 		t.Errorf("handler took %s; the 1s CKAN deadline was not enforced", elapsed)
 	}
 }
+
+// makeBrokenArchiveCKAN serves one uploaded resource whose stored bytes are not the archive
+// their name claims, so the engine emits a run diagnostic. It returns the storage root, so a
+// caller can assert that path never reaches the response.
+func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, string) {
+	t.Helper()
+
+	storage := t.TempDir()
+	server := testkit.FakeCKAN(t, storage, "zip-pkg", "", "",
+		testkit.Upload{ID: "abcdef0123456789", Name: "broken.zip", Data: []byte("not a zip at all")})
+
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
+	if err != nil {
+		t.Fatalf("load test config: %v", err)
+	}
+	cfg.Server = &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true}
+	cfg.CKAN.URL = server.URL
+	cfg.CKAN.Verify = false
+	cfg.CKAN.StoragePath = storage
+	return server, cfg, storage
+}
+
+// TestHandler_Analyze_EngineDiagnosticReachesResponse pins the server wiring of diagnostics:
+// one the check engine produced must reach the operator log in raw text and the depositor's
+// response as a path-free acknowledgement. It asserts the engine's own text, which parsers' warning does not carry.
+func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
+	ckan, pcConfig, storage := makeBrokenArchiveCKAN(t)
+	defer ckan.Close()
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	handler := testHandler(pcConfig, logger)
+
+	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
+	req = withRequestContext(req, "REQ-DIAG", config.DefaultServerContactMessage)
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
+	rec := httptest.NewRecorder()
+	handler.analyze(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+
+	// Provenance: the engine's own diagnostic text reached the operator log.
+	if !strings.Contains(logBuf.String(), "archive filelist checks") {
+		t.Errorf("engine-returned diagnostic never reached the operator log: %s", logBuf.String())
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, unscannedReason) {
+		t.Errorf("no soft acknowledgement for the unreadable archive: %s", body)
+	}
+	if strings.Contains(body, storage) {
+		t.Errorf("FileStore path leaked into the response: %s", body)
+	}
+
+	// The response carries NO raw diagnostics: the report is built with none, so
+	// the arrays are empty as a property of the wiring. Asserting the arrays
+	// rather than the absence of one substring is what pins that.
+	var result struct {
+		Errors   []json.RawMessage `json:"errors"`
+		Warnings []json.RawMessage `json:"warnings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(result.Errors) != 0 || len(result.Warnings) != 0 {
+		t.Errorf("raw diagnostics reached the depositor response: errors=%v warnings=%v", result.Errors, result.Warnings)
+	}
+}
+
+// TestHandler_Analyze_RuleFocusedInResponse pins that the configured rule, not only the check,
+// reaches the response, on the finding and in the rules list. The assertion is on the rule name:
+// a rule-name regression would show "HasReadme" in both fields.
+func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
+	ckan, pcConfig, _ := makeBrokenArchiveCKAN(t)
+	defer ckan.Close()
+	const readmeMessage = "Every package needs a readme at the top level."
+	for i := range pcConfig.Rules {
+		if pcConfig.Rules[i].Name == "readme-present" {
+			pcConfig.Rules[i].Message = readmeMessage
+		}
+	}
+
+	handler := testHandler(pcConfig, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+
+	req := httptest.NewRequest("POST", "/api/v1/analyze", bytes.NewBufferString(`{"package_id":"zip-pkg"}`))
+	req = withRequestContext(req, "REQ-RULES", config.DefaultServerContactMessage)
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
+	rec := httptest.NewRecorder()
+	handler.analyze(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+
+	var response struct {
+		Repository struct {
+			Findings []struct {
+				Check string   `json:"check"`
+				Rules []string `json:"rules"`
+			} `json:"findings"`
+		} `json:"repository"`
+		Rules []struct {
+			Rule     string `json:"rule"`
+			Check    string `json:"check"`
+			Findings int    `json:"findings"`
+			Message  string `json:"message"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(response.Rules) == 0 {
+		t.Fatalf("rules is empty: %s", rec.Body.String())
+	}
+
+	found := false
+	for _, entry := range response.Rules {
+		if entry.Rule != "readme-present" {
+			continue
+		}
+		found = true
+		if entry.Check != "HasReadme" || entry.Findings != 1 || entry.Message != readmeMessage {
+			t.Errorf("rule %q: check = %q, findings = %d, message = %q, want HasReadme, 1, %q", entry.Rule, entry.Check, entry.Findings, entry.Message, readmeMessage)
+		}
+	}
+	if !found {
+		t.Errorf("no rules entry for rule \"readme-present\": %s", rec.Body.String())
+	}
+	// The finding names its rule in the repository block.
+	if fs := response.Repository.Findings; len(fs) != 1 || fs[0].Check != "HasReadme" || len(fs[0].Rules) != 1 || fs[0].Rules[0] != "readme-present" {
+		t.Errorf("repository findings = %+v, want one HasReadme finding of rule readme-present", fs)
+	}
+}
+
+// unscannedReason is the response's acknowledgement of a file a diagnostic
+// names (checks.UnscannedSkip), as docs/content/docs/server.md promises it.
+const unscannedReason = "The file could not be fully scanned."
+
+// TestConvertScanDiagnostics asserts the server split of raw scan diagnostics: one soft skip
+// acknowledgement per distinct affected file, and subject-less diagnostics stay log-only.
+func TestConvertScanDiagnostics(t *testing.T) {
+	var logger model.Logger
+
+	// Two diagnostics for the SAME file, one for another file, one subject-less.
+	// data.csv's File is named by its name alone, like a name-only diagnostic's.
+	dataCSV := model.File{Path: "data.csv", Name: "data.csv", RelPath: "data.csv"}
+	logger.FileWarningOf(dataCSV, "Error getting file info '/nfsmount/ckan/default/resources/aaa/bbb/ccc': stat: permission denied")
+	logger.FileWarningOf(dataCSV, "Error reading file '/nfsmount/ckan/default/resources/aaa/bbb/ccc': read: i/o error")
+	logger.Warning("CKAN request failed with status code 500")
+
+	// checks.Run hands the handler the run's WHOLE diagnostic set: the three
+	// above plus the two name-only ones below. Both classes must be split the
+	// same way.
+	nameOnly := func(subject, message string) model.Diagnostic {
+		return model.Diagnostic{Level: model.DiagError, Message: message, Subject: subject, Timestamp: "2026-08-13T00:00:00Z"}
+	}
+	diags := append(logger.Drain(),
+		nameOnly("archive.zip", "Processing archive 'archive.zip' failed: internal error"),
+		nameOnly("broken.zip", "Check IsFreeOfKeywords on file 'broken.zip' failed: internal error"),
+	)
+
+	h := testHandler(&config.Config{}, discardLogger())
+	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)
+
+	if len(soft) != 3 {
+		t.Fatalf("expected 3 deduplicated soft skips, got %d: %v", len(soft), soft)
+	}
+	subjects := map[string]bool{}
+	for _, m := range soft {
+		if !m.Skipped {
+			t.Errorf("soft acknowledgement must be a skip entry, got %+v", m)
+		}
+		if m.Content != unscannedReason {
+			t.Errorf("soft acknowledgement must use the soft reason, got %+v", m)
+		}
+		f, ok := m.Source.(model.File)
+		if !ok {
+			t.Fatalf("soft acknowledgement source must be a File, got %T", m.Source)
+		}
+		// Known by name only: the name is its path too (the report shows the
+		// path relative, never Path).
+		if f.Path != f.Name || f.RelPath != f.Name {
+			t.Errorf("name-only acknowledgement must be named by its name alone, got %+v", f)
+		}
+		if strings.Contains(m.Content, "/nfsmount") || strings.Contains(m.Content, "Error") {
+			t.Errorf("soft acknowledgement leaks raw diagnostic text: %+v", m)
+		}
+		subjects[f.Name] = true
+	}
+	if !subjects["data.csv"] || !subjects["archive.zip"] {
+		t.Errorf("expected soft skips for data.csv and archive.zip, got %v", subjects)
+	}
+	// A name-only diagnostic must be acknowledged exactly like one that
+	// carries its File.
+	if !subjects["broken.zip"] {
+		t.Errorf("name-only diagnostic produced no soft skip, got %v", subjects)
+	}
+}
+
+// TestConvertScanDiagnostics_SameNameTwoFiles: two files of one display name are two files,
+// each acknowledged at its own source; two diagnostics about one file give one acknowledgement.
+func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
+	notesA := model.File{Path: "/store/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
+	notesB := model.File{Path: "/store/b/notes.txt", Name: "notes.txt", RelPath: "b/notes.txt", DisplayName: "notes.txt"}
+	archive := model.File{Path: "/store/data.zip", Name: "data.zip", RelPath: "data.zip", DisplayName: "data.zip"}
+	member := model.NewMember(archive, "data.zip", 1)
+	diag := func(f model.File, msg string) model.Diagnostic {
+		return model.Diagnostic{Level: model.DiagWarning, Message: msg, Subject: f.GetDisplayName(), File: &f}
+	}
+	diags := []model.Diagnostic{
+		diag(notesA, "first"), diag(notesB, "second"), diag(notesA, "again"),
+		diag(archive, "archive"), diag(member, "member"),
+	}
+
+	h := testHandler(&config.Config{}, discardLogger())
+	soft := h.convertScanDiagnostics(context.Background(), "pkg-x", diags)
+
+	var got []string
+	for _, m := range soft {
+		f := m.Source.(model.File)
+		if m.Content != unscannedReason {
+			t.Errorf("acknowledgement text changed: %q", m.Content)
+		}
+		got = append(got, f.ArchiveName+"|"+f.RelPath)
+	}
+	want := []string{"|a/notes.txt", "|b/notes.txt", "|data.zip", "data.zip|data.zip"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("acknowledgements = %q, want %q", got, want)
+	}
+}

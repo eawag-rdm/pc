@@ -2,7 +2,11 @@
 
 package config
 
-import "runtime"
+import (
+	"os"
+	"runtime"
+	"runtime/debug"
+)
 
 // ApplyMaxCores caps this process's CPU budget at maxCores and returns the
 // budget. A cap above the current budget, or 0, changes nothing.
@@ -20,4 +24,15 @@ func apply(set func(int) int, maxCores int) int {
 	}
 	set(budget)
 	return budget
+}
+
+// ApplyMemoryLimit sets Go's soft memory limit to maxMemory + 256 MiB (runtime, scratch, garbage),
+// once, at a composition root, unless GOMEMLIMIT is set. It returns the limit in force.
+func ApplyMemoryLimit(maxMemory int64) int64 {
+	if os.Getenv("GOMEMLIMIT") != "" {
+		return debug.SetMemoryLimit(-1) // -1 reads the limit without changing it
+	}
+	limit := maxMemory + 256<<20
+	debug.SetMemoryLimit(limit)
+	return limit
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"runtime"
+	"runtime/debug"
 	"testing"
 )
 
@@ -50,5 +51,14 @@ func TestApplyPinsEqualBudget(t *testing.T) {
 	}
 	if len(pinned) != 1 || pinned[0] != start {
 		t.Errorf("apply(set, %d) pinned %v, want exactly one call with %d: a cap that only lowers leaves the budget free to rise past maxCores later", start, pinned, start)
+	}
+}
+
+// TestApplyMemoryLimitKeepsGOMEMLIMIT: a limit set by the operator is left alone.
+func TestApplyMemoryLimitKeepsGOMEMLIMIT(t *testing.T) {
+	t.Setenv("GOMEMLIMIT", "1GiB")
+	before := debug.SetMemoryLimit(-1)
+	if got := ApplyMemoryLimit(64 << 20); got != before || debug.SetMemoryLimit(-1) != before {
+		t.Fatalf("limit %d, want the one in force (%d)", got, before)
 	}
 }
