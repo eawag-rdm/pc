@@ -31,6 +31,31 @@ func TestSummaryGenerator_Generate_NoIssues(t *testing.T) {
 	}
 }
 
+func TestSummaryNotesWithoutFindings(t *testing.T) {
+	zip, tgz, bin := localFile("package.zip"), localFile("package.tar.gz"), localFile("data/raw_sensor.bin")
+	partly := func(src model.Source) model.Message {
+		return model.Message{Kind: model.Warning, Content: "stopped early", Source: src, Check: "IsFreeOfKeywords"}
+	}
+	data := buildReport([]model.Message{
+		skipped(model.Repository{}, "", "Repository scan stopped"),
+		partly(model.Repository{}),
+		skipped(bin, "IsFreeOfKeywords", "binary"),
+		skipped(memberOf(zip, "reports/long_report.pdf"), "IsFreeOfKeywords", "too many pages"),
+		partly(tgz),
+		skipped(localFile("notes.txt"), "IsFreeOfKeywords", "too big"),
+		partly(localFile("notes.txt")),
+	}, zip, tgz)
+
+	want := "=== Package Checker Scan Summary ===\nTimestamp: " + testStamp + "\n\n" +
+		"No issues found in what was checked.\n\n## Not fully checked (4 files)\n\n" +
+		"  - Repository: Repository scan stopped\n  - Repository: stopped early\n  - data/raw_sensor.bin: skipped\n" +
+		"  - notes.txt: skipped and scanned in part\n  - package.tar.gz: scanned in part\n" +
+		"  - package.zip > reports/long_report.pdf: skipped\n"
+	if got := newSummaryGenerator(data, "", "", 5, 3).generate(); got != want {
+		t.Errorf("summary:\ngot  %q\nwant %q", got, want)
+	}
+}
+
 // TestSummaryGenerator_Generate_Scanning: a summary copied mid-scan (the empty
 // report of NewScanningApp, no timestamp yet) says the scan is still running.
 func TestSummaryGenerator_Generate_Scanning(t *testing.T) {

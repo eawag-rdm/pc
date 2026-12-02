@@ -39,5 +39,15 @@ Timestamp: 2024-01-14T10:30:00Z
   - b/data.zip: File name 'data.zip' is too generic
   - repository: File name 'repository' has no extension
 
+## Not fully checked (6 files)
+
+  - Repository: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
+  - a/data.zip: skipped
+  - a/data.zip > secret.txt: skipped
+  - a/data.zip > docs/guide.pdf: scanned in part
+  - b/notes.txt: skipped
+  - repository: skipped
+  - tables/big.xlsx: skipped
+
 ---
 Total: 12 issues in 8 of 12 files, 1 repository issue, 2 metadata issues

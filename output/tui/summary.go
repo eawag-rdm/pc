@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/eawag-rdm/pc/model"
@@ -75,9 +76,15 @@ func (sg *summaryGenerator) generate() string {
 	sb.WriteString("\n")
 
 	counts := sg.data.Summary
+	notes, notedFiles := sg.notFullyChecked()
 
 	if counts.FileFindings+counts.RepositoryFindings+counts.MetadataFindings == 0 {
-		sb.WriteString("No issues found.\n")
+		if len(notes) == 0 {
+			sb.WriteString("No issues found.\n")
+			return sb.String()
+		}
+		sb.WriteString("No issues found in what was checked.\n\n")
+		sg.writeNotFullyChecked(&sb, notes, notedFiles)
 		return sb.String()
 	}
 
@@ -118,6 +125,11 @@ func (sg *summaryGenerator) generate() string {
 		}
 	}
 
+	if len(notes) > 0 {
+		sg.writeNotFullyChecked(&sb, notes, notedFiles)
+		sb.WriteString("\n")
+	}
+
 	// Summary footer: the report's counts, one per category.
 	sb.WriteString("---\n")
 	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s\n",
@@ -145,6 +157,42 @@ func (sg *summaryGenerator) issuesByCheck(p model.Priority) map[string][]issueIt
 		}
 	}
 	return byCheck
+}
+
+// notFullyChecked lists the repository's notes, one per note, then each file
+// and member with a note and whether it was skipped, scanned in part or both;
+// files is the number of files and members listed.
+func (sg *summaryGenerator) notFullyChecked() (items []issueItem, files int) {
+	repo := &sg.data.Repository
+	for _, n := range slices.Concat(repo.Skipped, repo.Incomplete) {
+		items = append(items, issueItem{Subject: repositoryLabel, Message: n.Reason})
+	}
+	for i := range sg.data.Files {
+		f := &sg.data.Files[i]
+		var status string
+		switch skipped, partial := len(f.Skipped) > 0, len(f.Incomplete) > 0; {
+		case skipped && partial:
+			status = "skipped and scanned in part"
+		case skipped:
+			status = "skipped"
+		case partial:
+			status = "scanned in part"
+		default:
+			continue
+		}
+		items = append(items, issueItem{Subject: report.Label(f.Archive, f.Path), Message: status})
+		files++
+	}
+	return items, files
+}
+
+func (sg *summaryGenerator) writeNotFullyChecked(sb *strings.Builder, items []issueItem, files int) {
+	sb.WriteString("## Not fully checked")
+	if files > 0 {
+		sb.WriteString(" (" + report.Plural(files, "file") + ")")
+	}
+	sb.WriteString("\n\n")
+	sb.WriteString(formatIssuesWithTruncation(items, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))
 }
 
 func pluralS(n int) string {
