@@ -104,6 +104,9 @@ const (
 	PDFHelloTimeout = 30 * time.Second
 	// PDFIdleTimeout retires a helper unused for this long.
 	PDFIdleTimeout = 60 * time.Second
+	// PDFRetireAge is how long a helper must have been idle before it is ended to
+	// free memory: the one just handed back is reused by the next waiting PDF; a guess, may need tweaking.
+	PDFRetireAge = time.Second
 	// PDFIdleSweep is how often idle helpers are looked at; a helper outlives
 	// its last job by one to two PDFIdleTimeout.
 	PDFIdleSweep = 60 * time.Second

@@ -91,7 +91,7 @@ What else the compose file sets, and why:
 ### PDF worker processes
 
 - The workers are the server program itself, started again with a special argument. Starting that by hand does nothing useful.
-- Workers start when the first PDF arrives. A scan without PDFs starts none. A worker that has been idle for one to two minutes ends.
+- Workers start when the first PDF arrives. A scan without PDFs starts none. A worker that has been idle for one to two minutes ends. A worker that has been idle for a second or longer also ends when a read has to wait for memory.
 - When the server ends, the workers end too. On Linux this also holds when the server is killed.
 - **Do not replace the program file under a running server.** Workers started afterwards are the new version. If they do not fit the running server, PDFs are skipped with the reason "the PDF reader is not available (retry later)" until you restart the server. Nothing is scanned wrongly.
 

@@ -117,7 +117,7 @@ Content scan skipped: the document needs more memory than maxMemory allows (85 M
 
 pc does not start when one PDF of the largest allowed size and page count, with its worker process, could not fit in the memory for files. One PDF needs 6 × `maxPDFFileSize`, plus 55 MiB, plus about 3.3 MiB per page of `maxPDFPages`. With the defaults (1 MiB, 10 pages) that is about 94 MiB: `maxMemory` must be at least that, or about 126 MiB with a secrets rule.
 
-pc also sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless the environment variable `GOMEMLIMIT` is set. The secrets scanner is a separate process: its memory is not part of `maxMemory`. A PDF worker process counts toward `maxMemory` while it reads a PDF.
+pc also sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless the environment variable `GOMEMLIMIT` is set. The secrets scanner is a separate process: its memory is not part of `maxMemory`. A PDF worker process counts toward `maxMemory` while it reads a PDF. A worker that has been idle for a second or longer is ended when another read has to wait for memory.
 
 ### maxCores
 

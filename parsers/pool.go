@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"sync"
+
+	"github.com/eawag-rdm/pc/parsers/pdf"
 )
 
 // errExceedsPool refuses at once a reservation larger than the whole pool.
@@ -63,6 +65,7 @@ func (p *MemoryPool) Reserve(ctx context.Context, n int64) (Reservation, error) 
 	w := &poolWaiter{n: n, ready: make(chan struct{})}
 	p.waiters = append(p.waiters, w)
 	p.mu.Unlock()
+	pdf.RetireIdle() // an idle PDF worker holds memory the pool does not count
 	select {
 	case <-w.ready:
 		return Reservation{pool: p, n: n}, nil

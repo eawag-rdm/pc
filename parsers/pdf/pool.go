@@ -100,6 +100,7 @@ func defaultInit() (*pdfWorkerPool, error) {
 type pdfPoolTimings struct {
 	hello        time.Duration // how long a new worker may take to greet
 	idle         time.Duration // how long an unused worker is kept
+	retire       time.Duration // how long a worker must be idle before RetireIdle ends it
 	sweep        time.Duration // how often idle workers are looked at
 	spawnBackoff time.Duration // first refusal window after a failed start
 	grace        time.Duration // slack on both ends of a job
@@ -109,6 +110,7 @@ func defaultPDFPoolTimings() pdfPoolTimings {
 	return pdfPoolTimings{
 		hello:        config.PDFHelloTimeout,
 		idle:         config.PDFIdleTimeout,
+		retire:       config.PDFRetireAge,
 		sweep:        config.PDFIdleSweep,
 		spawnBackoff: config.PDFSpawnBackoff,
 		grace:        config.PDFWorkerGrace,
@@ -355,6 +357,15 @@ drain:
 
 	for _, w := range stale {
 		p.retire(w)
+	}
+}
+
+// RetireIdle ends every PDF worker idle for at least config.PDFRetireAge, as if
+// its idle timeout had passed; one just handed back is kept for the next PDF.
+// Workers on a job are not touched. A no-op before the pool started.
+func RetireIdle() {
+	if p := pdfRuntime.ready.Load(); p != nil {
+		p.sweepIdle(time.Now().Add(p.timings.idle - p.timings.retire))
 	}
 }
 

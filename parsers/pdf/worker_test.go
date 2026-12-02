@@ -252,6 +252,34 @@ func TestPDFWorkerRetiredWhenIdleTooLong(t *testing.T) {
 	assert.Len(t, pool.spawn, 1, "and its permit handed back, or the pool never recovers its size")
 }
 
+func TestRetireIdleEndsIdleWorkers(t *testing.T) {
+	timings := testPDFPoolTimings()
+	timings.idle, timings.retire = time.Hour, time.Minute // age under the idle timeout, as in production
+	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 1, timings))
+	RetireIdle()
+	require.False(t, Started(), "RetireIdle must not start the pool")
+	_, _, err := Read(context.Background(), nil, testkit.PDF("idle page"), testPDFLimits)
+	require.NoError(t, err)
+
+	RetireIdle()
+	require.Len(t, pool.idle, 1, "a worker handed back just now is kept for the next PDF")
+	w := <-pool.idle
+	w.idleSince = time.Now().Add(-timings.retire)
+	pool.idle <- w
+
+	RetireIdle()
+	assert.Empty(t, pool.idle)
+	assert.Len(t, pool.spawn, 1, "the permit comes back")
+	select {
+	case <-w.exited:
+	default:
+		t.Error("the idle worker is still running")
+	}
+	pages, _, err := Read(context.Background(), nil, testkit.PDF("next page"), testPDFLimits)
+	require.NoError(t, err, "the next Read starts a new worker")
+	assert.Len(t, pages, 1)
+}
+
 func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow: runs without -short (merge gate, CI)")
