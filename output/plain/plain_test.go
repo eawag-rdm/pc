@@ -9,7 +9,7 @@ import (
 
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/outputtest"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // local is a collected top-level file at rel.
@@ -161,7 +161,7 @@ func TestFormatter_FormatResults_SkippedOnly(t *testing.T) {
 // `go test ./output/plain -run TestPlainGolden -update`.
 
 // plainNotes name today's known flaws where the golden shows them.
-var plainNotes = []outputtest.Note{
+var plainNotes = []testkit.Note{
 	{Contains: "📄 results.csv (1 issue)",
 		Text: "two CKAN resources named results.csv have the same label; only the order tells them apart."},
 }
@@ -169,8 +169,8 @@ var plainNotes = []outputtest.Note{
 // TestPlainGolden pins the plain output for the fixture. The report's order
 // is fixed, so the output is compared as it is.
 func TestPlainGolden(t *testing.T) {
-	f := outputtest.Build()
+	f := testkit.Build()
 	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
 	out := New().FormatResults("/scan", r)
-	outputtest.Golden(t, "testdata/report.golden", out, plainNotes)
+	testkit.Golden(t, "testdata/report.golden", out, plainNotes)
 }

@@ -1,6 +1,7 @@
 // Package testkit holds the builders the tests of several packages share: files
 // and archives written into a temporary directory, the bare rules a config
-// needs to compile, and a fake CKAN with a FileStore.
+// needs to compile, a fake CKAN with a FileStore, and for the output goldens
+// one report fixture and the golden-file compare.
 package testkit
 
 import (

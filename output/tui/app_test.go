@@ -9,7 +9,7 @@ import (
 
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/outputtest"
+	"github.com/eawag-rdm/pc/testkit"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -774,7 +774,7 @@ func TestScreenGolden(t *testing.T) {
 		a := newTestApp(fixtureReport())
 		a.SetLocation("/scan")
 		text := strings.Join(draw(t, a, size.w, size.h), "\n") + "\n"
-		outputtest.Golden(t, fmt.Sprintf("testdata/screen-%dx%d.golden", size.w, size.h), text, nil)
+		testkit.Golden(t, fmt.Sprintf("testdata/screen-%dx%d.golden", size.w, size.h), text, nil)
 	}
 }
 

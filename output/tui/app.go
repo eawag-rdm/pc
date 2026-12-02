@@ -437,7 +437,7 @@ func (a *App) showReport(r *report.Report) {
 	a.data = r
 	a.settle()
 	// The last frame said "Finalizing results..."; the report replaces it.
-	a.progressBar.SetText("[green]Scan complete:[-] " + plural(r.Summary.Files, "file"))
+	a.progressBar.SetText("[green]Scan complete:[-] " + report.Plural(r.Summary.Files, "file"))
 
 	a.indexLists()
 	a.sel = [2]int{}

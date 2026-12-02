@@ -7,9 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/outputtest"
+	"github.com/eawag-rdm/pc/testkit"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -39,14 +38,14 @@ var safeTextSeeds = []string{
 }
 
 // FuzzSafeTextShownLiterally requires a tag-parsing TextView to display
-// safeText(s) as exactly output.TermSafe(s) plus the tagBreaks safeText adds:
+// safeText(s) as exactly report.TermSafe(s) plus the tagBreaks safeText adds:
 // one after every '[' and one at the end after a non-ASCII rune.
 func FuzzSafeTextShownLiterally(f *testing.F) {
 	for _, s := range safeTextSeeds {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		want := output.TermSafe(s)
+		want := report.TermSafe(s)
 		nonASCIIEnd := want != "" && want[len(want)-1] >= utf8.RuneSelf
 		want = strings.ReplaceAll(want, "[", "["+tagBreak)
 		if nonASCIIEnd {
@@ -183,7 +182,7 @@ func TestSummaryDisplayTextKeepsLines(t *testing.T) {
 // `go test ./output/tui -run 'Golden' -update`.
 
 // tuiNotes name today's known flaws where the views golden shows them.
-var tuiNotes = []outputtest.Note{
+var tuiNotes = []testkit.Note{
 	{After: "== list Files ==", Contains: "results.csv: 1",
 		Text: "two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart. " +
 			"Were both archives, and the second without a finding of its own, its members would be listed under the first: the report names a member's archive by its label."},
@@ -191,7 +190,7 @@ var tuiNotes = []outputtest.Note{
 
 // fixtureReport is what main.go hands the TUI: the fixture's report.
 func fixtureReport() *report.Report {
-	f := outputtest.Build()
+	f := testkit.Build()
 	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, testTime)
 }
 
@@ -225,14 +224,14 @@ func TestViewsGolden(t *testing.T) {
 			press(a, tcell.KeyDown, 0)
 		}
 	}
-	outputtest.Golden(t, "testdata/views.golden", sb.String(), tuiNotes)
+	testkit.Golden(t, "testdata/views.golden", sb.String(), tuiNotes)
 }
 
 // TestSummaryGolden pins summaryGenerator.generate for the fixture, with the
 // default truncation settings.
 func TestSummaryGolden(t *testing.T) {
 	sg := newSummaryGenerator(fixtureReport(), "/scan", "Intro.", 5, 3)
-	outputtest.Golden(t, "testdata/summary.golden", sg.generate(), nil)
+	testkit.Golden(t, "testdata/summary.golden", sg.generate(), nil)
 }
 
 // TestDetailsListTheFirstEntries pins the cap of every view at maxEntries

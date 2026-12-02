@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
 )
 
@@ -68,7 +67,7 @@ func (sg *summaryGenerator) generate() string {
 
 	sb.WriteString("=== Package Checker Scan Summary ===\n")
 	if sg.location != "" {
-		sb.WriteString(fmt.Sprintf("Location: %s\n", output.TermSafe(sg.location)))
+		sb.WriteString(fmt.Sprintf("Location: %s\n", report.TermSafe(sg.location)))
 	}
 	// A scan still running has no timestamp: the line says so, so a copy
 	// made mid-scan does not read as a finished clean run.
@@ -88,7 +87,7 @@ func (sg *summaryGenerator) generate() string {
 		if level.Findings == 0 {
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("## %s (%s)\n\n", level.Priority.Label(), plural(level.Findings, "issue")))
+		sb.WriteString(fmt.Sprintf("## %s (%s)\n\n", level.Priority.Label(), report.Plural(level.Findings, "issue")))
 
 		for _, ent := range sg.data.Metadata {
 			var messages []string
@@ -100,9 +99,9 @@ func (sg *summaryGenerator) generate() string {
 			if len(messages) == 0 {
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("### %s: %s (%s)\n", output.TermSafe(ent.Kind), output.TermSafe(ent.Name), plural(len(messages), "issue")))
+			sb.WriteString(fmt.Sprintf("### %s: %s (%s)\n", report.TermSafe(ent.Kind), report.TermSafe(ent.Name), report.Plural(len(messages), "issue")))
 			for _, msg := range messages {
-				sb.WriteString("  - " + output.TermSafe(msg) + "\n")
+				sb.WriteString("  - " + report.TermSafe(msg) + "\n")
 			}
 			sb.WriteString("\n")
 		}
@@ -113,7 +112,7 @@ func (sg *summaryGenerator) generate() string {
 			if len(issues) == 0 {
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("### %s (%s)\n", output.TermSafe(check.Check), plural(len(issues), "issue")))
+			sb.WriteString(fmt.Sprintf("### %s (%s)\n", report.TermSafe(check.Check), report.Plural(len(issues), "issue")))
 			sb.WriteString(formatIssuesWithTruncation(issues, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))
 			sb.WriteString("\n")
 		}
@@ -122,8 +121,8 @@ func (sg *summaryGenerator) generate() string {
 	// Summary footer: the report's counts, one per category.
 	sb.WriteString("---\n")
 	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s\n",
-		plural(counts.FileFindings, "issue"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),
-		plural(counts.RepositoryFindings, "repository issue"), plural(counts.MetadataFindings, "metadata issue")))
+		report.Plural(counts.FileFindings, "issue"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),
+		report.Plural(counts.RepositoryFindings, "repository issue"), report.Plural(counts.MetadataFindings, "metadata issue")))
 
 	return sb.String()
 }
@@ -146,11 +145,6 @@ func (sg *summaryGenerator) issuesByCheck(p model.Priority) map[string][]issueIt
 		}
 	}
 	return byCheck
-}
-
-// plural is "<n> <noun>", with an s unless n is 1.
-func plural(n int, noun string) string {
-	return fmt.Sprintf("%d %s%s", n, noun, pluralS(n))
 }
 
 func pluralS(n int) string {
@@ -287,7 +281,7 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 			}
 
 			remaining := len(group.issues) - maxIssues
-			sb.WriteString(fmt.Sprintf("  ... and %d more in %s\n", remaining, output.TermSafe(group.displayName)))
+			sb.WriteString(fmt.Sprintf("  ... and %d more in %s\n", remaining, report.TermSafe(group.displayName)))
 		}
 	}
 
@@ -298,11 +292,11 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 func formatIssueItem(item issueItem) string {
 	var sb strings.Builder
 	sb.WriteString("  - ")
-	sb.WriteString(output.TermSafe(item.Subject))
+	sb.WriteString(report.TermSafe(item.Subject))
 
 	if item.Message != "" && item.Message != item.Subject {
 		sb.WriteString(": ")
-		sb.WriteString(output.TermSafe(item.Message))
+		sb.WriteString(report.TermSafe(item.Message))
 	}
 
 	sb.WriteString("\n")

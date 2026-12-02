@@ -12,14 +12,14 @@ import (
 	"github.com/eawag-rdm/pc/model"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/outputtest"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 // The JSON contract: the goldens pin the report document for the fixture.
 // Rewrite the golden with `go test ./output/json -run TestJSONGolden -update`.
 
 // jsonNotes name the known flaws where the golden shows them.
-var jsonNotes = []outputtest.Note{
+var jsonNotes = []testkit.Note{
 	{After: `"files": [`, Contains: `"name": "results.csv"`,
 		Text: "two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1)."},
 }
@@ -28,7 +28,7 @@ var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
 func fixtureJSON(t *testing.T) []byte {
 	t.Helper()
-	f := outputtest.Build()
+	f := testkit.Build()
 	out, err := jsonformatter.Render(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now))
 	if err != nil {
 		t.Fatal(err)
@@ -39,16 +39,16 @@ func fixtureJSON(t *testing.T) []byte {
 // TestJSONGolden pins the CLI's JSON document for the fixture, in its own
 // order, the timestamp masked.
 func TestJSONGolden(t *testing.T) {
-	ordered, err := outputtest.OrderedJSON(fixtureJSON(t))
+	ordered, err := testkit.OrderedJSON(fixtureJSON(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	outputtest.Golden(t, "testdata/report.golden", string(ordered), jsonNotes)
+	testkit.Golden(t, "testdata/report.golden", string(ordered), jsonNotes)
 }
 
 // TestRenderCompact pins that the compact form is the same document.
 func TestRenderCompact(t *testing.T) {
-	f := outputtest.Build()
+	f := testkit.Build()
 	compact, err := jsonformatter.RenderCompact(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now))
 	if err != nil {
 		t.Fatal(err)

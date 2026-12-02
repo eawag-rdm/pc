@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
 )
 
@@ -326,7 +325,7 @@ const tagBreak = "͏"
 // enough: it skips tags whose URL field holds other characters, and those reach
 // the terminal as OSC 8 hyperlinks.
 func safeText(s string) string {
-	s = output.TermSafe(s)
+	s = report.TermSafe(s)
 	nonASCIIEnd := s != "" && s[len(s)-1] >= utf8.RuneSelf
 	if !nonASCIIEnd && !strings.Contains(s, "[") {
 		return s

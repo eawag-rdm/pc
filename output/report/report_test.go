@@ -12,7 +12,7 @@ import (
 
 	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/outputtest"
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
@@ -21,7 +21,7 @@ var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 // a subject, and the counts do not depend on the order the engine's messages
 // and the files arrive in.
 func TestBuildOrderIndependent(t *testing.T) {
-	f := outputtest.Build()
+	f := testkit.Build()
 	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
 	md := 0
 	for md < len(f.Messages) {

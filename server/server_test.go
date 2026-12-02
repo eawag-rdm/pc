@@ -21,7 +21,6 @@ import (
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/outputtest"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -607,7 +606,7 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 // golden with `go test ./server -run TestServerBodyGolden -update`.
 
 // serverNotes name the known flaws where the server golden shows them.
-var serverNotes = []outputtest.Note{
+var serverNotes = []testkit.Note{
 	{After: `"files": [`, Contains: `"name": "results.csv"`,
 		Text: "two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1)."},
 }
@@ -629,7 +628,7 @@ func contractCKAN(t *testing.T) (*httptest.Server, string) {
 
 // fixturePlan hands the fixture's file and repository messages to the engine, one repository
 // entry per check name, since the engine stamps each message with its entry's name.
-func fixturePlan(f outputtest.Fixture) *checks.Plan {
+func fixturePlan(f testkit.Fixture) *checks.Plan {
 	var order []string
 	byCheck := map[string][]model.Message{}
 	for _, m := range f.Messages {
@@ -673,7 +672,7 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 // result out of the cache.
 func contractHandler(t *testing.T, cacheable bool) (h *handler, storage string) {
 	t.Helper()
-	f := outputtest.Build()
+	f := testkit.Build()
 	if cacheable {
 		for i := range f.Messages {
 			f.Messages[i].Transient = false
@@ -687,7 +686,7 @@ func contractHandler(t *testing.T, cacheable bool) (h *handler, storage string) 
 
 // fixturePaths is every File.Path the fixture hands the server: its files,
 // PDFs, message sources and diagnostic files.
-func fixturePaths(f outputtest.Fixture) []string {
+func fixturePaths(f testkit.Fixture) []string {
 	var paths []string
 	add := func(file model.File) { paths = append(paths, file.Path) }
 	for _, file := range f.Files {
@@ -720,17 +719,17 @@ func TestServerBodyGolden(t *testing.T) {
 	}
 	// Anywhere in the body, texts included: no input path, no FileStore
 	// path, no resource id.
-	leaks := append(fixturePaths(outputtest.Build()), storage, contractResourceID, "/scan/", "/store/", `"path":"/`, `"archive":"/`)
+	leaks := append(fixturePaths(testkit.Build()), storage, contractResourceID, "/scan/", "/store/", `"path":"/`, `"archive":"/`)
 	for _, leak := range leaks {
 		if bytes.Contains(rr.Body.Bytes(), []byte(leak)) {
 			t.Errorf("%q reached the response: %s", leak, rr.Body.String())
 		}
 	}
-	ordered, err := outputtest.OrderedJSON(rr.Body.Bytes())
+	ordered, err := testkit.OrderedJSON(rr.Body.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	outputtest.Golden(t, "testdata/body.golden", string(ordered), serverNotes)
+	testkit.Golden(t, "testdata/body.golden", string(ordered), serverNotes)
 }
 
 // TestServerCacheHitByteIdentical pins that a cache hit serves the very bytes

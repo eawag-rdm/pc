@@ -339,7 +339,7 @@ func (a *App) writeFile(p *page) {
 			count = none("scanned in part")
 		}
 		if n := len(m.Findings); n > 0 {
-			count = priorityText(mostUrgent(model.PriorityNone, m.Findings), plural(n, "finding"))
+			count = priorityText(mostUrgent(model.PriorityNone, m.Findings), report.Plural(n, "finding"))
 		}
 		fmt.Fprintf(p, "[aqua]%d.[-] %s  %s\n", i+1, safeText(m.Path), count)
 	}

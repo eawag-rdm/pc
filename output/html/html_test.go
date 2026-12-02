@@ -15,7 +15,6 @@ import (
 
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
-	"github.com/eawag-rdm/pc/outputtest"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -481,7 +480,7 @@ func generate(t *testing.T, r *report.Report) string {
 }
 
 func fixtureReport() *report.Report {
-	f := outputtest.Build()
+	f := testkit.Build()
 	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
 }
 

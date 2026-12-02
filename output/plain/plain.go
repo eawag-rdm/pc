@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	pcoutput "github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
 )
 
@@ -23,7 +22,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	s := r.Summary
 
 	output.WriteString("=== PC Scan Results ===\n")
-	output.WriteString(fmt.Sprintf("Location: %s\n", pcoutput.TermSafe(location)))
+	output.WriteString(fmt.Sprintf("Location: %s\n", report.TermSafe(location)))
 	output.WriteString(fmt.Sprintf("Files scanned: %d\n", s.Files))
 
 	totalIssues := s.FileFindings + s.RepositoryFindings + s.MetadataFindings
@@ -40,14 +39,14 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 		return output.String()
 	}
 
-	output.WriteString(fmt.Sprintf("\n❌ Found %s:\n\n", plural(totalIssues, "issue")))
+	output.WriteString(fmt.Sprintf("\n❌ Found %s:\n\n", report.Plural(totalIssues, "issue")))
 
 	// File issues, one block per file or archive member, grouped by check.
 	for _, file := range r.Files {
 		if len(file.Findings) == 0 {
 			continue
 		}
-		output.WriteString(fmt.Sprintf("📄 %s (%s):\n", pcoutput.TermSafe(report.Label(file.Archive, file.Path)), plural(len(file.Findings), "issue")))
+		output.WriteString(fmt.Sprintf("📄 %s (%s):\n", report.TermSafe(report.Label(file.Archive, file.Path)), report.Plural(len(file.Findings), "issue")))
 		// The findings are sorted by check: each run of one check is a group.
 		for i := 0; i < len(file.Findings); {
 			j := i + 1
@@ -60,7 +59,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 				output.WriteString(fmt.Sprintf("  • %s\n", line(group[0])))
 				continue
 			}
-			output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", pcoutput.TermSafe(group[0].Check), len(group)))
+			output.WriteString(fmt.Sprintf("  • %s (%d occurrences):\n", report.TermSafe(group[0].Check), len(group)))
 			for _, finding := range group {
 				output.WriteString(fmt.Sprintf("    - %s\n", line(finding)))
 			}
@@ -97,7 +96,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 			output.WriteString("What the rules mean:\n")
 			header = true
 		}
-		output.WriteString(fmt.Sprintf("  • %s: %s\n", pcoutput.TermSafe(rc.Rule), pcoutput.TermSafe(rc.Message)))
+		output.WriteString(fmt.Sprintf("  • %s: %s\n", report.TermSafe(rc.Rule), report.TermSafe(rc.Message)))
 	}
 	if header {
 		output.WriteString("\n")
@@ -117,7 +116,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	if len(r.Checks) > 0 {
 		output.WriteString("\nIssue types:\n")
 		for _, c := range r.Checks {
-			output.WriteString(fmt.Sprintf("  • %s: %d\n", pcoutput.TermSafe(c.Check), c.Findings))
+			output.WriteString(fmt.Sprintf("  • %s: %d\n", report.TermSafe(c.Check), c.Findings))
 		}
 	}
 
@@ -127,7 +126,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	if len(r.Rules) > 0 {
 		output.WriteString("\nRules:\n")
 		for _, rc := range r.Rules {
-			output.WriteString(fmt.Sprintf("  • %s (%s): %d\n", pcoutput.TermSafe(rc.Rule), rc.Priority.Label(), rc.Findings))
+			output.WriteString(fmt.Sprintf("  • %s (%s): %d\n", report.TermSafe(rc.Rule), rc.Priority.Label(), rc.Findings))
 		}
 	}
 
@@ -161,9 +160,9 @@ func writeSection(output *strings.Builder, heading string, r *report.Report, inc
 			}
 			check := ""
 			if n.Check != "" {
-				check = " [" + pcoutput.TermSafe(n.Check) + "]"
+				check = " [" + report.TermSafe(n.Check) + "]"
 			}
-			output.WriteString(fmt.Sprintf("  • %s%s: %s\n", pcoutput.TermSafe(name), check, pcoutput.TermSafe(n.Reason)))
+			output.WriteString(fmt.Sprintf("  • %s%s: %s\n", report.TermSafe(name), check, report.TermSafe(n.Reason)))
 		}
 	}
 	for _, file := range r.Files {
@@ -190,17 +189,17 @@ func writeDiagnosticsSection(output *strings.Builder, r *report.Report) {
 				name = report.Label(n.Archive, n.Path)
 			}
 			if name != "" {
-				fmt.Fprintf(output, "%s%s: %s\n", level.prefix, pcoutput.TermSafe(name), pcoutput.TermSafe(n.Message))
+				fmt.Fprintf(output, "%s%s: %s\n", level.prefix, report.TermSafe(name), report.TermSafe(n.Message))
 				continue
 			}
-			fmt.Fprintf(output, "%s%s\n", level.prefix, pcoutput.TermSafe(n.Message))
+			fmt.Fprintf(output, "%s%s\n", level.prefix, report.TermSafe(n.Message))
 		}
 	}
 }
 
 // line is a finding as one line: its priority, then its message.
 func line(f report.Finding) string {
-	return "[" + f.Priority.Label() + "] " + pcoutput.TermSafe(f.Message)
+	return "[" + f.Priority.Label() + "] " + report.TermSafe(f.Message)
 }
 
 // priorityCounts is the findings per level on one line, e.g. "Must fix 0,
@@ -211,12 +210,4 @@ func priorityCounts(counts []report.PriorityCount) string {
 		parts[i] = fmt.Sprintf("%s %d", pc.Priority.Label(), pc.Findings)
 	}
 	return strings.Join(parts, ", ")
-}
-
-// plural is "<n> <noun>", with an s unless n is 1.
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
 }
