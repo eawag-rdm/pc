@@ -91,6 +91,18 @@ func (r Reservation) Release() {
 	r.pool.mu.Unlock()
 }
 
+// shrink lowers the bytes held to n and gives the rest back; it never grows.
+func (r *Reservation) shrink(n int64) {
+	if r.pool == nil || n >= r.n {
+		return
+	}
+	r.pool.mu.Lock()
+	r.pool.used -= r.n - n
+	r.n = n
+	r.pool.grantLocked()
+	r.pool.mu.Unlock()
+}
+
 // grantLocked serves waiters from the head while they fit.
 func (p *MemoryPool) grantLocked() {
 	for len(p.waiters) > 0 {

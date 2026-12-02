@@ -761,6 +761,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		}
 	}
 	text := bytes.Join(nonEmpty, []byte("\n"))
+	// The bytes and the helper are done with: only the text's copies stay.
+	w.held.shrink(config.PDFTextCopies * int64(len(text)))
 	if len(text) > 0 && !w.unpack(uint64(len(text))) {
 		return
 	}

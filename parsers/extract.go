@@ -226,7 +226,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	if !reserved {
 		return nil, Reservation{}, poolSkips, true
 	}
-	defer holdWithText(&text, &held, r)
+	defer func() { holdWithText(&text, &held, r) }() // r as shrunk below
 	// Exact-size buffer, filled in one read: bytes.Buffer.ReadFrom would
 	// reallocate to 2x and memcpy the whole document (it always grows by
 	// MinRead past the end).
@@ -255,6 +255,8 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		return nil, Reservation{}, []model.Cause{s}, true
 	}
 	textLen := totalTextLen(pages)
+	// The bytes and the helper are done with: only the text's copies stay.
+	r.shrink(config.PDFTextCopies * int64(textLen))
 	if s, ok := pdfTextSkip(textLen, cut, limits); ok {
 		if textLen == 0 {
 			return nil, Reservation{}, []model.Cause{s}, true
