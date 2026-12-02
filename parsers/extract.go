@@ -73,8 +73,6 @@ func incompleteSkip(kind string) model.Reason {
 // file and archive member alike. ok is false for a cancelled scan.
 func pdfSkip(err error, limits pdf.Limits) (s model.Cause, ok bool) {
 	switch {
-	case errors.Is(err, pdf.ErrTooLarge):
-		return model.Cause{Reason: model.ReasonPDFTooLarge, Limit: limits.MaxFileBytes}, true
 	case errors.Is(err, pdf.ErrTooManyPages):
 		return model.Cause{Reason: model.ReasonPDFPages, Limit: int64(limits.MaxPages)}, true
 	case errors.Is(err, pdf.ErrRuntime):
@@ -220,6 +218,9 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	// one stat, not a full read.
 	if st.Size() > limits.MaxFileBytes {
 		return nil, Reservation{}, []model.Cause{{Reason: model.ReasonPDFTooLarge, Limit: limits.MaxFileBytes}}, true
+	}
+	if st.Size() > config.PDFInputMax {
+		return nil, Reservation{}, []model.Cause{{Reason: model.ReasonPDFInputMax, Limit: config.PDFInputMax}}, true
 	}
 	r, poolSkips, reserved := ReserveFile(ctx, pool, al.PDFNeed(st.Size()))
 	if !reserved {

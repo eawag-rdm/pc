@@ -37,6 +37,7 @@ func TestNoteTexts(t *testing.T) {
 		{SecretsScan, Cause{Reason: ReasonDocumentIncomplete}, "Secrets scan incomplete: some parts of the document could not be read; the rest was scanned."},
 		{ContentScan, Cause{Reason: ReasonTextTruncated, Limit: 12 * mib}, "Content scan incomplete: the text is larger than the document's unpacked size (12 MiB); only the first 12 MiB were scanned."},
 		{ContentScan, Cause{Reason: ReasonPDFTooLarge, Limit: mib}, "Content scan skipped: PDF larger than maxPDFFileSize (1 MiB)."},
+		{ContentScan, Cause{Reason: ReasonPDFInputMax, Limit: 512 * mib}, "Content scan skipped: PDF larger than the PDF reader accepts (512 MiB, fixed)."},
 		{ContentScan, Cause{Reason: ReasonPDFPages, Limit: 10}, "Content scan skipped: PDF has more pages than maxPDFPages (10)."},
 		{ContentScan, Cause{Reason: ReasonPDFTimeout, Limit: 30}, "Content scan skipped: reading the PDF text took longer than 30 s."},
 		{ContentScan, Cause{Reason: ReasonPDFCrashed}, "Content scan skipped: the PDF reader failed on this file."},

@@ -39,8 +39,7 @@ var (
 	// partial content is returned - partial-on-timeout would make findings
 	// depend on machine speed.
 	ErrTimeout = errors.New("pdf extraction timed out")
-	// ErrTooLarge marks documents rejected by the size gate before any
-	// extraction work (distinct ack: "parse error" would mislead).
+	// ErrTooLarge marks documents rejected by the size gate before any extraction work.
 	ErrTooLarge = errors.New("pdf too large")
 	// ErrTooManyPages marks documents past the page ceiling. Nothing is
 	// extracted: a page cap that truncated would report a long document as

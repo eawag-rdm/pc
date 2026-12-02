@@ -653,11 +653,14 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	}
 	// Declared size is known from the header, so an over-limit PDF member is
 	// turned away before any of it is decompressed.
-	if declared > w.lim.MaxPDFFileSize {
-		if byName {
-			w.skipMember(model.ReasonPDFTooLarge, name, declared, w.lim.MaxPDFFileSize)
-		} else {
+	if declared > min(w.lim.MaxPDFFileSize, config.PDFInputMax) {
+		switch {
+		case !byName:
 			w.skipMember(model.ReasonBinary, name, declared, 0)
+		case declared > w.lim.MaxPDFFileSize:
+			w.skipMember(model.ReasonPDFTooLarge, name, declared, w.lim.MaxPDFFileSize)
+		default:
+			w.skipMember(model.ReasonPDFInputMax, name, declared, config.PDFInputMax)
 		}
 		return
 	}

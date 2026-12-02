@@ -362,6 +362,17 @@ func TestExtractTextReserves(t *testing.T) {
 	}
 }
 
+func TestExtractTextPDFOverReaderInput(t *testing.T) {
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "huge.pdf"), []byte("%PDF-1.4\n"))
+	require.NoError(t, os.Truncate(path, config.PDFInputMax+1<<20)) // sparse: nothing is read
+	limits := smallLimits
+	limits.MaxPDFFileSize = 1 << 30
+	_, held, skips, ok := ExtractText(t.Context(), nil, model.File{Path: path, Name: "huge.pdf"}, limits, nil)
+	held.Release()
+	require.True(t, ok)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonPDFInputMax, Limit: 512 << 20}}, skips)
+}
+
 // TestExtractTextCauses pins the causes of a top-level container that no
 // other test reaches at file level.
 func TestExtractTextCauses(t *testing.T) {

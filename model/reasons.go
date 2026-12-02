@@ -45,6 +45,7 @@ const (
 	ReasonDocumentIncomplete
 	ReasonTextTruncated // Limit: the document's unpacked size
 	ReasonPDFTooLarge   // Limit: maxPDFFileSize
+	ReasonPDFInputMax   // Limit: the PDF reader's fixed input limit
 	ReasonPDFPages      // Limit: maxPDFPages
 	ReasonPDFTimeout    // Limit: the per-PDF time applied, in seconds
 	ReasonPDFCrashed
@@ -108,6 +109,7 @@ var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonDocumentIncomplete: {"some parts of the document could not be read", "the rest was scanned"},
 	ReasonTextTruncated:      {"the text is larger than the document's unpacked size ({bytes})", "only the first {bytes} were scanned"},
 	ReasonPDFTooLarge:        {"PDF larger than maxPDFFileSize ({bytes})", ""},
+	ReasonPDFInputMax:        {"PDF larger than the PDF reader accepts ({bytes}, fixed)", ""},
 	ReasonPDFPages:           {"PDF has more pages than maxPDFPages ({count})", ""},
 	ReasonPDFTimeout:         {"reading the PDF text took longer than {time}", ""},
 	ReasonPDFCrashed:         {"the PDF reader failed on this file", ""},
