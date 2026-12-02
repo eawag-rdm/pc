@@ -164,7 +164,7 @@ func runFileChecks(ctx context.Context, sess *Session, entries []PlanEntry, file
 	if begin != nil {
 		tick = begin(len(workItems))
 	}
-	return runItems(ctx, sess, workItems, max(2, runtime.GOMAXPROCS(0)), tick)
+	return runItems(ctx, sess, workItems, max(config.MinFileWorkers, runtime.GOMAXPROCS(0)), tick)
 }
 
 // archiveTotals decides once, before any worker starts, which archives with
@@ -283,7 +283,7 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 		case model.ReasonUnpackLimit:
 			c.Limit = lim.MaxUnpackedSize
 		case model.ReasonZipDirectory:
-			c.Limit = parsers.MaxZipDirectory
+			c.Limit = config.ZipDirectoryMax
 		}
 		return append(messages, model.NewSkip(archiveFile, model.NameChecks, c))
 	}
@@ -456,10 +456,10 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 	return append(messages, archiveFileListChecks(ctx, sess, lim, listEntries, archiveFile)...)
 }
 
-// archiveWorkers sizes the archive-member pass: half the CPU budget (extraction
-// memory is the constraint), at least two, never more than the budget.
+// archiveWorkers sizes the archive-member pass: the CPU budget / ArchiveWorkerDivisor
+// (extraction memory is the constraint), at least MinArchiveWorkers, never more than the budget.
 func archiveWorkers(procs int) int {
-	return min(procs, max(2, procs/2))
+	return min(procs, max(config.MinArchiveWorkers, procs/config.ArchiveWorkerDivisor))
 }
 
 func runRepositoryChecks(ctx context.Context, sess *Session, entries []PlanEntry, files []model.File) []model.Message {

@@ -156,14 +156,14 @@ func TestReady_CancelledRequestContextDoesNotPoisonCache(t *testing.T) {
 	}
 }
 
-// TestReady_Caches asserts the readiness verdict is cached for ~readinessTTL: a
+// TestReady_Caches asserts the readiness verdict is cached for ~config.ReadinessTTL: a
 // second call within the TTL does not re-run the probe. We use an injectable
 // probe counter and a controllable clock.
 func TestReady_Caches(t *testing.T) {
 	var probes int32
 	clock := time.Now()
 	rc := &readinessChecker{
-		ttl: readinessTTL,
+		ttl: config.ReadinessTTL,
 		now: func() time.Time { return clock },
 		probe: func(ctx context.Context) bool {
 			atomic.AddInt32(&probes, 1)
@@ -184,7 +184,7 @@ func TestReady_Caches(t *testing.T) {
 	}
 
 	// Advance the clock beyond the TTL: the next call re-probes.
-	clock = clock.Add(readinessTTL + time.Second)
+	clock = clock.Add(config.ReadinessTTL + time.Second)
 	if !rc.isReady() {
 		t.Fatal("expected ready after TTL")
 	}

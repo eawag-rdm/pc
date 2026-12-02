@@ -38,11 +38,6 @@ type Member struct {
 
 var errUnpackLimit = errors.New("archive unpack limit exceeded")
 
-// MaxArchivePDFTime bounds cumulative PDF extraction wall-time per archive
-// iterator: without it a crafted archive of many pathological members amplifies
-// the per-member timeout to hours inside one check item.
-const MaxArchivePDFTime = 4 * pdf.DefaultTimeout
-
 // unpackCount is the data unpacked from one archive, counted against
 // config.Limits.MaxUnpackedSize: the bomb protection of one archive. A
 // non-positive limit admits nothing.
@@ -55,10 +50,6 @@ type unpackCount struct {
 func (c *unpackCount) fits(n uint64) bool {
 	return c.used <= c.limit && n <= uint64(c.limit-c.used)
 }
-
-// headerSlack is how far the count may pass the limit inside one tar.Next
-// before the gzip stream fails.
-const headerSlack = 4 << 20
 
 // countingReader counts the bytes it hands on toward an unpackCount, less what
 // a countingReader beneath it counted during the same read, so a byte counts
@@ -163,7 +154,7 @@ type walker struct {
 	// sniff is per-member scratch for content-type detection; sniffLen is how
 	// much of it the last sniff filled, so those bytes are reused instead of
 	// re-read.
-	sniff    [512]byte
+	sniff    [config.MemberSniff]byte
 	sniffLen int
 }
 
@@ -374,7 +365,7 @@ func (w *walker) tar(gz bool, names *model.MemberList) {
 		}
 		defer gzipReader.Close()
 		tarGzStreamOpens.Add(1)
-		w.counter = &countingReader{r: gzipReader, count: &w.unpacked, slack: headerSlack}
+		w.counter = &countingReader{r: gzipReader, count: &w.unpacked, slack: config.HeaderSlack}
 		stream = w.counter
 		if names != nil && names.BeginFill() {
 			w.names = names
@@ -597,7 +588,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	}
 	// Its inner size is unknown until it is read: the container budget covers
 	// the extraction, 4x a misnamed text member held whole.
-	if !w.hold(name, declared, max(declared+w.lim.ContainerBudget(), 4*declared)) {
+	if !w.hold(name, declared, max(declared+w.lim.ContainerBudget(), config.TextMemberFactor*declared)) {
 		return
 	}
 	data, err := readDeclaredMember(r, declared, nil)
@@ -607,7 +598,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
 
-	limits := office.Limits{MaxDeclared: w.lim.ContainerBudget() / 3}
+	limits := office.Limits{MaxDeclared: w.lim.ContainerBudget() / config.OOXMLCopies}
 	var content [][]byte
 	var truncated, incomplete bool
 	zr, declaredPart, err := office.Open(bytes.NewReader(data), declared, kind, limits)
@@ -703,7 +694,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 			w.skipMember(model.ReasonBinary, name, declared, 0) // without decompressing the rest
 			return
 		}
-		if !w.hold(name, declared, 4*declared) {
+		if !w.hold(name, declared, config.TextMemberFactor*declared) {
 			return
 		}
 		if data := readRest(); data != nil {
@@ -714,11 +705,11 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 
 	// Genuine PDF: the wall-clock budget only gates extraction, never the
 	// misnamed-text fallback above. One archive-level ack, then silence.
-	remainingBudget := MaxArchivePDFTime - w.pdfTime
+	remainingBudget := config.ArchivePDFTime - w.pdfTime
 	if remainingBudget <= 0 {
 		if !w.pdfAck {
 			w.pdfAck = true
-			w.skipArchive(model.ReasonPDFTime, int64(MaxArchivePDFTime/time.Second))
+			w.skipArchive(model.ReasonPDFTime, int64(config.ArchivePDFTime/time.Second))
 		}
 		return
 	}
@@ -742,10 +733,10 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		MaxFileBytes: w.lim.MaxPDFFileSize,
 		MaxPages:     w.lim.MaxPDFPages,
 		MaxPageText:  config.PDFPageText,
-		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
+		// Clamped to what is left, so config.ArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
-		// pdf.DefaultTimeout.
-		Timeout: min(pdf.DefaultTimeout, remainingBudget),
+		// config.PDFTimeout.
+		Timeout: min(config.PDFTimeout, remainingBudget),
 	}
 	// Charge extraction only: pool queue time belongs to whoever held the
 	// worker, and charging it here would let a busy pool silently consume this
@@ -806,7 +797,7 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 }
 
 // sniffThenRead classifies member name by the rule top-level files follow
-// (IsText), on its name and first 512 bytes; a sample holding the PDF magic is
+// (IsText), on its name and first config.MemberSniff bytes; a sample holding the PDF magic is
 // a PDF.
 func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isText bool, content []byte, overrun bool, err error) {
 	n, err := io.ReadFull(rc, w.sniff[:])
@@ -826,7 +817,7 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 		return true, nil, false, err
 	}
 	// Held whole: the bytes plus the consumer's lowercase copy, up to 3x.
-	if !w.hold(name, declared, 4*declared) {
+	if !w.hold(name, declared, config.TextMemberFactor*declared) {
 		return true, nil, false, errNotHeld
 	}
 
@@ -837,7 +828,7 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			// Stream ended early (7z members may be shorter than declared).
 			read := n + m
-			if int64(cap(content))-int64(read) >= 64*1024 {
+			if int64(cap(content))-int64(read) >= config.ShortMemberTrim {
 				trimmed := make([]byte, read)
 				copy(trimmed, content[:read])
 				return true, trimmed, false, nil

@@ -16,8 +16,6 @@ import (
 // is secrets_scanner.go's.
 const (
 	defaultSecretMaxProcs = 4
-	// secretMaxLinesShown caps the line numbers listed per rule in one message.
-	secretMaxLinesShown = 5
 )
 
 // secretAttrs holds the operational knobs of the secrets check, read from its
@@ -363,7 +361,7 @@ func isBinarySkip(s model.Cause) bool { return s.Reason == model.ReasonBinary }
 
 // condenseSecretFindings folds the scanner's per-secret findings into one
 // message per file: every rule listed once with its match lines (capped at
-// secretMaxLinesShown), so a file with many hits stays one readable issue.
+// config.SecretLinesShown), so a file with many hits stays one readable issue.
 func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Message {
 	type fileHits struct {
 		pos    int // in in.inputs; len(in.inputs) for a path it never held
@@ -442,9 +440,9 @@ func formatSecretLines(lines []int) string {
 	}
 	shown := lines
 	extra := 0
-	if len(lines) > secretMaxLinesShown {
-		shown = lines[:secretMaxLinesShown]
-		extra = len(lines) - secretMaxLinesShown
+	if len(lines) > config.SecretLinesShown {
+		shown = lines[:config.SecretLinesShown]
+		extra = len(lines) - config.SecretLinesShown
 	}
 	strs := make([]string, len(shown))
 	for i, l := range shown {

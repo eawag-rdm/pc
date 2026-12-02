@@ -19,7 +19,6 @@ import (
 	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -306,7 +305,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	}
 
 	// A zip whose end record puts its file list over the fixed cap: a sparse
-	// file, the end record after MaxZipDirectory bytes.
+	// file, the end record after config.ZipDirectoryMax bytes.
 	end := make([]byte, 22)
 	binary.LittleEndian.PutUint32(end, 0x06054b50)
 	binary.LittleEndian.PutUint16(end[10:], 1)
@@ -316,7 +315,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.WriteAt(end, parsers.MaxZipDirectory+1)
+	_, err = f.WriteAt(end, config.ZipDirectoryMax+1)
 	if cerr := f.Close(); err != nil || cerr != nil {
 		t.Fatal(err, cerr)
 	}

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	pdfium "github.com/klippa-app/go-pdfium"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
@@ -164,8 +165,8 @@ func readPDFJob(r io.Reader, buf *[]byte) (pdfJob, error) {
 	dataLen := int64(binary.LittleEndian.Uint64(hdr[0:]))
 	// A length outside the parent's own admission gate means the stream is not
 	// what this worker thinks it is; answering would be worse than dying.
-	if dataLen < 0 || dataLen > maxPDFInputBytes {
-		return pdfJob{}, fmt.Errorf("job declares %d bytes, past the %d-byte admission gate", dataLen, int64(maxPDFInputBytes))
+	if dataLen < 0 || dataLen > config.PDFInputMax {
+		return pdfJob{}, fmt.Errorf("job declares %d bytes, past the %d-byte admission gate", dataLen, int64(config.PDFInputMax))
 	}
 	if int64(cap(*buf)) < dataLen {
 		*buf = make([]byte, dataLen)
@@ -182,12 +183,15 @@ func readPDFJob(r io.Reader, buf *[]byte) (pdfJob, error) {
 	return job, nil
 }
 
+// wasmPage is the size of one wasm memory page (bytes).
+const wasmPage = 64 << 10
+
 // initPDFWorkerRuntime builds the worker's one wasm instance. CloseOnContextDone
 // is off (checkpoints cost ~2.3x; the parent's SIGKILL interrupts); ReuseWorkers
 // is on (pdfium's ~18 MB is zeroed once per process).
 func initPDFWorkerRuntime() (pdfium.Pool, string, error) {
 	runtimeConfig := wazero.NewRuntimeConfig().
-		WithMemoryLimitPages(pdfWasmMemoryLimitPages)
+		WithMemoryLimitPages(config.PDFWasmMemory / wasmPage)
 	var note string
 	cache, err := pdfCompilationCache()
 	if err != nil {
@@ -240,7 +244,7 @@ func sweepStaleCacheTemps(root string) {
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-time.Hour)
+	cutoff := time.Now().Add(-config.CacheTempAge)
 	for _, version := range versions {
 		if !version.IsDir() {
 			continue

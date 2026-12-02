@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -277,7 +278,7 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 		assert.ErrorIs(t, got.err, ErrTimeout)
 		assert.Nil(t, got.pages, "a killed extraction must return no partial content (determinism)")
 		assert.Zero(t, got.cut)
-	case <-time.After(limits.Timeout + pdfWorkerGrace + 5*time.Second):
+	case <-time.After(limits.Timeout + config.PDFWorkerGrace + 5*time.Second):
 		t.Fatal("Read never returned: the wedged worker was not killed")
 	}
 
@@ -286,12 +287,12 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	assert.Len(t, pages, 1)
 }
 
-// outsizedPDF is a valid one-page document just past pdfRecycleInputBytes.
+// outsizedPDF is a valid one-page document just past config.PDFRecycleInput.
 func outsizedPDF() []byte {
 	doc := testkit.PDF("outsized page")
 	xref := bytes.LastIndex(doc, []byte("\nxref\n")) + 1
 	tail := bytes.LastIndex(doc, []byte("startxref\n"))
-	pad := "%" + strings.Repeat("x", pdfRecycleInputBytes) + "\n"
+	pad := "%" + strings.Repeat("x", config.PDFRecycleInput) + "\n"
 	return fmt.Appendf(nil, "%s%s%sstartxref\n%d\n%%%%EOF\n", doc[:xref], pad, doc[xref:tail], xref+len(pad))
 }
 
@@ -312,7 +313,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 	pool.idle <- w
 
 	big := outsizedPDF()
-	require.Greater(t, len(big), pdfRecycleInputBytes, "the fixture must cross the recycle gate")
+	require.Greater(t, len(big), config.PDFRecycleInput, "the fixture must cross the recycle gate")
 	pages, _, err = Read(context.Background(), nil, big, limits)
 	require.NoError(t, err, "an outsized document is still extracted in full; only the worker is replaced")
 	require.Len(t, pages, 1)
@@ -332,7 +333,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w = <-pool.idle
-	dense := pdfExchange{res: pdfResult{Pages: [][]byte{make([]byte, pdfRecycleTextBytes+1)}}}
+	dense := pdfExchange{res: pdfResult{Pages: [][]byte{make([]byte, config.PDFRecycleText+1)}}}
 	pool.handBack(w, dense, 0, nil)
 	assert.Empty(t, pool.idle, "the worker that extracted an outsized text must not be kept either")
 	assert.Len(t, pool.spawn, 1)

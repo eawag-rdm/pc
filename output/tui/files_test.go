@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/gdamore/tcell/v2"
@@ -129,7 +130,7 @@ func TestArchiveRowCountsItsMembers(t *testing.T) {
 // TestArchiveDetailsListTheFirstMembers pins the cap on an archive's member
 // list in the details, and A.
 func TestArchiveDetailsListTheFirstMembers(t *testing.T) {
-	const n = maxEntries + 50
+	const n = config.DetailEntries + 50
 	zip := localFile("big.zip")
 	msgs := make([]model.Message, n)
 	for i := range msgs {
@@ -141,7 +142,7 @@ func TestArchiveDetailsListTheFirstMembers(t *testing.T) {
 	}
 	left := fmt.Sprintf("50 more. Press A to show all %d.", n)
 	if got := app.details.GetText(true); !strings.Contains(got, left) || strings.Contains(got, "m249.txt") {
-		t.Errorf("the member list is not cut at %d:\n%s", maxEntries, got[max(0, len(got)-200):])
+		t.Errorf("the member list is not cut at %d:\n%s", config.DetailEntries, got[max(0, len(got)-200):])
 	}
 	press(app, tcell.KeyRune, 'a')
 	if got := app.details.GetText(true); strings.Contains(got, left) || !strings.Contains(got, "250. m249.txt  1 finding\n") {

@@ -308,15 +308,12 @@ func (p *Plan) buildMergeNodes() []error {
 	return errs
 }
 
-// maxMergedRules is what one entry's contributor mask holds.
-const maxMergedRules = 64
-
 // mergeUnits folds one entry's rules into its merge node: every rule's units in
 // declared order, each either a new unit or a contributor bit on the unit whose
 // parameters it repeats. It also stamps each rule with its bit.
 func mergeUnits(rules []*BoundRule) (*mergeNode, error) {
-	if len(rules) > maxMergedRules {
-		return nil, fmt.Errorf("%d rules exceed the %d one check may hold in one scope", len(rules), maxMergedRules)
+	if len(rules) > config.MergedRulesMax {
+		return nil, fmt.Errorf("%d rules exceed the %d one check may hold in one scope", len(rules), config.MergedRulesMax)
 	}
 	node := &mergeNode{trivial: len(rules) == 1}
 	for i, rule := range rules {

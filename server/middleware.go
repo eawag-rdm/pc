@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/eawag-rdm/pc/config"
 )
 
 // contextKey is a custom type for context keys to avoid collisions
@@ -307,15 +309,11 @@ func (h *handler) enterAnalysisSlot(ctx context.Context, w http.ResponseWriter, 
 	return nil, false
 }
 
-// busyRetryAfterSeconds is the Retry-After advertised on a service_busy
-// rejection. It matches the catalogue message ("try again in a minute").
-const busyRetryAfterSeconds = 60
-
 // writeServiceBusy renders the service_busy envelope (503) with a Retry-After
 // header so clients/frontends can back off. The header is set before writeError
 // writes the status/body.
 func writeServiceBusy(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Retry-After", strconv.Itoa(busyRetryAfterSeconds))
+	w.Header().Set("Retry-After", strconv.Itoa(int(config.BusyRetryAfter/time.Second)))
 	writeError(w, r, codeServiceBusy)
 }
 

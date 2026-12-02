@@ -149,7 +149,7 @@ func benchmarkIsFreeOfKeywords(b *testing.B, ruleCount int) {
 
 func BenchmarkIsFreeOfKeywordsRules3(b *testing.B) { benchmarkIsFreeOfKeywords(b, 3) }
 
-// benchStreamFile writes a text file of at least size bytes, past streamChunkSize, so the
+// benchStreamFile writes a text file of at least size bytes, past config.StreamChunk, so the
 // keyword scan takes the chunked path. nonASCII plants a valid UTF-8 'ä' every ~100 KiB.
 func benchStreamFile(b *testing.B, size int, nonASCII bool) model.File {
 	b.Helper()
@@ -191,7 +191,7 @@ func benchmarkIsFreeOfKeywordsStream(b *testing.B, ruleCount, size int, nonASCII
 // the chunk count is ~6x the fixture above's, so a per-chunk allocation
 // regression multiplies here while staying invisible at two chunks.
 func BenchmarkIsFreeOfKeywordsStreamLarge(b *testing.B) {
-	benchmarkIsFreeOfKeywordsStream(b, 1, 8*streamChunkSize, false)
+	benchmarkIsFreeOfKeywordsStream(b, 1, 8*config.StreamChunk, false)
 }
 
 func benchmarkIsArchiveFreeOfKeywords(b *testing.B, ruleCount int) {

@@ -16,11 +16,6 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 )
 
-// streamChunkSize is both the streamed read size and the streaming threshold:
-// files strictly larger than one chunk are streamed, smaller ones are read
-// whole. 1MB chunks (increased for better performance).
-const streamChunkSize = 1024 * 1024
-
 // streamChunks reads a file too large to hold in one piece and hands each chunk
 // to scan together with its lowercase copy.
 func streamChunks(ctx context.Context, filePath string, size int64, scan func(chunk, lowered []byte)) error {
@@ -31,13 +26,13 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 	defer f.Close()
 	file := io.LimitReader(f, size)
 
-	buffer := make([]byte, streamChunkSize)
-	var overlapBuf [2048]byte // Dedicated tail copy so the combined buffer can be reused
+	buffer := make([]byte, config.StreamChunk)
+	var overlapBuf [config.StreamOverlap]byte // Dedicated tail copy so the combined buffer can be reused
 	overlap := overlapBuf[:0]
 	// Reused across chunks: rebuilding and re-lowering combined per chunk
 	// allocated ~2MB of garbage per 1MB read.
-	combined := make([]byte, 0, streamChunkSize+len(overlapBuf))
-	lowerScratch := make([]byte, 0, streamChunkSize+len(overlapBuf))
+	combined := make([]byte, 0, config.StreamChunk+len(overlapBuf))
+	lowerScratch := make([]byte, 0, config.StreamChunk+len(overlapBuf))
 
 	for {
 		if ctx.Err() != nil {
@@ -55,7 +50,7 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 		lowerScratch = lowerInto(lowerScratch, combined)
 		scan(combined, lowerScratch)
 
-		// Keep last 2KB as overlap for next chunk to ensure patterns spanning chunks are caught
+		// Keep the last StreamOverlap bytes for the next chunk to ensure patterns spanning chunks are caught
 		overlapSize := len(overlapBuf)
 		if n < overlapSize {
 			overlapSize = n
@@ -115,7 +110,7 @@ func isTextFile(filePath, name string) (bool, error) {
 			return nil, err
 		}
 		defer file.Close()
-		sample := make([]byte, 8192)
+		sample := make([]byte, config.TextSniff)
 		n, err := io.ReadFull(file, sample)
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			return nil, err
@@ -279,7 +274,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		active = merged.active(rules)
 	}
 	// One body per archive, not per member: a scan reads it and never retains it.
-	// memberLower is kept between members only up to maxKeptLower.
+	// memberLower is kept between members only up to config.KeptLowerMax.
 	body, lowered := make([][]byte, 1), make([][]byte, 1)
 	var memberLower []byte
 	var pathScratch, nameScratch config.Scratch // a Scratch belongs to one goroutine
@@ -345,9 +340,9 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 			messages = append(messages, tag(u.attribution(hit), found)...)
 		}
 		// The member's reservation ends with this call: keep neither its bytes
-		// nor a lowercase copy over maxKeptLower while the walk waits for the next.
+		// nor a lowercase copy over config.KeptLowerMax while the walk waits for the next.
 		body[0], lowered[0] = nil, nil
-		if cap(memberLower) > maxKeptLower {
+		if cap(memberLower) > config.KeptLowerMax {
 			memberLower = nil
 		}
 		return true
@@ -372,15 +367,6 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	messages = append(messages, model.CauseNotes(model.ContentScan, file, skips)...)
 	return messages
 }
-
-// textFileReserve is what a top-level text file reserves in the run's RAM
-// pool: a file read whole (<= streamChunkSize) or the streamed buffers, each
-// with a lowercase copy up to 3x (an invalid byte becomes U+FFFD).
-const textFileReserve = 5 << 20
-
-// maxKeptLower caps the lowercase buffer kept between archive members: what
-// a larger member needs is covered by its own reservation and dropped with it.
-const maxKeptLower = 1 << 20
 
 func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
 	var messages []model.Message
@@ -432,13 +418,13 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	}
 
 	if isText {
-		// Whole or streamed, a text file holds at most textFileReserve.
-		held, skips, ok := parsers.ReserveFile(ctx, batch.pool, textFileReserve)
+		// Whole or streamed, a text file holds at most config.TextFileReserve.
+		held, skips, ok := parsers.ReserveFile(ctx, batch.pool, config.TextFileReserve)
 		if !ok { // a pool under 5 MiB (tests only), or cancelled
 			return append(messages, model.CauseNotes(model.ContentScan, file, skips)...)
 		}
 		defer held.Release()
-		if fileInfo.Size() > streamChunkSize {
+		if fileInfo.Size() > config.StreamChunk {
 			return append(messages, streamKeywords(ctx, file, fileInfo.Size(), batch, rules)...)
 		}
 		content, err := os.ReadFile(file.Path)

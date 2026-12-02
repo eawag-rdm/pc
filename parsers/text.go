@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/parsers/pdf"
 )
 
@@ -35,9 +36,9 @@ func hasTextExtension(name string) bool {
 	return textExtensions[strings.ToLower(filepath.Ext(name))]
 }
 
-// isTextSample classifies a file by its first bytes: empty is text, a NUL
-// byte is binary, and otherwise a text content type or at least 95% printable
-// bytes (bytes of 0x80 and up count, so UTF-8 text passes) make it text.
+// isTextSample classifies a file by its first bytes: empty is text, a NUL byte is
+// binary, and otherwise a text content type or at least config.PrintablePercent
+// percent printable bytes (bytes of 0x80 and up count, so UTF-8 text passes) make it text.
 func isTextSample(b []byte) bool {
 	if len(b) == 0 {
 		return true
@@ -54,7 +55,7 @@ func isTextSample(b []byte) bool {
 			printable++
 		}
 	}
-	return printable*100 >= len(b)*95
+	return printable*100 >= len(b)*config.PrintablePercent
 }
 
 // isPDFSample reports a sample holding the PDF magic that is not sniffed as

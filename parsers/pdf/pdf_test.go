@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -111,7 +112,7 @@ func TestReadPDFFailClosedLimits(t *testing.T) {
 func TestReadPDFTooLargeFailsFast(t *testing.T) {
 	// The zeroed pages are never touched: Read must reject on length
 	// alone, before any runtime init or extraction work.
-	data := make([]byte, maxPDFInputBytes+1)
+	data := make([]byte, config.PDFInputMax+1)
 	_, _, err := Read(context.Background(), nil, data, testPDFLimits)
 	assert.ErrorIs(t, err, ErrTooLarge)
 }

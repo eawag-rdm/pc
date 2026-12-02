@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/eawag-rdm/pc/config"
 )
 
 // secretFinding is one scanner hit, independent of the scanner used.
@@ -57,14 +59,6 @@ type blFinding struct {
 	SymlinkFile string `json:"SymlinkFile"`
 }
 
-const (
-	// betterleaksMaxReportBytes caps the JSON report accepted from the
-	// scanner; a larger one aborts the scan instead of exhausting memory.
-	betterleaksMaxReportBytes = 64 * 1024 * 1024
-	// betterleaksMaxStderrBytes caps captured scanner logging kept for error messages.
-	betterleaksMaxStderrBytes = 8 * 1024
-)
-
 // limitedBuffer accepts writes up to max bytes and silently discards the rest,
 // so a runaway child process cannot grow pc-server's heap unbounded.
 type limitedBuffer struct {
@@ -105,8 +99,8 @@ func (b betterleaks) Scan(ctx context.Context, dir string) ([]secretFinding, err
 		"--follow-symlinks", // the files pc scans where they are are linked in dir
 		dir,
 	)
-	stdout := &limitedBuffer{max: betterleaksMaxReportBytes}
-	stderr := &limitedBuffer{max: betterleaksMaxStderrBytes}
+	stdout := &limitedBuffer{max: config.SecretsReportMax}
+	stderr := &limitedBuffer{max: config.SecretsStderrMax}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if b.maxProcs > 0 {
@@ -125,14 +119,14 @@ func (b betterleaks) Scan(ctx context.Context, dir string) ([]secretFinding, err
 	if len(report) == 0 || string(report) == "null" {
 		// An empty buffer of a run that wrote output is a spent budget.
 		if stdout.truncated {
-			return nil, fmt.Errorf("betterleaks: report exceeded %d bytes", betterleaksMaxReportBytes)
+			return nil, fmt.Errorf("betterleaks: report exceeded %d bytes", config.SecretsReportMax)
 		}
 		return nil, nil
 	}
 	var findings []blFinding
 	if err := json.Unmarshal(report, &findings); err != nil {
 		if stdout.truncated {
-			return nil, fmt.Errorf("betterleaks: report exceeded %d bytes", betterleaksMaxReportBytes)
+			return nil, fmt.Errorf("betterleaks: report exceeded %d bytes", config.SecretsReportMax)
 		}
 		return nil, fmt.Errorf("betterleaks: unparsable report: %v", err)
 	}

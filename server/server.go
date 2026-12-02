@@ -14,16 +14,11 @@ import (
 	"github.com/eawag-rdm/pc/sources"
 )
 
-// writeTimeoutMargin is added to the configured request timeout to derive the
-// http.Server WriteTimeout: it lets the 504 envelope flush before the socket
-// deadline. DrainTimeout uses the same margin.
-const writeTimeoutMargin = 30 * time.Second
-
 // paddedRequestTimeout is the single source of the "request timeout + flush
 // margin" arithmetic shared by the socket WriteTimeout and DrainTimeout, so the
 // drain-covers-WriteTimeout invariant cannot drift apart by edit.
 func paddedRequestTimeout(cfg *config.Config) time.Duration {
-	return requestTimeout(cfg) + writeTimeoutMargin
+	return requestTimeout(cfg) + config.WriteTimeoutMargin
 }
 
 // Server wraps the HTTP server with PC functionality
@@ -131,11 +126,11 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 		httpServer: &http.Server{
 			Addr:              pcConfig.Server.ListenAddress,
 			Handler:           chain,
-			ReadTimeout:       30 * time.Second,
-			ReadHeaderTimeout: 10 * time.Second, // slowloris guard
-			WriteTimeout:      writeTimeout,     // requestTimeout + margin: handler's 504 must flush before this fires
-			IdleTimeout:       120 * time.Second,
-			MaxHeaderBytes:    1 << 20, // 1 MiB header cap
+			ReadTimeout:       config.RequestReadTimeout,
+			ReadHeaderTimeout: config.HeaderReadTimeout,
+			WriteTimeout:      writeTimeout, // requestTimeout + margin: handler's 504 must flush before this fires
+			IdleTimeout:       config.ConnIdleTimeout,
+			MaxHeaderBytes:    config.HeaderBytesMax,
 		},
 		pcConfig:   pcConfig,
 		configPath: configPath,

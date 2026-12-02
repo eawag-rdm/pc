@@ -1063,14 +1063,14 @@ func TestBetterleaksReportCap(t *testing.T) {
 		t.Skip("slow: runs without -short (merge gate, CI)")
 	}
 	const prefix, suffix = `[{"RuleID":"r","StartLine":1,"File":"f","Pad":"`, `"}]`
-	want := fmt.Sprintf("report exceeded %d bytes", betterleaksMaxReportBytes)
+	want := fmt.Sprintf("report exceeded %d bytes", config.SecretsReportMax)
 	for _, tt := range []struct {
 		name    string
 		pad     int
 		wantErr bool
 	}{
-		{"over the cap", betterleaksMaxReportBytes, true},
-		{"filling the cap", betterleaksMaxReportBytes - len(prefix) - len(suffix), false},
+		{"over the cap", config.SecretsReportMax, true},
+		{"filling the cap", config.SecretsReportMax - len(prefix) - len(suffix), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()

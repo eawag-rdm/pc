@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/atotto/clipboard"
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/gdamore/tcell/v2"
@@ -46,7 +47,7 @@ type App struct {
 	tab       int    // the open tab, an index into tabs
 	sel       [2]int // the selected row of the Files and of the Checks tab
 	inDetails bool   // the details have the focus, not the list
-	all       bool   // the details list every entry, not the first maxEntries
+	all       bool   // the details list every entry, not the first config.DetailEntries
 
 	startup func() // called when Run starts
 
@@ -415,9 +416,9 @@ func (a *App) focus(details bool) {
 }
 
 // show writes the details of the open tab and its selected row: the first
-// maxEntries entries, all of them once A was pressed.
+// config.DetailEntries entries, all of them once A was pressed.
 func (a *App) show() {
-	p := page{max: maxEntries}
+	p := page{max: config.DetailEntries}
 	if a.all {
 		p.max = math.MaxInt
 	}

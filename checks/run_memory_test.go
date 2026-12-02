@@ -165,12 +165,12 @@ func writePeakTarGzOf(b testing.TB, dir, name string, from, to int) []model.File
 	})
 }
 
-// TestTextFileReservesFlat: a top-level text file reserves textFileReserve
+// TestTextFileReservesFlat: a top-level text file reserves config.TextFileReserve
 // (one byte less is the ReasonPool note); a binary file reserves nothing.
 func TestTextFileReservesFlat(t *testing.T) {
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 	b := *batch
-	b.pool = parsers.NewMemoryPool(textFileReserve - 1)
+	b.pool = parsers.NewMemoryPool(config.TextFileReserve - 1)
 	runInPool := func(f model.File) []model.Message { return def.RunFile(context.Background(), f, ScopeFile, &b, rules) }
 	msgs := runInPool(namedFile(t, "small.txt", []byte("password = x\n")))
 	want := "Content scan skipped: needs more memory than maxMemory allows (5 MiB)."

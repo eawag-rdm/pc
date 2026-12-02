@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/eawag-rdm/pc/config"
 )
 
 // rateScope names the counter that refused a request, for the rate_limited
@@ -27,10 +29,6 @@ const globalKey = "@global"
 // overflowKey is the counter shared by every client first seen after maxKeys
 // clients are tracked in the current window.
 const overflowKey = "@overflow"
-
-// cacheHitRefundFactor caps refunded cache hits per client and window at this
-// many times perIPRequestsPerHour; past it a hit counts like any request.
-const cacheHitRefundFactor = 100
 
 // rateLimiter is the fixed hourly window: one counter per client key
 // plus one global counter, all reset together when the clock hour changes. A
@@ -140,7 +138,7 @@ func (rl *rateLimiter) refund(c *rateCharge) {
 }
 
 // refundCacheHit refunds a request answered from the result cache, unless its
-// counter already had cacheHitRefundFactor × perIPMax hits refunded in this
+// counter already had config.CacheHitRefundFactor × perIPMax hits refunded in this
 // window. With no per-IP limit every hit is refunded.
 func (rl *rateLimiter) refundCacheHit(c *rateCharge) {
 	if rl == nil {
@@ -153,7 +151,7 @@ func (rl *rateLimiter) refundCacheHit(c *rateCharge) {
 	}
 	if rl.perIPMax > 0 {
 		hk := bucket(rl.hits, c.bucket, rl.maxKeys)
-		if rl.hits[hk] >= cacheHitRefundFactor*rl.perIPMax {
+		if rl.hits[hk] >= config.CacheHitRefundFactor*rl.perIPMax {
 			return
 		}
 		rl.hits[hk]++

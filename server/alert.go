@@ -14,13 +14,6 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// alertQueueSize bounds the in-memory backlog of pending alert emails.
-const alertQueueSize = 256
-
-// alertDialTimeout bounds a single SMTP delivery (dial + handshake + send) so a
-// slow/hung relay can never pile up goroutines or block shutdown.
-const alertDialTimeout = 10 * time.Second
-
 // alertPayload is the non-secret summary of a server-fault response, mailed to
 // the admin list.
 type alertPayload struct {
@@ -35,10 +28,6 @@ type alertPayload struct {
 	// Notify at gate-pass time, never by the caller.
 	Suppressed int
 }
-
-// alertCooldownWindow is how long a gate-passed resource_unreadable alert mutes
-// further alerts for the same package.
-const alertCooldownWindow = time.Hour
 
 // dedupEntry is one package's cooldown state: when its last alert was delivered
 // and how many occurrences have been swallowed since.
@@ -78,7 +67,7 @@ func (d *alertDedup) allow(key string) (bool, int) {
 		d.entries[key] = &dedupEntry{last: now}
 		return true, 0
 	}
-	if now.Sub(e.last) < alertCooldownWindow {
+	if now.Sub(e.last) < config.AlertCooldown {
 		e.suppressed++
 		return false, 0
 	}
@@ -93,7 +82,7 @@ func (d *alertDedup) allow(key string) (bool, int) {
 // sets.
 func (d *alertDedup) pruneLocked(now time.Time) {
 	for k, e := range d.entries {
-		if e.suppressed == 0 && now.Sub(e.last) >= alertCooldownWindow {
+		if e.suppressed == 0 && now.Sub(e.last) >= config.AlertCooldown {
 			delete(d.entries, k)
 		}
 	}
@@ -148,7 +137,7 @@ func newAlerter(cfg *config.SMTPConfig, logger *slog.Logger) *alerter {
 		to:     append([]string(nil), cfg.To...),
 		addr:   net.JoinHostPort(cfg.Host, strconv.Itoa(port)),
 		logger: logger,
-		queue:  make(chan alertPayload, alertQueueSize),
+		queue:  make(chan alertPayload, config.AlertQueue),
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
 	}
@@ -248,7 +237,7 @@ func (a *alerter) Close() {
 	})
 	select {
 	case <-a.done:
-	case <-time.After(alertDialTimeout):
+	case <-time.After(config.AlertDialTimeout):
 		// Worker is mid-delivery against a slow relay; don't block shutdown.
 	}
 }
@@ -257,11 +246,11 @@ func (a *alerter) Close() {
 // The whole exchange is bounded by a connection deadline so a hung relay cannot
 // block the worker.
 func (a *alerter) smtpSend(p alertPayload) error {
-	conn, err := net.DialTimeout("tcp", a.addr, alertDialTimeout)
+	conn, err := net.DialTimeout("tcp", a.addr, config.AlertDialTimeout)
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", a.addr, err)
 	}
-	_ = conn.SetDeadline(time.Now().Add(alertDialTimeout))
+	_ = conn.SetDeadline(time.Now().Add(config.AlertDialTimeout))
 
 	host, _, err := net.SplitHostPort(a.addr)
 	if err != nil {

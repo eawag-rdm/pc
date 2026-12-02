@@ -666,7 +666,7 @@ func streamTestFileNamed(t *testing.T, name string, size int, plants map[int]str
 // named once, and findings carry the file's casing, as the whole-file path reports.
 func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 	// 512KB past the streaming threshold, read as two chunks.
-	const fileSize = streamChunkSize + 512*1024
+	const fileSize = config.StreamChunk + 512*1024
 	tests := []struct {
 		name     string
 		keywords []string
@@ -678,20 +678,20 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			// chunk 2 where the full keyword matches - exactly once.
 			name:     "keyword straddling the first chunk boundary is found once",
 			keywords: []string{"password"},
-			plants:   map[int]string{streamChunkSize - 4: "password"},
+			plants:   map[int]string{config.StreamChunk - 4: "password"},
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
 			name:     "keyword entirely inside a later chunk is found",
 			keywords: []string{"password"},
-			plants:   map[int]string{streamChunkSize + 200*1024: "password"},
+			plants:   map[int]string{config.StreamChunk + 200*1024: "password"},
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
 			// The same keyword in two chunks is named once.
 			name:     "same keyword in two chunks deduplicates to one message",
 			keywords: []string{"password"},
-			plants:   map[int]string{1000: "password", streamChunkSize + 200*1024: "password"},
+			plants:   map[int]string{1000: "password", config.StreamChunk + 200*1024: "password"},
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
@@ -699,7 +699,7 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			// and sorted, exactly as the whole-file path reports them.
 			name:     "two different keywords in two chunks are one finding",
 			keywords: []string{"secretkey", "password"},
-			plants:   map[int]string{1000: "secretkey", streamChunkSize + 200*1024: "password"},
+			plants:   map[int]string{1000: "secretkey", config.StreamChunk + 200*1024: "password"},
 			expect:   []string{"Keywords found: 'password', 'secretkey'"},
 		},
 		{
@@ -707,7 +707,7 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			// spelling, consistent with the <=1MB path.
 			name:     "uppercased keyword matches and keeps the file's casing",
 			keywords: []string{"password"},
-			plants:   map[int]string{streamChunkSize + 100*1024: "PASSWORD"},
+			plants:   map[int]string{config.StreamChunk + 100*1024: "PASSWORD"},
 			expect:   []string{"Keywords found: 'PASSWORD'"},
 		},
 		{
@@ -716,7 +716,7 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			// in the later chunk, where the first one repeats.
 			name:     "differently cased repeats collapse to the first chunk's casing",
 			keywords: []string{"admin", "root"},
-			plants:   map[int]string{1000: "Admin", streamChunkSize + 200*1024: "ADMIN root"},
+			plants:   map[int]string{1000: "Admin", config.StreamChunk + 200*1024: "ADMIN root"},
 			expect:   []string{"Keywords found: 'Admin', 'root'"},
 		},
 		{
@@ -800,7 +800,7 @@ func failingReadPath(t *testing.T) string {
 func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
 	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 
-	msgs := streamKeywords(context.Background(), model.File{Path: failingReadPath(t), Name: "big.txt"}, streamChunkSize+1, batch, rules)
+	msgs := streamKeywords(context.Background(), model.File{Path: failingReadPath(t), Name: "big.txt"}, config.StreamChunk+1, batch, rules)
 	if len(msgs) != 1 || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
 		t.Errorf("failed read: want one transient read skip ack, got %+v", msgs)
 	}
@@ -811,7 +811,7 @@ func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
 func TestStreamedDedupIsPerUnit(t *testing.T) {
 	// The keyword sits in both chunks, so the counts below also prove the dedup
 	// still spans the file: one finding per unit, not one per unit per chunk.
-	file := streamTestFile(t, streamChunkSize+512*1024, map[int]string{1000: "password", streamChunkSize + 200*1024: "password"})
+	file := streamTestFile(t, config.StreamChunk+512*1024, map[int]string{1000: "password", config.StreamChunk + 200*1024: "password"})
 	// Two keyword lists with one info differ, so the rules bind two units, while only
 	// "password" is in the file: the findings stay identical, which the unit key must separate.
 	cfg := config.Config{
@@ -865,13 +865,13 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 
 	// The keyword sits in both chunks, so one finding per file also proves the
 	// dedup still spans the file.
-	plants := map[int]string{1000: "password", streamChunkSize + 200*1024: "password"}
+	plants := map[int]string{1000: "password", config.StreamChunk + 200*1024: "password"}
 	cases := []struct {
 		file model.File
 		want []string
 	}{
-		{streamTestFile(t, streamChunkSize+512*1024, plants), []string{"credentials-by-name", "credentials-by-suffix"}},
-		{streamTestFileNamed(t, "notes.txt", streamChunkSize+512*1024, plants), []string{"credentials-by-suffix"}},
+		{streamTestFile(t, config.StreamChunk+512*1024, plants), []string{"credentials-by-name", "credentials-by-suffix"}},
+		{streamTestFileNamed(t, "notes.txt", config.StreamChunk+512*1024, plants), []string{"credentials-by-suffix"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file.Name, func(t *testing.T) {
@@ -1139,7 +1139,7 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 		},
 		{
 			name:     "streamed text file",
-			file:     streamTestFile(t, streamChunkSize+512*1024, map[int]string{1000: "password"}),
+			file:     streamTestFile(t, config.StreamChunk+512*1024, map[int]string{1000: "password"}),
 			scope:    ScopeFile,
 			cfg:      keywordConfig([]string{"password"}),
 			findings: 1,
@@ -1229,11 +1229,11 @@ func TestLowerIntoMatchesBytesToLower(t *testing.T) {
 // keyword past that size - is scanned as it was.
 func TestStreamReadsNoFurtherThanTheGatedSize(t *testing.T) {
 	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
-	file := streamTestFile(t, 2*streamChunkSize, map[int]string{2*streamChunkSize - 100: "password"})
-	if msgs := streamKeywords(context.Background(), file, streamChunkSize+1, batch, rules); len(msgs) != 0 {
+	file := streamTestFile(t, 2*config.StreamChunk, map[int]string{2*config.StreamChunk - 100: "password"})
+	if msgs := streamKeywords(context.Background(), file, config.StreamChunk+1, batch, rules); len(msgs) != 0 {
 		t.Errorf("read past the gated size: %+v", msgs)
 	}
-	if msgs := streamKeywords(context.Background(), file, 2*streamChunkSize, batch, rules); len(msgs) != 1 {
+	if msgs := streamKeywords(context.Background(), file, 2*config.StreamChunk, batch, rules); len(msgs) != 1 {
 		t.Errorf("the whole file must find the keyword, got %+v", msgs)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/testkit"
@@ -234,11 +235,11 @@ func TestSummaryGolden(t *testing.T) {
 	testkit.Golden(t, "testdata/summary.golden", sg.generate(), nil)
 }
 
-// TestDetailsListTheFirstEntries pins the cap of every view at maxEntries
+// TestDetailsListTheFirstEntries pins the cap of every view at config.DetailEntries
 // entries, the line that says how many are left out, and A, which lifts the
 // cap until the selection or the tab changes.
 func TestDetailsListTheFirstEntries(t *testing.T) {
-	const n = maxEntries + 50
+	const n = config.DetailEntries + 50
 	one := localFile("one.txt")
 	entity := &model.Entity{Kind: "package", Name: "pkg"}
 	var (
@@ -268,7 +269,7 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 		t.Helper()
 		got := app.details.GetText(true)
 		if strings.Contains(got, left) != capped || strings.Contains(got, fmt.Sprintf("\n%d. ", n)) == capped ||
-			!strings.Contains(got, fmt.Sprintf("\n%d. ", maxEntries)) {
+			!strings.Contains(got, fmt.Sprintf("\n%d. ", config.DetailEntries)) {
 			t.Errorf("%s: want capped %v; the details end:\n%s", view, capped, got[max(0, len(got)-200):])
 		}
 	}

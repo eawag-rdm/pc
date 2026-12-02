@@ -15,53 +15,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
-
-// pdfWorkerGrace is the slack the parent gives a worker on both ends of a job.
-const pdfWorkerGrace = time.Second
-
-// pdfHelloTimeout bounds the wait for a new worker's greeting. Generous
-// because the first worker on a machine compiles the wasm module, which costs
-// seconds where a warm start costs milliseconds.
-const pdfHelloTimeout = 30 * time.Second
-
-// pdfWorkerIdleTimeout retires a worker unused for this long, and
-// pdfIdleSweepEvery is how often that is checked - so a worker outlives its
-// last job by between one and two of these.
-const (
-	pdfWorkerIdleTimeout = 60 * time.Second
-	pdfIdleSweepEvery    = 60 * time.Second
-)
-
-// pdfSpawnBackoff is the first window in which a pool that could not start a
-// worker refuses to try again, doubling per consecutive failure up to
-// pdfSpawnBackoffMax.
-const (
-	pdfSpawnBackoff    = 60 * time.Second
-	pdfSpawnBackoffMax = time.Hour
-)
-
-// pdfRecycleInputBytes / pdfRecycleTextBytes retire a worker after an outsized
-// document: its wasm memory and its own heap stay at the high-water mark for
-// the life of the process, where a warm respawn costs ~57 ms.
-const (
-	pdfRecycleInputBytes = 4 << 20
-	pdfRecycleTextBytes  = 16 << 20
-)
-
-// pdfWorkerLogBytes bounds the tail of worker stderr the parent keeps per
-// worker, so a chatty child cannot grow the parent's heap.
-const pdfWorkerLogBytes = 8 << 10
 
 // errPDFPoolClosed ends jobs that arrive after the shutdown drained the pool.
 var errPDFPoolClosed = errors.New("pdf worker pool is closed")
 
-// pdfInitCooldown is the delay before a failed runtime init is retried; it
-// doubles per consecutive failure up to pdfInitCooldownMax.
-var pdfInitCooldown = 60 * time.Second
-
-const pdfInitCooldownMax = time.Hour
+// pdfInitCooldown is config.PDFInitCooldown, a var so tests can shorten it.
+var pdfInitCooldown = config.PDFInitCooldown
 
 // pdfRuntime is the lazily-initialized shared worker pool. A run without PDFs
 // never pays for it.
@@ -107,7 +69,7 @@ func pdfPoolSlow() (*pdfWorkerPool, error) {
 	}
 	if err != nil {
 		pdfRuntime.err = err
-		pdfRuntime.cooldown = min(max(2*pdfRuntime.cooldown, pdfInitCooldown), pdfInitCooldownMax)
+		pdfRuntime.cooldown = min(max(2*pdfRuntime.cooldown, pdfInitCooldown), config.PDFInitCooldownMax)
 		return nil, err
 	}
 	// Clear the memoized failure and the backoff: a retry that succeeded must
@@ -129,7 +91,7 @@ func defaultInit() (*pdfWorkerPool, error) {
 	}
 	// Small fixed pool, not one worker per check worker: check workers block on
 	// acquisition as backpressure, and each live worker costs a wasm runtime.
-	return newPDFWorkerPool(exe, min(4, runtime.GOMAXPROCS(0)), defaultPDFPoolTimings()), nil
+	return newPDFWorkerPool(exe, min(config.PDFWorkersMax, runtime.GOMAXPROCS(0)), defaultPDFPoolTimings()), nil
 }
 
 // pdfPoolTimings are the pool's clocks. Fields rather than package variables
@@ -145,11 +107,11 @@ type pdfPoolTimings struct {
 
 func defaultPDFPoolTimings() pdfPoolTimings {
 	return pdfPoolTimings{
-		hello:        pdfHelloTimeout,
-		idle:         pdfWorkerIdleTimeout,
-		sweep:        pdfIdleSweepEvery,
-		spawnBackoff: pdfSpawnBackoff,
-		grace:        pdfWorkerGrace,
+		hello:        config.PDFHelloTimeout,
+		idle:         config.PDFIdleTimeout,
+		sweep:        config.PDFIdleSweep,
+		spawnBackoff: config.PDFSpawnBackoff,
+		grace:        config.PDFWorkerGrace,
 	}
 }
 
@@ -258,9 +220,9 @@ func (p *pdfWorkerPool) startWorker(ctx context.Context, logger *model.Logger) (
 	case ctx.Err() == nil:
 		// Doubling per consecutive failure: a machine that cannot start a
 		// worker at all must not be asked once per PDF, and one that recovers
-		// must not stay locked out for an hour.
+		// must not stay locked out for config.PDFSpawnBackoffMax.
 		p.spawnErr = err
-		p.spawnCooldown = min(max(2*p.spawnCooldown, p.timings.spawnBackoff), pdfSpawnBackoffMax)
+		p.spawnCooldown = min(max(2*p.spawnCooldown, p.timings.spawnBackoff), config.PDFSpawnBackoffMax)
 		p.noSpawnBefore = time.Now().Add(p.spawnCooldown)
 	}
 	p.mu.Unlock()
@@ -329,7 +291,7 @@ func (p *pdfWorkerPool) handBack(w *pdfWorker, ex pdfExchange, dataLen int, logg
 		p.discard(w, "failed the exchange", logger)
 	case ex.res.ErrCode == pdfErrRuntime:
 		p.discard(w, "reported an engine failure", logger)
-	case int64(dataLen) > pdfRecycleInputBytes || totalPageBytes(ex.res.Pages) > pdfRecycleTextBytes:
+	case int64(dataLen) > config.PDFRecycleInput || totalPageBytes(ex.res.Pages) > config.PDFRecycleText:
 		p.retire(w)
 	default:
 		p.release(w)
@@ -591,7 +553,7 @@ func (w *pdfWorker) epitaph() string {
 	return b.String()
 }
 
-// pdfWorkerLog keeps the last pdfWorkerLogBytes a worker wrote to stderr: a
+// pdfWorkerLog keeps the last config.PDFWorkerLogMax bytes a worker wrote to stderr: a
 // wasm compile failure or a runtime's dying words are worth reporting, an
 // unbounded child's output is not worth holding.
 type pdfWorkerLog struct {
@@ -603,8 +565,8 @@ func (l *pdfWorkerLog) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.buf = append(l.buf, p...)
-	if len(l.buf) > pdfWorkerLogBytes {
-		l.buf = append(l.buf[:0], l.buf[len(l.buf)-pdfWorkerLogBytes:]...)
+	if len(l.buf) > config.PDFWorkerLogMax {
+		l.buf = append(l.buf[:0], l.buf[len(l.buf)-config.PDFWorkerLogMax:]...)
 	}
 	return len(p), nil
 }

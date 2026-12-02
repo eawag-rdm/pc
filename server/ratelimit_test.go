@@ -116,11 +116,11 @@ func TestRateLimiter_HourlyReset(t *testing.T) {
 	}
 }
 
-// TestRateLimiter_CacheHitCap: a client gets at most cacheHitRefundFactor ×
+// TestRateLimiter_CacheHitCap: a client gets at most config.CacheHitRefundFactor ×
 // perIPMax refunded cache hits per window; after that a hit counts.
 func TestRateLimiter_CacheHitCap(t *testing.T) {
 	rl, clk := newTestLimiter(2, 0, 100)
-	const capHits = cacheHitRefundFactor * 2
+	const capHits = config.CacheHitRefundFactor * 2
 	for i := 1; i <= capHits; i++ {
 		c := charged(rl, "192.0.2.1")
 		if c == nil {

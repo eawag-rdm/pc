@@ -191,7 +191,7 @@ func TestPDFMemberWallClockBudgetBreaker(t *testing.T) {
 		{"keep.txt", "still scanned\n"},
 		{"b.pdf", string(testkit.PDF("second pdf"))}}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
-	u.pdfTime = MaxArchivePDFTime // budget already exhausted
+	u.pdfTime = config.ArchivePDFTime // budget already exhausted
 	got := drainMembers(u)
 	assert.NotContains(t, got, "a.pdf")
 	assert.NotContains(t, got, "b.pdf")

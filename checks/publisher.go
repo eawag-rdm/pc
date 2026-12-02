@@ -15,21 +15,8 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// pdfWindow is how much of each end of a PDF IsNotPublisherPDF reads.
-// Publishers write the document's XMP packet and Info dictionary near one end
-// or the other, and the Crossmark link on the first page.
-const pdfWindow = 256 << 10
-
 // windows recycles the buffers readEnds reads into: two windows per PDF.
-var windows = sync.Pool{New: func() any { b := make([]byte, 2*pdfWindow); return &b }}
-
-// maxInfoString bounds the bytes one Info string is decoded from, and
-// maxDOISuffix the suffix of one DOI, so crafted bytes cannot make a window's
-// scan quadratic.
-const (
-	maxInfoString = 2048
-	maxDOISuffix  = 256
-)
+var windows = sync.Pool{New: func() any { b := make([]byte, 2*config.PublisherWindow); return &b }}
 
 var (
 	pdfHeader     = []byte("%PDF")
@@ -84,8 +71,8 @@ func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *B
 	return scanUnits(ctx, nil, file, batch, rules, ends, nil, &src)
 }
 
-// readEnds reads into buf, 2*pdfWindow bytes long, the first and the last
-// pdfWindow bytes of a regular file, or the whole file when it is no longer
+// readEnds reads into buf, 2*config.PublisherWindow bytes long, the first and the last
+// config.PublisherWindow bytes of a regular file, or the whole file when it is no longer
 // than the two windows.
 func readEnds(path string, buf []byte) ([][]byte, error) {
 	info, err := os.Stat(path)
@@ -98,20 +85,20 @@ func readEnds(path string, buf []byte) ([][]byte, error) {
 	}
 	defer f.Close()
 	size := info.Size()
-	if size <= 2*pdfWindow {
+	if size <= 2*config.PublisherWindow {
 		buf = buf[:size]
 		if _, err := f.ReadAt(buf, 0); err != nil {
 			return nil, err
 		}
 		return [][]byte{buf}, nil
 	}
-	if _, err := f.ReadAt(buf[:pdfWindow], 0); err != nil {
+	if _, err := f.ReadAt(buf[:config.PublisherWindow], 0); err != nil {
 		return nil, err
 	}
-	if _, err := f.ReadAt(buf[pdfWindow:], size-pdfWindow); err != nil {
+	if _, err := f.ReadAt(buf[config.PublisherWindow:], size-config.PublisherWindow); err != nil {
 		return nil, err
 	}
-	return [][]byte{buf[:pdfWindow], buf[pdfWindow:]}, nil
+	return [][]byte{buf[:config.PublisherWindow], buf[config.PublisherWindow:]}, nil
 }
 
 // licenceAdvice ends every finding of IsNotPublisherPDF.
@@ -164,7 +151,7 @@ func publisherDOI(ends [][]byte) string {
 	if doi != "" {
 		return doi
 	}
-	var buf [maxInfoString]byte // one decoded Info string at a time
+	var buf [config.InfoStringMax]byte // one decoded Info string at a time
 	for _, key := range infoKeys {
 		for _, end := range ends {
 			// The scan resumes after the bytes a string was decoded from: a key
@@ -261,7 +248,7 @@ func parseDOI(b []byte) string {
 	}
 	end, depth := n+1, 0
 scan:
-	for ; end < len(b) && end-n <= maxDOISuffix && !doiStop(b[end]); end++ {
+	for ; end < len(b) && end-n <= config.DOISuffixMax && !doiStop(b[end]); end++ {
 		switch b[end] {
 		case '(':
 			depth++
@@ -294,7 +281,7 @@ func pdfString(out, b []byte) ([]byte, []byte) {
 	if len(b) == 0 || b[0] != '(' {
 		return nil, b
 	}
-	lit := b[1:min(len(b), maxInfoString)]
+	lit := b[1:min(len(b), config.InfoStringMax)]
 	depth, i := 0, 0
 loop:
 	for ; i < len(lit); i++ {

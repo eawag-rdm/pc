@@ -39,10 +39,6 @@ var tabs = [...]struct {
 	}},
 }
 
-// maxEntries is the number of entries the details list before A is asked
-// for, as in the HTML report: a long list costs time at every selection.
-const maxEntries = 200
-
 // page is the details text being written. It counts the entries of the
 // view and takes the first max of them.
 type page struct {

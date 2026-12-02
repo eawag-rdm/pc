@@ -314,7 +314,7 @@ func TestNew_NoAllowedClients_GateNotInstalled(t *testing.T) {
 }
 
 // TestNew_WriteTimeout_ExceedsRequestTimeout pins that the socket WriteTimeout is strictly longer
-// than requestTimeoutSeconds (by writeTimeoutMargin), so the handler can still write its 504
+// than requestTimeoutSeconds (by config.WriteTimeoutMargin), so the handler can still write its 504
 // analysis_timeout envelope.
 func TestNew_WriteTimeout_ExceedsRequestTimeout(t *testing.T) {
 	const requestTimeoutSeconds = 600 // raised above the old hardcoded 300s
@@ -328,7 +328,7 @@ func TestNew_WriteTimeout_ExceedsRequestTimeout(t *testing.T) {
 	if got <= requestTimeout {
 		t.Fatalf("WriteTimeout (%s) must exceed the analysis request timeout (%s) so the 504 envelope can flush", got, requestTimeout)
 	}
-	if want := requestTimeout + writeTimeoutMargin; got != want {
+	if want := requestTimeout + config.WriteTimeoutMargin; got != want {
 		t.Errorf("WriteTimeout = %s, want requestTimeout+margin = %s", got, want)
 	}
 }
@@ -342,13 +342,13 @@ func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if want := 300*time.Second + writeTimeoutMargin; srv.httpServer.WriteTimeout != want {
+	if want := 300*time.Second + config.WriteTimeoutMargin; srv.httpServer.WriteTimeout != want {
 		t.Errorf("WriteTimeout = %s, want default+margin = %s", srv.httpServer.WriteTimeout, want)
 	}
 }
 
 // TestServer_DrainTimeout pins that the shutdown drain follows the configured request timeout
-// plus writeTimeoutMargin, not a constant: a fixed drain would cut a long analysis short.
+// plus config.WriteTimeoutMargin, not a constant: a fixed drain would cut a long analysis short.
 func TestServer_DrainTimeout(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
 		cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
@@ -366,7 +366,7 @@ func TestServer_DrainTimeout(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		// 630s pinned literally: re-deriving from writeTimeoutMargin would let
+		// 630s pinned literally: re-deriving from config.WriteTimeoutMargin would let
 		// an edited margin pass unnoticed.
 		if got, want := srv.DrainTimeout(), 630*time.Second; got != want {
 			t.Errorf("DrainTimeout = %s, want requestTimeout+margin = %s", got, want)

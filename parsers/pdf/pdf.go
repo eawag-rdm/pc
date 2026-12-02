@@ -11,6 +11,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -23,10 +24,6 @@ type Limits struct {
 	Timeout      time.Duration
 }
 
-// DefaultTimeout backstops a single file's extraction; deliberately a
-// constant, not config - a knob would tune nondeterminism into the scan.
-const DefaultTimeout = 30 * time.Second
-
 // magic / MagicWindow: PDFium accepts the "%PDF" magic at any offset up
 // to 1024, so 1028 bytes is the exact window - verified against the engine at
 // both boundaries (offset 1024 parses, 1025 does not).
@@ -36,14 +33,6 @@ var magic = []byte("%PDF")
 func HasMagic(b []byte) bool { return bytes.Contains(b, magic) }
 
 const MagicWindow = 1028
-
-// pdfWasmMemoryLimitPages caps each sandbox instance at 1 GiB (64 KiB pages).
-const pdfWasmMemoryLimitPages = 16384
-
-// maxPDFInputBytes rejects documents that cannot fit the wasm sandbox
-// alongside pdfium's working set (512 MiB, half the memory ceiling).
-// Callers with the size at hand can gate before reading the file at all.
-const maxPDFInputBytes = pdfWasmMemoryLimitPages * 65536 / 2
 
 var (
 	// ErrTimeout marks extraction hitting the wall-time backstop. No
@@ -100,9 +89,9 @@ func ReadTimed(ctx context.Context, logger *model.Logger, data []byte, limits Li
 		return nil, Cut{}, 0, fmt.Errorf("pdf limits must be positive")
 	}
 	// Before the pool: an oversized document must not be what first starts a
-	// worker, nor cross a pipe to be rejected on the far side. maxPDFInputBytes
+	// worker, nor cross a pipe to be rejected on the far side. config.PDFInputMax
 	// is the sandbox backstop; the configured gate is normally far stricter.
-	if int64(len(data)) > min(limits.MaxFileBytes, maxPDFInputBytes) {
+	if int64(len(data)) > min(limits.MaxFileBytes, config.PDFInputMax) {
 		return nil, Cut{}, 0, ErrTooLarge
 	}
 	// Checked before the pool: a caller that has already given up must not pay
@@ -117,7 +106,7 @@ func ReadTimed(ctx context.Context, logger *model.Logger, data []byte, limits Li
 
 	timeout := limits.Timeout
 	if timeout <= 0 {
-		timeout = DefaultTimeout
+		timeout = config.PDFTimeout
 	}
 
 	pages, cut, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, timeout, time.Time{})
@@ -209,7 +198,7 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 	// From the job write, not from acquisition: the worker greeted the parent
 	// before it was handed out, so nothing but the extraction and the
 	// document's own trip through the pipe is inside this.
-	timer := time.NewTimer(timeout + pool.timings.grace + time.Duration(len(data))*time.Second/(64<<20))
+	timer := time.NewTimer(timeout + pool.timings.grace + time.Duration(len(data))*time.Second/config.PDFPipeRate)
 	defer timer.Stop()
 
 	select {

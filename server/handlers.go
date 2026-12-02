@@ -21,10 +21,6 @@ import (
 	"github.com/eawag-rdm/pc/sources"
 )
 
-// maxAnalyzeBodyBytes caps the request body. The body is a tiny JSON object
-// ({"package_id":"..."}); 4 KiB is generous and bounds memory/abuse.
-const maxAnalyzeBodyBytes = 4 << 10 // 4 KiB
-
 // packageIDPattern is CKAN's name grammar; it also matches lowercase UUIDs.
 // A package_id that does not match is rejected as
 // invalid_package_name before any CKAN call.
@@ -60,7 +56,7 @@ type handler struct {
 	analysisBusyWait time.Duration
 
 	// readiness computes and caches the /ready verdict (CKAN reachable AND
-	// storage mount readable), refreshed at most every readinessTTL.
+	// storage mount readable), refreshed at most every config.ReadinessTTL.
 	readiness *readinessChecker
 
 	// allowedOrigins is the CORS allow-list of origin URLs. Empty means CORS
@@ -126,7 +122,7 @@ func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan,
 		limiter:     limiter,
 		// The analysis gate is always concurrency = 1: one analysis at a time.
 		// The busy-wait duration is configurable; the capacity is not.
-		sem:              make(chan struct{}, 1),
+		sem:              make(chan struct{}, config.AnalysisSlots),
 		analysisBusyWait: time.Duration(s.AnalysisBusyWaitSeconds) * time.Second,
 		allowedOrigins:   s.AllowedOrigins,
 		allowedClients:   allowedClients,
@@ -176,7 +172,7 @@ func (h *handler) ready(w http.ResponseWriter, r *http.Request) {
 func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	// 1. Cap the request body: the body is a tiny JSON object, so an
 	// oversized body is rejected as invalid_request rather than read into memory.
-	r.Body = http.MaxBytesReader(w, r.Body, maxAnalyzeBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, config.AnalyzeBodyMax)
 
 	var req analyzeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -344,11 +340,6 @@ func ckanTimeout(pcConfig *config.Config) time.Duration {
 	return time.Duration(pcConfig.Server.CKANRequestTimeoutSeconds) * time.Second
 }
 
-// ckanProbeTimeoutCap is the freshness probe's own upper bound, applied on top
-// of the (never longer) package_show budget: a probe slower than this cannot
-// pay for itself.
-const ckanProbeTimeoutCap = 5 * time.Second
-
 // runAnalysis performs an analysis and returns the formatted JSON body plus the
 // analyzed-file, skipped and scanned-in-part counts.
 func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount, incompleteCount int, cached bool, errCode, errMsg string) {
@@ -444,7 +435,7 @@ func (h *handler) cachedIfFresh(ctx context.Context, packageID, token string) ([
 		return nil, false
 	}
 	start := time.Now()
-	probeCtx, probeCancel := context.WithTimeout(ctx, min(ckanTimeout(h.pcConfig), ckanProbeTimeoutCap))
+	probeCtx, probeCancel := context.WithTimeout(ctx, min(ckanTimeout(h.pcConfig), config.FreshnessProbeMax))
 	modified, ok, err := h.ckan.ModifiedAt(probeCtx, packageID, token)
 	probeCancel()
 

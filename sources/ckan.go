@@ -14,13 +14,9 @@ import (
 	"net/http"
 	neturl "net/url"
 	"strings"
-	"time"
 
 	"github.com/eawag-rdm/pc/config"
 )
-
-// maxResponseBytes caps how much of a CKAN response is read.
-var maxResponseBytes int64 = 50 << 20 // 50 MiB
 
 // CKANError carries the outcome of a CKAN call, so the server can map it to its
 // error catalogue without re-fetching.
@@ -81,8 +77,8 @@ func newTransport(verifyTLS bool) *http.Transport {
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: !verifyTLS,
 		},
-		IdleConnTimeout:     90 * time.Second,
-		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     config.CKANIdleTimeout,
+		MaxIdleConnsPerHost: config.CKANIdleConns,
 	}
 }
 
@@ -182,7 +178,7 @@ func (c *CKANClient) call(ctx context.Context, a action, query, token string, ds
 	defer resp.Body.Close()
 
 	// Read one byte past the cap so an oversized response is detectable below.
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, config.CKANResponseMax+1))
 
 	if resp.StatusCode != http.StatusOK {
 		// The status code only: never the URL (it carries the package id query)
@@ -195,7 +191,7 @@ func (c *CKANClient) call(ctx context.Context, a action, query, token string, ds
 		// see above).
 		return &CKANError{Transport: true}
 	}
-	if int64(len(body)) > maxResponseBytes {
+	if int64(len(body)) > config.CKANResponseMax {
 		// A response DID arrive - it is simply too big to use. That is an unusable
 		// body, not a transport failure (nothing failed at the socket level).
 		return &CKANError{Unusable: true, Detail: unusableDetailOversized}

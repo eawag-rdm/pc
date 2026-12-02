@@ -21,7 +21,7 @@ import (
 func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
 	if kind := office.Kind(file.Name); kind != "" {
 		// Library, text and its lowercase copy each take up to the declared size.
-		ol := office.Limits{MaxDeclared: limits.ContainerBudget() / 3}
+		ol := office.Limits{MaxDeclared: limits.ContainerBudget() / config.OOXMLCopies}
 		if text, held, skips, ok := extractOOXMLFile(ctx, logger, file, ol, kind, pool); ok {
 			return text, held, skips, true
 		}
@@ -131,7 +131,7 @@ func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File
 	if err != nil {
 		return failed(err)
 	}
-	r, poolSkips, reserved := ReserveFile(ctx, pool, 3*declared)
+	r, poolSkips, reserved := ReserveFile(ctx, pool, config.OOXMLCopies*declared)
 	if !reserved {
 		return nil, Reservation{}, poolSkips, true
 	}
@@ -181,7 +181,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		MaxFileBytes: al.MaxPDFFileSize,
 		MaxPages:     al.MaxPDFPages,
 		MaxPageText:  config.PDFPageText,
-		Timeout:      pdf.DefaultTimeout,
+		Timeout:      config.PDFTimeout,
 	}
 	readAck := func(err error) []model.Cause {
 		logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)

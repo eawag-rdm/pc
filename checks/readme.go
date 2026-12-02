@@ -16,9 +16,6 @@ import (
 This file contains tests that need a collection of files. Eg: Checking if a repository has a readme file.
 */
 
-// tocMaxMissingShown caps the file names listed in one TOC message.
-const tocMaxMissingShown = 10
-
 // defaultReadmeNames is the readme filename list a rule that configures none is
 // bound to.
 var defaultReadmeNames = []string{
@@ -158,7 +155,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxFileSize 
 }
 
 // tocIncomplete words the files and folders a readme does not list: their
-// count, then at most tocMaxMissingShown of their names and how many more
+// count, then at most config.TOCMissingShown of their names and how many more
 // there are.
 func tocIncomplete(missing []string) string {
 	count := "1 file or folder is"
@@ -166,9 +163,9 @@ func tocIncomplete(missing []string) string {
 		count = fmt.Sprintf("%d files and folders are", len(missing))
 	}
 	shown, more := missing, ""
-	if len(missing) > tocMaxMissingShown {
-		shown = missing[:tocMaxMissingShown]
-		more = fmt.Sprintf(" and %d more", len(missing)-tocMaxMissingShown)
+	if len(missing) > config.TOCMissingShown {
+		shown = missing[:config.TOCMissingShown]
+		more = fmt.Sprintf(" and %d more", len(missing)-config.TOCMissingShown)
 	}
 	return fmt.Sprintf("The ReadMe's table of contents is incomplete; %s not listed: '%s'%s.",
 		count, strings.Join(shown, "', '"), more)

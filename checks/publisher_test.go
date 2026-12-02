@@ -144,10 +144,10 @@ func TestIsNotPublisherPDF(t *testing.T) {
 			want: publisherFinding("Elsevier", "10.1016/j.test.2024.e1")},
 		{name: "UTF-16 Subject in octal escapes", data: paper("/Subject ("+utf16("doi:10.1016/j.test.2024.e1", true)+")", "", "", 10),
 			want: publisherFinding("Elsevier", "10.1016/j.test.2024.e1")},
-		{name: "DOI past the Info string bound", data: paper("/Subject ("+strings.Repeat("x", maxInfoString)+" doi:"+testDOI+")", "", "", 10)},
+		{name: "DOI past the Info string bound", data: paper("/Subject ("+strings.Repeat("x", config.InfoStringMax)+" doi:"+testDOI+")", "", "", 10)},
 		// The outer string's bound cuts the inner one's DOI after "10.1".
 		{name: "Info key inside an unclosed string is the string's",
-			data: paper("/doi (("+strings.Repeat("x", maxInfoString-len("(/doi(10.1")-1)+"/doi("+testDOI+")", "", "", 10)},
+			data: paper("/doi (("+strings.Repeat("x", config.InfoStringMax-len("(/doi(10.1")-1)+"/doi("+testDOI+")", "", "", 10)},
 		{name: "a prefix inside a number", data: paper("/Subject (210.1016/j.test.2024.e1)", "", "", 10)},
 		{name: "a prefix after a letter", data: paper(docXMP("x10.1016/j.test.2024.e1"), "", "", 10)},
 

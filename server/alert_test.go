@@ -22,7 +22,7 @@ func newTestAlerter(t *testing.T, send func(alertPayload) error, clock *time.Tim
 		addr:   "smtp.example.org:25",
 		logger: discardLogger(),
 		send:   send,
-		queue:  make(chan alertPayload, alertQueueSize),
+		queue:  make(chan alertPayload, config.AlertQueue),
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
 	}
@@ -192,7 +192,7 @@ func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 	expectNoAlert(t, a, got)
 
 	// Past the window the next fault delivers again and reports the tally.
-	now = now.Add(alertCooldownWindow)
+	now = now.Add(config.AlertCooldown)
 	a.Notify(unreadable("REQ-4"))
 	second := receiveAlert(t, got)
 	if second.RequestID != "REQ-4" {
@@ -204,7 +204,7 @@ func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 
 	// The counter is read AND reset at gate-pass time: the delivery after the
 	// following window must not re-report the same two.
-	now = now.Add(alertCooldownWindow)
+	now = now.Add(config.AlertCooldown)
 	a.Notify(unreadable("REQ-5"))
 	third := receiveAlert(t, got)
 	if third.Suppressed != 0 {

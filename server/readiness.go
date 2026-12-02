@@ -12,15 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/sources"
 )
 
-// readinessTTL is how long a /ready probe result is cached. Load balancers
-// and Docker healthchecks poll /ready frequently; caching bounds the upstream
-// load (one CKAN round-trip + one stat per TTL) without making readiness stale.
-const readinessTTL = 5 * time.Second
-
-// readinessProbeTimeout caps a single CKAN reachability probe so a hung CKAN
-// cannot block the /ready handler past the cache refresh.
-const readinessProbeTimeout = 5 * time.Second
-
 // readinessChecker computes and caches the server's readiness: CKAN API
 // reachable AND the storage mount readable.
 type readinessChecker struct {
@@ -45,7 +36,7 @@ type readinessChecker struct {
 // handler: it probes the configured CKAN URL and storage mount.
 func newReadinessChecker(h *handler) *readinessChecker {
 	rc := &readinessChecker{
-		ttl: readinessTTL,
+		ttl: config.ReadinessTTL,
 		now: time.Now,
 	}
 	rc.probe = func(ctx context.Context) bool {
@@ -86,12 +77,12 @@ func (rc *readinessChecker) isReady() bool {
 }
 
 // probeCKAN reports whether the CKAN Action API is reachable (sources.Ping),
-// bounded by readinessProbeTimeout. No client (no CKAN URL) is not reachable.
+// bounded by config.ReadinessProbeTimeout. No client (no CKAN URL) is not reachable.
 func probeCKAN(ctx context.Context, c *sources.CKANClient) bool {
 	if c == nil {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, readinessProbeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, config.ReadinessProbeTimeout)
 	defer cancel()
 	return c.Ping(ctx)
 }

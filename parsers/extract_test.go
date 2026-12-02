@@ -107,7 +107,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 	"archive-pdf-time": func(t *testing.T) ackRun {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))})
 		u := newWalker(context.Background(), nil, archiveAt(path, "pdfs.zip"), WalkRequest{Limits: testMemberLimits})
-		u.pdfTime = MaxArchivePDFTime
+		u.pdfTime = config.ArchivePDFTime
 		drainMembers(u)
 		return ackRun{skips: u.skips}
 	},
@@ -195,7 +195,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		warm := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
 		require.Contains(t, drainMembers(warm), "slow.pdf")
 		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
-		u.pdfTime = MaxArchivePDFTime - time.Nanosecond
+		u.pdfTime = config.ArchivePDFTime - time.Nanosecond
 		drainMembers(u)
 		return ackRun{skips: u.skips}
 	},

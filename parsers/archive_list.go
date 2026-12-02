@@ -41,7 +41,7 @@ func listZip(filePath string, archiveDisplayName string, maxMembers int, junk *j
 	// The end record first: archive/zip reads the whole central directory,
 	// O(entries) in memory, before len(reader.File) is known.
 	if n, dirBytes, ok := zipDeclaredEntries(f, info.Size()); ok {
-		if dirBytes > MaxZipDirectory {
+		if dirBytes > config.ZipDirectoryMax {
 			return nil, model.ReasonZipDirectory, nil
 		}
 		if junk == nil && (maxMembers < 0 || n > uint64(maxMembers)) {
@@ -70,11 +70,6 @@ func listZip(filePath string, archiveDisplayName string, maxMembers int, junk *j
 	return fileList, 0, nil
 
 }
-
-// MaxZipDirectory is the largest zip central directory, in bytes, whose member
-// list pc reads: archive/zip holds every entry of it in memory, and a zip of
-// empty entries packs about 1.4 million into 64 MiB.
-const MaxZipDirectory = 64 << 20
 
 // zipDeclaredEntries reads a zip's total entry count from its end of central
 // directory record, or from the zip64 one it points to, without reading the
@@ -184,7 +179,7 @@ func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUn
 	tarGzStreamOpens.Add(1)
 
 	unpacked := &unpackCount{limit: maxUnpacked}
-	tarReader := tar.NewReader(&countingReader{r: gzipReader, count: unpacked, slack: headerSlack})
+	tarReader := tar.NewReader(&countingReader{r: gzipReader, count: unpacked, slack: config.HeaderSlack})
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	var fileList []model.File
 	for {
@@ -199,7 +194,7 @@ func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUn
 			return nil, 0, err
 		}
 		// Stop before decompressing a member body that would pass the limit;
-		// headers and padding count but stop the list only past headerSlack.
+		// headers and padding count but stop the list only past config.HeaderSlack.
 		// A header-only entry may carry a negative size: it unpacks nothing.
 		if !unpacked.fits(uint64(max(header.Size, 0))) {
 			return nil, model.ReasonUnpackLimit, nil
