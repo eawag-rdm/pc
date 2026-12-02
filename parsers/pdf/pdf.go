@@ -29,8 +29,8 @@ type Limits struct {
 // both boundaries (offset 1024 parses, 1025 does not).
 var magic = []byte("%PDF")
 
-// HasMagic reports whether b holds the PDF magic.
-func HasMagic(b []byte) bool { return bytes.Contains(b, magic) }
+// HasMagic reports whether the first MagicWindow bytes of b hold the PDF magic.
+func HasMagic(b []byte) bool { return bytes.Contains(b[:min(len(b), MagicWindow)], magic) }
 
 const MagicWindow = 1028
 

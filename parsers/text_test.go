@@ -25,6 +25,7 @@ func TestMembersAndFilesAreTextAlike(t *testing.T) {
 		{"empty", nil, true},
 		{"mostly.dat", append(bytes.Repeat([]byte("a"), 95), bytes.Repeat([]byte{0x01}, 5)...), true},
 		{"less.dat", append(bytes.Repeat([]byte("a"), 94), bytes.Repeat([]byte{0x01}, 6)...), false},
+		{"late-nul.dat", append(bytes.Repeat([]byte("a"), 8000), 0), false},
 	}
 	w := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), WalkRequest{Limits: testLimits(1 << 20)})
 	for _, tt := range tests {

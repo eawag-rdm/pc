@@ -39,10 +39,9 @@ const (
 	// StreamOverlap is the tail of one chunk carried into the next (bytes), so a
 	// keyword across the chunk border is found; a longer keyword may be missed there.
 	StreamOverlap = 2 << 10
-	// TextSniff is how much of a top-level file the text-or-binary test reads (bytes).
+	// TextSniff is how much of a file or archive member the text-or-binary test
+	// reads (bytes).
 	TextSniff = 8 << 10
-	// MemberSniff is how much of an archive member the text-or-binary test reads (bytes).
-	MemberSniff = 512
 	// PrintablePercent is the share of printable bytes (percent) that makes a
 	// sniffed sample text; bytes of 0x80 and up count, so UTF-8 passes.
 	PrintablePercent = 95

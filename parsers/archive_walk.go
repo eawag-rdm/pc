@@ -157,7 +157,7 @@ type walker struct {
 	// sniff is per-member scratch for content-type detection; sniffLen is how
 	// much of it the last sniff filled, so those bytes are reused instead of
 	// re-read.
-	sniff    [config.MemberSniff]byte
+	sniff    [config.TextSniff]byte
 	sniffLen int
 }
 
@@ -704,7 +704,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		return
 	}
 
-	prefix := make([]byte, min(declared, pdf.MagicWindow))
+	prefix := make([]byte, min(declared, config.TextSniff)) // consumed is at most TextSniff
 	copy(prefix, consumed)
 	if int64(len(consumed)) < int64(len(prefix)) {
 		pn, err := io.ReadFull(r, prefix[len(consumed):])
@@ -732,7 +732,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if !pdf.HasMagic(prefix) {
 		// Misnamed member without the PDF magic: its first bytes decide by the
 		// text rule, as for any member whose name is no text one.
-		if !isTextSample(prefix[:min(len(prefix), len(w.sniff))]) {
+		if !isTextSample(prefix) {
 			w.skipMember(model.ReasonBinary, name, declared, 0) // without decompressing the rest
 			return
 		}
@@ -841,7 +841,7 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 }
 
 // sniffThenRead classifies member name by the rule top-level files follow
-// (IsText), on its name and first config.MemberSniff bytes; a sample holding the PDF magic is
+// (IsText), on its name and first config.TextSniff bytes; a sample holding the PDF magic is
 // a PDF.
 func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isText bool, content []byte, overrun bool, err error) {
 	n, err := io.ReadFull(rc, w.sniff[:])

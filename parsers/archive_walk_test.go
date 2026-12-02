@@ -383,7 +383,7 @@ type sniffTrapReader struct {
 
 func (r *sniffTrapReader) Read(p []byte) (int, error) {
 	if r.pos >= len(r.data) {
-		r.t.Fatal("sniffThenRead read past the 512-byte sample on a binary member")
+		r.t.Fatal("sniffThenRead read past the sample on a binary member")
 	}
 	n := copy(p, r.data[r.pos:])
 	r.pos += n
@@ -395,7 +395,7 @@ func TestSniffThenRead(t *testing.T) {
 	text := func(n int) string { return strings.Repeat("a", n) }
 
 	t.Run("binary aborts after sample", func(t *testing.T) {
-		r := &sniffTrapReader{t: t, data: make([]byte, 512)}
+		r := &sniffTrapReader{t: t, data: make([]byte, config.TextSniff)}
 		isText, content, overrun, err := it.sniffThenRead(r, "m", 1<<20)
 		assert.NoError(t, err)
 		assert.False(t, isText)
@@ -466,11 +466,12 @@ func TestSevenZipUnpackLimit(t *testing.T) {
 
 	// The unread rest of a binary member read only for its sniff counts
 	// when the next member of its folder is opened.
-	bin := namedText{"bin.dat", strings.Repeat("\x00", 1200)}
-	names, skips, used = walk(sevenZipSolid(t, []namedText{members[0], bin, members[2]}), "a.7z", 1<<20)
-	assert.Equal(t, []string{"a.txt", "c.txt"}, names)
-	assert.Equal(t, []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "bin.dat", Size: 1200}}, skips)
-	assert.Equal(t, int64(1400), used, "sniffed 512, the other 688 when c.txt is opened")
+	bin := namedText{"bin.dat", strings.Repeat("\x00", config.TextSniff+688)}
+	w := newWalker(context.Background(), nil, archiveAt(sevenZipSolid(t, []namedText{members[0], bin, members[2]}), "a.7z"),
+		WalkRequest{Limits: config.Limits{MaxFileSize: 1 << 20, MaxUnpackedSize: 1 << 20, MaxArchiveMemberCount: 1000}})
+	assert.Equal(t, []string{"a.txt", "c.txt"}, memberNames(w.drain(nil)))
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "bin.dat", Size: int64(len(bin.text))}}, w.skips)
+	assert.Equal(t, int64(200+len(bin.text)), w.unpacked.used, "sniffed 8 KiB, the other 688 when c.txt is opened")
 
 	// A compressed (LZMA2) 7z: one member, the limit one byte short of it.
 	names, skips, _ = walk(lzma2Archive(t), "a.7z", int64(len(sevenZipText))-1)
@@ -502,11 +503,11 @@ func TestWholeMemberTurnedAwayBeforeRead(t *testing.T) {
 	plain := testkit.Member{"plain.txt", strings.Repeat("p", 100)}
 	for name, data := range map[string][]byte{
 		"a.xlsx": testkit.XLSX(t, zip.Deflate, "", []string{strings.Repeat(`<row/>`, 2000)}, 1),
-		"a.pdf":  testkit.PDF(strings.Repeat("x", 3000)),
+		"a.pdf":  testkit.PDF(strings.Repeat("x", 10000)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if name == "a.pdf" {
-				require.Greater(t, len(data), pdf.MagicWindow, "larger than the prefix read before the rest")
+				require.Greater(t, len(data), config.TextSniff, "larger than the prefix read before the rest")
 			}
 			path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), plain, testkit.Member{name, string(data)})
 			lim := testMemberLimits
@@ -686,7 +687,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	pdfHead := append([]byte("%PDF-1.4\n"), text(2*pdf.MagicWindow)...)
+	pdfHead := append([]byte("%PDF-1.4\n"), text(2*config.TextSniff)...)
 	// Valid documents with a wrong CRC32: only reading to EOF reveals it.
 	readFixture := func(name string) []byte {
 		data, err := os.ReadFile(filepath.Join("../testdata", name))
@@ -703,16 +704,16 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 			_, err = w.Write(text(100))
 			require.NoError(t, err)
 		},
-		badCRC("crc-after-sniff.txt", text(2000)),
+		badCRC("crc-after-sniff.txt", text(2*config.TextSniff)),
 		badCRC("crc-in-sniff.txt", text(100)),
 		corrupt("sheet.xlsx", nil, 4096),
 		corrupt("prefix.pdf", nil, 4096),
-		corrupt("rest.pdf", pdfHead, 8192),
-		corrupt("misnamed.pdf", text(2*pdf.MagicWindow), 8192),
+		corrupt("rest.pdf", pdfHead, 4*config.TextSniff),
+		corrupt("misnamed.pdf", text(2*config.TextSniff), 4*config.TextSniff),
 		badCRC("crc.xlsx", readFixture("test.xlsx")),
 		badCRC("crc.docx", readFixture("test.docx")),
 		badCRC("crc.pdf", smallPDF),
-		badCRC("crc-misnamed.pdf", text(2*pdf.MagicWindow)),
+		badCRC("crc-misnamed.pdf", text(2*config.TextSniff)),
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)

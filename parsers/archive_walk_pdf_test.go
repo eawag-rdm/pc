@@ -224,15 +224,18 @@ func TestPDFMemberImageOnlyNotYielded(t *testing.T) {
 func TestContentRoutedPDFMemberScanned(t *testing.T) {
 	// The extension is the attacker's to choose: a genuine PDF named
 	// without .pdf must still be extracted, not dropped as binary.
-	pdf := testkit.PDF("secret token in a renamed pdf")
+	pdf := testkit.PDF(strings.Repeat("filler ", 3000), "secret token in a renamed pdf")
+	require.Greater(t, len(pdf), config.TextSniff, "bytes past the sniff must reach the reader")
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
 		{"attachment", string(pdf)},
 		{"report.pdf ", string(pdf)}, // trailing space: extractors normalize it away
 	}...)
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
 	got := drainMembers(u)
-	assert.Contains(t, string(got["attachment"]), "secret token")
-	assert.Contains(t, string(got["report.pdf "]), "secret token")
+	for _, name := range []string{"attachment", "report.pdf "} {
+		assert.Equal(t, 3000, strings.Count(string(got[name]), "filler"), name)
+		assert.Contains(t, string(got[name]), "secret token", name)
+	}
 }
 
 // TestIteratorExtracted pins what Extracted tells the caller: true for text pc extracted from
@@ -244,16 +247,18 @@ func TestIteratorExtracted(t *testing.T) {
 		{"doc.pdf", string(pdf)},
 		{"attachment", string(pdf)},
 		{"notes.pdf", "plain text misnamed pdf\n"},
+		{"magic-late.pdf", strings.Repeat("filler line\n", 200) + "see %PDF-1.4 spec\n" + strings.Repeat("filler line\n", 50)},
 		{"fake.docx", "plain text misnamed docx\n"},
 		{"plain.txt", "plain text\n"},
 		{"real.docx", string(docx)}}...)
-	want := map[string]bool{"doc.pdf": true, "attachment": true, "notes.pdf": false, "fake.docx": false, "plain.txt": false, "real.docx": true}
+	want := map[string]bool{"doc.pdf": true, "attachment": true, "notes.pdf": false, "magic-late.pdf": false, "fake.docx": false, "plain.txt": false, "real.docx": true}
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
 	got := map[string]bool{}
 	for _, m := range u.drain(nil) {
 		got[m.Name] = m.Extracted
 	}
 	assert.Equal(t, want, got)
+	assert.Empty(t, u.skips)
 }
 
 func TestContentRoutedNonPDFSkippedAsBinary(t *testing.T) {
