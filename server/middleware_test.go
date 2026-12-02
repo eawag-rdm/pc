@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/eawag-rdm/pc/config"
 )
@@ -188,18 +189,6 @@ func TestAccessLog_NeverLogsToken(t *testing.T) {
 			t.Errorf("access log missing %q; got %s", want, out)
 		}
 	}
-}
-
-// syncWriter serializes concurrent writes to the underlying buffer for tests.
-type syncWriter struct {
-	w  *bytes.Buffer
-	mu *sync.Mutex
-}
-
-func (s *syncWriter) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.w.Write(p)
 }
 
 // corsHandler builds a handler whose CORS allow-list contains origin.
@@ -687,5 +676,186 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 		if called, code := do("198.51.100.9:1111"); called || code != http.StatusForbidden {
 			t.Errorf("unlisted peer without a limiter: called = %v, status = %d, want false and 403", called, code)
 		}
+	})
+}
+
+// TestRecover_PanicFiresExactlyOneAlert pins that a panic recovered by recoverPanics fires
+// exactly one internal_error alert: a second direct Notify would double-send.
+func TestRecover_PanicFiresExactlyOneAlert(t *testing.T) {
+	a, got := newRecordingAlerter(t, nil)
+
+	h := &handler{logger: discardLogger(), contactMsg: config.DefaultServerContactMessage, alerter: a}
+
+	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("kaboom")
+	})
+	// Production chain order: recoverPanics wraps requestContext (which generates the id
+	// and also stashes the alerter for the non-panic path).
+	chain := h.recoverPanics(h.requestContext(boom))
+
+	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
+	rr := httptest.NewRecorder()
+	chain.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 after recovered panic, got %d", rr.Code)
+	}
+	expectOneAlert(t, a, got, codeInternalError)
+}
+
+// TestAccessLog_RecordsPackageID wraps the REAL analyze handler with
+// accessLog (as the server does) and asserts the emitted access record
+// carries a non-empty package_id.
+func TestAccessLog_RecordsPackageID(t *testing.T) {
+	ckan := fakeCKAN(t, nil, nil)
+	defer ckan.Close()
+
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
+	handler := testHandler(ckanPCConfig(ckan.URL), logger)
+
+	body := bytes.NewBufferString(`{"package_id": "log-me-pkg"}`)
+	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
+	req = withRequestContext(req, "REQ-ACCESSLOG", config.DefaultServerContactMessage)
+	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
+
+	rr := httptest.NewRecorder()
+	// accessLog wraps the real handler - exactly the production layering.
+	handler.accessLog(http.HandlerFunc(handler.analyze)).ServeHTTP(rr, req)
+
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+
+	if out == "" {
+		t.Fatal("expected an access log record, got none")
+	}
+	if !strings.Contains(out, `"package_id":"log-me-pkg"`) {
+		t.Errorf("access record missing non-empty package_id; got %s", out)
+	}
+}
+
+// TestConcurrency_ServiceBusyNoQueueing exercises the single serialization
+// gate (concurrency = 1) and its bounded busy-wait:
+func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
+	// Sub-case (a): the waiter proceeds once the holder releases within the
+	// busy-wait grace period.
+	t.Run("ProceedsIfSlotFreesWithinGrace", func(t *testing.T) {
+		srv := &config.ServerConfig{MaxTrackedRateKeys: 100}
+		h, _, _ := rateTestHandler(t, srv)
+		h.analysisBusyWait = time.Second // generous grace for the holder to finish
+
+		release := make(chan struct{})
+		entered := make(chan struct{}, 1)
+		inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			entered <- struct{}{}
+			<-release // hold the single slot until the test releases it
+			w.WriteHeader(http.StatusOK)
+		})
+		mw := inAnalysisSlot(h, inner)
+
+		// Occupy the single slot with a blocked holder.
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-HOLD", config.DefaultServerContactMessage)
+			mw.ServeHTTP(httptest.NewRecorder(), req)
+		}()
+		<-entered // holder is inside the handler, owns the slot
+
+		// A second request arrives while busy; it must WAIT, not reject.
+		rr := httptest.NewRecorder()
+		waiterDone := make(chan struct{})
+		go func() {
+			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-WAIT", config.DefaultServerContactMessage)
+			mw.ServeHTTP(rr, req)
+			close(waiterDone)
+		}()
+
+		// Prove the waiter is genuinely blocked in the gate before freeing the
+		// slot.
+		select {
+		case <-waiterDone:
+			t.Fatal("waiter returned before the slot was freed (it must WAIT in the gate, not reject)")
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		// Free the slot well within the busy-wait window; the waiter should now
+		// acquire it and run the inner handler to a 200.
+		close(release)
+		select {
+		case <-waiterDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("waiter never completed after the slot freed")
+		}
+		if rr.Code != http.StatusOK {
+			t.Errorf("waiter status = %d, want 200 (should proceed once slot freed)", rr.Code)
+		}
+		wg.Wait()
+	})
+
+	// Sub-case (b): the waiter is still blocked after the busy-wait window and
+	// must get the busy response. The status and code are asserted
+	// UNCONDITIONALLY (not gated behind a successful decode).
+	t.Run("RejectsAfterGraceWithBusyEnvelope", func(t *testing.T) {
+		srv := &config.ServerConfig{MaxTrackedRateKeys: 100}
+		h, _, _ := rateTestHandler(t, srv)
+		h.analysisBusyWait = 50 * time.Millisecond // short grace so the test is fast
+
+		release := make(chan struct{})
+		entered := make(chan struct{}, 1)
+		inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			entered <- struct{}{}
+			<-release // hold the single slot past the busy-wait window
+			w.WriteHeader(http.StatusOK)
+		})
+		mw := inAnalysisSlot(h, inner)
+
+		// Occupy the single slot and keep it occupied past the grace period.
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-HOLD", config.DefaultServerContactMessage)
+			mw.ServeHTTP(httptest.NewRecorder(), req)
+		}()
+		<-entered
+
+		// The second request waits out the busy-wait window and is rejected.
+		req := withRequestContext(httptest.NewRequest("POST", "/api/v1/analyze", nil), "REQ-BUSY", config.DefaultServerContactMessage)
+		rr := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			mw.ServeHTTP(rr, req)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			close(release)
+			wg.Wait()
+			t.Fatal("busy request never returned (gate did not time out)")
+		}
+
+		// Assert the busy response UNCONDITIONALLY.
+		if rr.Code != http.StatusServiceUnavailable {
+			t.Errorf("busy request: status %d, want 503", rr.Code)
+		}
+		if ra := rr.Header().Get("Retry-After"); ra == "" {
+			t.Error("busy request: missing Retry-After header on 503")
+		}
+		var resp errorResponse
+		if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode busy envelope: %v", err)
+		}
+		if resp.Error.Code != codeServiceBusy {
+			t.Errorf("code = %q, want %q", resp.Error.Code, codeServiceBusy)
+		}
+
+		// Release the holder.
+		close(release)
+		wg.Wait()
 	})
 }

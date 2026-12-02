@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -18,104 +17,8 @@ import (
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers/pdf"
-	"github.com/eawag-rdm/pc/sources"
 	"github.com/eawag-rdm/pc/testkit"
 )
-
-// TestMain hands over to the PDF worker loop when the binary was re-executed as a worker.
-// Without the handover the pool refuses to start workers, so a PDF added later would be
-// acknowledged as an unavailable engine while the suite stayed green.
-func TestMain(m *testing.M) {
-	pdf.RunWorker()
-	os.Exit(m.Run())
-}
-
-// testPlan compiles the rule plan newHandler requires, the way server.New
-// does at boot. A handler test that never analyses still needs one: a nil
-// plan would dispatch nothing and report every package clean.
-func testPlan(pcConfig *config.Config) *checks.Plan {
-	cfg := config.Config{}
-	if pcConfig != nil {
-		cfg = *pcConfig
-	}
-	if cfg.General == nil {
-		cfg.General = &config.GeneralConfig{}
-	}
-	// Compile refuses a config silent about the anchored checks; declare a rule
-	// for the missing ones, without touching a caller's own rules.
-	declared := func(name string) bool {
-		for _, rule := range cfg.Rules {
-			if rule.Check == name {
-				return true
-			}
-		}
-		return false
-	}
-	rules := append([]config.RuleSpec(nil), cfg.Rules...)
-	for _, name := range checks.AnchoredChecks() {
-		if !declared(name) {
-			rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: true})
-		}
-	}
-	cfg.Rules = rules
-	plan, err := checks.Compile(&cfg, checks.NewRegistry())
-	if err != nil {
-		panic("server test plan: " + err.Error())
-	}
-	return plan
-}
-
-// testHandler builds the handler for pcConfig with testPlan(pcConfig).
-func testHandler(pcConfig *config.Config, logger *slog.Logger) *handler {
-	return testHandlerWithPlan(pcConfig, logger, testPlan(pcConfig))
-}
-
-// testHandlerWithPlan builds the handler for pcConfig and plan, with the CKAN client server.New
-// builds for a CKAN config. Missing [server] settings get unlimited rate budgets and client IP
-// logging, and zero timeouts get the parser's defaults.
-func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan) *handler {
-	if pcConfig.Server == nil {
-		pcConfig.Server = &config.ServerConfig{LogClientIP: true, MaxTrackedRateKeys: 10000}
-	}
-	s := pcConfig.Server
-	if s.AnalysisBusyWaitSeconds == 0 {
-		s.AnalysisBusyWaitSeconds = 2
-	}
-	if s.RequestTimeoutSeconds == 0 {
-		s.RequestTimeoutSeconds = 300
-	}
-	if s.CKANRequestTimeoutSeconds == 0 {
-		s.CKANRequestTimeoutSeconds = 10
-	}
-	var ckan *sources.CKANClient
-	if pcConfig.CKAN != nil && pcConfig.CKAN.URL != "" {
-		var err error
-		if ckan, err = sources.NewCKANClient(pcConfig.CKAN); err != nil {
-			panic("server test client: " + err.Error())
-		}
-	}
-	h, err := newHandler(pcConfig, logger, plan, ckan)
-	if err != nil {
-		panic("server test handler: " + err.Error())
-	}
-	return h
-}
-
-// discardLogger returns a slog logger that throws away output, for tests that
-// don't inspect the access log.
-func discardLogger() *slog.Logger {
-	return slog.New(slog.NewJSONHandler(io.Discard, nil))
-}
-
-// withRequestContext wires the request_id and contact suffix into the request
-// context the way requestContext middleware does, so handler-level tests see a
-// populated request_id and contact.
-func withRequestContext(req *http.Request, requestID, contact string) *http.Request {
-	ctx := context.WithValue(req.Context(), requestIDKey, requestID)
-	ctx = context.WithValue(ctx, contactKey, contact)
-	return req.WithContext(ctx)
-}
 
 func TestHandler_Health(t *testing.T) {
 	handler := testHandler(&config.Config{}, discardLogger())
@@ -140,16 +43,6 @@ func TestHandler_Health(t *testing.T) {
 	if response.Timestamp == "" {
 		t.Error("Expected non-empty timestamp")
 	}
-}
-
-// decodeEnvelope decodes the standard error envelope.
-func decodeEnvelope(t *testing.T, rr *httptest.ResponseRecorder) errorResponse {
-	t.Helper()
-	var resp errorResponse
-	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
-		t.Fatalf("Failed to decode envelope: %v", err)
-	}
-	return resp
 }
 
 // TestHandler_Analyze_Rejects: a bad body is the client's fault (400); with no
@@ -177,84 +70,6 @@ func TestHandler_Analyze_Rejects(t *testing.T) {
 			}
 			if resp := decodeEnvelope(t, rr); resp.Error.Code != tc.code {
 				t.Errorf("Expected code %q, got %q", tc.code, resp.Error.Code)
-			}
-		})
-	}
-}
-
-// errorContract is the documented API contract (docs/content/docs/server.md,
-// "Error responses"): every code the server emits and its HTTP status, written
-// as literals so a renamed code or a changed status fails here.
-var errorContract = []struct {
-	code   string
-	status int
-}{
-	{"missing_package", 400}, {"invalid_package_name", 400}, {"invalid_request", 400},
-	{"invalid_token", 401}, {"token_required", 401},
-	{"access_denied", 403}, {"client_not_allowed", 403},
-	{"package_not_found", 404}, {"not_found", 404},
-	{"method_not_allowed", 405},
-	{"malformed_resource", 422},
-	{"rate_limited", 429},
-	{"resource_unreadable", 500}, {"internal_error", 500},
-	{"ckan_unavailable", 502},
-	{"service_busy", 503}, {"service_not_ready", 503}, {"server_restarting", 503},
-	{"analysis_timeout", 504},
-}
-
-// TestErrorCatalogue_StatusAndMessage pins that every documented code renders its documented
-// status and message, that the catalogue has no undocumented code, and that body request_id equals the header.
-func TestErrorCatalogue_StatusAndMessage(t *testing.T) {
-	const contact = "Custom contact suffix."
-
-	if len(errorCatalogue) != len(errorContract) {
-		t.Errorf("errorCatalogue has %d codes, the documented contract %d", len(errorCatalogue), len(errorContract))
-	}
-	for _, c := range errorContract {
-		code := c.code
-		t.Run(code, func(t *testing.T) {
-			entry, ok := errorCatalogue[code]
-			if !ok {
-				t.Fatalf("documented code %q has no catalogue entry", code)
-			}
-			req := httptest.NewRequest("GET", "/", nil)
-			req = withRequestContext(req, "REQ-"+code, contact)
-			rr := httptest.NewRecorder()
-
-			writeError(rr, req, code)
-
-			if rr.Code != c.status {
-				t.Errorf("code %q: expected status %d, got %d", code, c.status, rr.Code)
-			}
-
-			resp := decodeEnvelope(t, rr)
-			if resp.Error.Code != code {
-				t.Errorf("expected code %q, got %q", code, resp.Error.Code)
-			}
-
-			if code == codeInternalError {
-				if resp.Error.Contact != "" {
-					t.Errorf("internal_error must omit contact, got %q", resp.Error.Contact)
-				}
-				if !strings.Contains(resp.Error.Message, "REQ-"+code) {
-					t.Errorf("internal_error message must cite request_id, got %q", resp.Error.Message)
-				}
-			} else {
-				if resp.Error.Message != entry.Message {
-					t.Errorf("code %q: expected message %q, got %q", code, entry.Message, resp.Error.Message)
-				}
-				if resp.Error.Contact != contact {
-					t.Errorf("code %q: expected contact %q, got %q", code, contact, resp.Error.Contact)
-				}
-			}
-
-			// Body request_id must equal the X-Request-Id header.
-			header := rr.Header().Get("X-Request-Id")
-			if header != "REQ-"+code {
-				t.Errorf("X-Request-Id header = %q, want %q", header, "REQ-"+code)
-			}
-			if resp.Error.RequestID != header {
-				t.Errorf("body request_id %q != X-Request-Id %q", resp.Error.RequestID, header)
 			}
 		})
 	}
@@ -288,43 +103,6 @@ func (c *ckanCalls) count(action string) int {
 // isPackageSearch reports whether r asks for the freshness probe's action.
 func isPackageSearch(r *http.Request) bool {
 	return strings.HasSuffix(r.URL.Path, "/package_search")
-}
-
-// fakeCKAN returns an httptest server that answers package_show with a
-// package containing only external-link resources (no uploads).
-func fakeCKAN(t *testing.T, mu *sync.Mutex, seen map[string]string) *httptest.Server {
-	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Query().Get("id")
-		if mu != nil && seen != nil {
-			mu.Lock()
-			seen[id] = r.Header.Get("Authorization")
-			mu.Unlock()
-		}
-		w.Header().Set("Content-Type", "application/json")
-		// success:true with one external-link resource (url_type != "upload"),
-		// so no local files are collected.
-		io.WriteString(w, `{"success":true,"result":{"resources":[`+
-			`{"url_type":"link","url":"https://example.org/external.csv","name":"external.csv","size":10}`+
-			`]}}`)
-	}))
-}
-
-func ckanPCConfig(ckanURL string) *config.Config {
-	return &config.Config{
-		General: &config.GeneralConfig{
-			MaxFileSize:     20 * 1024 * 1024,
-			MaxUnpackedSize: 100 * 1024 * 1024,
-		},
-		Server: &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true},
-		Rules: []config.RuleSpec{{
-			Name: "HasReadme", Check: "HasReadme", Enabled: true,
-			Params: []map[string]interface{}{
-				{"readme_names": []string{"readme.md", "readme.txt"}},
-			},
-		}},
-		CKAN: &config.CKANConfig{URL: ckanURL, StoragePath: "/tmp/ckan-test-storage"},
-	}
 }
 
 // TestHandler_Analyze_NoUploadResources_OK asserts that a package which
@@ -497,39 +275,6 @@ func TestHandler_Analyze_NoToken_PublicPath(t *testing.T) {
 	defer mu.Unlock()
 	if got, ok := seen["public-pkg"]; !ok || got != "" {
 		t.Errorf("expected empty Authorization forwarded to CKAN, ok=%v got=%q", ok, got)
-	}
-}
-
-// TestAccessLog_RecordsPackageID wraps the REAL analyze handler with
-// accessLog (as the server does) and asserts the emitted access record
-// carries a non-empty package_id.
-func TestAccessLog_RecordsPackageID(t *testing.T) {
-	ckan := fakeCKAN(t, nil, nil)
-	defer ckan.Close()
-
-	var buf bytes.Buffer
-	var mu sync.Mutex
-	logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
-	handler := testHandler(ckanPCConfig(ckan.URL), logger)
-
-	body := bytes.NewBufferString(`{"package_id": "log-me-pkg"}`)
-	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-ACCESSLOG", config.DefaultServerContactMessage)
-	req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
-
-	rr := httptest.NewRecorder()
-	// accessLog wraps the real handler - exactly the production layering.
-	handler.accessLog(http.HandlerFunc(handler.analyze)).ServeHTTP(rr, req)
-
-	mu.Lock()
-	out := buf.String()
-	mu.Unlock()
-
-	if out == "" {
-		t.Fatal("expected an access log record, got none")
-	}
-	if !strings.Contains(out, `"package_id":"log-me-pkg"`) {
-		t.Errorf("access record missing non-empty package_id; got %s", out)
 	}
 }
 
@@ -1142,21 +887,6 @@ func analyzeWithToken(handler *handler, packageID, token string) *httptest.Respo
 	rr := httptest.NewRecorder()
 	handler.analyze(rr, newAnalyzeRequest(packageID, token))
 	return rr
-}
-
-func newAnalyzeRequest(packageID, token string) *http.Request {
-	body := bytes.NewBufferString(`{"package_id":` + mustJSON(packageID) + `}`)
-	req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-	req = withRequestContext(req, "REQ-"+packageID, config.DefaultServerContactMessage)
-	if token != "" {
-		req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, token))
-	}
-	return req
-}
-
-func mustJSON(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
 }
 
 // TestHandler_Analyze_ValidPackageNames asserts valid CKAN names and
@@ -1942,5 +1672,217 @@ func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 	want := []string{"|a/notes.txt", "|data.zip", "data.zip|other.txt"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("acknowledgements = %q, want %q", got, want)
+	}
+}
+
+// TestHandler_Analyze_CacheHitSkipsTheSlot pins that a cache hit is answered
+// while an analysis holds the single analysis slot, and that a request the
+// cache cannot answer still waits for the slot.
+func TestHandler_Analyze_CacheHitSkipsTheSlot(t *testing.T) {
+	h, _ := contractHandler(t, true)
+	cache, err := newResultCache(t.TempDir(), 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cache = cache
+	h.sem = make(chan struct{}, 1)
+	h.analysisBusyWait = 20 * time.Millisecond
+
+	do := func() *httptest.ResponseRecorder { return analyzeWithToken(h, "golden-pkg", "tok") }
+	if rr := do(); rr.Code != http.StatusOK || rr.Header().Get("X-PC-Cache") != "miss" {
+		t.Fatalf("first request: status %d, X-PC-Cache %q, want 200 miss", rr.Code, rr.Header().Get("X-PC-Cache"))
+	}
+
+	h.sem <- struct{}{} // an analysis holds the slot
+	defer func() { <-h.sem }()
+	if rr := do(); rr.Code != http.StatusOK || rr.Header().Get("X-PC-Cache") != "hit" {
+		t.Errorf("cache hit while the slot is held: status %d, X-PC-Cache %q, want 200 hit", rr.Code, rr.Header().Get("X-PC-Cache"))
+	}
+	h.cache = nil
+	if rr := do(); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("request the cache cannot answer while the slot is held: status %d, want 503", rr.Code)
+	}
+}
+
+// slotTestHandler is the contract handler with its single analysis slot and
+// its lifecycle log captured.
+func slotTestHandler(t *testing.T) (h *handler, logged func() string) {
+	t.Helper()
+	h, _ = contractHandler(t, false)
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	h.logger = slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
+	h.sem = make(chan struct{}, 1)
+	return h, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.String()
+	}
+}
+
+// analyzeVia sends one analyze request with body through mw.
+func analyzeVia(mw http.Handler, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(body))
+	req = withRequestContext(req, "REQ-SLOT", config.DefaultServerContactMessage)
+	rr := httptest.NewRecorder()
+	mw.ServeHTTP(rr, req)
+	return rr
+}
+
+// TestHandler_Analyze_BusyLogsNoStart: a request the analysis slot turns away
+// ran nothing, so it logs no analysis_start; the same request served once the
+// slot is free does.
+func TestHandler_Analyze_BusyLogsNoStart(t *testing.T) {
+	h, logged := slotTestHandler(t)
+	h.analysisBusyWait = 20 * time.Millisecond
+	mw := http.HandlerFunc(h.analyze)
+
+	h.sem <- struct{}{} // an analysis holds the slot
+	if rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`); rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("busy request: status %d, want 503", rr.Code)
+	}
+	if strings.Contains(logged(), `"analysis_start"`) {
+		t.Errorf("a busy 503 logged analysis_start:\n%s", logged())
+	}
+	<-h.sem
+	if rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`); rr.Code != http.StatusOK {
+		t.Fatalf("request with the slot free: status %d, want 200", rr.Code)
+	}
+	if !strings.Contains(logged(), `"analysis_start"`) {
+		t.Errorf("a served request logged no analysis_start:\n%s", logged())
+	}
+}
+
+// TestHandler_Analyze_DeadlineDuringSlotWait pins that a request whose deadline falls while it
+// waits for the slot is turned away with 503 service_busy and Retry-After, and refunded.
+func TestHandler_Analyze_DeadlineDuringSlotWait(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
+	h, logged := slotTestHandler(t)
+	h.pcConfig.Server.RequestTimeoutSeconds = 1
+	h.analysisBusyWait = time.Minute
+	h.limiter = newRateLimiter(1, 1, 100)
+	mw := h.rateLimit(http.HandlerFunc(h.analyze))
+
+	h.sem <- struct{}{} // an analysis holds the slot past the deadline
+	freed := make(chan struct{})
+	time.AfterFunc(1500*time.Millisecond, func() { <-h.sem; close(freed) })
+
+	rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`)
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("deadline during the wait: status %d, want 503", rr.Code)
+	}
+	if got := decodeEnvelope(t, rr).Error.Code; got != codeServiceBusy {
+		t.Errorf("code %q, want %q", got, codeServiceBusy)
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Error("no Retry-After on the busy answer")
+	}
+	for _, event := range []string{`"analysis_start"`, `"analysis_cancelled"`, "CKAN"} {
+		if strings.Contains(logged(), event) {
+			t.Errorf("a request turned away at its deadline logged %s:\n%s", event, logged())
+		}
+	}
+
+	<-freed
+	if rr := analyzeVia(mw, `{"package_id":"golden-pkg"}`); rr.Code != http.StatusOK {
+		t.Errorf("request after the refunded one: status %d, want 200", rr.Code)
+	}
+}
+
+// TestHandler_Analyze_MalformedWhenBusy pins that a busy server still
+// validates first: a malformed request gets its 400, not 503.
+func TestHandler_Analyze_MalformedWhenBusy(t *testing.T) {
+	h, _ := slotTestHandler(t)
+	h.analysisBusyWait = 20 * time.Millisecond
+	h.sem <- struct{}{} // an analysis holds the slot
+	defer func() { <-h.sem }()
+	for _, body := range []string{`not json`, `{"package_id":"Not A Name!"}`} {
+		if rr := analyzeVia(http.HandlerFunc(h.analyze), body); rr.Code != http.StatusBadRequest {
+			t.Errorf("malformed request %s on a busy server: status %d, want 400", body, rr.Code)
+		}
+	}
+}
+
+// The server's response body: the report document, compact. Rewrite the
+// golden with `go test ./server -run TestServerBodyGolden -update`.
+
+// serverNotes name the known flaws where the server golden shows them.
+var serverNotes = []testkit.Note{
+	{After: `"files": [`, Contains: `"name": "results.csv"`,
+		Text: "two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1)."},
+}
+
+// fixturePaths is every File.Path the fixture hands the server: its files,
+// PDFs, message sources and diagnostic files.
+func fixturePaths(f testkit.Fixture) []string {
+	var paths []string
+	add := func(file model.File) { paths = append(paths, file.Path) }
+	for _, file := range f.Files {
+		add(file)
+	}
+	for _, file := range f.PDFs {
+		add(file)
+	}
+	for _, m := range f.Messages {
+		if file, ok := m.Source.(model.File); ok {
+			add(file)
+		}
+	}
+	for _, d := range f.Diagnostics {
+		if d.File != nil {
+			add(*d.File)
+		}
+	}
+	return paths
+}
+
+// TestServerBodyGolden pins the response body for the fixture, in its own
+// order, the timestamp masked. No path is absolute, errors and warnings are
+// empty, and each file a diagnostic named got one skip without a check unless
+// it has a note of its own.
+func TestServerBodyGolden(t *testing.T) {
+	handler, storage := contractHandler(t, false)
+	rr := analyzeWithToken(handler, "golden-pkg", "tok")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d, body %s", rr.Code, rr.Body.String())
+	}
+	// Anywhere in the body, texts included: no input path, no FileStore
+	// path, no resource id.
+	leaks := append(fixturePaths(testkit.Build()), storage, contractResourceID, "/scan/", "/store/", `"path":"/`, `"archive":"/`)
+	for _, leak := range leaks {
+		if bytes.Contains(rr.Body.Bytes(), []byte(leak)) {
+			t.Errorf("%q reached the response: %s", leak, rr.Body.String())
+		}
+	}
+	ordered, err := testkit.OrderedJSON(rr.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.Golden(t, "testdata/body.golden", string(ordered), serverNotes)
+}
+
+// TestServerCacheHitByteIdentical pins that a cache hit serves the very bytes
+// of the analysis that stored them: same request id, so the bodies must be
+// equal byte for byte, timestamp and array order included.
+func TestServerCacheHitByteIdentical(t *testing.T) {
+	handler, _ := contractHandler(t, true)
+	cache, err := newResultCache(t.TempDir(), 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.cache = cache
+
+	first := analyzeWithToken(handler, "golden-pkg", "tok")
+	second := analyzeWithToken(handler, "golden-pkg", "tok")
+	if first.Code != http.StatusOK || second.Code != http.StatusOK {
+		t.Fatalf("status %d then %d", first.Code, second.Code)
+	}
+	if got := second.Header().Get("X-PC-Cache"); got != "hit" {
+		t.Fatalf("second X-PC-Cache = %q, want hit", got)
+	}
+	if !bytes.Equal(first.Body.Bytes(), second.Body.Bytes()) {
+		t.Errorf("cache hit body differs from the stored analysis:\nfirst:  %s\nsecond: %s", first.Body.String(), second.Body.String())
 	}
 }
