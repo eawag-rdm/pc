@@ -321,7 +321,11 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 		item.file = int32(i)
 		in.add(item)
 	}
-	return model.CauseNotes(model.SecretsScan, in.files[i], rec.skips), true
+	skips := rec.skips
+	if len(rec.items) == 0 {
+		skips = unscanned(skips)
+	}
+	return model.CauseNotes(model.SecretsScan, in.files[i], skips), true
 }
 
 // addFile hands in.files[i] to the scanner where it is, by its absolute,

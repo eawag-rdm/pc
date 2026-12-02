@@ -1980,3 +1980,31 @@ func TestTextFileReservesFlat(t *testing.T) {
 		t.Errorf("a binary file reserves nothing: got %+v", msgs)
 	}
 }
+
+func TestArchiveStopBeforeAnyScanIsSkip(t *testing.T) {
+	big := testkit.Member{"big.txt", strings.Repeat("x", 200)}
+	const limit = "unpacked data larger than maxUnpackedSize (100 bytes)"
+	for i, tt := range []struct {
+		members           []testkit.Member
+		memberRules       []config.RuleSpec
+		kind              model.Kind
+		keywords, secrets string
+	}{
+		{[]testkit.Member{big}, nil, model.Skip, "Content scan skipped: " + limit + ".", "Secrets scan skipped: " + limit + "."},
+		{[]testkit.Member{{"a.txt", "small"}, big}, nil, model.Warning, "Content scan incomplete: " + limit + "; the remaining members were not scanned.", "Secrets scan incomplete: " + limit + "; the remaining members were not scanned."},
+		{[]testkit.Member{{"a.txt", "small"}, big}, []config.RuleSpec{testkit.MemberRule("data", []string{"data/"}, false), testkit.MemberRule("raw", []string{"raw/"}, true)},
+			model.Skip, "Content scan skipped: " + limit + ".", "Secrets scan incomplete: " + limit + "; the remaining members were not scanned."},
+	} {
+		p := testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), tt.members...)
+		cfg := batchConfig(tt.memberRules == nil, config.RuleSpec{Name: "one"})
+		cfg.Rules = append(cfg.Rules, tt.memberRules...)
+		cfg.General.MaxUnpackedSize = 100
+		run := runBatched(t, t.Context(), cfg, []model.File{model.NewFile(p, "", -1, "")}, 0, batchScanners(nil))
+		if len(run.keywords) != 1 || run.keywords[0].Kind != tt.kind || run.keywords[0].Content != tt.keywords {
+			t.Errorf("row %d: keyword notes %+v, want %q", i, run.keywords, tt.keywords)
+		}
+		if len(run.secrets) != 1 || !strings.HasPrefix(run.secrets[0], tt.secrets+" |") {
+			t.Errorf("row %d: secrets notes %q, want %q", i, run.secrets, tt.secrets)
+		}
+	}
+}

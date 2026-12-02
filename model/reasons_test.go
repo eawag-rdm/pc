@@ -20,6 +20,7 @@ func TestNoteTexts(t *testing.T) {
 		{ContentScan, Cause{Reason: ReasonCorrupt}, "Content scan skipped: the archive is corrupt or not a valid archive."},
 		{ContentScan, Cause{Reason: ReasonDamaged}, "Content scan incomplete: the archive is damaged; members after the damage were not scanned."},
 		{ContentScan, Cause{Reason: ReasonUnpackLimit, Limit: 2 << 30}, "Content scan incomplete: unpacked data larger than maxUnpackedSize (2 GiB); the remaining members were not scanned."},
+		{ContentScan, Cause{Reason: ReasonUnpackLimit, Limit: 2 << 30, Unscanned: true}, "Content scan skipped: unpacked data larger than maxUnpackedSize (2 GiB)."},
 		{NameChecks, Cause{Reason: ReasonMemberCount, Limit: 1000}, "Member-name checks skipped: more members than maxArchiveMemberCount (1000)."},
 		{ContentScan, Cause{Reason: ReasonMemberCountStop, Limit: 1000}, "Content scan incomplete: more members than maxArchiveMemberCount (1000); the remaining members were not scanned."},
 		{NameChecks, Cause{Reason: ReasonMemberCountStop, Limit: 1000}, "Member-name checks incomplete: more members than maxArchiveMemberCount (1000); later names were not checked."},

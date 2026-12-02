@@ -77,17 +77,18 @@ Other PDFs that are skipped with their own reason: files without text (scans), f
 pc opens `.zip`, `.tar`, `.tar.gz`, `.tgz` and `.7z`. The extension is matched without regard to case.
 
 - A member larger than `maxFileSize` is not read. Its name is still checked.
-- pc counts the data it unpacks from one archive. Before that count would pass `maxUnpackedSize`, the scan of the archive stops: what was found so far is kept, and one note says the remaining members were not scanned. A `.zip` or `.tar` counts the members pc reads; a `.tar.gz` counts every byte it decompresses, skipped members included; a `.7z` counts every member up to the one it reads, because reading a member decodes the members before it. The parts inside an `.xlsx` or `.docx` member count too. A sparse member of a `.tar.gz` counts at its full size, holes included, so one larger than `maxUnpackedSize` stops the scan even when it would not be read.
+- pc counts the data it unpacks from one archive. Before that count would pass `maxUnpackedSize`, the scan of the archive stops: what was found so far is kept, and one note says the remaining members were not scanned. If the stop comes before any member was scanned, the note says the scan was skipped. A `.zip` or `.tar` counts the members pc reads; a `.tar.gz` counts every byte it decompresses, skipped members included; a `.7z` counts every member up to the one it reads, because reading a member decodes the members before it. The parts inside an `.xlsx` or `.docx` member count too. A sparse member of a `.tar.gz` counts at its full size, holes included, so one larger than `maxUnpackedSize` stops the scan even when it would not be read.
 - An archive with more than `maxArchiveMemberCount` members: the content scan stops at the limit and keeps what it found so far. The name checks do not run on a `.zip`, `.tar` or `.7z` with more members. A `.tar.gz` whose content a keyword rule scans is listed during that scan: its first `maxArchiveMemberCount` member names are checked, and a note says the rest were not.
 - A damaged tar archive is read up to the damage.
 - The member names of a `.tar.gz` are read by unpacking it, under the same limit: the names before the stop are checked, and a note says the rest were not. A member count alone would not stop an archive that unpacks to a huge size.
 - A PDF inside an archive must pass the same two PDF limits. All PDFs of one archive together may take 120 seconds; after that the remaining PDFs are not scanned.
 - A member that cannot be read is reported and the scan goes on with the next one.
 
-Each of these cases is reported: as a skip when nothing was scanned, as "scanned in part" when the scan stopped on the way. For example:
+Each of these cases is reported: as a skip when nothing of the member or archive was scanned, as "scanned in part" when the scan stopped on the way. For example:
 
 ```text {title="notes"}
 Content scan skipped: larger than maxFileSize (20 MiB).
+Content scan skipped: unpacked data larger than maxUnpackedSize (2 GiB).
 Content scan incomplete: unpacked data larger than maxUnpackedSize (2 GiB); the remaining members were not scanned.
 ```
 

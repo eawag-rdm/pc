@@ -194,7 +194,7 @@ Every file gets the same form, whatever its type:
 - A text file larger than 1 MiB is read in pieces, but reported the same way: one finding per group for the whole file.
 - An `.xlsx`, `.docx` or `.pdf` gets one finding per group for the whole file, like a text file, however many sheets, paragraphs or pages hold the keywords. No sheet, paragraph or page is named.
 
-When a file cannot be read, the check reports a skip with the reason. When it can be read only in part, the file is listed as scanned in part, with what was not scanned:
+When a file cannot be read, the check reports a skip with the reason. When it can be read only in part, the file is listed as scanned in part, with what was not scanned. An archive whose scan stops before any member was scanned is listed as skipped:
 
 ```text {title="notes"}
 docs/report final (2).pdf [IsFreeOfKeywords]: Content scan skipped: the PDF has no text (scanned images?).

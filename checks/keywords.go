@@ -278,6 +278,8 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	body, lowered := make([][]byte, 1), make([][]byte, 1)
 	var memberLower []byte
 	var pathScratch, nameScratch config.Scratch // a Scratch belongs to one goroutine
+	// scanned: some member reached a rule of this check.
+	scanned := false
 
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every
@@ -309,6 +311,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 			}
 		}
 
+		scanned = true
 		// Lower once per member, into a scratch reused across members; every
 		// rule and every keyword set scans the shared copy.
 		memberLower = lowerInto(memberLower, fileContent)
@@ -364,8 +367,29 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 			return !slices.ContainsFunc(rules, func(rule *BoundRule) bool { return rule.matchMember(&pathScratch, &nameScratch) })
 		})
 	}
+	if !scanned {
+		skips = unscanned(skips)
+	}
 	messages = append(messages, model.CauseNotes(model.ContentScan, file, skips)...)
 	return messages
+}
+
+// unscanned marks the archive causes of a walk that gave the check nothing to
+// scan, so their notes are skips; skips itself is not changed.
+func unscanned(skips []model.Cause) []model.Cause {
+	var out []model.Cause
+	for i := range skips {
+		if skips[i].Level == model.CauseArchive {
+			if out == nil {
+				out = slices.Clone(skips)
+			}
+			out[i].Unscanned = true
+		}
+	}
+	if out == nil {
+		return skips
+	}
+	return out
 }
 
 func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {

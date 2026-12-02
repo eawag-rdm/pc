@@ -76,7 +76,8 @@ func NewWarning(src Source, what Subtype, c Cause) Message {
 }
 
 // CauseNotes words what a reader could not read of src: a member cause is
-// about that member. A reason with a "not done" part is a warning.
+// about that member. A reason with a "not done" part is a warning, unless
+// nothing was scanned.
 func CauseNotes(what Subtype, src File, causes []Cause) []Message {
 	if len(causes) == 0 {
 		return nil
@@ -88,7 +89,7 @@ func CauseNotes(what Subtype, src File, causes []Cause) []Message {
 			subject = NewMember(src, c.Member, c.Size)
 		}
 		kind := Skip
-		if texts[c.Reason].notDone != "" {
+		if texts[c.Reason].notDone != "" && !c.Unscanned {
 			kind = Warning
 		}
 		out = append(out, note(kind, subject, what, c))

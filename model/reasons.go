@@ -72,7 +72,8 @@ const (
 )
 
 // Cause records that something was not checked in full, and why. A field the
-// reason does not use stays zero. Transient marks a read a retry may clear.
+// reason does not use stays zero. Transient marks a read a retry may clear;
+// Unscanned, that nothing of the subject was scanned: the note is a skip.
 type Cause struct {
 	Reason    Reason
 	Level     CauseLevel
@@ -84,9 +85,10 @@ type Cause struct {
 	More      int    // the further PDF pages it is about
 	Name      string // the archive type or the check, where the reason says so
 	Transient bool
+	Unscanned bool
 }
 
-// texts words every reason. A notDone part makes CauseNotes a warning. In both parts
+// texts words every reason. A notDone part makes CauseNotes a warning (unless Unscanned). In both parts
 // {bytes}, {count}, {time} show Limit, {size} Size, {level} Level, {page} Page, {more}
 // More, {type} and {key} the archive type and its setting, {rest} what the What lost.
 var texts = [reasonEnd]struct{ reason, notDone string }{
