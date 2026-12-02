@@ -749,10 +749,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	// misnamed-text fallback above. One archive-level ack, then silence.
 	remainingBudget := config.ArchivePDFTime - w.pdfTime
 	if remainingBudget <= 0 {
-		if !w.pdfAck {
-			w.pdfAck = true
-			w.skipArchive(model.ReasonPDFTime, int64(config.ArchivePDFTime/time.Second))
-		}
+		w.pdfBudgetUsed()
 		return
 	}
 
@@ -830,6 +827,10 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 			w.skipArchive(model.ReasonPDFEngineMembers, 0).Transient = true
 		}
 		return
+	case s.Reason == model.ReasonPDFTimeout && limits.Timeout < config.PDFTimeout:
+		// Cut short by the archive's PDF time: the archive's note covers it.
+		w.pdfBudgetUsed()
+		return
 	case s.Reason == model.ReasonPDFUnparsable:
 		if !byName {
 			w.skipMember(model.ReasonBinary, name, declared, 0) // content-routed non-PDF
@@ -838,6 +839,14 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 		w.warn("Cannot parse PDF member '%s' -> %v", name, err)
 	}
 	w.addMemberSkip(s, name, declared)
+}
+
+// pdfBudgetUsed records the archive's one note that its PDF time is used up.
+func (w *walker) pdfBudgetUsed() {
+	if !w.pdfAck {
+		w.pdfAck = true
+		w.skipArchive(model.ReasonPDFTime, int64(config.ArchivePDFTime/time.Second))
+	}
 }
 
 // sniffThenRead classifies member name by the rule top-level files follow

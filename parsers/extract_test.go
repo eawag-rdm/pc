@@ -180,13 +180,18 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		limits.MaxPDFFileSize = 100
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"big.pdf", string(testkit.PDF("text"))}), "a.zip", limits)
 	},
-	"member-pdf-timeout": func(t *testing.T) ackRun {
+	"archive-pdf-time-cut": func(t *testing.T) ackRun {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"slow.pdf", string(testkit.PDF("some text"))})
 		warm := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
 		require.Contains(t, drainMembers(warm), "slow.pdf")
 		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
 		u.pdfTime = config.ArchivePDFTime - time.Nanosecond
 		drainMembers(u)
+		return ackRun{skips: u.skips}
+	},
+	"member-pdf-timeout": func(t *testing.T) ackRun {
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), WalkRequest{Limits: testMemberLimits})
+		u.pdfFailed(pdf.ErrTimeout, pdf.Limits{Timeout: config.PDFTimeout}, "slow.pdf", 584, true)
 		return ackRun{skips: u.skips}
 	},
 	"member-pdf-crashed": func(t *testing.T) ackRun {
@@ -220,6 +225,7 @@ var readerAckWants = map[string]model.Cause{
 	"archive-damaged":                  {Reason: model.ReasonDamaged, Level: model.CauseArchive},
 	"archive-member-count":             {Reason: model.ReasonMemberCountStop, Level: model.CauseArchive, Limit: 7},
 	"archive-pdf-time":                 {Reason: model.ReasonPDFTime, Level: model.CauseArchive, Limit: 120},
+	"archive-pdf-time-cut":             {Reason: model.ReasonPDFTime, Level: model.CauseArchive, Limit: 120},
 	"archive-unpack-limit":             {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
 	"archive-unpack-limit-tar-gz":      {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
 	"archive-unreadable":               {Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: true},
@@ -233,7 +239,7 @@ var readerAckWants = map[string]model.Cause{
 	"member-pdf-crashed":               {Reason: model.ReasonPDFCrashed, Level: model.CauseMember, Member: "a.pdf", Size: 579},
 	"member-pdf-no-text":               {Reason: model.ReasonPDFNoText, Level: model.CauseMember, Member: "scan.pdf", Size: 828},
 	"member-pdf-pages":                 {Reason: model.ReasonPDFPages, Level: model.CauseMember, Member: "two.pdf", Size: 834, Limit: 1},
-	"member-pdf-timeout":               {Reason: model.ReasonPDFTimeout, Level: model.CauseMember, Member: "slow.pdf", Size: 584}, // 1 ns left: Limit 0
+	"member-pdf-timeout":               {Reason: model.ReasonPDFTimeout, Level: model.CauseMember, Member: "slow.pdf", Size: 584, Limit: 30},
 	"member-pdf-too-large":             {Reason: model.ReasonPDFTooLarge, Level: model.CauseMember, Member: "big.pdf", Size: 579, Limit: 100},
 	"member-pdf-truncated":             {Reason: model.ReasonPDFTruncated, Level: model.CauseMember, Member: "dense.pdf", Limit: config.PDFPageText, Page: 1},
 	"member-pdf-unparsable":            {Reason: model.ReasonPDFUnparsable, Level: model.CauseMember, Member: "bad.pdf", Size: 32},
