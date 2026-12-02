@@ -2,7 +2,6 @@ package checks
 
 import (
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -33,19 +32,11 @@ type stagedItem struct {
 // copies, and what reading it could not read in full, for the secrets check
 // to word as its own acknowledgements.
 type stagedFile struct {
-	wants    []bool // the secrets rules that read it: a rule reads no other's record
-	items    []stagedItem
-	skips    []model.Cause
-	tooLarge []tooLarge // the copies not written for their size, in walk order
-	lost     bool       // the spool's failure left it, or part of it, unscanned
-	done     bool       // its walk or extraction finished, uncancelled; an unfinished record is not used
-}
-
-// tooLarge is a copy larger than the spool's budget, which was not written:
-// the member's, or the file's own text when member is "".
-type tooLarge struct {
-	member string
-	size   int64
+	wants []bool // the secrets rules that read it: a rule reads no other's record
+	items []stagedItem
+	skips []model.Cause
+	lost  bool // the spool's failure left it, or part of it, unscanned
+	done  bool // its walk or extraction finished, uncancelled; an unfinished record is not used
 }
 
 // secretStage indexes the copies the run's checks staged for the secrets scan,
@@ -143,10 +134,6 @@ func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, 
 		rec.skips = skips
 	default:
 		p, err := s.spool.write(ctx, scanFileName(f.Name, true), text, rec.wants)
-		if errors.Is(err, errCopyTooLarge) {
-			rec.tooLarge = []tooLarge{{size: copySize(text)}}
-			return
-		}
 		if err != nil {
 			rec.lost = true
 			return
@@ -216,8 +203,7 @@ func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
 	return a
 }
 
-// add writes the member the walk has just handed over. A member too large
-// for the spool is passed over, and the staging goes on.
+// add writes the member the walk has just handed over.
 func (a *archiveStage) add(ctx context.Context, m parsers.Member) {
 	if a == nil || a.stopped {
 		return
@@ -226,10 +212,6 @@ func (a *archiveStage) add(ctx context.Context, m parsers.Member) {
 		hook()
 	}
 	p, err := a.run.spool.write(ctx, scanFileName(m.Name, m.Extracted), [][]byte{m.Content}, a.rec.wants)
-	if errors.Is(err, errCopyTooLarge) {
-		a.rec.tooLarge = append(a.rec.tooLarge, tooLarge{member: m.Name, size: int64(len(m.Content))})
-		return
-	}
 	if err != nil {
 		a.stopped, a.rec.lost = true, true
 		a.failed, a.failSkips = m.Name, m.Skips
@@ -252,12 +234,6 @@ func (a *archiveStage) end(ctx context.Context, skips []model.Cause) {
 		a.rec.skips = slices.DeleteFunc(slices.Clone(skips), isBinarySkip)
 	default:
 		a.rec.skips = skips
-	}
-	if len(a.rec.tooLarge) > 0 {
-		// Their notes speak of a scan that never happened.
-		a.rec.skips = slices.DeleteFunc(slices.Clone(a.rec.skips), func(s model.Cause) bool {
-			return s.Level == model.CauseMember && slices.ContainsFunc(a.rec.tooLarge, func(t tooLarge) bool { return t.member == s.Member })
-		})
 	}
 	a.rec.done = ctx.Err() == nil
 }
@@ -345,15 +321,7 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 		item.file = int32(i)
 		in.add(item)
 	}
-	msgs = model.CauseNotes(model.SecretsScan, in.files[i], rec.skips)
-	for _, t := range rec.tooLarge {
-		var subject model.Source = in.files[i]
-		if t.member != "" {
-			subject = model.NewMember(in.files[i], t.member, t.size)
-		}
-		msgs = append(msgs, model.NewSkip(subject, model.SecretsScan, model.Cause{Reason: model.ReasonTempSpace, Size: t.size}))
-	}
-	return msgs, true
+	return model.CauseNotes(model.SecretsScan, in.files[i], rec.skips), true
 }
 
 // addFile hands in.files[i] to the scanner where it is, by its absolute,

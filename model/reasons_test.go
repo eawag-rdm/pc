@@ -61,7 +61,6 @@ func TestNoteTexts(t *testing.T) {
 		{SecretsScan, Cause{Reason: ReasonTempDir, Count: 1}, "Secrets scan skipped for 1 file: no temporary directory could be created (retry later)."},
 		{SecretsScan, Cause{Reason: ReasonTempCopy, Count: 2}, "Secrets scan skipped for 2 files: a temporary copy could not be written (retry later)."},
 		{SecretsScan, Cause{Reason: ReasonTempLink, Count: 2}, "Secrets scan skipped for 2 files: a temporary link could not be made (retry later)."},
-		{SecretsScan, Cause{Reason: ReasonTempSpace, Size: 1}, "Secrets scan skipped: no temporary space for its copy (1 byte)."},
 		{TOCCheck, Cause{Reason: ReasonReadmeSize, Limit: 20 * mib}, "Table-of-contents check skipped: the ReadMe is larger than maxFileSize (20 MiB)."},
 		{TOCCheck, Cause{Reason: ReasonReadmeUnreadable}, "Table-of-contents check skipped: the ReadMe could not be read."},
 		{CheckRun, Cause{Reason: ReasonInternal, Name: "HasReadme"}, "HasReadme skipped: internal error in the check."},

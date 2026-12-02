@@ -64,7 +64,6 @@ const (
 	ReasonTempDir
 	ReasonTempCopy
 	ReasonTempLink
-	ReasonTempSpace // Size: the copy's size
 	ReasonReadmeSize
 	ReasonReadmeUnreadable
 	ReasonInternal // Name: the check
@@ -128,7 +127,6 @@ var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonTempDir:            {"no temporary directory could be created (retry later)", ""},
 	ReasonTempCopy:           {"a temporary copy could not be written (retry later)", ""},
 	ReasonTempLink:           {"a temporary link could not be made (retry later)", ""},
-	ReasonTempSpace:          {"no temporary space for its copy ({size})", ""},
 	ReasonReadmeSize:         {"the ReadMe is larger than maxFileSize ({bytes})", ""},
 	ReasonReadmeUnreadable:   {"the ReadMe could not be read", ""},
 	ReasonInternal:           {"internal error in the check", ""},

@@ -79,10 +79,6 @@ type spoolCopy struct {
 	wants []bool
 }
 
-// errCopyTooLarge refuses a copy larger than the spool's whole budget: it
-// could never be kept. Unlike a failed write it does not stop the spool.
-var errCopyTooLarge = errors.New("copy exceeds the temporary space")
-
 // errSpoolRemoved refuses a write after remove.
 var errSpoolRemoved = errors.New("temporary directory already removed")
 
@@ -157,8 +153,8 @@ func (s *spool) removed() bool {
 }
 
 // write is the one writer of a temp file: parts joined by "\n", named by
-// sequence number and name. It returns errCopyTooLarge above the budget,
-// flushes a full batch first, and refuses every write after a failure.
+// sequence number and name. It flushes a full batch first, and refuses every
+// write after a failure.
 func (s *spool) write(ctx context.Context, name string, parts [][]byte, wants []bool) (string, error) {
 	size := copySize(parts)
 	s.mu.Lock()
@@ -170,15 +166,12 @@ func (s *spool) write(ctx context.Context, name string, parts [][]byte, wants []
 		if s.budget <= 0 {
 			break
 		}
-		if size > s.budget {
-			s.mu.Unlock()
-			return "", errCopyTooLarge
-		}
 		if s.flushing {
 			s.idle.Wait()
 			continue
 		}
-		if s.used+size <= s.budget {
+		// used == 0: a copy over the whole budget (no config allows one) goes alone.
+		if s.used+size <= s.budget || s.used == 0 {
 			break
 		}
 		s.flushBatch(ctx)

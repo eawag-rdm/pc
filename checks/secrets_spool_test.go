@@ -544,7 +544,7 @@ func TestSecretBatchRecordOfAnotherRule(t *testing.T) {
 }
 
 // TestSpoolBatchesConcurrentWriters pins the spool's batches under many writers: no
-// batch passes the budget, no two flushes overlap, and a copy over it is refused.
+// batch passes the budget and no two flushes overlap.
 func TestSpoolBatchesConcurrentWriters(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	const budget, size = 100, 30
@@ -612,11 +612,8 @@ func TestSpoolBatchesConcurrentWriters(t *testing.T) {
 	if used, _ := spoolUsage(s.dir); used > budget || used != s.used {
 		t.Errorf("the directory keeps %d bytes, the spool counts %d", used, s.used)
 	}
-	if _, err := s.write(context.Background(), "big", [][]byte{make([]byte, budget+1)}, nil); !errors.Is(err, errCopyTooLarge) {
-		t.Errorf("a copy over the budget: want errCopyTooLarge, got %v", err)
-	}
-	if s.failed() {
-		t.Error("a copy too large must not stop the spool")
+	if p, err := s.write(context.Background(), "big", [][]byte{make([]byte, budget+1)}, nil); err != nil || !s.kept(p) {
+		t.Errorf("a copy over the whole budget must be written alone: err %v", err)
 	}
 }
 
