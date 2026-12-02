@@ -29,41 +29,77 @@ import (
 	"github.com/eawag-rdm/pc/sources"
 )
 
-func main() {
+type options struct {
+	config, location          string
+	help, version, noTUI      bool
+	json, plain               bool
+	html, jsonFile, plainFile string
+	depth                     *int // nil: the config's maxFolderDepth
+	cpuProfile, memProfile    string
+}
 
-	// Before anything else, including flag parsing: the PDF pool extracts in
-	// worker processes that are this binary re-executed with an argv sentinel,
-	// and such a process runs the worker loop instead of a scan.
+func main() {
+	// A PDF worker (this binary re-run with an argv sentinel) runs its loop here, before flag parsing.
 	pdf.RunWorker()
 
-	// Small CLI: collect files via the configured collector, apply the checks,
-	// and render the results (TUI by default; -json/-plain to stdout and
-	// -html/-json-file/-plain-file to files otherwise, all from one scan).
+	opts := parseFlags()
+	if opts.version {
+		fmt.Println("pc", config.Version())
+		return
+	}
+	if opts.json && opts.plain {
+		fmt.Fprintln(os.Stderr, "Error: --json and --plain cannot be used together. Please choose one output format.")
+		os.Exit(1)
+	}
+	if opts.cpuProfile != "" {
+		stopProfile := startCPUProfile(opts.cpuProfile)
+		defer stopProfile()
+	}
+	if opts.help {
+		flag.Usage()
+		return
+	}
 
-	defaultConfig := config.FindConfigFile()
-	defaultFolder := "."
+	cfg, plan := loadConfig(opts.config)
+	scanLog := &model.Logger{}
+	files, md := collect(opts, cfg, plan, scanLog)
 
-	cfg := flag.String("config", defaultConfig, "Path to the config file")
-	folder_or_url := flag.String("location", defaultFolder, "Path to local folder or CKAN package name. It depends on the set collector.")
-	help := flag.Bool("help", false, "Show usage information")
-	showVersion := flag.Bool("version", false, "Print the version and exit")
-	noTui := flag.Bool("no-tui", false, "Disable interactive TUI viewer")
-	jsonOutput := flag.Bool("json", false, "Output JSON format to stdout")
-	htmlOutput := flag.String("html", "", "Generate HTML report to specified file (e.g., --html report.html)")
-	plainOutput := flag.Bool("plain", false, "Output plain text summary to stdout")
-	jsonFile := flag.String("json-file", "", "Write the JSON result to `FILE`")
-	plainFile := flag.String("plain-file", "", "Write the plain text summary to `FILE`")
-	var depth *int // nil: the config's maxFolderDepth
+	// SIGINT/SIGTERM cancel the scan, which then removes its temp copies. Set up
+	// only now: a signal during collection still ends the process at once.
+	ctx, stop := scanContext(os.Exit)
+	if !opts.noTUI && !opts.json && !opts.plain {
+		runTUI(ctx, stop, opts, cfg.General, plan, files, md, scanLog)
+	} else {
+		runPlain(ctx, stop, opts, plan, files, md, scanLog)
+	}
+
+	if opts.memProfile != "" {
+		writeMemProfile(opts.memProfile)
+	}
+}
+
+func parseFlags() options {
+	var o options
+	flag.StringVar(&o.config, "config", config.FindConfigFile(), "Path to the config file")
+	flag.StringVar(&o.location, "location", ".", "Path to local folder or CKAN package name. It depends on the set collector.")
+	flag.BoolVar(&o.help, "help", false, "Show usage information")
+	flag.BoolVar(&o.version, "version", false, "Print the version and exit")
+	flag.BoolVar(&o.noTUI, "no-tui", false, "Disable interactive TUI viewer")
+	flag.BoolVar(&o.json, "json", false, "Output JSON format to stdout")
+	flag.StringVar(&o.html, "html", "", "Generate HTML report to specified file (e.g., --html report.html)")
+	flag.BoolVar(&o.plain, "plain", false, "Output plain text summary to stdout")
+	flag.StringVar(&o.jsonFile, "json-file", "", "Write the JSON result to `FILE`")
+	flag.StringVar(&o.plainFile, "plain-file", "", "Write the plain text summary to `FILE`")
 	flag.Func("depth", "Folder depth of a local scan, overriding the config: 0 top level only, `N` levels down, -1 unlimited", func(s string) error {
 		n, err := strconv.Atoi(s)
 		if err != nil || n < -1 {
 			return errors.New("want -1 (unlimited), 0 (top level only) or a number of levels")
 		}
-		depth = &n
+		o.depth = &n
 		return nil
 	})
-	cpuprofile := flag.String("cpuprofile", "", "write cpu profile to file")
-	memprofile := flag.String("memprofile", "", "write memory profile to file")
+	flag.StringVar(&o.cpuProfile, "cpuprofile", "", "write cpu profile to file")
+	flag.StringVar(&o.memProfile, "memprofile", "", "write memory profile to file")
 	flag.Parse()
 
 	// Parsing stops at the first positional argument, so it and every flag
@@ -73,279 +109,223 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
+	return o
+}
 
-	if *showVersion {
-		fmt.Println("pc", config.Version())
-		return
-	}
-
-	if *jsonOutput && *plainOutput {
-		fmt.Fprintln(os.Stderr, "Error: --json and --plain cannot be used together. Please choose one output format.")
-		os.Exit(1)
-	}
-
-	if *cpuprofile != "" {
-		f, err := os.Create(*cpuprofile)
-		if err != nil {
-			log.Fatal(err)
-		}
-		defer f.Close()
-		if err := pprof.StartCPUProfile(f); err != nil {
-			log.Fatal(err)
-		}
-		defer pprof.StopCPUProfile()
-	}
-
-	if *help {
-		flag.Usage()
-		return
-	}
-
-	outputError := func(errorType, message string) {
-		errorResult := map[string]interface{}{
-			"timestamp": time.Now().UTC().Format(time.RFC3339),
-			"error": map[string]string{
-				"type":    errorType,
-				"message": message,
-			},
-		}
-		if jsonBytes, marshalErr := json.MarshalIndent(errorResult, "", "  "); marshalErr == nil {
-			fmt.Println(string(jsonBytes))
-		} else {
-			fmt.Printf("{\"error\": \"%s\"}\n", message)
-		}
-	}
-
-	generalConfig, err := config.LoadConfig(*cfg)
+// startCPUProfile starts the CPU profile; the returned func stops and closes it.
+func startCPUProfile(path string) func() {
+	f, err := os.Create(path)
 	if err != nil {
-		outputError("config_error", fmt.Sprintf("Error loading config: %v", err))
-		os.Exit(1)
+		log.Fatal(err)
 	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		log.Fatal(err)
+	}
+	return func() {
+		pprof.StopCPUProfile()
+		f.Close()
+	}
+}
 
+func writeMemProfile(path string) {
+	f, err := os.Create(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer f.Close()
+	if err := pprof.WriteHeapProfile(f); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// fatal prints the JSON error envelope to stdout and exits 1.
+func fatal(errorType, message string) {
+	errorResult := map[string]interface{}{
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		"error": map[string]string{
+			"type":    errorType,
+			"message": message,
+		},
+	}
+	if jsonBytes, marshalErr := json.MarshalIndent(errorResult, "", "  "); marshalErr == nil {
+		fmt.Println(string(jsonBytes))
+	} else {
+		fmt.Printf("{\"error\": \"%s\"}\n", message)
+	}
+	os.Exit(1)
+}
+
+func loadConfig(path string) (*config.Config, *checks.Plan) {
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		fatal("config_error", fmt.Sprintf("Error loading config: %v", err))
+	}
 	// Pin the CPU budget before anything is sized off it.
-	config.ApplyMaxCores(generalConfig.General.EffectiveMaxCores())
-	config.ApplyMemoryLimit(generalConfig.General.Limits().MaxMemory)
-
+	config.ApplyMaxCores(cfg.General.EffectiveMaxCores())
+	config.ApplyMemoryLimit(cfg.General.Limits().MaxMemory)
 	// The one boot gate for the rules (like the server's at boot).
-	plan, err := checks.Compile(generalConfig, checks.NewRegistry())
+	plan, err := checks.Compile(cfg, checks.NewRegistry())
 	if err != nil {
-		outputError("config_error", fmt.Sprintf("Invalid config: %v", err))
-		os.Exit(1)
+		fatal("config_error", fmt.Sprintf("Invalid config: %v", err))
 	}
+	return cfg, plan
+}
 
-	var (
-		files          []model.File
-		filesErr       error
-		metadataResult *metadata.Package
-		// scanLog holds the run's diagnostics, from the collectors on;
-		// checks.Run drains it into the result.
-		scanLog = &model.Logger{}
-	)
-
-	// A missing [operation.main] section leaves a nil *OperationConfig in the
-	// map; dereferencing .Collector would panic. Fail cleanly instead.
-	op, ok := generalConfig.Operation["main"]
+// collect gathers the files of the configured collector. Zero files is no
+// error: the engine adds a "no files to analyse" notice to the result.
+func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model.Logger) ([]model.File, *metadata.Package) {
+	op, ok := cfg.Operation["main"]
 	if !ok || op == nil {
-		outputError("collector_error", "No [operation.main] collector configured in the config file.")
-		os.Exit(1)
+		fatal("collector_error", "No [operation.main] collector configured in the config file.")
 	}
 
-	if op.Collector == "LocalCollector" {
-		if depth != nil {
-			generalConfig.Local.MaxFolderDepth = *depth
+	switch op.Collector {
+	case "LocalCollector":
+		if opts.depth != nil {
+			cfg.Local.MaxFolderDepth = *opts.depth
 		}
-		files, filesErr = sources.CollectLocal(*folder_or_url, generalConfig.Local, plan.JunkFolder, scanLog)
-		if filesErr != nil {
-			outputError("collector_error", filesErr.Error())
-			os.Exit(1)
-		}
-
-	} else if op.Collector == "CkanCollector" {
-		if depth != nil {
-			outputError("collector_error", "-depth applies to a local folder only, not to a CKAN package")
-			os.Exit(1)
-		}
-		if *folder_or_url == "." {
-			outputError("collector_error", "Please provide a CKAN package name (use the location flag '-location')")
-			os.Exit(1)
-		}
-		client, err := sources.NewCKANClient(generalConfig.CKAN)
+		files, err := sources.CollectLocal(opts.location, cfg.Local, plan.JunkFolder, scanLog)
 		if err != nil {
-			outputError("collector_error", err.Error())
-			os.Exit(1)
+			fatal("collector_error", err.Error())
 		}
-		// Single package_show call; files and metadata both derive from it.
-		timeout := generalConfig.Server.CKANRequestTimeoutSeconds
+		return files, nil
+
+	case "CkanCollector":
+		if opts.depth != nil {
+			fatal("collector_error", "-depth applies to a local folder only, not to a CKAN package")
+		}
+		if opts.location == "." {
+			fatal("collector_error", "Please provide a CKAN package name (use the location flag '-location')")
+		}
+		client, err := sources.NewCKANClient(cfg.CKAN)
+		if err != nil {
+			fatal("collector_error", err.Error())
+		}
+		timeout := cfg.Server.CKANRequestTimeoutSeconds
 		if timeout <= 0 {
-			outputError("collector_error", fmt.Sprintf("[server] ckanRequestTimeoutSeconds must be > 0, got %d", timeout))
-			os.Exit(1)
+			fatal("collector_error", fmt.Sprintf("[server] ckanRequestTimeoutSeconds must be > 0, got %d", timeout))
 		}
 		ckanCtx, ckanCancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
-		pkg, err := client.PackageShow(ckanCtx, *folder_or_url, generalConfig.CKAN.Token)
+		pkg, err := client.PackageShow(ckanCtx, opts.location, cfg.CKAN.Token)
 		ckanCancel()
 		if err != nil {
-			outputError("collector_error", err.Error())
-			os.Exit(1)
+			fatal("collector_error", err.Error())
 		}
-		files, err = sources.CollectCKAN(pkg, generalConfig.CKAN)
+		files, err := sources.CollectCKAN(pkg, cfg.CKAN)
 		if err != nil {
-			outputError("collector_error", err.Error())
-			os.Exit(1)
+			fatal("collector_error", err.Error())
 		}
-		metadataResult = metadata.FromCKAN(pkg)
-
-	} else {
-		outputError("collector_error", "Unknown collector")
-		os.Exit(1)
+		return files, metadata.FromCKAN(pkg)
 	}
+	fatal("collector_error", "Unknown collector")
+	return nil, nil
+}
 
-	// Zero files is not an error: the analysis proceeds and the result carries
-	// a clear "no files to analyse" notice (added by the engine), surfaced
-	// the same way a skipped file is.
+func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *config.GeneralConfig, plan *checks.Plan, files []model.File, md *metadata.Package, scanLog *model.Logger) {
+	outputs := fileOutputs(opts.html, opts.jsonFile, opts.plainFile, opts.location)
+	renderJSON := opts.json || opts.jsonFile != ""
+	app := tui.NewScanningApp()
+	app.SetLocation(opts.location)
+	app.SetSummary(g.SummaryIntroText, g.SummaryMaxIssuesBeforeTruncation, g.SummaryMinGroupSizeForTruncation)
 
-	// Determine output modes. -json and -json-file print the same rendered
-	// document.
-	outputs := fileOutputs(*htmlOutput, *jsonFile, *plainFile, *folder_or_url)
-	renderJSON := *jsonOutput || *jsonFile != ""
-	showTui := !*noTui && !*jsonOutput && !*plainOutput
+	// A signal closes the viewer; the exit below then abandons the scan.
+	go func() {
+		<-ctx.Done()
+		app.Stop()
+	}()
 
-	// The scan runs under a context SIGINT/SIGTERM cancels, so the run ends
-	// through its own cleanup - the secrets scan's temp copies with it. Set
-	// up only now: a signal during collection still ends the process at once.
-	ctx, stop := scanContext(os.Exit)
+	scanComplete := make(chan *report.Report)
+	scanErrors := make(chan error)
+	outcome := make(chan error, 1)
 
-	if showTui {
-		// TUI mode (default behavior)
-		app := tui.NewScanningApp()
-		app.SetLocation(*folder_or_url)
-		g := generalConfig.General
-		app.SetSummary(g.SummaryIntroText, g.SummaryMaxIssuesBeforeTruncation, g.SummaryMinGroupSizeForTruncation)
-
-		// A signal closes the viewer; the exit below then abandons the scan.
+	app.SetStartupCallback(func() {
 		go func() {
-			<-ctx.Done()
-			app.Stop()
+			defer func() {
+				if r := recover(); r != nil {
+					scanErrors <- fmt.Errorf("scan panic: %v", r)
+				}
+			}()
+
+			res := checks.Run(ctx, scanLog, plan, files, md, app.UpdateScanProgress)
+			if ctx.Err() != nil {
+				// Partial: never shown or written as a result.
+				scanErrors <- errScanInterrupted
+				return
+			}
+
+			rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
+			var doc []byte
+			if renderJSON {
+				var err error
+				if doc, err = jsonformatter.Render(rep); err != nil {
+					scanErrors <- fmt.Errorf("JSON generation error: %v", err)
+					return
+				}
+			}
+			if o, err := writeOutputs(rep, doc, outputs); err != nil {
+				scanErrors <- fmt.Errorf("%s generation error: %v", o.name, err)
+				return
+			}
+
+			scanComplete <- rep
 		}()
 
-		scanComplete := make(chan *report.Report)
-		scanErrors := make(chan error)
-
-		// How the scan ended, for the exit status once the viewer closes.
-		outcome := make(chan error, 1)
-
-		app.SetStartupCallback(func() {
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						scanErrors <- fmt.Errorf("scan panic: %v", r)
-					}
-				}()
-
-				res := checks.Run(ctx, scanLog, plan, files, metadataResult, app.UpdateScanProgress)
-				if ctx.Err() != nil {
-					// Partial: never shown or written as a result.
-					scanErrors <- errScanInterrupted
-					return
-				}
-
-				// The TUI and the file outputs read the report model.
-				rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
-
-				// Write the requested files (during TUI scan).
-				var doc []byte
-				if renderJSON {
-					var err error
-					if doc, err = jsonformatter.Render(rep); err != nil {
-						scanErrors <- fmt.Errorf("JSON generation error: %v", err)
-						return
-					}
-				}
-				if o, err := writeOutputs(rep, doc, outputs); err != nil {
-					scanErrors <- fmt.Errorf("%s generation error: %v", o.name, err)
-					return
-				}
-
-				scanComplete <- rep
-			}()
-
-			// Handle scan completion; the outcome is recorded before the UI
-			// call, which may block once the viewer has closed.
-			go func() {
-				select {
-				case result := <-scanComplete:
-					outcome <- nil
-					app.UpdateData(result)
-				case err := <-scanErrors:
-					outcome <- err
-					app.ScanFailed(err)
-				}
-			}()
-		})
-
-		if err := app.Run(); err != nil {
-			outputError("tui_error", fmt.Sprintf("Error running TUI: %v", err))
-			os.Exit(1)
-		}
-
-		// After TUI exits: a failed or unfinished scan exits 1; a completed
-		// one has written the requested files.
-		if err := scanOutcome(outcome); err != nil {
-			abandonScan(stop)
-			outputError("scan_error", err.Error())
-			os.Exit(1)
-		}
-		for _, o := range outputs {
-			fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
-		}
-	} else {
-		res := checks.Run(ctx, scanLog, plan, files, metadataResult, nil)
-		interrupted := ctx.Err() != nil
-		// The scan is over: a signal from here on gets the default handling
-		// instead of cancelling a context nothing reads.
-		stop()
-		if interrupted {
-			// Partial: never printed or written as a result.
-			outputError("scan_error", errScanInterrupted.Error())
-			os.Exit(1)
-		}
-
-		// Every output reads the report model.
-		rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
-
-		var doc []byte
-		if renderJSON {
-			if doc, err = jsonformatter.Render(rep); err != nil {
-				outputError("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
-				os.Exit(1)
+		// Outcome first: the UI call may block once the viewer has closed.
+		go func() {
+			select {
+			case result := <-scanComplete:
+				outcome <- nil
+				app.UpdateData(result)
+			case err := <-scanErrors:
+				outcome <- err
+				app.ScanFailed(err)
 			}
-		}
+		}()
+	})
 
-		// Write the requested files, then stdout.
-		if o, err := writeOutputs(rep, doc, outputs); err != nil {
-			outputError(o.errType, fmt.Sprintf("Error generating %s report: %v", o.name, err))
-			os.Exit(1)
-		}
-		for _, o := range outputs {
-			fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
-		}
+	if err := app.Run(); err != nil {
+		fatal("tui_error", fmt.Sprintf("Error running TUI: %v", err))
+	}
+	if err := scanOutcome(outcome); err != nil {
+		abandonScan(stop)
+		fatal("scan_error", err.Error())
+	}
+	for _, o := range outputs {
+		fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
+	}
+}
 
-		if *jsonOutput {
-			fmt.Println(string(doc))
-		} else if *plainOutput {
-			fmt.Print(plainformatter.Render(*folder_or_url, rep))
-		}
-		// If only --no-tui (with or without file outputs), no stdout output
+func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *checks.Plan, files []model.File, md *metadata.Package, scanLog *model.Logger) {
+	outputs := fileOutputs(opts.html, opts.jsonFile, opts.plainFile, opts.location)
+	res := checks.Run(ctx, scanLog, plan, files, md, nil)
+	interrupted := ctx.Err() != nil
+	// The scan is over: a signal from here on gets the default handling
+	// instead of cancelling a context nothing reads.
+	stop()
+	if interrupted {
+		// Partial: never printed or written as a result.
+		fatal("scan_error", errScanInterrupted.Error())
 	}
 
-	if *memprofile != "" {
-		f, err := os.Create(*memprofile)
-		if err != nil {
-			log.Fatal(err)
+	rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
+	var doc []byte
+	if opts.json || opts.jsonFile != "" {
+		var err error
+		if doc, err = jsonformatter.Render(rep); err != nil {
+			fatal("formatting_error", fmt.Sprintf("Error formatting output: %v", err))
 		}
-		defer f.Close()
-		if err := pprof.WriteHeapProfile(f); err != nil {
-			log.Fatal(err)
-		}
+	}
+	if o, err := writeOutputs(rep, doc, outputs); err != nil {
+		fatal(o.errType, fmt.Sprintf("Error generating %s report: %v", o.name, err))
+	}
+	for _, o := range outputs {
+		fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
+	}
+
+	if opts.json {
+		fmt.Println(string(doc))
+	} else if opts.plain {
+		fmt.Print(plainformatter.Render(opts.location, rep))
 	}
 }
 

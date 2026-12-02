@@ -195,10 +195,42 @@ func parseConfig(filename string) (*Config, error) {
 	if _, err := toml.DecodeFile(filename, &raw); err != nil {
 		return nil, err
 	}
+	if err := checkTopLevelKeys(raw); err != nil {
+		return nil, err
+	}
+	if err := checkKnownKeys(raw); err != nil {
+		return nil, err
+	}
 
-	// Unknown top-level tables are refused outright: TOML accepts any table
-	// name, so a typo like [[rules]] would silently discard every declared rule
-	// and the load would proceed on defaults.
+	c := defaultConfig()
+	// Every key outside [[rule]] is read through a typed getter that overrides
+	// the default only when the key is PRESENT.
+	var errs []error
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	parseGeneral(raw, c, add)
+	parseServer(raw, c, add)
+	if err := parseRules(raw, c, add); err != nil {
+		return nil, err
+	}
+	add(c.General.Limits().validateMemory(secretsEnabled(c.Rules)))
+	parseCollectors(raw, c, add)
+	parseOperations(raw, c, add)
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	if err := secretsTimeoutWithinRequestBudget(c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// checkTopLevelKeys refuses unknown top-level tables: TOML accepts any table
+// name, so a typo like [[rules]] would drop every rule and run on defaults.
+func checkTopLevelKeys(raw map[string]interface{}) error {
 	var unknownTop []string
 	for key := range raw {
 		switch key {
@@ -207,19 +239,19 @@ func parseConfig(filename string) (*Config, error) {
 			unknownTop = append(unknownTop, key)
 		}
 	}
-	if len(unknownTop) > 0 {
-		sort.Strings(unknownTop) // map order is random; the reported keys must not be
-		noun := "key"
-		if len(unknownTop) > 1 {
-			noun = "keys"
-		}
-		return nil, fmt.Errorf("unknown top-level config %s: %s", noun, strings.Join(unknownTop, ", "))
+	if len(unknownTop) == 0 {
+		return nil
 	}
-	if err := checkKnownKeys(raw); err != nil {
-		return nil, err
+	sort.Strings(unknownTop) // map order is random; the reported keys must not be
+	noun := "key"
+	if len(unknownTop) > 1 {
+		noun = "keys"
 	}
+	return fmt.Errorf("unknown top-level config %s: %s", noun, strings.Join(unknownTop, ", "))
+}
 
-	c := &Config{
+func defaultConfig() *Config {
+	return &Config{
 		General: &GeneralConfig{
 			MaxCores:                         defaultMaxCores,
 			SummaryIntroText:                 defaultSummaryIntroText,
@@ -248,161 +280,161 @@ func parseConfig(filename string) (*Config, error) {
 		},
 		Operation: map[string]*OperationConfig{},
 	}
+}
 
-	// Every key outside [[rule]] is read through a typed getter that overrides
-	// the default only when the key is PRESENT.
-	var errs []error
-	add := func(err error) {
+func parseGeneral(raw map[string]interface{}, c *Config, add func(error)) {
+	generalData, err := section(raw, "general", "[general]")
+	if err != nil || generalData == nil {
+		add(err)
+		return
+	}
+	const s = "[general]"
+	add(tomlSize(s, generalData, "maxFileSize", &c.General.MaxFileSize))
+	add(tomlSize(s, generalData, "maxUnpackedSize", &c.General.MaxUnpackedSize))
+	add(tomlSize(s, generalData, "maxMemory", &c.General.MaxMemory))
+	add(tomlCount(generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
+	add(tomlCount(generalData, "maxPDFPages", &c.General.MaxPDFPages))
+	add(tomlSize(s, generalData, "maxPDFFileSize", &c.General.MaxPDFFileSize))
+	add(tomlCount(generalData, "maxCores", &c.General.MaxCores))
+	add(tomlSize(s, generalData, "maxSizeZip", &c.General.MaxSizeZip))
+	add(tomlSize(s, generalData, "maxSize7z", &c.General.MaxSize7z))
+	add(tomlSize(s, generalData, "maxSizeTar", &c.General.MaxSizeTar))
+	add(tomlSize(s, generalData, "maxSizeTarGz", &c.General.MaxSizeTarGz))
+	add(tomlString(s, generalData, "summaryIntroText", &c.General.SummaryIntroText))
+	add(tomlCount(generalData, "summaryMaxIssuesBeforeTruncation", &c.General.SummaryMaxIssuesBeforeTruncation))
+	add(tomlCount(generalData, "summaryMinGroupSizeForTruncation", &c.General.SummaryMinGroupSizeForTruncation))
+}
+
+// parseServer checks only the types: the [server] ranges are checked by the
+// server itself (package server), which the CLI does not run.
+func parseServer(raw map[string]interface{}, c *Config, add func(error)) {
+	serverData, err := section(raw, "server", "[server]")
+	if err != nil || serverData == nil {
+		add(err)
+		return
+	}
+	const s = "[server]"
+	add(tomlString(s, serverData, "listenAddress", &c.Server.ListenAddress))
+	add(tomlStringSlice(s, serverData, "trustedProxies", &c.Server.TrustedProxies))
+	add(tomlStringSlice(s, serverData, "allowedClients", &c.Server.AllowedClients))
+	add(tomlStringSlice(s, serverData, "allowedOrigins", &c.Server.AllowedOrigins))
+	add(tomlInt(s, serverData, "perIPRequestsPerHour", &c.Server.PerIPRequestsPerHour))
+	add(tomlInt(s, serverData, "globalRequestsPerHour", &c.Server.GlobalRequestsPerHour))
+	add(tomlInt(s, serverData, "analysisBusyWaitSeconds", &c.Server.AnalysisBusyWaitSeconds))
+	add(tomlInt(s, serverData, "maxTrackedRateKeys", &c.Server.MaxTrackedRateKeys))
+	add(tomlString(s, serverData, "contactMessage", &c.Server.ContactMessage))
+	add(tomlBool(s, serverData, "logClientIP", &c.Server.LogClientIP))
+	add(tomlInt(s, serverData, "requestTimeoutSeconds", &c.Server.RequestTimeoutSeconds))
+	add(tomlInt(s, serverData, "ckanRequestTimeoutSeconds", &c.Server.CKANRequestTimeoutSeconds))
+	add(tomlString(s, serverData, "resultCacheDir", &c.Server.ResultCacheDir))
+	add(tomlInt(s, serverData, "resultCacheMaxEntries", &c.Server.ResultCacheMaxEntries))
+	add(tomlInt(s, serverData, "resultCacheMaxAgeHours", &c.Server.ResultCacheMaxAgeHours))
+	// [server.smtp] sub-section: plain relay for admin alerts on server faults.
+	if smtpData, err := section(serverData, "smtp", "[server.smtp]"); err != nil {
+		add(err)
+	} else if smtpData != nil {
+		const s = "[server.smtp]"
+		add(tomlString(s, smtpData, "host", &c.Server.SMTP.Host))
+		add(tomlInt(s, smtpData, "port", &c.Server.SMTP.Port))
+		add(tomlString(s, smtpData, "from", &c.Server.SMTP.From))
+		add(tomlStringSlice(s, smtpData, "to", &c.Server.SMTP.To))
+	}
+}
+
+// parseRules reads the [[rule]] sections, the primary check-configuration
+// surface; a [[rule]] that is not an array of tables fails the load at once.
+func parseRules(raw map[string]interface{}, c *Config, add func(error)) error {
+	rulesRaw, present := raw["rule"]
+	if !present {
+		return nil
+	}
+	ruleTables, ok := rulesRaw.([]map[string]interface{})
+	if !ok {
+		return fmt.Errorf("[[rule]] must be an array of tables, got %T", rulesRaw)
+	}
+	c.Rules = make([]RuleSpec, 0, len(ruleTables))
+	for i, table := range ruleTables {
+		spec, err := parseRuleSpec(i, table)
 		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-
-	if generalData, err := section(raw, "general", "[general]"); err != nil {
-		add(err)
-	} else if generalData != nil {
-		const s = "[general]"
-		add(tomlSize(s, generalData, "maxFileSize", &c.General.MaxFileSize))
-		add(tomlSize(s, generalData, "maxUnpackedSize", &c.General.MaxUnpackedSize))
-		add(tomlSize(s, generalData, "maxMemory", &c.General.MaxMemory))
-		add(tomlCount(generalData, "maxArchiveMemberCount", &c.General.MaxArchiveMemberCount))
-		add(tomlCount(generalData, "maxPDFPages", &c.General.MaxPDFPages))
-		add(tomlSize(s, generalData, "maxPDFFileSize", &c.General.MaxPDFFileSize))
-		add(tomlCount(generalData, "maxCores", &c.General.MaxCores))
-		add(tomlSize(s, generalData, "maxSizeZip", &c.General.MaxSizeZip))
-		add(tomlSize(s, generalData, "maxSize7z", &c.General.MaxSize7z))
-		add(tomlSize(s, generalData, "maxSizeTar", &c.General.MaxSizeTar))
-		add(tomlSize(s, generalData, "maxSizeTarGz", &c.General.MaxSizeTarGz))
-		add(tomlString(s, generalData, "summaryIntroText", &c.General.SummaryIntroText))
-		add(tomlCount(generalData, "summaryMaxIssuesBeforeTruncation", &c.General.SummaryMaxIssuesBeforeTruncation))
-		add(tomlCount(generalData, "summaryMinGroupSizeForTruncation", &c.General.SummaryMinGroupSizeForTruncation))
-	}
-
-	// [server] ranges are checked by the server itself (package server), which the
-	// CLI does not run; only the types are checked here.
-	if serverData, err := section(raw, "server", "[server]"); err != nil {
-		add(err)
-	} else if serverData != nil {
-		const s = "[server]"
-		add(tomlString(s, serverData, "listenAddress", &c.Server.ListenAddress))
-		add(tomlStringSlice(s, serverData, "trustedProxies", &c.Server.TrustedProxies))
-		add(tomlStringSlice(s, serverData, "allowedClients", &c.Server.AllowedClients))
-		add(tomlStringSlice(s, serverData, "allowedOrigins", &c.Server.AllowedOrigins))
-		add(tomlInt(s, serverData, "perIPRequestsPerHour", &c.Server.PerIPRequestsPerHour))
-		add(tomlInt(s, serverData, "globalRequestsPerHour", &c.Server.GlobalRequestsPerHour))
-		add(tomlInt(s, serverData, "analysisBusyWaitSeconds", &c.Server.AnalysisBusyWaitSeconds))
-		add(tomlInt(s, serverData, "maxTrackedRateKeys", &c.Server.MaxTrackedRateKeys))
-		add(tomlString(s, serverData, "contactMessage", &c.Server.ContactMessage))
-		add(tomlBool(s, serverData, "logClientIP", &c.Server.LogClientIP))
-		add(tomlInt(s, serverData, "requestTimeoutSeconds", &c.Server.RequestTimeoutSeconds))
-		add(tomlInt(s, serverData, "ckanRequestTimeoutSeconds", &c.Server.CKANRequestTimeoutSeconds))
-		add(tomlString(s, serverData, "resultCacheDir", &c.Server.ResultCacheDir))
-		add(tomlInt(s, serverData, "resultCacheMaxEntries", &c.Server.ResultCacheMaxEntries))
-		add(tomlInt(s, serverData, "resultCacheMaxAgeHours", &c.Server.ResultCacheMaxAgeHours))
-		// [server.smtp] sub-section: plain relay for admin alerts on server faults.
-		if smtpData, err := section(serverData, "smtp", "[server.smtp]"); err != nil {
 			add(err)
-		} else if smtpData != nil {
-			const s = "[server.smtp]"
-			add(tomlString(s, smtpData, "host", &c.Server.SMTP.Host))
-			add(tomlInt(s, smtpData, "port", &c.Server.SMTP.Port))
-			add(tomlString(s, smtpData, "from", &c.Server.SMTP.From))
-			add(tomlStringSlice(s, smtpData, "to", &c.Server.SMTP.To))
+			continue
 		}
+		c.Rules = append(c.Rules, spec)
 	}
+	return nil
+}
 
-	// [[rule]] sections: the primary check-configuration surface.
-	if rulesRaw, present := raw["rule"]; present {
-		ruleTables, ok := rulesRaw.([]map[string]interface{})
-		if !ok {
-			return nil, fmt.Errorf("[[rule]] must be an array of tables, got %T", rulesRaw)
-		}
-		c.Rules = make([]RuleSpec, 0, len(ruleTables))
-		for i, table := range ruleTables {
-			spec, err := parseRuleSpec(i, table)
-			if err != nil {
-				add(err)
-				continue
-			}
-			c.Rules = append(c.Rules, spec)
-		}
-	}
-	add(c.General.Limits().validateMemory(secretsEnabled(c.Rules)))
-
-	// checkKnownKeys has refused unknown collectors and attrs. The attrs are
-	// read in key order, so joined faults are reported in that order.
-	if collectorData, err := section(raw, "collector", "[collector]"); err != nil {
+// parseCollectors reads collectors in key order: joined errors keep a stable order.
+func parseCollectors(raw map[string]interface{}, c *Config, add func(error)) {
+	collectorData, err := section(raw, "collector", "[collector]")
+	if err != nil || collectorData == nil {
 		add(err)
-	} else if collectorData != nil {
-		for _, name := range sortedKeys(collectorData) {
-			s := fmt.Sprintf("[collector.%s]", name)
-			sectionMap, err := section(collectorData, name, s)
-			if err != nil {
-				add(err)
-				continue
-			}
-			attrs, err := section(sectionMap, "attrs", s+" attrs")
+		return
+	}
+	for _, name := range sortedKeys(collectorData) {
+		s := fmt.Sprintf("[collector.%s]", name)
+		sectionMap, err := section(collectorData, name, s)
+		if err != nil {
 			add(err)
-			label := s + " attrs:"
-			switch name {
-			case "CkanCollector":
-				cc := &CKANConfig{}
-				add(tomlString(label, attrs, "ckan_storage_path", &cc.StoragePath))
-				add(tomlString(label, attrs, "token", &cc.Token))
-				add(tomlString(label, attrs, "url", &cc.URL))
-				add(tomlBool(label, attrs, "verify", &cc.Verify))
-				for _, k := range collectorAttrs[name] {
-					if _, ok := attrs[k]; !ok {
-						cc.missing = append(cc.missing, k)
-					}
-				}
-				c.CKAN = cc
-			case "LocalCollector":
-				// includeFolders is the legacy switch for unlimited recursion; an
-				// explicit maxFolderDepth wins over it.
-				var include bool
-				add(tomlBool(label, attrs, "includeFolders", &include))
-				add(tomlSize(label, attrs, "maxFileCount", &c.Local.MaxFileCount))
-				var depth int64
-				if include {
-					depth = -1
-				}
-				add(tomlSize(label, attrs, "maxFolderDepth", &depth))
-				c.Local.MaxFolderDepth = int(depth)
-			}
+			continue
 		}
-	}
-
-	if operationData, err := section(raw, "operation", "[operation]"); err != nil {
+		attrs, err := section(sectionMap, "attrs", s+" attrs")
 		add(err)
-	} else if operationData != nil {
-		for _, name := range sortedKeys(operationData) {
-			s := fmt.Sprintf("[operation.%s]", name)
-			sectionMap, err := section(operationData, name, s)
-			if err != nil {
-				add(err)
-				continue
+		label := s + " attrs:"
+		switch name {
+		case "CkanCollector":
+			cc := &CKANConfig{}
+			add(tomlString(label, attrs, "ckan_storage_path", &cc.StoragePath))
+			add(tomlString(label, attrs, "token", &cc.Token))
+			add(tomlString(label, attrs, "url", &cc.URL))
+			add(tomlBool(label, attrs, "verify", &cc.Verify))
+			for _, k := range collectorAttrs[name] {
+				if _, ok := attrs[k]; !ok {
+					cc.missing = append(cc.missing, k)
+				}
 			}
-			oc := &OperationConfig{}
-			err = tomlString(s, sectionMap, "collector", &oc.Collector)
-			_, present := sectionMap["collector"]
-			_, known := collectorAttrs[oc.Collector]
-			switch {
-			case err != nil:
-				add(err)
-			case present && !known:
-				add(fmt.Errorf("%s collector must be \"LocalCollector\" or \"CkanCollector\", got %q", s, oc.Collector))
+			c.CKAN = cc
+		case "LocalCollector":
+			// includeFolders is the legacy switch for unlimited recursion; an
+			// explicit maxFolderDepth wins over it.
+			var include bool
+			add(tomlBool(label, attrs, "includeFolders", &include))
+			add(tomlSize(label, attrs, "maxFileCount", &c.Local.MaxFileCount))
+			var depth int64
+			if include {
+				depth = -1
 			}
-			c.Operation[name] = oc
+			add(tomlSize(label, attrs, "maxFolderDepth", &depth))
+			c.Local.MaxFolderDepth = int(depth)
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
+}
+
+func parseOperations(raw map[string]interface{}, c *Config, add func(error)) {
+	operationData, err := section(raw, "operation", "[operation]")
+	if err != nil || operationData == nil {
+		add(err)
+		return
 	}
-	if err := secretsTimeoutWithinRequestBudget(c); err != nil {
-		return nil, err
+	for _, name := range sortedKeys(operationData) {
+		s := fmt.Sprintf("[operation.%s]", name)
+		sectionMap, err := section(operationData, name, s)
+		if err != nil {
+			add(err)
+			continue
+		}
+		oc := &OperationConfig{}
+		err = tomlString(s, sectionMap, "collector", &oc.Collector)
+		_, present := sectionMap["collector"]
+		_, known := collectorAttrs[oc.Collector]
+		switch {
+		case err != nil:
+			add(err)
+		case present && !known:
+			add(fmt.Errorf("%s collector must be \"LocalCollector\" or \"CkanCollector\", got %q", s, oc.Collector))
+		}
+		c.Operation[name] = oc
 	}
-	return c, nil
 }
 
 // The keys each section accepts. Any other key fails the load: TOML accepts
