@@ -12,7 +12,7 @@
     c:[['ok','HasOnlyASCII',''],['ok','IsFreeOfKeywords','']],
     h:'<p>The name checks read the file name. The keyword check reads the text and looks for the keywords of each <code>IsFreeOfKeywords</code> rule.</p>'},
    {p:'docs/report final (2).pdf',kind:'PDF',tag:['f','1 finding'],nf:1,ns:1,
-    c:[['f','HasFileNameSpecialChars','File name contains invalid character: \'(\''],['sk','IsFreeOfKeywords','Skipped content scan of file: PDF contains no extractable text.']],
+    c:[['f','HasFileNameSpecialChars','File name contains invalid character: \'(\''],['sk','IsFreeOfKeywords','Content scan skipped: the PDF has no text (scanned images?).']],
     h:'<p>pc could not read text from this PDF. The file is listed as skipped. It is not counted as clean.</p>',
     x:'report final <mark>(</mark>2).pdf'},
    {p:'Messdaten_Zürichsee.csv',kind:'text, 5 lines',tag:['f','1 finding'],nf:1,

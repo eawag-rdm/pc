@@ -138,7 +138,8 @@ Added to the demo configuration, it reports one more finding:
       "message": "Path outside the package 'data/raw/'"
     }
   ],
-  "skipped": []
+  "skipped": [],
+  "incomplete": []
 }
 ```
 

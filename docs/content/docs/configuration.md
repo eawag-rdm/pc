@@ -81,25 +81,25 @@ pc opens `.zip`, `.tar`, `.tar.gz`, `.tgz` and `.7z`. The extension is matched w
 - An archive with more than `maxArchiveMemberCount` members: the content scan stops at the limit and keeps what it found so far. The name checks do not run on a `.zip`, `.tar` or `.7z` with more members. A `.tar.gz` whose content a keyword rule scans is listed during that scan: its first `maxArchiveMemberCount` member names are checked, and a note says the rest were not.
 - A damaged tar archive is read up to the damage.
 - The member names of a `.tar.gz` are read by unpacking it, under the same limit: the names before the stop are checked, and a note says the rest were not. A member count alone would not stop an archive that unpacks to a huge size.
-- A PDF inside an archive must pass the same two PDF limits. All PDFs of one archive together may take 120 seconds; after that the remaining PDFs are skipped.
+- A PDF inside an archive must pass the same two PDF limits. All PDFs of one archive together may take 120 seconds; after that the remaining PDFs are not scanned.
 - A member that cannot be read is reported and the scan goes on with the next one.
 
-Each of these cases is reported as a skip, for example:
+Each of these cases is reported: as a skip when nothing was scanned, as "scanned in part" when the scan stopped on the way. For example:
 
-```text {title="skips"}
-Skipped content scan of archive member: larger than maxFileSize (20971520 bytes).
-Stopped content scan of archive: unpacked data exceeds maxUnpackedSize (2147483648 bytes); the remaining members were not scanned.
+```text {title="notes"}
+Content scan skipped: larger than maxFileSize (20 MiB).
+Content scan incomplete: unpacked data larger than maxUnpackedSize (2 GiB); the remaining members were not scanned.
 ```
 
 ### Package totals
 
 The four keys `maxSizeZip`, `maxSize7z`, `maxSizeTar` and `maxSizeTarGz` limit how much of a package's archives pc opens, by size on disk, per type. Before the scan starts, pc goes through the archives in path order and adds up their sizes per type. An archive that would pass its type's total is not scanned; a later, smaller one may still fit. Only archives whose content a check would read count, and a `.tar.gz` also when only its names are checked.
 
-An archive over its total gets one note (check `ArchiveTotals`). The member names of a `.zip`, `.7z` or `.tar` are still checked. A `.tar.gz` gets no name checks either, because listing it means unpacking it:
+An archive over its total gets one note. It names no check, because the limit stops the work, not a check. The member names of a `.zip`, `.7z` or `.tar` are still checked, unless the archive cannot be listed. A `.tar.gz` gets no name checks either, because listing it means unpacking it:
 
 ```text {title="skips"}
-Skipped content scan of archive: the zip archives of this package exceed maxSizeZip (5368709120 bytes) in total; member names were checked.
-Skipped archive checks (member-name checks and content scan): the tar.gz archives of this package exceed maxSizeTarGz (524288000 bytes) in total.
+Content scan skipped: the zip archives of this package are larger than maxSizeZip (5 GiB) in total.
+Content scan and member-name checks skipped: the tar.gz archives of this package are larger than maxSizeTarGz (500 MiB) in total.
 ```
 
 ### Memory {#memory}
@@ -111,8 +111,8 @@ A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a te
 A file that needs more than the memory for files is skipped. The first note is for 1 GiB with a secrets rule on, the second for a `.docx` at 1 GiB:
 
 ```text {title="skips"}
-Skipped content scan of archive member: it needs more memory than the memory pool allows (805306368 bytes, from maxMemory).
-Skipped content scan of file: container declares more data than allowed (89478485 bytes, from maxMemory).
+Content scan skipped: needs more memory than maxMemory allows (768 MiB).
+Content scan skipped: the document needs more memory than maxMemory allows (85 MiB, a twelfth of maxMemory).
 ```
 
 pc does not start when one PDF of the largest allowed size and page count could not fit: `maxPDFFileSize` plus 3 MiB × `maxPDFPages` must not be more than the memory for files.

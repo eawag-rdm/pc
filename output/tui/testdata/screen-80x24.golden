@@ -1,24 +1,24 @@
 ┌ pc: /scan ───────────────────────────────────────────────────────────────────┐
 │ Must fix 5    Should fix 6    Recommended to fix 4   2024-01-14T10:30:00Z    │
 │Files 12  Files with findings 8  File findings 12  Repository findings 1      │
-│Metadata findings 2  Skipped files 4  Warnings 3  Errors 2                    │
+│Metadata findings 2  Skipped files 4  Scanned in part 1  Warnings 3  Errors 2 │
 └──────────────────────────────────────────────────────────────────────────────┘
-Files 14  Checks 4  Rules 5  Metadata 2  Skipped 4  PDFs 2  Warnings 3  Errors 2
+Files 15  Checks 4  Rules 5  Metadata 2  Skipped 4  Scanned in part 1  PDFs 2
+Warnings 3  Errors 2
 ╔ Files ═══════════════════════╗┌ Details ─────────────────────────────────────┐
 ║▾ a/data.zip                2 ║│a/data.zip                                    │
-║  └ readme.txt              1 ║│Name: data.zip                                │
-║  └ secret.txt           skip ║│Path: a/data.zip                              │
-║a/notes.txt                 2 ║│                                              │
-║▸ b/data.zip                3 ║│Findings (1)                                  │
-║b/notes.txt                 1 ║│                                              │
-║readme.txt                  1 ║│1.  Recommended to fix  IsValidName           │
-║repository                  1 ║│   File name 'data.zip' is too generic        │
-║results.csv                 1 ║│   names: Use descriptive file names, e.g.    │
+║  └ docs/guide.pdf       part ║│Name: data.zip                                │
+║  └ readme.txt              1 ║│Path: a/data.zip                              │
+║  └ secret.txt           skip ║│                                              │
+║a/notes.txt                 2 ║│Findings (1)                                  │
+║▸ b/data.zip                3 ║│                                              │
+║b/notes.txt                 1 ║│1.  Recommended to fix  IsValidName           │
+║readme.txt                  1 ║│   File name 'data.zip' is too generic        │
+║repository                  1 ║│   names: Use descriptive file names, e.g.    │
 ║results.csv                 1 ║│2024_lake_temperature.csv instead of data.csv.│
-║tables/big.xlsx          skip ║│                                              │
-║Repository                  1 ║│Members with findings or skips (2)            │
-║                              ║│                                              │
-║                              ║│1. readme.txt  1 finding                      │
+║results.csv                 1 ║│                                              │
+║tables/big.xlsx          skip ║│Skipped (1)                                   │
+║Repository                  1 ║│                                              │
 ╚══════════════════════════════╝└──────────────────────────────────────────────┘
 Scan complete: 12 files
 Tab pane  Enter details  ←→ view  ↑↓ move  F files  C checks  X summary  Q quit

@@ -31,17 +31,19 @@ type Report struct {
 // Subject is a file or an archive member. Archive is empty for a top-level
 // file; for a member it is the archive's path and Path is the path inside it.
 type Subject struct {
-	Name     string    `json:"name"`
-	Path     string    `json:"path"`
-	Archive  string    `json:"archive,omitempty"`
-	Findings []Finding `json:"findings"` // by Check, then in the order the check reported them
-	Skipped  []Skip    `json:"skipped"`  // by Check, then Reason
+	Name       string    `json:"name"`
+	Path       string    `json:"path"`
+	Archive    string    `json:"archive,omitempty"`
+	Findings   []Finding `json:"findings"`   // by Check, then in the order the check reported them
+	Skipped    []Note    `json:"skipped"`    // by Check, then Reason
+	Incomplete []Note    `json:"incomplete"` // as Skipped
 }
 
-// Block is the repository's own findings and skips.
+// Block is the repository's own findings and notes.
 type Block struct {
-	Findings []Finding `json:"findings"`
-	Skipped  []Skip    `json:"skipped"`
+	Findings   []Finding `json:"findings"`
+	Skipped    []Note    `json:"skipped"`
+	Incomplete []Note    `json:"incomplete"`
 }
 
 // Finding is one failed check.
@@ -52,9 +54,12 @@ type Finding struct {
 	Message  string         `json:"message"`
 }
 
-// Skip is a check that did not run (or not in full) on its subject.
-type Skip struct {
-	Check  string `json:"check"`
+// Note says that something was not checked on its subject (Skipped) or only
+// in part (Incomplete). Type is model.Message.Type; Check is empty for a note
+// of the engine or a setting; Reason is the note's sentence.
+type Note struct {
+	Type   string `json:"type"`
+	Check  string `json:"check,omitempty"`
 	Reason string `json:"reason"`
 }
 
@@ -123,6 +128,7 @@ type Summary struct {
 	RepositoryFindings int `json:"repository_findings"`
 	MetadataFindings   int `json:"metadata_findings"`
 	FilesSkipped       int `json:"files_skipped"`
+	FilesIncomplete    int `json:"files_incomplete"`
 
 	ByPriority []PriorityCount `json:"by_priority"`
 }
@@ -196,7 +202,7 @@ type ruleSet struct {
 // run saw; rules the rules' own data by rule name (checks.Plan.RuleInfo; nil:
 // none). Build only reads rules. now is the report's timestamp.
 func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]checks.RuleInfo, now time.Time) *Report {
-	r := &Report{Timestamp: now, Repository: Block{Findings: []Finding{}, Skipped: []Skip{}},
+	r := &Report{Timestamp: now, Repository: Block{Findings: []Finding{}, Skipped: []Note{}, Incomplete: []Note{}},
 		Metadata: []Entity{}, Checks: []Count{}, Rules: []RuleCount{}, Errors: []Notice{}, Warnings: []Notice{}}
 	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files)), info: rules}
@@ -208,13 +214,13 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 		switch {
 		case isFile && m.Kind != model.Finding:
 			e := b.subject(file)
-			e.Skipped = append(e.Skipped, Skip{Check: m.TestName, Reason: m.Content})
+			addNote(&e.Skipped, &e.Incomplete, m)
 		case isFile:
 			e := b.subject(file)
 			e.Findings = append(e.Findings, b.finding(m))
 		case m.Kind != model.Finding:
-			// The repository's own skips, and any skip without a file.
-			r.Repository.Skipped = append(r.Repository.Skipped, Skip{Check: m.TestName, Reason: m.Content})
+			// The repository's own notes, and any note without a file.
+			addNote(&r.Repository.Skipped, &r.Repository.Incomplete, m)
 		default:
 			ent, ok := m.Source.(*checks.MetaEntity)
 			if !ok {
@@ -266,11 +272,11 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 	// A file counts once, for itself and all of its members: by its absolute
 	// path, which a member shares with its archive. A directory is no file.
 	withFindings := make(map[string]bool, len(files))
-	withSkips := make(map[string]bool)
+	withSkips, withParts := make(map[string]bool), make(map[string]bool)
 	r.Files = make([]Subject, 0, len(order))
 	for _, j := range order {
 		e := &b.entries[j]
-		sortSubject(e.Findings, e.Skipped)
+		sortSubject(e.Findings, e.Skipped, e.Incomplete)
 		r.Files = append(r.Files, e.Subject)
 		count(e.Findings)
 		r.Summary.FileFindings += len(e.Findings)
@@ -283,10 +289,13 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 		if len(e.Skipped) > 0 {
 			withSkips[e.abs] = true
 		}
+		if len(e.Incomplete) > 0 {
+			withParts[e.abs] = true
+		}
 	}
-	r.Summary.FilesWithFindings, r.Summary.FilesSkipped = len(withFindings), len(withSkips)
+	r.Summary.FilesWithFindings, r.Summary.FilesSkipped, r.Summary.FilesIncomplete = len(withFindings), len(withSkips), len(withParts)
 
-	sortSubject(r.Repository.Findings, r.Repository.Skipped)
+	sortSubject(r.Repository.Findings, r.Repository.Skipped, r.Repository.Incomplete)
 	count(r.Repository.Findings)
 	r.Summary.RepositoryFindings = len(r.Repository.Findings)
 
@@ -331,6 +340,15 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 	return r
 }
 
+// addNote adds note m to incomplete if it is a warning, else to skipped.
+func addNote(skipped, incomplete *[]Note, m *model.Message) {
+	to := skipped
+	if m.Kind == model.Warning {
+		to = incomplete
+	}
+	*to = append(*to, Note{Type: m.Type(), Check: m.TestName, Reason: m.Content})
+}
+
 // checkName is m's check, "Unknown" when it has none.
 func checkName(m *model.Message) string {
 	if m.TestName == "" {
@@ -372,15 +390,17 @@ func (b *builder) priority(rule string) model.Priority {
 
 // sortSubject orders a subject's findings by check, keeping each check's own
 // order (the engine runs one check on one subject on one goroutine, so that is
-// the order the check reported them), and its skips by check and reason.
-func sortSubject(fs []Finding, ss []Skip) {
+// the order the check reported them), and its notes by check and reason.
+func sortSubject(fs []Finding, notes ...[]Note) {
 	slices.SortStableFunc(fs, func(x, y Finding) int { return cmp.Compare(x.Check, y.Check) })
-	slices.SortFunc(ss, func(x, y Skip) int {
-		if c := cmp.Compare(x.Check, y.Check); c != 0 {
-			return c
-		}
-		return cmp.Compare(x.Reason, y.Reason)
-	})
+	for _, ns := range notes {
+		slices.SortFunc(ns, func(x, y Note) int {
+			if c := cmp.Compare(x.Check, y.Check); c != 0 {
+				return c
+			}
+			return cmp.Compare(x.Reason, y.Reason)
+		})
+	}
 }
 
 // subject returns f's entry, adding it on first sight. The pointer is valid
@@ -393,7 +413,7 @@ func (b *builder) subject(f model.File) *entry {
 	if i, ok := b.index[k]; ok {
 		return &b.entries[i]
 	}
-	e := entry{Subject: Subject{Findings: []Finding{}, Skipped: []Skip{}}}
+	e := entry{Subject: Subject{Findings: []Finding{}, Skipped: []Note{}, Incomplete: []Note{}}}
 	e.place, e.Name, e.Path, e.Archive = b.locate(f)
 	e.dir = f.IsDir
 	b.index[k] = len(b.entries)

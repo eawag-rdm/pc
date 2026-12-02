@@ -76,8 +76,9 @@ func finding(src model.Source, check, content string, rules ...string) model.Mes
 	return model.Message{Content: content, Source: src, TestName: check, Rules: rules}
 }
 
-func skip(src model.Source, check string, what model.Subtype, c model.Cause) model.Message {
-	m := model.NewSkip(src, what, c)
+// note is a skip or warning of check: newNote is model.NewSkip or model.NewWarning.
+func note(newNote func(model.Source, model.Subtype, model.Cause) model.Message, src model.Source, check string, what model.Subtype, c model.Cause) model.Message {
+	m := newNote(src, what, c)
 	m.TestName = check
 	return m
 }
@@ -94,6 +95,7 @@ func Build() Fixture {
 	readmeB := model.NewMember(zipB, "readme.txt", 12)
 	envB := model.NewMember(zipB, "config/.env", 40)
 	secretA := model.NewMember(zipA, "secret.txt", 8)
+	guideA := model.NewMember(zipA, "docs/guide.pdf", 100)
 
 	msgs = append(msgs,
 		finding(notesA, "IsFreeOfKeywords", "Found keyword 'password' in line 3", "keywords"),
@@ -110,12 +112,14 @@ func Build() Fixture {
 		finding(repoFile, "IsValidName", "File name 'repository' has no extension", "names"),
 		finding(repo, "HasReadme", "No ReadMe file found in the package.", "readme"),
 
-		skip(bigXLSX, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
-		skip(bigXLSX, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
-		skip(repo, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonSize, Limit: 1000, Count: 1}),
-		skip(secretA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseMember}),
-		skip(notesB, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: true}),
-		skip(repoFile, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
+		note(model.NewSkip, bigXLSX, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
+		note(model.NewSkip, bigXLSX, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
+		note(model.NewSkip, repo, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonSize, Limit: 1000, Count: 1}),
+		note(model.NewSkip, secretA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseMember}),
+		note(model.NewSkip, notesB, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: true}),
+		note(model.NewSkip, repoFile, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
+		note(model.NewSkip, zipA, "", model.NameChecks, model.Cause{Reason: model.ReasonZipDirectory, Limit: 64 << 20}),
+		note(model.NewWarning, guideA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonPDFTruncated, Limit: 10 << 20}),
 	)
 
 	return Fixture{
@@ -132,7 +136,7 @@ func Build() Fixture {
 			dir("a"), notesA, zipA, dir("b"), notesB, zipB, repoFile, readmeTop,
 			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,
 		},
-		PDFs: []model.File{manualPDF, model.NewMember(zipA, "docs/guide.pdf", 100)},
+		PDFs: []model.File{manualPDF, guideA},
 		Rules: map[string]checks.RuleInfo{
 			"keywords":        {Priority: model.PriorityShould, Message: "Sensitive words were found. Remove or anonymise them before you publish."},
 			"keywords-strict": {Priority: model.PriorityMust, Message: "These words must never appear in a published file."},

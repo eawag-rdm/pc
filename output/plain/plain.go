@@ -17,7 +17,7 @@ func New() *Formatter {
 }
 
 // FormatResults formats the report as a concise plain text summary, in the
-// report's order: files, the repository, metadata, skips, diagnostics.
+// report's order: files, the repository, metadata, skips, part scans, diagnostics.
 func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	var output strings.Builder
 	s := r.Summary
@@ -32,7 +32,10 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 		if s.FilesSkipped > 0 {
 			output.WriteString(fmt.Sprintf("Skipped files: %d\n", s.FilesSkipped))
 		}
-		writeSkippedSection(&output, r)
+		if s.FilesIncomplete > 0 {
+			output.WriteString(fmt.Sprintf("Files scanned in part: %d\n", s.FilesIncomplete))
+		}
+		writeNotes(&output, r)
 		writeDiagnosticsSection(&output, r)
 		return output.String()
 	}
@@ -108,6 +111,7 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	output.WriteString(fmt.Sprintf("Repository issues: %d\n", s.RepositoryFindings))
 	output.WriteString(fmt.Sprintf("Metadata issues: %d\n", s.MetadataFindings))
 	output.WriteString(fmt.Sprintf("Skipped files: %d\n", s.FilesSkipped))
+	output.WriteString(fmt.Sprintf("Files scanned in part: %d\n", s.FilesIncomplete))
 
 	// Issue types: file and repository findings per check.
 	if len(r.Checks) > 0 {
@@ -127,36 +131,45 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 		}
 	}
 
-	writeSkippedSection(&output, r)
+	writeNotes(&output, r)
 	writeDiagnosticsSection(&output, r)
 
 	return output.String()
 }
 
-// writeSkippedSection renders the skips as a non-issue section: the files'
-// in the report's order, then the repository's. Skips are never counted as
-// issues; the heading has no count, as the list holds notices, not files.
-func writeSkippedSection(output *strings.Builder, r *report.Report) {
+// writeNotes renders the skips, then what was scanned in part, as non-issue
+// sections: the files' notes in the report's order, then the repository's.
+// The headings have no count, as the lists hold notes, not files.
+func writeNotes(output *strings.Builder, r *report.Report) {
+	writeSection(output, "\n⏭️  Skipped:\n", r, false)
+	writeSection(output, "\n◐  Scanned in part:\n", r, true)
+}
+
+func writeSection(output *strings.Builder, heading string, r *report.Report, incomplete bool) {
+	pick := func(skipped, part []report.Note) []report.Note {
+		if incomplete {
+			return part
+		}
+		return skipped
+	}
 	rendered := false
-	line := func(name string, sk report.Skip) {
-		if !rendered {
-			output.WriteString("\n⏭️  Skipped:\n")
-			rendered = true
+	lines := func(name string, notes []report.Note) {
+		for _, n := range notes {
+			if !rendered {
+				output.WriteString(heading)
+				rendered = true
+			}
+			check := ""
+			if n.Check != "" {
+				check = " [" + pcoutput.TermSafe(n.Check) + "]"
+			}
+			output.WriteString(fmt.Sprintf("  • %s%s: %s\n", pcoutput.TermSafe(name), check, pcoutput.TermSafe(n.Reason)))
 		}
-		check := ""
-		if sk.Check != "" {
-			check = " [" + pcoutput.TermSafe(sk.Check) + "]"
-		}
-		output.WriteString(fmt.Sprintf("  • %s%s: %s\n", pcoutput.TermSafe(name), check, pcoutput.TermSafe(sk.Reason)))
 	}
 	for _, file := range r.Files {
-		for _, sk := range file.Skipped {
-			line(report.Label(file.Archive, file.Path), sk)
-		}
+		lines(report.Label(file.Archive, file.Path), pick(file.Skipped, file.Incomplete))
 	}
-	for _, sk := range r.Repository.Skipped {
-		line("(repository)", sk)
-	}
+	lines("(repository)", pick(r.Repository.Skipped, r.Repository.Incomplete))
 }
 
 // writeDiagnosticsSection renders the run's operator-facing diagnostics.

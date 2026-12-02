@@ -114,9 +114,16 @@ func TestArchiveRowCountsItsMembers(t *testing.T) {
 		press(app, tcell.KeyDown, 0)
 	}
 	app.list.Select(4, 0) // c.zip, under the unfolded b.zip
-	want := "c.zip\n\nFindings (0)\n\nMembers with findings or skips (1)\n\n1. x.txt  1 finding\n"
+	want := "c.zip\n\nFindings (0)\n\nMembers with findings or notes (1)\n\n1. x.txt  1 finding\n"
 	if got := app.details.GetText(true); got != want {
 		t.Errorf("an archive with no finding of its own:\n%s\nwant:\n%s", got, want)
+	}
+
+	// An archive whose member was only scanned in part says so too.
+	zip := localFile("p.zip")
+	part := model.Message{Kind: model.Warning, Content: "cut", Source: memberOf(zip, "x.pdf"), TestName: "IsFreeOfKeywords"}
+	if got, want := strings.Join(listRows(newTestApp(buildReport([]model.Message{part}, zip))), "\n"), "▾ p.zip: part\n  └ x.pdf: part"; got != want {
+		t.Errorf("list:\n%s\nwant:\n%s", got, want)
 	}
 }
 

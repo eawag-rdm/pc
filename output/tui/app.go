@@ -278,6 +278,7 @@ func (a *App) infoText(width int) (string, int) {
 		tile(s.RepositoryFindings, "Repository findings"),
 		tile(s.MetadataFindings, "Metadata findings"),
 		tile(s.FilesSkipped, "Skipped files"),
+		tile(s.FilesIncomplete, "Scanned in part"),
 		tile(len(a.data.Warnings), "Warnings"),
 		tile(len(a.data.Errors), "Errors"),
 	}, "  ", width)

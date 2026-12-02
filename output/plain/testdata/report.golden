@@ -60,6 +60,7 @@ File issues: 12
 Repository issues: 1
 Metadata issues: 2
 Skipped files: 4
+Files scanned in part: 1
 
 Issue types:
   • HasReadme: 1
@@ -75,12 +76,16 @@ Rules:
   • secrets (Must fix): 1
 
 ⏭️  Skipped:
+  • a/data.zip: Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed).
   • a/data.zip > secret.txt [IsFreeOfKeywords]: Content scan skipped: the member could not be read.
   • b/notes.txt [IsFreeOfKeywords]: Content scan skipped: the file could not be read.
   • repository [IsFreeOfKeywords]: Content scan skipped: binary file.
   • tables/big.xlsx [IsFreeOfKeywords]: Content scan skipped: the document could not be read as docx/xlsx.
   • tables/big.xlsx [IsFreeOfSecrets]: Secrets scan skipped: the document could not be read as docx/xlsx.
   • (repository) [IsFreeOfSecrets]: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
+
+◐  Scanned in part:
+  • a/data.zip > docs/guide.pdf [IsFreeOfKeywords]: Content scan incomplete: the PDF text is larger than 10 MiB (1 MiB per page of maxPDFPages); only the first 10 MiB were scanned.
 
 === Diagnostics ===
   ERROR   results.csv: open /store/resources/abc/def/0123456789: permission denied

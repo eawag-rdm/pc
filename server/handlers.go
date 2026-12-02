@@ -234,7 +234,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	// request without the document fetch or the checks phase, and without the
 	// analysis slot: a hit never waits behind a running analysis.
 	jsonResult, cached := h.cachedIfFresh(ctx, req.PackageID, token)
-	var fileCount, skippedCount int
+	var fileCount, skippedCount, incompleteCount int
 	var errCode, errMsg string
 	if cached {
 		logStart()
@@ -245,7 +245,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 		logStart()
-		jsonResult, fileCount, skippedCount, cached, errCode, errMsg = h.runAnalysis(ctx, req.PackageID, token)
+		jsonResult, fileCount, skippedCount, incompleteCount, cached, errCode, errMsg = h.runAnalysis(ctx, req.PackageID, token)
 	}
 
 	// A cancelled/expired context means the client went away or the hard
@@ -303,6 +303,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.Int("file_count", fileCount),
 			slog.Int("skipped_count", skippedCount),
+			slog.Int("incomplete_count", incompleteCount),
 		)
 	}
 
@@ -348,8 +349,8 @@ func configuredCKANRequestTimeout(pcConfig *config.Config) time.Duration {
 const ckanProbeTimeoutCap = 5 * time.Second
 
 // runAnalysis performs an analysis and returns the formatted JSON body plus the
-// analyzed-file and skipped counts.
-func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount int, cached bool, errCode, errMsg string) {
+// analyzed-file, skipped and scanned-in-part counts.
+func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount, incompleteCount int, cached bool, errCode, errMsg string) {
 	// The run's diagnostics. The CKAN calls report to none: logCKANOutcome
 	// logs package_show's outcome, and the freshness probe logs its own
 	// probe_result.
@@ -369,7 +370,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		metadataModified, _ = pkg.MetadataModified.Str()
 		if cachedBody, ok := h.cache.get(packageID, metadataModified); ok {
 			h.logCKANOutcome(ctx, packageID, "package_show", nil, time.Since(ckanStart))
-			return cachedBody, 0, 0, true, "", ""
+			return cachedBody, 0, 0, 0, true, "", ""
 		}
 	}
 
@@ -382,7 +383,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
 		code, msg := mapCKANError(err)
-		return nil, 0, 0, false, code, msg
+		return nil, 0, 0, 0, false, code, msg
 	}
 
 	// A package with no analyzable upload resources is not an error.
@@ -408,7 +409,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	rep := report.Build(messages, nil, files, res.PDFFiles, h.rules, time.Now())
 	jsonResult, err := jsonformatter.RenderCompact(rep)
 	if err != nil {
-		return nil, 0, 0, false, codeInternalError, ""
+		return nil, 0, 0, 0, false, codeInternalError, ""
 	}
 
 	if ctx.Err() == nil && !transient {
@@ -429,7 +430,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 			}
 		}
 	}
-	return jsonResult, len(files), rep.Summary.FilesSkipped, false, "", ""
+	return jsonResult, len(files), rep.Summary.FilesSkipped, rep.Summary.FilesIncomplete, false, "", ""
 }
 
 // cachedIfFresh returns the stored analysis of packageID when a package_search

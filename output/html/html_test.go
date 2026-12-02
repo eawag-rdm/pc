@@ -170,11 +170,11 @@ if (cfg.script) out.custom = new Function('api', cfg.script)(api);
 api.drain();
 const html = out.html = { list: byId('list').innerHTML,
   stats: byId('sum').innerHTML, priorities: byId('pri').innerHTML, skippedCount: String(byId('n-skipped').textContent),
-  counts: [byId('cTot'), byId('cFind'), byId('cSkip')].map(e => e.textContent).join('/') };
+  counts: [byId('cTot'), byId('cFind'), byId('cSkip'), byId('cPart')].map(e => e.textContent).join('/') };
 Object.keys(cfg.show || {}).forEach(key => { api.click(api.row(cfg.show[key])); html[key] = byId('insp').innerHTML; });
 api.click(rows().length - 1);
 html.repository = byId('insp').innerHTML;
-['checks', 'rules', 'metadata', 'skipped', 'pdfs', 'warnings', 'errors'].forEach(s => { html[s] = api.tab(s); });
+['checks', 'rules', 'metadata', 'skipped', 'incomplete', 'pdfs', 'warnings', 'errors'].forEach(s => { html[s] = api.tab(s); });
 html.byCheck = page('checks').map((c, n) => api.open('check', n, false)).join('');
 html.byRule = page('rules').map((r, n) => api.open('rule', n, true)).join('');
 process.stdout.write(JSON.stringify(out));
@@ -246,7 +246,7 @@ func runPage(t *testing.T, r *report.Report, show map[string]string, script stri
 // without throwing and without an "undefined".
 func TestHTMLScriptRuns(t *testing.T) {
 	got := runPage(t, fixtureReport(), map[string]string{
-		"a": "a/data.zip > readme.txt", "b": "b/data.zip > readme.txt", "xlsx": "tables/big.xlsx",
+		"a": "a/data.zip > readme.txt", "b": "b/data.zip > readme.txt", "xlsx": "tables/big.xlsx", "zipA": "a/data.zip", "guide": "a/data.zip > docs/guide.pdf",
 	}, "")
 	for key, text := range got.HTML {
 		if text == "" || strings.Contains(text, "undefined") || strings.Contains(text, "NaN") {
@@ -265,7 +265,7 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"repository", "Secrets scan skipped for 1 file", ""},
 		// Members sit under their archive, each row named by its position.
 		{"list", `<li class="row"><button type="button" data-p="0" title="a/data.zip">`, ""},
-		{"list", `<li class="row mem"><button type="button" data-p="6" title="readme.txt"><span class="pth">readme.txt</span><span class="tgs"><span class="tg f">1 finding</span></span>`, ""},
+		{"list", `<li class="row mem"><button type="button" data-p="7" title="readme.txt"><span class="pth">readme.txt</span><span class="tgs"><span class="tg f">1 finding</span></span>`, ""},
 		{"list", `<span class="tg sk">skipped</span>`, ""},
 		{"list", `<li class="row repo">`, ""},
 		{"stats", `<li class=""><b>12</b><span>Files</span></li>`, ""},
@@ -283,6 +283,12 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"byRule", "b/data.zip &gt; readme.txt</button>", ""},
 		{"skipped", ">Repository</button>", ""},
 		{"skipped", "member could not be read", ""},
+		{"guide", `<li class="sk"><i>in part</i><div><b>IsFreeOfKeywords</b><span>Content scan incomplete: the PDF text`, ""},
+		{"guide", "archive member · 0 findings · 0 skips · scanned in part", ""},
+		{"list", `<span class="tg sk">in part</span>`, ""},
+		{"incomplete", ">a/data.zip &gt; docs/guide.pdf</button>", ""},
+		{"zipA", `<li class="sk"><i>skipped</i><div><span>Member-name checks skipped: the zip&#39;s file list`, ""},
+		{"skipped", "Member-name checks skipped: the zip&#39;s file list", `<span class="rl"></span>`},
 		{"pdfs", "a/data.zip &gt; docs/guide.pdf", ""},
 		{"errors", "<b>File: results.csv</b>", ""},
 		{"errors", "Secrets scan could not start the scanner", ""},
@@ -329,13 +335,13 @@ func TestHTMLScriptCompleteAtLoad(t *testing.T) {
 	if got.Rows != len(fixtureRows) {
 		t.Errorf("%d rows in the list at load, want %d", got.Rows, len(fixtureRows))
 	}
-	for _, want := range []string{"<h3>Overview</h3>", "12 findings in 8 files, 1 finding for the package, 4 files skipped.", "2 errors and 3 warnings"} {
+	for _, want := range []string{"<h3>Overview</h3>", "12 findings in 8 files, 1 finding for the package, 4 files skipped, 1 file scanned in part.", "2 errors and 3 warnings"} {
 		if !strings.Contains(got.Overview, want) {
 			t.Errorf("the panel at load lacks %q:\n%s", want, got.Overview)
 		}
 	}
-	if got.HTML["counts"] != "14/13/6" { // rows, findings and skip notes of the rows
-		t.Errorf("the list's counts are %s, want 14/13/6", got.HTML["counts"])
+	if got.HTML["counts"] != "15/13/7/1" { // rows, findings, skip and part notes of the rows
+		t.Errorf("the list's counts are %s, want 15/13/7/1", got.HTML["counts"])
 	}
 }
 
@@ -352,7 +358,7 @@ func TestHTMLScriptManyFiles(t *testing.T) {
 	if want := files + 2; got.Rows != want { // the archive's own row and the repository
 		t.Errorf("%d rows in the list at load, want %d", got.Rows, want)
 	}
-	if want := fmt.Sprintf("%d/%d/0", files+2, files); got.HTML["counts"] != want {
+	if want := fmt.Sprintf("%d/%d/0/0", files+2, files); got.HTML["counts"] != want {
 		t.Errorf("the list's counts are %s, want %s", got.HTML["counts"], want)
 	}
 	var lists map[string]string
@@ -375,7 +381,7 @@ func TestHTMLScriptEscapes(t *testing.T) {
 	finding := report.Finding{Check: evil, Message: evil, Rules: []string{evil}}
 	r := &report.Report{
 		Summary:    report.Summary{Files: 2, FilesSkipped: 1},
-		Files:      []report.Subject{{Name: evil, Path: evil, Archive: evil, Findings: []report.Finding{finding}, Skipped: []report.Skip{{Check: evil, Reason: evil}}}},
+		Files:      []report.Subject{{Name: evil, Path: evil, Archive: evil, Findings: []report.Finding{finding}, Skipped: []report.Note{{Check: evil, Reason: evil}}, Incomplete: []report.Note{{Check: evil, Reason: evil}}}},
 		Repository: report.Block{Findings: []report.Finding{finding}},
 		Metadata:   []report.Entity{{Kind: evil, Name: evil, Findings: []report.Finding{finding}}},
 		Checks:     []report.Count{{Check: evil, Findings: 2}},
@@ -386,7 +392,7 @@ func TestHTMLScriptEscapes(t *testing.T) {
 	}
 	got := runPage(t, r, map[string]string{"file": evil + " > " + evil}, "")
 	const safe = `x&lt;/script&gt;&lt;b&gt;bold&lt;/b&gt;&lt;img src=x onerror=alert(1)&gt;&quot;q&#39;` + "\u27E8U+202E\u27E9gpj.exe\u27E8U+2066\u27E9\u27E8U+200F\u27E9"
-	for _, key := range []string{"file", "list", "repository", "checks", "byCheck", "rules", "byRule", "metadata", "skipped", "pdfs", "warnings", "errors"} {
+	for _, key := range []string{"file", "list", "repository", "checks", "byCheck", "rules", "byRule", "metadata", "skipped", "incomplete", "pdfs", "warnings", "errors"} {
 		text := got.HTML[key]
 		if !strings.Contains(text, safe) {
 			t.Errorf("%s does not show the escaped text:\n%s", key, text)
@@ -409,21 +415,22 @@ func TestHTMLPolicy(t *testing.T) {
 }
 
 // The fixture's rows by position, for the tests below:
-var fixtureRows = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
+var fixtureRows = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
 
 // TestHTMLScriptFilter types into the filter box and presses the mode buttons: the right rows are
 // hidden, the arrow keys step over hidden rows, and a selected row shows its evidence.
 func TestHTMLScriptFilter(t *testing.T) {
 	got := states(t, runPage(t, fixtureReport(), nil, `
 		const out = {};
-		api.click(6); out.clicked = api.state();
+		api.click(7); out.clicked = api.state();
 		api.type('SECRET.txt'); out.typed = api.state(); api.drain(); out.term = api.state();
 		api.type(''); api.drain(); out.cleared = api.state();
 		api.mode('f'); out.findings = api.state();
 		api.mode('s'); out.skipped = api.state();
-		api.key(2, 'ArrowDown'); out.down = api.state();
-		api.key(7, 'ArrowUp'); out.up = api.state();
-		api.type('zip'); api.link(5); out.linked = api.state(); api.drain(); out.later = api.state();
+		api.key(3, 'ArrowDown'); out.down = api.state();
+		api.key(8, 'ArrowUp'); out.up = api.state();
+		api.mode('i'); out.part = api.state();
+		api.type('zip'); api.link(6); out.linked = api.state(); api.drain(); out.later = api.state();
 		return out;`))
 	for _, c := range []struct {
 		state   string
@@ -431,10 +438,11 @@ func TestHTMLScriptFilter(t *testing.T) {
 		shown   string
 	}{
 		{"typed", fixtureRows, ""}, // the filter waits for the typing to pause
-		{"term", []int{0, 2}, "2 of 14 rows"},
+		{"term", []int{0, 3}, "2 of 15 rows"},
 		{"cleared", fixtureRows, ""},
-		{"findings", []int{0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13}, "12 of 14 rows"},
-		{"skipped", []int{0, 2, 7, 9, 12, 13}, "6 of 14 rows"}, // 0 has no skip itself: its member 2 keeps it
+		{"findings", []int{0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14}, "12 of 15 rows"},
+		{"skipped", []int{0, 3, 8, 10, 13, 14}, "6 of 15 rows"},
+		{"part", []int{0, 1}, "2 of 15 rows"}, // its member 1 keeps the archive 0
 		{"linked", fixtureRows, ""},
 		{"later", fixtureRows, ""}, // the filter that was being typed is dropped too
 	} {
@@ -443,17 +451,17 @@ func TestHTMLScriptFilter(t *testing.T) {
 			t.Errorf("%s: rows %v shown, count %q; want %v, %q", c.state, s.Visible, s.Shown, c.visible, c.shown)
 		}
 	}
-	if s := got["clicked"]; !slices.Equal(s.Sel, []int{6}) || s.Scrolled != 6 || !strings.Contains(s.Insp, "<h3>b/data.zip &gt; readme.txt</h3>") || !strings.Contains(s.Insp, "Found keyword &#39;token&#39; in line 2") {
-		t.Errorf("click on row 6: selected %v, scrolled to %d, panel:\n%s", s.Sel, s.Scrolled, s.Insp)
+	if s := got["clicked"]; !slices.Equal(s.Sel, []int{7}) || s.Scrolled != 7 || !strings.Contains(s.Insp, "<h3>b/data.zip &gt; readme.txt</h3>") || !strings.Contains(s.Insp, "Found keyword &#39;token&#39; in line 2") {
+		t.Errorf("click on row 7: selected %v, scrolled to %d, panel:\n%s", s.Sel, s.Scrolled, s.Insp)
 	}
-	// In the Skipped mode rows 3 to 6 are hidden: down from 2 lands on 7.
-	if s := got["down"]; !slices.Equal(s.Sel, []int{7}) || s.Focused != 7 || s.Scrolled != 7 || !strings.Contains(s.Insp, "file could not be read") {
-		t.Errorf("ArrowDown from row 2: selected %v, focus on %d, scrolled to %d, panel:\n%s", s.Sel, s.Focused, s.Scrolled, s.Insp)
+	// In the Skipped mode rows 4 to 7 are hidden: down from 3 lands on 8.
+	if s := got["down"]; !slices.Equal(s.Sel, []int{8}) || s.Focused != 8 || s.Scrolled != 8 || !strings.Contains(s.Insp, "file could not be read") {
+		t.Errorf("ArrowDown from row 3: selected %v, focus on %d, scrolled to %d, panel:\n%s", s.Sel, s.Focused, s.Scrolled, s.Insp)
 	}
-	if s := got["up"]; !slices.Equal(s.Sel, []int{2}) || s.Focused != 2 {
-		t.Errorf("ArrowUp from row 7: selected %v, focus on %d; want row 2", s.Sel, s.Focused)
+	if s := got["up"]; !slices.Equal(s.Sel, []int{3}) || s.Focused != 3 {
+		t.Errorf("ArrowUp from row 8: selected %v, focus on %d; want row 3", s.Sel, s.Focused)
 	}
-	if s := got["linked"]; !slices.Equal(s.Sel, []int{5}) || s.Q != "" || !strings.Contains(s.Insp, "config/.env") {
+	if s := got["linked"]; !slices.Equal(s.Sel, []int{6}) || s.Q != "" || !strings.Contains(s.Insp, "config/.env") {
 		t.Errorf("a row's name in a view: selected %v, filter box %q, panel:\n%s", s.Sel, s.Q, s.Insp)
 	}
 }

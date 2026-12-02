@@ -163,18 +163,26 @@ func TestBuildArchiveFallback(t *testing.T) {
 	}
 }
 
-// TestBuildSkipOrder: a subject's skips of one check sort by reason.
-func TestBuildSkipOrder(t *testing.T) {
+// TestBuildNotes: a subject's skips of one check sort by reason; a warning
+// is a note of a part scan.
+func TestBuildNotes(t *testing.T) {
 	file := top("f.txt")
 	msgs := []model.Message{
 		{Source: file, TestName: "C", Content: "z", Kind: model.Skip},
 		{Source: file, TestName: "", Content: "b", Kind: model.Skip},
 		{Source: file, TestName: "C", Content: "a", Kind: model.Skip},
+		{Source: file, TestName: "C", Content: "w", Kind: model.Warning, Subtype: model.ContentScan},
 	}
 	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
-	want := []Skip{{Check: "", Reason: "b"}, {Check: "C", Reason: "a"}, {Check: "C", Reason: "z"}}
+	want := []Note{{Type: "Skipped", Reason: "b"}, {Type: "Skipped", Check: "C", Reason: "a"}, {Type: "Skipped", Check: "C", Reason: "z"}}
 	if !slices.Equal(r.Files[0].Skipped, want) {
 		t.Errorf("skips = %+v, want %+v", r.Files[0].Skipped, want)
+	}
+	if want := []Note{{Type: "IncompleteContentScan", Check: "C", Reason: "w"}}; !slices.Equal(r.Files[0].Incomplete, want) {
+		t.Errorf("incomplete = %+v, want %+v", r.Files[0].Incomplete, want)
+	}
+	if r.Summary.FilesSkipped != 1 || r.Summary.FilesIncomplete != 1 {
+		t.Errorf("summary = %+v, want one file skipped and one scanned in part", r.Summary)
 	}
 }
 
@@ -258,8 +266,8 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 	diags := []model.Diagnostic{{Level: model.DiagWarning, Message: "m", File: &member}}
 	r := Build([]model.Message{hit(res, "C", "x"), hit(member, "C", "x")}, diags, []model.File{res}, []model.File{member}, nil, now)
 	want := []Subject{
-		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Skip{}},
-		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Skip{}},
+		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Note{}, Incomplete: []Note{}},
+		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Note{}, Incomplete: []Note{}},
 	}
 	if !reflect.DeepEqual(r.Files, want) {
 		t.Errorf("files = %+v, want %+v", r.Files, want)

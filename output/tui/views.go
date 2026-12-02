@@ -29,7 +29,8 @@ var tabs = [...]struct {
 	tabChecks: {"Checks", func(a *App) int { return len(a.data.Checks) }, (*App).writeCheck},
 	{"Rules", func(a *App) int { return len(a.data.Rules) }, (*App).writeRules},
 	{"Metadata", func(a *App) int { return len(a.data.Metadata) }, (*App).writeMetadata},
-	{"Skipped", func(a *App) int { return a.data.Summary.FilesSkipped }, (*App).writeSkipped},
+	{"Skipped", func(a *App) int { return a.data.Summary.FilesSkipped }, func(a *App, p *page) { a.writeNotes(p, false) }},
+	{"Scanned in part", func(a *App) int { return a.data.Summary.FilesIncomplete }, func(a *App, p *page) { a.writeNotes(p, true) }},
 	{"PDFs", func(a *App) int { return len(a.data.PDFFiles) }, (*App).writePDFs},
 	{"Warnings", func(a *App) int { return len(a.data.Warnings) }, func(a *App, p *page) {
 		writeNotices(p, "Warnings", "yellow", a.data.Warnings)
@@ -242,30 +243,36 @@ func (a *App) writeMetadata(p *page) {
 	}
 }
 
-// writeSkipped writes every skip notice, over the files, the members and the
-// repository; the heading counts files (Summary.FilesSkipped).
-func (a *App) writeSkipped(p *page) {
-	write := func(label string, skips []report.Skip) {
-		for _, skip := range skips {
+// writeNotes writes every skip note, or with incomplete every note of a part
+// scan, over the files, the members and the repository; the heading counts files.
+func (a *App) writeNotes(p *page, incomplete bool) {
+	heading, files, empty := "Skipped files", a.data.Summary.FilesSkipped, "No skipped files."
+	pick := func(skipped, part []report.Note) []report.Note { return skipped }
+	if incomplete {
+		heading, files, empty = "Files scanned in part", a.data.Summary.FilesIncomplete, "No file was scanned in part."
+		pick = func(skipped, part []report.Note) []report.Note { return part }
+	}
+	write := func(label string, notes []report.Note) {
+		for _, note := range notes {
 			if !p.next() {
 				continue
 			}
 			if p.n == 1 {
-				writeHeading(p, fmt.Sprintf("Skipped files (%d)", a.data.Summary.FilesSkipped))
+				writeHeading(p, fmt.Sprintf("%s (%d)", heading, files))
 			}
 			fmt.Fprintf(p, "\n[aqua]%d.[-] %s\n", p.n, safeText(label))
-			if skip.Check != "" {
-				p.WriteString("   [::d]Check: " + safeText(skip.Check) + "[::-]\n")
+			if note.Check != "" {
+				p.WriteString("   [::d]Check: " + safeText(note.Check) + "[::-]\n")
 			}
-			p.WriteString("   [::d]Reason: " + safeText(skip.Reason) + "[::-]\n")
+			p.WriteString("   [::d]Reason: " + safeText(note.Reason) + "[::-]\n")
 		}
 	}
 	for i := range a.data.Files {
-		write(subjectLabel(&a.data.Files[i]), a.data.Files[i].Skipped)
+		write(subjectLabel(&a.data.Files[i]), pick(a.data.Files[i].Skipped, a.data.Files[i].Incomplete))
 	}
-	write(repositoryLabel, a.data.Repository.Skipped)
+	write(repositoryLabel, pick(a.data.Repository.Skipped, a.data.Repository.Incomplete))
 	if p.n == 0 {
-		p.WriteString(none("No skipped files."))
+		p.WriteString(none(empty))
 	}
 }
 

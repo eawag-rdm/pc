@@ -9,7 +9,8 @@ lede: "One scan gives one result. The CLI shows it as a terminal view, as plain 
 All four outputs show the same data:
 
 - **Findings.** What the checks report. A finding belongs to a file, to an archive member or to the package as a whole. It names its check, the rules that produced it and its priority.
-- **Skips.** What a check could not read, with the reason. A skipped file is not clean. It was not checked, or not completely.
+- **Skips.** What was not checked, with the reason. A skipped file is not clean.
+- **Scanned in part.** What was checked only in part, with what was not done. Such a file is not clean either.
 - **Counts.** Per check, per rule and per priority.
 - **Rule messages.** The `message` texts from `pc.toml`.
 - **Metadata findings.** For CKAN packages only.
@@ -24,9 +25,9 @@ The examples on this page are the real output for the [demo package](../getting-
 | Key | Type | Content |
 |---|---|---|
 | `timestamp` | string | When the result was built. RFC 3339, UTC. |
-| `summary` | object | Six counts and the findings per priority. See [summary](#summary). |
-| `files` | list | One entry for each file and archive member that has a finding or a skip. See [files](#files). |
-| `repository` | object | Findings and skips of the checks that look at the whole package. |
+| `summary` | object | Seven counts and the findings per priority. See [summary](#summary). |
+| `files` | list | One entry for each file and archive member that has a finding, a skip or a part scan. See [files](#files). |
+| `repository` | object | Findings, skips and part scans of the checks that look at the whole package. |
 | `metadata` | list | CKAN only: metadata findings per package and resource. |
 | `checks` | list | Number of findings per check. |
 | `rules` | list | Number of findings per rule, and the rule's priority and message. |
@@ -48,13 +49,14 @@ Every list is written as `[]` when it is empty, never as `null`. Keys marked *op
 | `repository_findings` | Number of findings for the package as a whole. |
 | `metadata_findings` | Number of metadata findings. |
 | `files_skipped` | Number of top-level files with at least one skip. A skipped archive member counts for the archive. |
+| `files_incomplete` | Number of top-level files with at least one part scan, counted as `files_skipped`. |
 | `by_priority` | Number of findings per priority: one entry `{"priority", "findings"}` for each level, most urgent first, also when it is 0. The numbers add up to all findings. |
 
 The package has problems when `file_findings`, `repository_findings` or `metadata_findings` is above 0.
 
 ### files
 
-Each entry is one file or one archive member. Files without findings and skips are not listed.
+Each entry is one file or one archive member. Files without findings, skips and part scans are not listed.
 
 {{< demo file="result.json" start="\"name\": \"report final (2).pdf\"" before="1" until="    }," dedent="4" lang="json" title="pc -json: a file with a finding and two skips" >}}
 
@@ -66,7 +68,8 @@ Each entry is one file or one archive member. Files without findings and skips a
 | `path` | For a local file: the path relative to the scanned folder. For a CKAN resource: the resource name. For an archive member: the path inside the archive. |
 | `archive` | *Optional.* Only for archive members: the `path` of the archive. |
 | `findings` | List of findings. |
-| `skipped` | List of skips. |
+| `skipped` | List of notes on what was not checked. |
+| `incomplete` | List of notes on what was checked only in part. |
 
 A **finding** has these keys:
 
@@ -77,18 +80,19 @@ A **finding** has these keys:
 | `priority` | How urgent the finding is: `must`, `should` or `recommended`. See [priority](#priority). |
 | `message` | The text of the finding, as the check wrote it. |
 
-A **skip** has these keys:
+A **note** in `skipped` or `incomplete` has these keys:
 
 | Key | Meaning |
 |---|---|
-| `check` | The check that could not finish. `Unknown` when the skip names no check. |
-| `reason` | Why. |
+| `type` | `Skipped` or `Incomplete`, then what: `ContentScan`, `SecretsScan`, `NameChecks`, `ContentAndNameChecks`, `TOCCheck`, `AllChecks` or `SomeChecks`. `SkippedCheck` is a check that stopped on an internal error. |
+| `check` | *Optional.* The check that could not finish. Left out when pc itself or a limit stopped the work, for example the package total of an archive type. |
+| `reason` | The full sentence: what, why and, for a part scan, what was not done. |
 
 No `name`, `path` or `archive` is ever an absolute path.
 
 ### repository
 
-The findings and skips that belong to the package as a whole, in the same form as for a file:
+The findings and notes that belong to the package as a whole, in the same form as for a file:
 
 {{< demo file="result.json" start="\"repository\": {" until="  }," dedent="2" lang="json" title="pc -json: repository" >}}
 
@@ -129,7 +133,7 @@ Each finding has one of three priorities, most urgent first:
 - A finding has the `priority` of its rule. A finding that names several rules has the most urgent of their priorities.
 - A finding of a built-in `default:` rule, and of a rule without `priority`, is `should`.
 - Metadata findings are always `must`.
-- Skips have no priority.
+- Skips and part scans have no priority.
 
 The priority does not change the order of any list.
 
@@ -169,8 +173,9 @@ The blocks, from top to bottom:
 3. **Repository Issues.** Findings for the package as a whole.
 4. **What the rules mean.** The `message` of each rule that has findings and a message.
 5. **Summary.** The counts of `summary` with the findings per priority, then findings per check ("Issue types") and per rule with the rule's priority.
-6. **Skipped.** Each skip with its check in square brackets and the reason.
-7. **Diagnostics.** Only when there are warnings or errors.
+6. **Skipped.** Each skip with its check in square brackets and the reason. A note of pc itself has no check.
+7. **Scanned in part.** The same for each part scan.
+8. **Diagnostics.** Only when there are warnings or errors.
 
 ## Terminal view
 
@@ -184,19 +189,19 @@ The recording above is the demo package; the screen below is the same result as 
 ┌ pc: demo-package ────────────────────────────────────────────────────────────┐
 │ Must fix 2    Should fix 5    Recommended to fix 1   2026-12-01T08:22:53Z    │
 │Files 9  Files with findings 5  File findings 7  Repository findings 1        │
-│Metadata findings 0  Skipped files 1  Warnings 0  Errors 0                    │
+│Metadata findings 0  Skipped files 1  Scanned in part 0  Warnings 0  Errors 0 │
 └──────────────────────────────────────────────────────────────────────────────┘
-Files 7  Checks 7  Rules 7  Metadata 0  Skipped 1  PDFs 1  Warnings 0  Errors 0
+Files 7  Checks 7  Rules 7  Metadata 0  Skipped 1  Scanned in part 0  PDFs 1
+Warnings 0  Errors 0
 ╔ Files ═══════════════════════╗┌ Details ─────────────────────────────────────┐
 ║docs/report final (2).pdf   1 ║│raw.zip                                       │
 ║Messdaten_Zürichsee.csv     1 ║│                                              │
 ║▾ raw.zip                   3 ║│Findings (0)                                  │
 ║  └ ctd/cast 02 copy.csv    1 ║│                                              │
-║  └ ctd/export_log.txt      2 ║│Members with findings or skips (2)            │
+║  └ ctd/export_log.txt      2 ║│Members with findings or notes (2)            │
 ║scripts/.Rhistory           1 ║│                                              │
 ║scripts/upload.py           1 ║│1. ctd/cast 02 copy.csv  1 finding            │
 ║Repository                  1 ║│2. ctd/export_log.txt  2 findings             │
-║                              ║│                                              │
 ║                              ║│                                              │
 ║                              ║│                                              │
 ║                              ║│                                              │
@@ -210,13 +215,13 @@ Tab pane  Enter details  ←→ view  ↑↓ move  F files  C checks  X summary 
 The view is laid out like the [HTML report](#html-report):
 
 - **The box at the top** counts the findings per priority and shows the same counts as the report's tiles.
-- **The tab bar** names the views, each with its number of entries: Files, Checks, Rules, Metadata, Skipped, PDFs, Warnings and Errors.
-- **Files** is the overview and the first view. It lists every file with a finding or a skip, then the repository. The number at the right is the file's number of findings, in the colour of the most urgent one; `skip` marks a file that was only skipped. A list of 40 columns or more writes `2 findings` and `skipped`. The details show the file's findings with their priority, then the checks that skipped it.
-- **Archives** in the Files list are one row, marked `▸`. The number counts the findings of the archive and of its members. Move the cursor onto the archive: its members with a finding or a skip unfold under it (`▾`), each with its own number. `↓` goes on into the members. The archive folds again when the cursor leaves it and its members. The details of the archive list its own findings, the checks that skipped it and then the members. Two CKAN resources of the same name that are both archives can share one row, with the members of both.
+- **The tab bar** names the views, each with its number of entries: Files, Checks, Rules, Metadata, Skipped, Scanned in part, PDFs, Warnings and Errors.
+- **Files** is the overview and the first view. It lists every file with a finding, a skip or a part scan, then the repository. The number at the right is the file's number of findings, in the colour of the most urgent one; `skip` marks a file that was only skipped, `part` one that was only scanned in part. A list of 40 columns or more writes `2 findings`, `skipped` and `in part`. The details show the file's findings with their priority, then its skips and part scans.
+- **Archives** in the Files list are one row, marked `▸`. The number counts the findings of the archive and of its members. Move the cursor onto the archive: its members with a finding, a skip or a part scan unfold under it (`▾`), each with its own number. `↓` goes on into the members. The archive folds again when the cursor leaves it and its members. The details of the archive list its own findings, skips and part scans, then the members. Two CKAN resources of the same name that are both archives can share one row, with the members of both.
 - **Checks** lists the checks; the details show a check's findings over all files.
 - **The other views** have no list. Their text takes the full width.
 
-The details list the first 200 entries of a long view and say how many are left out. `A` shows all of them. For an archive, the 200 count its own findings, its skips and its members together.
+The details list the first 200 entries of a long view and say how many are left out. `A` shows all of them. For an archive, the 200 count its own findings, its notes and its members together.
 
 | Key | Action |
 |---|---|
@@ -253,7 +258,7 @@ The view needs a terminal. In a script or over SSH without a terminal, use `-pla
 pc -config demo.toml -location demo-package -no-tui -html report.html
 ```
 
-The report shows the same findings, skips, counts, priorities and rule messages as the other outputs. [Open the report for the demo package](../../demo/report.html).
+The report shows the same findings, skips, part scans, counts, priorities and rule messages as the other outputs. "Scanned in part" is a view of its own, next to "Skipped files". [Open the report for the demo package](../../demo/report.html).
 
 - `-html` can be combined with every other output. With `-no-tui` pc writes the file and prints nothing to stdout.
 - `-json-file FILE` and `-plain-file FILE` write the JSON document and the text summary to files in the same way. All outputs of one run come from one scan. See [The outputs](../cli/#the-outputs).

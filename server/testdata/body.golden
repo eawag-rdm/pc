@@ -8,6 +8,7 @@
     "repository_findings": 1,
     "metadata_findings": 8,
     "files_skipped": 6,
+    "files_incomplete": 1,
     "by_priority": [
       {
         "priority": "must",
@@ -37,7 +38,13 @@
           "message": "File name 'data.zip' is too generic"
         }
       ],
-      "skipped": []
+      "skipped": [
+        {
+          "type": "SkippedNameChecks",
+          "reason": "Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed)."
+        }
+      ],
+      "incomplete": []
     },
     {
       "name": "notes.txt",
@@ -62,10 +69,11 @@
       ],
       "skipped": [
         {
-          "check": "",
+          "type": "SkippedSomeChecks",
           "reason": "Some checks skipped: the file could not be fully checked (details in the server log)."
         }
-      ]
+      ],
+      "incomplete": []
     },
     {
       "name": "data.zip",
@@ -80,7 +88,8 @@
           "message": "File name 'data.zip' is too generic"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "notes.txt",
@@ -97,12 +106,28 @@
       ],
       "skipped": [
         {
-          "check": "",
+          "type": "SkippedSomeChecks",
           "reason": "Some checks skipped: the file could not be fully checked (details in the server log)."
         },
         {
+          "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
           "reason": "Content scan skipped: the file could not be read."
+        }
+      ],
+      "incomplete": []
+    },
+    {
+      "name": "guide.pdf",
+      "path": "docs/guide.pdf",
+      "archive": "data.zip",
+      "findings": [],
+      "skipped": [],
+      "incomplete": [
+        {
+          "type": "IncompleteContentScan",
+          "check": "IsFreeOfKeywords",
+          "reason": "Content scan incomplete: the PDF text is larger than 10 MiB (1 MiB per page of maxPDFPages); only the first 10 MiB were scanned."
         }
       ]
     },
@@ -120,7 +145,8 @@
           "message": "Found keyword 'password' in line 1"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "secret.txt",
@@ -129,10 +155,12 @@
       "findings": [],
       "skipped": [
         {
+          "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
           "reason": "Content scan skipped: the member could not be read."
         }
-      ]
+      ],
+      "incomplete": []
     },
     {
       "name": ".env",
@@ -148,7 +176,8 @@
           "message": "Possible secret detected: generic-api-key (line 1)"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "readme.txt",
@@ -165,7 +194,8 @@
           "message": "Found keyword 'token' in line 2"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "readme.txt",
@@ -180,7 +210,8 @@
           "message": "Found keyword 'todo' in line 5"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "repository",
@@ -197,10 +228,12 @@
       ],
       "skipped": [
         {
+          "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
           "reason": "Content scan skipped: binary file."
         }
-      ]
+      ],
+      "incomplete": []
     },
     {
 >>> KNOWN FLAW: two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1).
@@ -218,10 +251,11 @@
       ],
       "skipped": [
         {
-          "check": "",
+          "type": "SkippedSomeChecks",
           "reason": "Some checks skipped: the file could not be fully checked (details in the server log)."
         }
-      ]
+      ],
+      "incomplete": []
     },
     {
       "name": "results.csv",
@@ -236,7 +270,8 @@
           "message": "Found keyword 'internal' in line 9"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "big.xlsx",
@@ -244,14 +279,17 @@
       "findings": [],
       "skipped": [
         {
+          "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
           "reason": "Content scan skipped: the document could not be read as docx/xlsx."
         },
         {
+          "type": "SkippedSecretsScan",
           "check": "IsFreeOfSecrets",
           "reason": "Secrets scan skipped: the document could not be read as docx/xlsx."
         }
-      ]
+      ],
+      "incomplete": []
     }
   ],
   "repository": {
@@ -267,10 +305,12 @@
     ],
     "skipped": [
       {
+        "type": "SkippedSecretsScan",
         "check": "IsFreeOfSecrets",
         "reason": "Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes)."
       }
-    ]
+    ],
+    "incomplete": []
   },
   "metadata": [
     {

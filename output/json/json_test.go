@@ -66,14 +66,24 @@ func TestRenderCompact(t *testing.T) {
 }
 
 // TestJSONSchema pins every key path of the document with its JSON type. A
-// key that only some elements carry is marked omitempty.
+// key that only some elements carry is marked omitempty. Beside the fixture,
+// a part scan and a repository note without a check.
 func TestJSONSchema(t *testing.T) {
-	var doc any
-	if err := json.Unmarshal(fixtureJSON(t), &doc); err != nil {
+	file := model.File{Path: "/scan/a.tar", Name: "a.tar", RelPath: "a.tar", DisplayName: "a.tar"}
+	notes := []model.Message{model.NewWarning(file, model.NameChecks, model.Cause{Reason: model.ReasonListStopped}),
+		model.NewSkip(model.Repository{}, model.AllChecks, model.Cause{Reason: model.ReasonNoFiles})}
+	extra, err := jsonformatter.Render(report.Build(notes, nil, []model.File{file}, nil, nil, now))
+	if err != nil {
 		t.Fatal(err)
 	}
 	s := schema{types: map[string]map[string]bool{}, objects: map[string]int{}, present: map[string]int{}}
-	s.walk("", doc)
+	for _, raw := range [][]byte{fixtureJSON(t), extra} {
+		var doc any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		s.walk("", doc)
+	}
 	var got []string
 	for path, types := range s.types {
 		var names []string
@@ -108,11 +118,17 @@ func TestJSONSchema(t *testing.T) {
 		".files[].findings[].rules: array",
 		".files[].findings[].rules[]: string",
 		".files[].findings[]: object",
+		".files[].incomplete: array",
+		".files[].incomplete[].check: string (omitempty)",
+		".files[].incomplete[].reason: string",
+		".files[].incomplete[].type: string",
+		".files[].incomplete[]: object",
 		".files[].name: string",
 		".files[].path: string",
 		".files[].skipped: array",
-		".files[].skipped[].check: string",
+		".files[].skipped[].check: string (omitempty)",
 		".files[].skipped[].reason: string",
+		".files[].skipped[].type: string",
 		".files[].skipped[]: object",
 		".files[]: object",
 		".metadata: array",
@@ -136,9 +152,11 @@ func TestJSONSchema(t *testing.T) {
 		".repository.findings[].rules: array",
 		".repository.findings[].rules[]: string",
 		".repository.findings[]: object",
+		".repository.incomplete: array",
 		".repository.skipped: array",
-		".repository.skipped[].check: string",
+		".repository.skipped[].check: string (omitempty)",
 		".repository.skipped[].reason: string",
+		".repository.skipped[].type: string",
 		".repository.skipped[]: object",
 		".repository: object",
 		".rules: array",
@@ -154,6 +172,7 @@ func TestJSONSchema(t *testing.T) {
 		".summary.by_priority[]: object",
 		".summary.file_findings: number",
 		".summary.files: number",
+		".summary.files_incomplete: number",
 		".summary.files_skipped: number",
 		".summary.files_with_findings: number",
 		".summary.metadata_findings: number",
@@ -192,7 +211,7 @@ func TestJSONEmptyArraysNotNull(t *testing.T) {
 	if err := json.Unmarshal(doc["repository"], &repo); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"findings", "skipped"} {
+	for _, key := range []string{"findings", "skipped", "incomplete"} {
 		if got := string(repo[key]); got != "[]" {
 			t.Errorf("repository.%s = %s, want []", key, got)
 		}
@@ -225,7 +244,7 @@ func TestJSONEmptyFileLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `"files":[{"name":"a.txt","path":"a.txt","findings":[{"check":"IsValidName","priority":"should","message":"bad"}],"skipped":[]}]`; !bytes.Contains(out, []byte(want)) {
+	if want := `"files":[{"name":"a.txt","path":"a.txt","findings":[{"check":"IsValidName","priority":"should","message":"bad"}],"skipped":[],"incomplete":[]}]`; !bytes.Contains(out, []byte(want)) {
 		t.Errorf("got %s, want it to contain %s", out, want)
 	}
 }

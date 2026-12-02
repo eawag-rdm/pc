@@ -159,7 +159,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <header>
   <span class="logo">pc<small>Package Checker</small></span>
   <div class="hd">
-    <div class="stamp">Generated on 2026-11-30 20:18:54</div>
+    <div class="stamp">Generated on 2026-12-02 13:56:38</div>
     <button type="button" class="sbtn" id="theme">Theme: auto</button>
   </div>
 </header>
@@ -172,13 +172,14 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <div class="bed" id="bed" aria-label="The files of this report, with what pc found in each">
   <div class="bedhead">
     <span>pc -html</span>
-    <span class="cnt">rows <b id="cTot">0</b> · <span class="cf">findings <b id="cFind">0</b></span> · <span class="cs">skip notes <b id="cSkip">0</b></span></span>
+    <span class="cnt">rows <b id="cTot">0</b> · <span class="cf">findings <b id="cFind">0</b></span> · <span class="cs">skip notes <b id="cSkip">0</b></span> · <span class="cs">part notes <b id="cPart">0</b></span></span>
   </div>
   <div class="filt" id="filt" hidden>
     <input type="search" id="q" placeholder="Filter files" aria-label="Filter files" spellcheck="false" autocomplete="off">
     <button type="button" class="sbtn" data-mode="all" aria-pressed="true">All</button>
     <button type="button" class="sbtn" data-mode="f" aria-pressed="false">Findings</button>
     <button type="button" class="sbtn" data-mode="s" aria-pressed="false">Skipped</button>
+    <button type="button" class="sbtn" data-mode="i" aria-pressed="false">In part</button>
     <output id="shown"></output>
   </div>
   <div class="bedbody">
@@ -196,6 +197,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
     <button type="button" role="tab" data-s="rules" aria-controls="panel" aria-selected="false" tabindex="-1">Rules<span id="n-rules">0</span></button>
     <button type="button" role="tab" data-s="metadata" aria-controls="panel" aria-selected="false" tabindex="-1">Metadata<span id="n-metadata">0</span></button>
     <button type="button" role="tab" data-s="skipped" aria-controls="panel" aria-selected="false" tabindex="-1">Skipped files<span id="n-skipped">0</span></button>
+    <button type="button" role="tab" data-s="incomplete" aria-controls="panel" aria-selected="false" tabindex="-1">Scanned in part<span id="n-incomplete">0</span></button>
     <button type="button" role="tab" data-s="pdfs" aria-controls="panel" aria-selected="false" tabindex="-1">PDF files<span id="n-pdfs">0</span></button>
     <button type="button" role="tab" data-s="warnings" aria-controls="panel" aria-selected="false" tabindex="-1">Warnings<span id="n-warnings">0</span></button>
     <button type="button" role="tab" data-s="errors" aria-controls="panel" aria-selected="false" tabindex="-1">Errors<span id="n-errors">0</span></button>
@@ -210,7 +212,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <script>
 
 const scanData = {
-  "timestamp": "2026-11-30T20:18:54Z",
+  "timestamp": "2026-12-02T13:56:38Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
@@ -218,6 +220,7 @@ const scanData = {
     "repository_findings": 1,
     "metadata_findings": 0,
     "files_skipped": 1,
+    "files_incomplete": 0,
     "by_priority": [
       {
         "priority": "must",
@@ -249,14 +252,17 @@ const scanData = {
       ],
       "skipped": [
         {
+          "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
-          "reason": "Skipped content scan of file: PDF contains no extractable text."
+          "reason": "Content scan skipped: the PDF has no text (scanned images?)."
         },
         {
+          "type": "SkippedSecretsScan",
           "check": "IsFreeOfSecrets",
-          "reason": "Skipped secrets scan of file: PDF contains no extractable text."
+          "reason": "Secrets scan skipped: the PDF has no text (scanned images?)."
         }
-      ]
+      ],
+      "incomplete": []
     },
     {
       "name": "Messdaten_Zürichsee.csv",
@@ -271,7 +277,8 @@ const scanData = {
           "message": "File name contains non-ASCII character: ü"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "cast 02 copy.csv",
@@ -287,7 +294,8 @@ const scanData = {
           "message": "File name contains spaces."
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "export_log.txt",
@@ -311,7 +319,8 @@ const scanData = {
           "message": "Administrative accounts detected 'admin'"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": ".Rhistory",
@@ -326,7 +335,8 @@ const scanData = {
           "message": "File or Folder has an invalid name: .Rhistory"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "upload.py",
@@ -341,7 +351,8 @@ const scanData = {
           "message": "Possible secret detected: github-pat (line 5)"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     }
   ],
   "repository": {
@@ -355,7 +366,8 @@ const scanData = {
         "message": "No ReadMe file at the top level of the repository."
       }
     ],
-    "skipped": []
+    "skipped": [],
+    "incomplete": []
   },
   "metadata": [],
   "checks": [
@@ -556,11 +568,12 @@ function fullLabel(p) {
 
 function tagsHtml(entry) {
   const subject = subjectOf(entry);
-  const nf = list(subject.findings).length, ns = list(subject.skipped).length;
+  const nf = list(subject.findings).length, ns = list(subject.skipped).length, ni = list(subject.incomplete).length;
   let html = '';
   if (nf) html += '<span class="tg f">' + plural(nf, 'finding') + '</span>';
   if (ns) html += '<span class="tg sk">skipped</span>';
-  if (!nf && !ns) {
+  if (ni) html += '<span class="tg sk">in part</span>';
+  if (!nf && !ns && !ni) {
     html = entry.members
       ? '<span class="tg op">' + plural(entry.members, 'member') + '</span>'
       : '<span class="tg ok">clean</span>';
@@ -607,31 +620,33 @@ function findingHtml(finding, head) {
   return html + '</div></li>';
 }
 
-function skipHtml(skip, head) {
-  return '<li class="sk"><i>skipped</i><div>' + head + '<span>' + escapeHtml(skip.reason) + '</span></div></li>';
+
+function noteHtml(note, head, tag) {
+  return '<li class="sk"><i>' + (tag || 'skipped') + '</i><div>' + head + '<span>' + escapeHtml(note.reason) + '</span></div></li>';
 }
+
 
 function checkHead(name) {
-  return '<b>' + escapeHtml(name) + '</b>';
+  return name ? '<b>' + escapeHtml(name) + '</b>' : '';
 }
 
-function kindText(entry, nf, ns) {
+function kindText(entry, nf, ns, ni) {
   const kind = {
     file: entry.members ? 'file, ' + plural(entry.members, 'member') + ' listed' : 'file',
     member: 'archive member',
     archive: 'archive, ' + plural(entry.members, 'member') + ' listed',
     repository: 'repository checks'
   }[entry.kind];
-  return kind + ' · ' + plural(nf, 'finding') + ' · ' + plural(ns, 'skip');
+  return kind + ' · ' + plural(nf, 'finding') + ' · ' + plural(ns, 'skip') + (ni ? ' · scanned in part' : '');
 }
 
 
 
 function evidenceHtml(p) {
   const entry = entries[p], subject = subjectOf(entry);
-  const findings = list(subject.findings), skips = list(subject.skipped);
+  const findings = list(subject.findings), skips = list(subject.skipped), parts = list(subject.incomplete);
   let html = '<h3>' + escapeHtml(fullLabel(p)) + '</h3>' +
-    '<p class="kind">' + kindText(entry, findings.length, skips.length) + '</p>';
+    '<p class="kind">' + kindText(entry, findings.length, skips.length, parts.length) + '</p>';
   if (entry.f >= 0) {
     html += '<dl class="meta"><dt>Name</dt><dd>' + escapeHtml(subject.name) + '</dd>' +
       '<dt>Path</dt><dd>' + escapeHtml(subject.path) + '</dd>';
@@ -640,10 +655,11 @@ function evidenceHtml(p) {
   }
   html += '<ul class="ck">';
   findings.forEach(finding => { html += findingHtml(finding, checkHead(finding.check)); });
-  skips.forEach(skip => { html += skipHtml(skip, checkHead(skip.check)); });
-  if (!findings.length && !skips.length) {
+  skips.forEach(skip => { html += noteHtml(skip, checkHead(skip.check)); });
+  parts.forEach(note => { html += noteHtml(note, checkHead(note.check), 'in part'); });
+  if (!findings.length && !skips.length && !parts.length) {
     html += entry.kind === 'archive'
-      ? '<li class="nt"><i>opened</i><div><b>No findings on the archive itself</b><span>Its members with a finding or a skip are listed below it.</span></div></li>'
+      ? '<li class="nt"><i>opened</i><div><b>No findings on the archive itself</b><span>Its members with a finding or a note are listed below it.</span></div></li>'
       : '<li class="ok"><i>clean</i><div><b>No findings</b><span>Nothing was skipped.</span></div></li>';
   }
   return html + '</ul>';
@@ -654,8 +670,9 @@ function overviewHtml() {
   let html = '<h3>Overview</h3><p class="kind">' + plural(summary.files || 0, 'file') + ' collected</p>' +
     '<p>' + plural(summary.file_findings || 0, 'finding') + ' in ' + plural(summary.files_with_findings || 0, 'file') + ', ' +
     plural(summary.repository_findings || 0, 'finding') + ' for the package, ' +
-    plural(summary.files_skipped || 0, 'file') + ' skipped.</p>' +
-    '<p>Select a file on the left to see what pc found in it. Only files with a finding or a skip are listed.</p>';
+    plural(summary.files_skipped || 0, 'file') + ' skipped, ' +
+    plural(summary.files_incomplete || 0, 'file') + ' scanned in part.</p>' +
+    '<p>Select a file on the left to see what pc found in it. Only files with a finding or a note are listed.</p>';
   const ne = list(scanData.errors).length, nw = list(scanData.warnings).length;
   if (ne || nw) {
     html += '<p>The run logged ' + plural(ne, 'error') + ' and ' + plural(nw, 'warning') + '; see the tabs below.</p>';
@@ -688,6 +705,7 @@ function applyFilter() {
     const subject = subjectOf(entry);
     if (mode === 'f' && !list(subject.findings).length) return false;
     if (mode === 's' && !list(subject.skipped).length) return false;
+    if (mode === 'i' && !list(subject.incomplete).length) return false;
     return term === '' || fullLabel(p).toLowerCase().indexOf(term) >= 0;
   });
   
@@ -718,7 +736,8 @@ function pressMode() {
 
 
 
-let findingsList = null, skipsList = null;
+let findingsList = null;
+const notesLists = {};
 
 function allFindings() {
   if (!findingsList) {
@@ -730,14 +749,15 @@ function allFindings() {
   return findingsList;
 }
 
-function allSkips() {
-  if (!skipsList) {
-    skipsList = [];
+
+function allNotes(key) {
+  if (!notesLists[key]) {
+    notesLists[key] = [];
     entries.forEach((entry, p) => {
-      list(subjectOf(entry).skipped).forEach(skip => skipsList.push({ p: p, skip: skip }));
+      list(subjectOf(entry)[key]).forEach(note => notesLists[key].push({ p: p, note: note }));
     });
   }
-  return skipsList;
+  return notesLists[key];
 }
 
 
@@ -754,21 +774,23 @@ function lazyItems(kind, n) {
   if (kind === 'rule' && rules[n]) {
     return allFindings().filter(item => list(item.finding.rules).includes(rules[n].rule));
   }
-  if (kind === 'skipped') return allSkips();
+  if (kind === 'skipped' || kind === 'incomplete') return allNotes(kind);
   return [];
 }
 
 function lazyHtml(kind, n, all) {
   const items = lazyItems(kind, n);
   if (!items.length) {
-    return '<p class="none">' + (kind === 'skipped' ? 'No skipped files.' : 'No findings.') + '</p>';
+    const none = { skipped: 'No skipped files.', incomplete: 'No file was scanned in part.' }[kind] || 'No findings.';
+    return '<p class="none">' + none + '</p>';
   }
   const upTo = all ? items.length : Math.min(items.length, CAP);
   let html = '<ul class="ck">';
   for (let i = 0; i < upTo; i++) {
     const item = items[i];
-    html += item.skip
-      ? skipHtml(item.skip, rowLink(item.p) + '<span class="rl">' + escapeHtml(item.skip.check) + '</span>')
+    html += item.note
+      ? noteHtml(item.note, rowLink(item.p) + (item.note.check ? '<span class="rl">' + escapeHtml(item.note.check) + '</span>' : ''),
+        kind === 'incomplete' ? 'in part' : '')
       : findingHtml(item.finding, rowLink(item.p) + (kind === 'rule' ? '<span class="rl">' + escapeHtml(item.finding.check) + '</span>' : ''));
   }
   html += '</ul>';
@@ -824,9 +846,13 @@ function sectionHtml(name) {
       return '<p>Metadata entities: ' + list(scanData.metadata).length + ', ' +
         plural(summary.metadata_findings || 0, 'finding') + '.</p>' + html;
     case 'skipped':
-      return '<p>' + plural(summary.files_skipped || 0, 'file') + ' skipped, ' + plural(allSkips().length, 'skip') +
-        '. A skipped file was not read in full by the check named; it is not counted as clean.</p>' +
+      return '<p>' + plural(summary.files_skipped || 0, 'file') + ' skipped, ' + plural(allNotes('skipped').length, 'skip') +
+        '. A skipped file was not checked at all by the check or limit named; it is not counted as clean.</p>' +
         '<div class="lz">' + lazyHtml('skipped', 0, false) + '</div>';
+    case 'incomplete':
+      return '<p>' + plural(summary.files_incomplete || 0, 'file') + ' scanned in part, ' + plural(allNotes('incomplete').length, 'note') +
+        '. Each note says what was scanned and what was not.</p>' +
+        '<div class="lz">' + lazyHtml('incomplete', 0, false) + '</div>';
     case 'pdfs':
       list(scanData.pdf_files).forEach(file => { html += '<li>' + escapeHtml(fileLabel(file)) + '</li>'; });
       return html ? '<ul class="pl">' + html + '</ul>' : '<p class="none">No PDF files found.</p>';
@@ -856,6 +882,7 @@ function drawSummary() {
     ['Repository findings', summary.repository_findings || 0, 'f'],
     ['Metadata findings', summary.metadata_findings || 0, 'f'],
     ['Skipped files', summary.files_skipped || 0, 's'],
+    ['Files scanned in part', summary.files_incomplete || 0, 's'],
     ['Warnings', list(scanData.warnings).length, 's'],
     ['Errors', list(scanData.errors).length, 'f']
   ];
@@ -871,14 +898,16 @@ function drawSummary() {
   $('n-rules').textContent = rules.length;
   $('n-metadata').textContent = list(scanData.metadata).length;
   $('n-skipped').textContent = summary.files_skipped || 0;
+  $('n-incomplete').textContent = summary.files_incomplete || 0;
   $('n-pdfs').textContent = list(scanData.pdf_files).length;
   $('n-warnings').textContent = list(scanData.warnings).length;
   $('n-errors').textContent = list(scanData.errors).length;
   $('cTot').textContent = entries.length;
   $('cFind').textContent = allFindings().length;
-  $('cSkip').textContent = allSkips().length;
+  $('cSkip').textContent = allNotes('skipped').length;
+  $('cPart').textContent = allNotes('incomplete').length;
   $('lnote').textContent = 'pc collected ' + plural(summary.files || 0, 'file') +
-    '. Only files with a finding or a skip are listed; an archive is listed for its members.';
+    '. Only files with a finding or a note are listed; an archive is listed for its members.';
 }
 
 const THEMES = ['auto', 'light', 'dark'];

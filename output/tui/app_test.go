@@ -105,14 +105,15 @@ func TestRulesTabShowsRuleAttribution(t *testing.T) {
 func TestEmptyViews(t *testing.T) {
 	app := newTestApp(buildReport(nil))
 	for name, want := range map[string]string{
-		"Files":    "No file has a finding or a skip.",
-		"Checks":   "No check reported a finding.",
-		"Rules":    "No rule findings.",
-		"Metadata": "No metadata findings.",
-		"Skipped":  "No skipped files.",
-		"PDFs":     "No PDF files found.",
-		"Warnings": "No warnings.",
-		"Errors":   "No errors.",
+		"Files":           "No file has a finding or a note.",
+		"Checks":          "No check reported a finding.",
+		"Rules":           "No rule findings.",
+		"Metadata":        "No metadata findings.",
+		"Skipped":         "No skipped files.",
+		"Scanned in part": "No file was scanned in part.",
+		"PDFs":            "No PDF files found.",
+		"Warnings":        "No warnings.",
+		"Errors":          "No errors.",
 	} {
 		if got := view(t, app, name); got != want {
 			t.Errorf("%s shows %q, want %q", name, got, want)
@@ -415,11 +416,11 @@ func TestCounts(t *testing.T) {
 	app.resize(200, 24) // one line of priorities, one of counts
 
 	want := " Must fix 0    Should fix 4    Recommended to fix 0   " + testStamp + "\n" +
-		"Files 5  Files with findings 2  File findings 3  Repository findings 1  Metadata findings 0  Skipped files 2  Warnings 1  Errors 2"
+		"Files 5  Files with findings 2  File findings 3  Repository findings 1  Metadata findings 0  Skipped files 2  Scanned in part 0  Warnings 1  Errors 2"
 	if info := app.info.GetText(true); info != want {
 		t.Errorf("counts:\n%s\nwant:\n%s", info, want)
 	}
-	if bar, want := app.tabBar.GetText(true), "Files 5  Checks 3  Rules 0  Metadata 0  Skipped 2  PDFs 0  Warnings 1  Errors 2"; bar != want {
+	if bar, want := app.tabBar.GetText(true), "Files 5  Checks 3  Rules 0  Metadata 0  Skipped 2  Scanned in part 0  PDFs 0  Warnings 1  Errors 2"; bar != want {
 		t.Errorf("tab bar %q, want %q", bar, want)
 	}
 }
@@ -720,7 +721,7 @@ func TestLayoutSizes(t *testing.T) {
 		if !strings.HasPrefix(lines[0], " Must fix 5 ") || !strings.HasPrefix(lines[1], "Files 12  Files with findings 8") {
 			t.Errorf("first rows are not the plain counts:\n%s\n%s", lines[0], lines[1])
 		}
-		if !strings.HasPrefix(lines[2], "Files 14  Checks 4") {
+		if !strings.HasPrefix(lines[2], "Files 15  Checks 4") {
 			t.Errorf("the counts take more than two rows: %q", lines[2])
 		}
 		if !strings.HasPrefix(lines[18], "Scan complete") || lineWith(lines, "Q quit") != "" {
@@ -730,7 +731,7 @@ func TestLayoutSizes(t *testing.T) {
 
 	t.Run("11 rows: tab bar, panes and progress line", func(t *testing.T) {
 		lines := draw(t, a, 80, 11)
-		if !strings.HasPrefix(lines[0], "Files 14  Checks 4") || !strings.HasPrefix(lines[1], "╔ Files ") ||
+		if !strings.HasPrefix(lines[0], "Files 15  Checks 4") || !strings.HasPrefix(lines[1], "╔ Files ") ||
 			!strings.HasPrefix(lines[10], "Scan complete") {
 			t.Errorf("want tab bar, panes, progress line:\n%s", strings.Join(lines, "\n"))
 		}

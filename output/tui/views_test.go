@@ -255,6 +255,7 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 			found(one, "IsFreeOfKeywords", fmt.Sprintf("hit %d", i)),
 			found(file, "IsValidName", "bad name", "names"),
 			skipped(file, "IsFreeOfSecrets", "no text"),
+			model.Message{Kind: model.Warning, Content: "in part", Source: file, TestName: "IsFreeOfKeywords"},
 			model.Message{Content: "not set", Source: entity, TestName: "Required"},
 		)
 		diags = append(diags,

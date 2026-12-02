@@ -76,9 +76,9 @@ func (a *App) listedFiles() int {
 }
 
 // repositoryRows is the number of rows the repository has in the Files list:
-// one, the last, when it has a finding or a skip.
+// one, the last, when it has a finding or a note.
 func (a *App) repositoryRows() int {
-	if r := &a.data.Repository; len(r.Findings)+len(r.Skipped) > 0 {
+	if r := &a.data.Repository; len(r.Findings)+len(r.Skipped)+len(r.Incomplete) > 0 {
 		return 1
 	}
 	return 0
@@ -130,7 +130,8 @@ type fileRow struct {
 	label    string
 	file     *report.Subject  // nil for the repository and an archive with no finding of its own
 	findings []report.Finding // its own
-	skips    []report.Skip
+	skips    []report.Note
+	partial  []report.Note    // the notes of a part scan
 	members  []report.Subject // an archive's
 	unfolded bool             // an archive's members are listed
 }
@@ -138,17 +139,18 @@ type fileRow struct {
 func (a *App) fileRow(row int) fileRow {
 	g, member := a.locate(row)
 	if g == len(a.tops) {
-		return fileRow{label: repositoryLabel, findings: a.data.Repository.Findings, skips: a.data.Repository.Skipped}
+		repo := &a.data.Repository
+		return fileRow{label: repositoryLabel, findings: repo.Findings, skips: repo.Skipped, partial: repo.Incomplete}
 	}
 	file, members := a.top(g)
 	if member >= 0 {
 		file = &members[member]
-		return fileRow{label: report.Label(file.Archive, file.Path), file: file, findings: file.Findings, skips: file.Skipped}
+		return fileRow{label: report.Label(file.Archive, file.Path), file: file, findings: file.Findings, skips: file.Skipped, partial: file.Incomplete}
 	}
 	if file == nil {
 		return fileRow{label: members[0].Archive, members: members, unfolded: g == a.archive}
 	}
-	return fileRow{label: file.Path, file: file, findings: file.Findings, skips: file.Skipped, members: members, unfolded: g == a.archive}
+	return fileRow{label: file.Path, file: file, findings: file.Findings, skips: file.Skipped, partial: file.Incomplete, members: members, unfolded: g == a.archive}
 }
 
 // listLabel is the row's label in the list: an archive with the mark of its
@@ -163,6 +165,17 @@ func (r *fileRow) listLabel() string {
 		return "  └ " + safeText(r.file.Path)
 	}
 	return safeText(r.label)
+}
+
+// partOnly reports whether the row and its members were scanned in part and
+// nothing of them was skipped.
+func (r *fileRow) partOnly() bool {
+	skipped, part := len(r.skips) > 0, len(r.partial) > 0
+	for i := range r.members {
+		skipped = skipped || len(r.members[i].Skipped) > 0
+		part = part || len(r.members[i].Incomplete) > 0
+	}
+	return part && !skipped
 }
 
 // count is the number of findings of the Files list's row and the most urgent
@@ -209,7 +222,7 @@ func (r rows) GetRowCount() int {
 func (r rows) GetColumnCount() int { return 2 }
 
 // GetCell is a row's label, then its number of findings: a long label is cut
-// off, the number never. A file with skips alone says so.
+// off, the number never. A file with skips or a part scan alone says so.
 func (r rows) GetCell(row, column int) *tview.TableCell {
 	_, _, width, _ := r.a.list.GetInnerRect()
 	wordy := width >= wordyWidth
@@ -244,11 +257,17 @@ func (r rows) GetCell(row, column int) *tview.TableCell {
 	// The colour and the dimming are the cell's, not tags in its text: the
 	// table measures and parses every visible cell at every draw.
 	cell := tview.NewTableCell(strconv.Itoa(findings)).SetAlign(tview.AlignRight)
+	if findings == 0 {
+		short, long := "skip", "skipped"
+		if f := r.a.fileRow(row); f.partOnly() {
+			short, long = "part", "in part"
+		}
+		if wordy {
+			short = long
+		}
+		return cell.SetText(short).SetAttributes(tcell.AttrDim)
+	}
 	switch {
-	case findings == 0 && wordy:
-		return cell.SetText("skipped").SetAttributes(tcell.AttrDim)
-	case findings == 0:
-		return cell.SetText("skip").SetAttributes(tcell.AttrDim)
 	case findings == 1 && wordy:
 		cell.Text += " finding"
 	case wordy:
@@ -261,7 +280,7 @@ func (r rows) GetCell(row, column int) *tview.TableCell {
 }
 
 // writeFile writes what pc found in the selected row of the Files list: its
-// findings, the checks that skipped it, and an archive's members. They are
+// findings, its skips and part scans, and an archive's members. They are
 // the entries of one page: its cap counts them together.
 func (a *App) writeFile(p *page) {
 	row := a.row()
@@ -269,7 +288,7 @@ func (a *App) writeFile(p *page) {
 		if a.data.Timestamp.IsZero() {
 			p.WriteString(none("No results yet."))
 		} else {
-			p.WriteString(none("No file has a finding or a skip."))
+			p.WriteString(none("No file has a finding or a note."))
 		}
 		return
 	}
@@ -304,17 +323,11 @@ func (a *App) writeFile(p *page) {
 		}
 	}
 
-	if len(r.skips) > 0 {
-		fmt.Fprintf(p, "\n[green]Skipped (%d)[-]\n", len(r.skips))
-	}
-	for i, skip := range r.skips {
-		if p.next() {
-			fmt.Fprintf(p, "\n[aqua]%d. %s[-]\n   %s\n", i+1, safeText(skip.Check), safeText(skip.Reason))
-		}
-	}
+	writeNoteList(p, "Skipped", r.skips)
+	writeNoteList(p, "Scanned in part", r.partial)
 
 	if len(r.members) > 0 {
-		fmt.Fprintf(p, "\n[green]Members with findings or skips (%d)[-]\n\n", len(r.members))
+		fmt.Fprintf(p, "\n[green]Members with findings or notes (%d)[-]\n\n", len(r.members))
 	}
 	for i := range r.members {
 		if !p.next() {
@@ -322,9 +335,30 @@ func (a *App) writeFile(p *page) {
 		}
 		m := &r.members[i]
 		count := none("skipped")
+		if len(m.Skipped) == 0 {
+			count = none("scanned in part")
+		}
 		if n := len(m.Findings); n > 0 {
 			count = priorityText(mostUrgent(model.PriorityNone, m.Findings), plural(n, "finding"))
 		}
 		fmt.Fprintf(p, "[aqua]%d.[-] %s  %s\n", i+1, safeText(m.Path), count)
+	}
+}
+
+// writeNoteList writes a file's notes under title; a note without a check
+// shows its reason alone.
+func writeNoteList(p *page, title string, notes []report.Note) {
+	if len(notes) > 0 {
+		fmt.Fprintf(p, "\n[green]%s (%d)[-]\n", title, len(notes))
+	}
+	for i, note := range notes {
+		if !p.next() {
+			continue
+		}
+		if note.Check == "" {
+			fmt.Fprintf(p, "\n[aqua]%d.[-] %s\n", i+1, safeText(note.Reason))
+			continue
+		}
+		fmt.Fprintf(p, "\n[aqua]%d. %s[-]\n   %s\n", i+1, safeText(note.Check), safeText(note.Reason))
 	}
 }

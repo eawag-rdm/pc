@@ -77,7 +77,7 @@ What else the compose file sets, and why:
 
 - **`restart: unless-stopped`** and a **health check** on `/health`. `/health` does not depend on CKAN, so the container is not restarted when CKAN is down for a moment.
 - **`XDG_CACHE_HOME=/var/lib/pc`.** The PDF reader compiles a WebAssembly module on first use, which takes about 3 seconds. With this setting the compiled module is kept in the volume and survives a new container. Each version of the WebAssembly runtime gets its own folder there (`wazero-v<version>-<arch>-<os>`, about 19 MB). Old folders are not removed; delete them after an update.
-- **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues and reports that the secrets scan is incomplete.
+- **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues and lists the files the secrets scan skipped.
 - **Logging** with the `json-file` driver, 10 MB per file, 5 files.
 - **The network `eric-webnet`.** An external Docker network with the name `eric_webnet`. Replace it with yours or remove it.
 
@@ -93,7 +93,7 @@ What else the compose file sets, and why:
 - The workers are the server program itself, started again with a special argument. Starting that by hand does nothing useful.
 - Workers start when the first PDF arrives. A scan without PDFs starts none. A worker that has been idle for one to two minutes ends.
 - When the server ends, the workers end too. On Linux this also holds when the server is killed.
-- **Do not replace the program file under a running server.** Workers started afterwards are the new version. If they do not fit the running server, PDFs are skipped with the reason "PDF engine unavailable" until you restart the server. Nothing is scanned wrongly.
+- **Do not replace the program file under a running server.** Workers started afterwards are the new version. If they do not fit the running server, PDFs are skipped with the reason "the PDF reader is not available (retry later)" until you restart the server. Nothing is scanned wrongly.
 
 ## nginx
 

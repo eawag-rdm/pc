@@ -41,6 +41,7 @@ File issues: 7
 Repository issues: 1
 Metadata issues: 0
 Skipped files: 1
+Files scanned in part: 0
 
 Issue types:
   • HasFileNameSpecialChars: 1
@@ -61,5 +62,5 @@ Rules:
   • sensitive-content (Should fix): 2
 
 ⏭️  Skipped:
-  • docs/report final (2).pdf [IsFreeOfKeywords]: Skipped content scan of file: PDF contains no extractable text.
-  • docs/report final (2).pdf [IsFreeOfSecrets]: Skipped secrets scan of file: PDF contains no extractable text.
+  • docs/report final (2).pdf [IsFreeOfKeywords]: Content scan skipped: the PDF has no text (scanned images?).
+  • docs/report final (2).pdf [IsFreeOfSecrets]: Secrets scan skipped: the PDF has no text (scanned images?).

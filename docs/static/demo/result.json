@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-30T20:18:54Z",
+  "timestamp": "2026-12-02T13:56:38Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
@@ -7,6 +7,7 @@
     "repository_findings": 1,
     "metadata_findings": 0,
     "files_skipped": 1,
+    "files_incomplete": 0,
     "by_priority": [
       {
         "priority": "must",
@@ -38,14 +39,17 @@
       ],
       "skipped": [
         {
+          "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
-          "reason": "Skipped content scan of file: PDF contains no extractable text."
+          "reason": "Content scan skipped: the PDF has no text (scanned images?)."
         },
         {
+          "type": "SkippedSecretsScan",
           "check": "IsFreeOfSecrets",
-          "reason": "Skipped secrets scan of file: PDF contains no extractable text."
+          "reason": "Secrets scan skipped: the PDF has no text (scanned images?)."
         }
-      ]
+      ],
+      "incomplete": []
     },
     {
       "name": "Messdaten_Zürichsee.csv",
@@ -60,7 +64,8 @@
           "message": "File name contains non-ASCII character: ü"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "cast 02 copy.csv",
@@ -76,7 +81,8 @@
           "message": "File name contains spaces."
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "export_log.txt",
@@ -100,7 +106,8 @@
           "message": "Administrative accounts detected 'admin'"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": ".Rhistory",
@@ -115,7 +122,8 @@
           "message": "File or Folder has an invalid name: .Rhistory"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     },
     {
       "name": "upload.py",
@@ -130,7 +138,8 @@
           "message": "Possible secret detected: github-pat (line 5)"
         }
       ],
-      "skipped": []
+      "skipped": [],
+      "incomplete": []
     }
   ],
   "repository": {
@@ -144,7 +153,8 @@
         "message": "No ReadMe file at the top level of the repository."
       }
     ],
-    "skipped": []
+    "skipped": [],
+    "incomplete": []
   },
   "metadata": [],
   "checks": [

@@ -162,7 +162,7 @@ A keyword matches anywhere in the text, also inside a longer word: `root` is fou
 | `.docx` | Body text, tables, headers, footers, footnotes, endnotes, comments, text boxes, tracked deletions, field instructions and the targets of external links. A finding can therefore point at text that Word does not show. |
 | `.pdf` | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). |
 | Archive members | The same, for each member within the [archive limits](../configuration/#archive-limits). |
-| Other binary files | Not read. Listed as skipped: `Skipped content scan of file: file is binary.`, and inside an archive `Skipped content scan of archive member: member is binary.` |
+| Other binary files | Not read. Listed as skipped, at the top level and inside an archive: `Content scan skipped: binary file.` |
 
 Images are not read, also not inside PDFs: a scanned document has no text for pc.
 
@@ -170,7 +170,7 @@ Details for Office files:
 
 - In a `.docx`, diagrams, charts, embedded objects and the glossary are not read. Text held in attributes, such as image names and alternative text, is not read either.
 - Text in a `.docx` text box is usually reported twice, because Word stores a text box twice.
-- If parts of an `.xlsx` or `.docx` cannot be read, pc scans the rest and reports the file as incomplete. Very long text is cut at a limit; the part before the cut is scanned and the cut is reported.
+- If parts of an `.xlsx` or `.docx` cannot be read, pc scans the rest and lists the file as scanned in part. Very long text is cut at a limit; the part before the cut is scanned and the cut is reported the same way.
 
 ### The findings
 
@@ -194,10 +194,11 @@ Every file gets the same form, whatever its type:
 - A text file larger than 1 MiB is read in pieces, but reported the same way: one finding per group for the whole file.
 - An `.xlsx`, `.docx` or `.pdf` gets one finding per group for the whole file, like a text file, however many sheets, paragraphs or pages hold the keywords. No sheet, paragraph or page is named.
 
-When a file cannot be read, or only in part, the check reports a skip with the reason:
+When a file cannot be read, the check reports a skip with the reason. When it can be read only in part, the file is listed as scanned in part, with what was not scanned:
 
-```text {title="skip"}
-docs/report final (2).pdf [IsFreeOfKeywords]: Skipped content scan of file: PDF contains no extractable text.
+```text {title="notes"}
+docs/report final (2).pdf [IsFreeOfKeywords]: Content scan skipped: the PDF has no text (scanned images?).
+data.zip [IsFreeOfKeywords]: Content scan incomplete: unpacked data larger than maxUnpackedSize (2 GiB); the remaining members were not scanned.
 ```
 
 ## IsFreeOfSecrets
@@ -237,11 +238,11 @@ pc writes what the scanner should read into a temporary folder: the members of a
 
 When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a file cannot be read completely, each of the two checks reports its own skip.
 
-When `timeoutSeconds` is spent, the files not yet scanned are reported. If the scan ran in one batch, the whole scan is reported as not finished. Preparing the files falls under the `[general]` limits.
+When `timeoutSeconds` is spent, the files not yet scanned are reported. If the scan ran in one batch, the whole scan is reported as skipped. Preparing the files falls under the `[general]` limits.
 
 ```text {title="skips"}
-Secrets scan incomplete: the scanner exceeded its time limit; 3 files were not scanned.
-Secrets scan did not finish: the scanner exceeded its time limit.
+Secrets scan skipped for 3 files: the scanner took longer than timeoutSeconds (2 min).
+Secrets scan skipped: the scanner took longer than timeoutSeconds (2 min).
 ```
 
 ### The finding
