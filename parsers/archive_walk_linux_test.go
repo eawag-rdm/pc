@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,13 +60,13 @@ func TestArchiveMemberOpenErrorIsTransient(t *testing.T) {
 				require.NoError(t, err)
 				defer r.Close()
 				failReads(t, path)
-				walkIndexed(u, r.File, zipMeta, nil)
+				walkIndexed(u, r.File, config.ZipIndexEntry, zipMeta, nil)
 			} else {
 				r, err := sevenzip.OpenReader(path)
 				require.NoError(t, err)
 				defer r.Close()
 				failReads(t, path)
-				walkIndexed(u, r.File, sevenZipMeta, func(f *sevenzip.File) int { return f.Stream })
+				walkIndexed(u, r.File, config.SevenZipIndexEntry, sevenZipMeta, func(f *sevenzip.File) int { return f.Stream })
 			}
 
 			assert.Zero(t, yielded)

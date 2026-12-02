@@ -106,7 +106,7 @@ Content scan and member-name checks skipped: the tar.gz archives of this package
 
 `maxMemory` bounds the file content pc holds in memory at once, for the whole run. With a secrets rule on, a quarter of `maxMemory` is kept for the secrets scan's copies; the rest is the memory for files. Before pc reads a file, it reserves what the read may need, and gives it back when the checks on it are done. When the memory is in use, the next file waits; the result does not change.
 
-A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a text member of an archive four times its size, a PDF its size plus 384 KiB per page of `maxPDFPages` plus its worker process, and a `.docx` or `.xlsx` three times the unpacked size of its parts, plus its own size in an archive. So the largest text member that can be read is a quarter of the memory for files the memory for files. For an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at the unpacked size of those parts.
+A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a text member of an archive four times its size, a PDF its size plus 384 KiB per page of `maxPDFPages` plus its worker process, and a `.docx` or `.xlsx` three times the unpacked size of its parts, plus its own size in an archive. So the largest text member that can be read is a quarter of the memory for files. For an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at the unpacked size of those parts. In a `.zip` or `.7z`, each member also counts the archive's file list, about 0.4 KiB per file in the archive (about 40 MiB for 100,000 files), and so do the name checks of a `.zip`. An archive whose file list alone needs all the memory for files is not scanned.
 
 A file that needs more than the memory for files is skipped, whatever its kind. The note at 1 GiB with a secrets rule on:
 
@@ -114,7 +114,7 @@ A file that needs more than the memory for files is skipped, whatever its kind. 
 Content scan skipped: needs more memory than maxMemory allows (768 MiB).
 ```
 
-pc does not start when one PDF of the largest allowed size and page count, with its worker process, could not fit in the memory for files. One PDF needs 6 × `maxPDFFileSize`, plus 55 MiB, plus 674 KiB per page of `maxPDFPages`. With the defaults (1 MiB, 10 pages) that is about 68 MiB: `maxMemory` must be at least that, or about 91 MiB with a secrets rule.
+pc does not start when one PDF of the largest allowed size and page count, with its worker process, could not fit in the memory for files. One PDF needs 6 × `maxPDFFileSize`, plus 55 MiB, plus 674 KiB per page of `maxPDFPages`. With the defaults (1 MiB, 10 pages) that is about 68 MiB: `maxMemory` must be at least that, or about 91 MiB with a secrets rule. Inside a `.zip` or `.7z` with very many files, the archive's file list counts too, so a PDF there can still be skipped for memory.
 
 pc also sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless the environment variable `GOMEMLIMIT` is set. The secrets scanner is a separate process: its memory is not part of `maxMemory`. A PDF worker process counts toward `maxMemory` while it reads a PDF. A worker that has been idle for a second or longer is ended when another read has to wait for memory.
 

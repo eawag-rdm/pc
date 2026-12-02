@@ -56,6 +56,12 @@ const (
 	// ZipDirectoryMax is the largest zip central directory whose member list is
 	// read (bytes): archive/zip holds it whole, ~1.4 million empty entries.
 	ZipDirectoryMax = 64 << 20
+	// ZipIndexEntry is the memory of one entry of a parsed zip file list (bytes):
+	// measured 40.3 MiB for 100,000 members. May need tweaking.
+	ZipIndexEntry = 423
+	// SevenZipIndexEntry is the same for a 7z file list (bytes): measured 44.2 MiB
+	// for 100,000 members. May need tweaking.
+	SevenZipIndexEntry = 463
 	// ArchivePDFTime bounds the total PDF extraction time of one archive, so
 	// many slow PDF members cannot add up to hours.
 	ArchivePDFTime = 4 * PDFTimeout

@@ -754,7 +754,7 @@ func TestMemberTransientReadErrorNotCached(t *testing.T) {
 
 func TestTarGzMemberNamesMatchFileList(t *testing.T) {
 	archive := model.File{Path: "../testdata/archives/test.tar.gz", Name: "test.tar.gz", DisplayName: "test.tar.gz", Suffix: ".gz"}
-	want, stop, err := ListArchive(archive, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+	want, stop, err := ListArchive(t.Context(), archive, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 	require.NoError(t, err)
 	require.Zero(t, stop)
 

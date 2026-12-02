@@ -267,7 +267,10 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 	var messages []model.Message
 
 	junk := junkOf(entries)
-	fileList, stop, err := parsers.ListArchive(archiveFile, lim, junk.listTest())
+	fileList, stop, err := parsers.ListArchive(ctx, archiveFile, lim, junk.listTest(), sess.pool)
+	if err != nil && ctx.Err() != nil {
+		return nil // cancelled while waiting for the pool
+	}
 	if err != nil {
 		sess.logger.WarnFile(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		c := model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive}
@@ -284,6 +287,8 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 			c.Limit = lim.MaxUnpackedSize
 		case model.ReasonZipDirectory:
 			c.Limit = config.ZipDirectoryMax
+		case model.ReasonPool:
+			c.Limit = sess.pool.Capacity()
 		}
 		return append(messages, model.NewSkip(archiveFile, model.NameChecks, c))
 	}

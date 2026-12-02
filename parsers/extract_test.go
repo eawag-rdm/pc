@@ -283,9 +283,9 @@ var poolLimits = func() config.Limits {
 	return l
 }()
 
-// TestWalkReservesPerMember: each kind of member needs exactly its 3.2 amount
-// (one byte less is the pool note) and holds kept while yield runs: a PDF only
-// its text's copies. The pool is empty after the walk.
+// TestWalkReservesPerMember: each kind of member needs exactly its 3.2 amount plus
+// the zip's file list (one byte less is the pool note) and holds kept while yield
+// runs: a PDF only its text's copies. A file list as large as the pool ends the walk.
 func TestWalkReservesPerMember(t *testing.T) {
 	text := strings.Repeat("plain text line\n", 40)
 	four := func(s int64) int64 { return 4 * s }
@@ -303,18 +303,21 @@ func TestWalkReservesPerMember(t *testing.T) {
 		{"misnamed.pdf", text, four, four},
 	} {
 		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Member{m.name, m.content})
-		need := m.need(int64(len(m.content)))
+		need := m.need(int64(len(m.content))) + config.ZipIndexEntry
 		pool := NewMemoryPool(need)
 		var held []int64
 		WalkArchive(t.Context(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: poolLimits, Pool: pool}, func(Member) bool {
 			held = append(held, pool.Used())
 			return true
 		})
-		assert.Equal(t, []int64{m.kept(int64(len(m.content)))}, held, m.name)
+		assert.Equal(t, []int64{m.kept(int64(len(m.content))) + config.ZipIndexEntry}, held, m.name)
 		assert.Zero(t, pool.Used(), m.name)
 		short := WalkArchive(t.Context(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: poolLimits, Pool: NewMemoryPool(need - 1)}, func(Member) bool { return true })
 		assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Level: model.CauseMember, Member: m.name, Size: int64(len(m.content)), Limit: need - 1}}, short, m.name)
 	}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Member{"a.txt", text})
+	index := WalkArchive(t.Context(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: poolLimits, Pool: NewMemoryPool(config.ZipIndexEntry)}, func(Member) bool { return true })
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Level: model.CauseArchive, Limit: config.ZipIndexEntry}}, index)
 }
 
 // TestWalkCancelledWhileWaiting: a walk waiting on a full pool ends silently

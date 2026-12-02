@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,10 +107,11 @@ func TestMemoryPoolCancelWhileWaiting(t *testing.T) {
 }
 
 func TestTwoDocxWalksFinishInAPoolForOneDocx(t *testing.T) {
-	body := testkit.DOCXBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)
+	body := testkit.DOCXBody(`<w:p><w:r><w:t>` + strings.Repeat("pw ", 5000) + `</w:t></w:r></w:p>`)
 	doc := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, body})
-	need := int64(len(doc)) + 3*int64(len(body))
-	require.LessOrEqual(t, 2*int64(len(doc)), need)
+	held := int64(len(doc)) + 16*config.ZipIndexEntry // the member and the zip's file list
+	need := held + 3*int64(len(body))
+	require.LessOrEqual(t, 2*held, need)
 	var members []testkit.Member
 	for i := range 16 {
 		members = append(members, testkit.Member{fmt.Sprintf("d%d.docx", i), string(doc)})

@@ -133,6 +133,9 @@ type walker struct {
 
 	pool *MemoryPool // the run's RAM pool; nil grants everything
 	held Reservation // the member being read; released at the end of read
+	// index is the memory of a zip/7z's parsed file list, part of every member's reservation.
+	// Between members it is not reserved: holding it while the walk waits could deadlock.
+	index int64
 
 	candidates int // tar family: unpack candidates (regular, size > 0, admitted) so far
 
@@ -178,7 +181,7 @@ func (w *walker) walk(names *model.MemberList, yield func(Member) bool) {
 			return
 		}
 		defer r.Close()
-		walkIndexed(w, r.File, zipMeta, nil)
+		walkIndexed(w, r.File, config.ZipIndexEntry, zipMeta, nil)
 	case model.Archive7z:
 		r, err := open7z(w.archive.Path)
 		if err != nil {
@@ -186,7 +189,7 @@ func (w *walker) walk(names *model.MemberList, yield func(Member) bool) {
 			return
 		}
 		defer r.Close()
-		walkIndexed(w, r.File, sevenZipMeta, func(f *sevenzip.File) int { return f.Stream })
+		walkIndexed(w, r.File, config.SevenZipIndexEntry, sevenZipMeta, func(f *sevenzip.File) int { return f.Stream })
 	case model.ArchiveTar, model.ArchiveTarGz:
 		w.tar(kind == model.ArchiveTarGz, names)
 	default:
@@ -251,10 +254,11 @@ func (w *walker) skipMember(kind model.Reason, name string, size, limit int64) *
 // walk was cancelled), so the caller records nothing.
 var errNotHeld = errors.New("archive member not held in the memory pool")
 
-// hold reserves n bytes of the pool for member name before it is read. A
-// member that could never fit is skipped (ReasonPool); a cancelled walk stops.
+// hold reserves n bytes of the pool, plus the archive's index, for member name
+// before it is read. A member that could never fit is skipped (ReasonPool); a
+// cancelled walk stops.
 func (w *walker) hold(name string, declared, n int64) bool {
-	r, skips, ok := ReserveFile(w.ctx, w.pool, n)
+	r, skips, ok := ReserveFile(w.ctx, w.pool, n+w.index)
 	switch {
 	case ok:
 		w.held = r
@@ -472,8 +476,8 @@ type indexedFile interface {
 func zipMeta(f *zip.File) (string, uint64)           { return f.Name, f.UncompressedSize64 }
 func sevenZipMeta(f *sevenzip.File) (string, uint64) { return f.Name, f.UncompressedSize }
 
-// walkIndexed walks a zip or 7z index.
-func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint64), folderOf func(F) int) {
+// walkIndexed walks a zip or 7z index; entry is the memory of one index entry.
+func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) (string, uint64), folderOf func(F) int) {
 	count := 0
 	for _, f := range files {
 		name, size := meta(f)
@@ -484,6 +488,10 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 			w.skipArchive(model.ReasonMemberCount, int64(w.lim.MaxArchiveMemberCount))
 			return
 		}
+	}
+	if w.index = int64(len(files)) * entry; w.index >= w.pool.Capacity() {
+		w.skipArchive(model.ReasonPool, w.pool.Capacity())
+		return
 	}
 	var passed map[int]uint64 // 7z: per folder, declared bytes not yet counted
 	if folderOf != nil {
@@ -643,7 +651,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 			w.skipMember(model.ReasonBinary, name, declared, 0)
 			return
 		}
-		if !w.grow(name, declared, (config.TextMemberFactor-1)*w.held.n) {
+		if !w.grow(name, declared, (config.TextMemberFactor-1)*(w.held.n-w.index)) {
 			return
 		}
 		leave()
@@ -791,8 +799,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		}
 	}
 	text := bytes.Join(nonEmpty, []byte("\n"))
-	// The bytes and the helper are done with: only the text's copies stay.
-	w.held.shrink(config.PDFTextCopies * int64(len(text)))
+	// The bytes and the helper are done with: the text's copies and the index stay.
+	w.held.shrink(config.PDFTextCopies*int64(len(text)) + w.index)
 	if len(text) > 0 && !w.unpack(uint64(len(text))) {
 		return
 	}

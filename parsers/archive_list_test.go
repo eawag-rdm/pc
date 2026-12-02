@@ -27,6 +27,21 @@ func testArchiveList(path, archive string) []model.File {
 	}
 }
 
+func TestListZipReservesItsIndex(t *testing.T) {
+	zip := model.File{Path: "../testdata/archives/test.zip", Name: "test.zip"}
+	lim := config.Limits{MaxArchiveMemberCount: 1000}
+	need := int64(len(testArchiveList(zip.Path, "test.zip"))) * config.ZipIndexEntry
+	pool := NewMemoryPool(need)
+	var used int64
+	junk := func(string) bool { used = pool.Used(); return false }
+	list, stop, err := ListArchive(t.Context(), zip, lim, junk, pool)
+	assert.True(t, len(list) == 3 && stop == 0 && err == nil, "%v %v %v", list, stop, err)
+	assert.Equal(t, need, used, "held while listing")
+	assert.Zero(t, pool.Used())
+	_, stop, _ = ListArchive(t.Context(), zip, lim, nil, NewMemoryPool(need-1))
+	assert.Equal(t, model.ReasonPool, stop)
+}
+
 func TestListArchive(t *testing.T) {
 	tests := []struct {
 		file     model.File
@@ -50,7 +65,7 @@ func TestListArchive(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		actual, stop, err := ListArchive(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+		actual, stop, err := ListArchive(t.Context(), test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 		if err != nil {
 			t.Errorf("Error: %v", err)
 		}
@@ -81,7 +96,7 @@ func TestStreamListMatchesDispatch(t *testing.T) {
 	}
 	for _, test := range fixtures {
 		t.Run(test.file.Name, func(t *testing.T) {
-			list, stop, err := ListArchive(test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 1}, nil)
+			list, stop, err := ListArchive(t.Context(), test.file, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 1}, nil, nil)
 			assert.NoError(t, err)
 			want := model.Reason(0)
 			if model.ArchiveKindOf(test.file.Name) == model.ArchiveTarGz {
@@ -113,12 +128,12 @@ func TestListArchiveMemberCap(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			list, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: 2, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 2, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 			assert.NoError(t, err)
 			assert.Equal(t, model.ReasonMemberCount, stop, "3 members must bust a limit of 2")
 			assert.Nil(t, list, "a truncated walk must not hand back a partial list")
 
-			list, stop, err = ListArchive(f, config.Limits{MaxArchiveMemberCount: 3, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 3, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 			assert.NoError(t, err)
 			assert.Zero(t, stop)
 			assert.Len(t, list, 3)
@@ -182,14 +197,14 @@ func TestListArchiveStopsAtMemberCap(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			list, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: capMembers, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: capMembers, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 			assert.NoError(t, err, "the walk must stop at the cap, short of the unreadable tail")
 			assert.Equal(t, model.ReasonMemberCount, stop)
 			assert.Nil(t, list)
 
 			// A cap of 1000 never fires, so the same walk runs into the poisoned
 			// tail and errors - that is what makes the NoError above meaningful.
-			_, _, err = ListArchive(f, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			_, _, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 			assert.ErrorIs(t, err, tar.ErrHeader)
 		})
 	}
@@ -232,14 +247,14 @@ func TestListZipChecksTheCountFirst(t *testing.T) {
 			assert.NoError(t, os.WriteFile(path, poisonedZip(t, n), 0o600))
 			f := model.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip", Suffix: ".zip"}
 
-			list, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: tt.cap, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: tt.cap, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 			assert.NoError(t, err, "the count must be checked before the directory is read")
 			assert.Equal(t, model.ReasonMemberCount, stop)
 			assert.Nil(t, list)
 
 			// Under the cap, the same list reads the directory and fails: that
 			// is what makes the NoError above meaningful.
-			_, _, err = ListArchive(f, config.Limits{MaxArchiveMemberCount: n, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+			_, _, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: n, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 			assert.Error(t, err)
 		})
 	}
@@ -249,7 +264,7 @@ func TestListZipChecksTheCountFirst(t *testing.T) {
 // qualifies", never "unlimited".
 func TestListArchiveFailsClosed(t *testing.T) {
 	f := model.File{Path: "../testdata/archives/test.zip", Name: "test.zip", DisplayName: "test.zip", Suffix: ".zip"}
-	_, stop, err := ListArchive(f, config.Limits{MaxArchiveMemberCount: 0, MaxUnpackedSize: 100 * 1024 * 1024}, nil)
+	_, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 0, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, model.ReasonMemberCount, stop)
 }

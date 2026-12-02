@@ -119,7 +119,7 @@ func ruleReportArchives(t *testing.T) []model.File {
 func ruleReportMembers(t *testing.T, archive model.File) []string {
 	t.Helper()
 	limits := limitsOf(planConfig(nil))
-	list, stop, err := parsers.ListArchive(archive, limits, nil)
+	list, stop, err := parsers.ListArchive(t.Context(), archive, limits, nil, nil)
 	if err != nil || stop != 0 {
 		t.Fatalf("archive %q must be readable and untruncated: stop %v, err %v", archive.Name, stop, err)
 	}

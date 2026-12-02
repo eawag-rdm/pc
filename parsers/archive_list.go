@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -28,7 +29,7 @@ func TarGzStreamOpens() int64 {
 	return tarGzStreamOpens.Load()
 }
 
-func listZip(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, model.Reason, error) {
+func listZip(ctx context.Context, filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders, pool *MemoryPool) ([]model.File, model.Reason, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, 0, err
@@ -47,6 +48,14 @@ func listZip(filePath string, archiveDisplayName string, maxMembers int, junk *j
 		if junk == nil && (maxMembers < 0 || n > uint64(maxMembers)) {
 			return nil, model.ReasonMemberCount, nil
 		}
+		if n > uint64(pool.Capacity()/config.ZipIndexEntry) {
+			return nil, model.ReasonPool, nil
+		}
+		held, err := pool.Reserve(ctx, int64(n)*config.ZipIndexEntry)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer held.Release()
 	}
 	reader, err := zip.NewReader(f, info.Size())
 	if err != nil {
@@ -213,7 +222,8 @@ func list7Zip(filePath string, archiveDisplayName string, maxMembers int, junk *
 	}
 	defer r.Close()
 
-	// Header is already parsed: the count is one field read.
+	// Header is already parsed: the count is one field read. Known only now, the
+	// count reserves nothing in the pool.
 	if junk == nil && len(r.File) > maxMembers {
 		return nil, model.ReasonMemberCount, nil
 	}
@@ -265,8 +275,9 @@ func HasSuffixFold(s, suffix string) bool {
 }
 
 // ListArchive lists an archive's members for the name checks, under
-// lim; non-positive limits fail closed, never "unlimited".
-func ListArchive(file model.File, lim config.Limits, junk func(folder string) bool) ([]model.File, model.Reason, error) {
+// lim; non-positive limits fail closed, never "unlimited". A zip's file list
+// is held in pool while it is read; err is ctx.Err() when ctx ends first.
+func ListArchive(ctx context.Context, file model.File, lim config.Limits, junk func(folder string) bool, pool *MemoryPool) ([]model.File, model.Reason, error) {
 	maxMembers := lim.MaxArchiveMemberCount
 	archiveDisplayName := file.Label()
 	if archiveDisplayName == "" {
@@ -276,7 +287,7 @@ func ListArchive(file model.File, lim config.Limits, junk func(folder string) bo
 	jf := newJunkFolders(junk)
 	switch model.ArchiveKindOf(file.Name) {
 	case model.ArchiveZip:
-		return listZip(file.Path, archiveDisplayName, maxMembers, jf)
+		return listZip(ctx, file.Path, archiveDisplayName, maxMembers, jf, pool)
 	case model.ArchiveTar:
 		return listTar(file.Path, archiveDisplayName, maxMembers, jf)
 	case model.Archive7z:
