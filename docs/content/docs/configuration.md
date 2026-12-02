@@ -64,7 +64,7 @@ maxCores = 4
 
 ### PDF limits
 
-`maxPDFFileSize` and `maxPDFPages` decide whether a PDF is read at all. A PDF over either limit is skipped whole, and the skip message names the limit. Only the text cap per page below can cut a PDF short.
+`maxPDFFileSize` and `maxPDFPages` decide whether a PDF is read at all. A PDF over either limit is skipped whole, and the skip message names the limit. The PDF reader cannot read a PDF over 512 MiB, whatever `maxPDFFileSize` says: such a PDF is skipped too, and the message names 512 MiB. Only the text cap per page below can cut a PDF short.
 
 The defaults are low: 1 MiB and 10 pages. Longer reports are not checked with them. Raise the limits if your packages contain longer PDFs. Reading more pages costs more CPU time in proportion.
 
