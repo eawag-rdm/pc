@@ -223,7 +223,7 @@ message = "Remove the credential from the file and revoke it with its issuer."
 | `binary` | string | `betterleaks` | The scanner program: a name on the `PATH` or an absolute path. |
 | `timeoutSeconds` | positive integer | 120 | Time limit for the scanner, all its batches together. Must not be longer than `requestTimeoutSeconds` in `[server]`. |
 | `maxProcs` | positive integer | 4 | CPU cores for the scanner. Never more than `maxCores` in `[general]`. |
-| `maxFileSize` | integer, 0 or more | 0 | A file larger than this many bytes is not scanned by this rule. `0` means no limit of its own. `maxFileSize` in `[general]` still applies; the lower of the two counts. Archives are not measured against it: they fall under the [package totals](../configuration/#package-totals), and their members follow `maxFileSize` in `[general]`. |
+| `maxFileSize` | integer, 0 or more | 0 | A larger file is not scanned by this rule. `0`: only `maxFileSize` in `[general]` applies; otherwise the lower of the two. Archives fall under the [package totals](../configuration/#package-totals) instead; their members follow `maxFileSize` in `[general]`. |
 
 `enabled` is a key of the rule, not a parameter. pc refuses it inside `[rule.params]`.
 
@@ -233,14 +233,15 @@ On the command line, `betterleaks` must be installed. The Docker image of the se
 
 ### How it works
 
-pc writes what the scanner should read into a temporary folder: the members of archives, and the text of `.pdf`, `.xlsx` and `.docx` files. All other files are given to the scanner as they are. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. A copy larger than that space is not scanned and gets its own note. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
+pc writes what the scanner should read into a temporary folder: the members of archives, and the text of `.pdf`, `.xlsx` and `.docx` files. All other files are given to the scanner as they are. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
 
 When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a file cannot be read completely, each of the two checks reports its own skip.
 
-`timeoutSeconds` limits the scanner only, all its batches together. When it is spent, the files not yet scanned are reported as not scanned. Preparing the files is limited by the `[general]` limits.
+When `timeoutSeconds` is spent, the files not yet scanned are reported. If the scan ran in one batch, the whole scan is reported as not finished. Preparing the files falls under the `[general]` limits.
 
-```text {title="skip"}
+```text {title="skips"}
 Secrets scan incomplete: the scanner exceeded its time limit; 3 files were not scanned.
+Secrets scan did not finish: the scanner exceeded its time limit.
 ```
 
 ### The finding
