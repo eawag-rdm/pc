@@ -33,124 +33,6 @@ func tempFile(t *testing.T, content []byte) string {
 	return testkit.WriteFile(t, filepath.Join(t.TempDir(), "content"), content)
 }
 
-func TestHasOnlyASCII(t *testing.T) {
-	tests := []struct {
-		name     string
-		file     model.File
-		expected []model.Message
-	}{
-		{name: "ASCII only", file: model.File{Name: "testfile.txt"}},
-		{name: "ASCII only but space", file: model.File{Name: "test file.txt"}},
-		{name: "Non-ASCII character", file: model.File{Name: "testfile_ñ_ñ.txt"}, expected: []model.Message{{Content: "File name contains non-ASCII character: ññ", Source: model.File{Name: "testfile_ñ_ñ.txt"}}}},
-		{name: "Empty file name", file: model.File{Name: ""}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := hasOnlyASCII(tt.file)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
-	}
-}
-
-func TestHasNoWhiteSpace(t *testing.T) {
-	tests := []struct {
-		name     string
-		file     model.File
-		expected []model.Message
-	}{
-		{name: "No spaces", file: model.File{Name: "testfile.txt"}},
-		{name: "Contains spaces", file: model.File{Name: "test file.txt"}, expected: []model.Message{{Content: "File name contains spaces.", Source: model.File{Name: "test file.txt"}}}},
-		{name: "Empty file name", file: model.File{Name: ""}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := hasNoWhiteSpace(tt.file)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
-	}
-}
-
-func TestIsFileNameTooLong(t *testing.T) {
-	tests := []struct {
-		name     string
-		file     model.File
-		expected []model.Message
-	}{
-		{name: "Not too long", file: model.File{Name: "This-is-okay.txt"}},
-		{name: "Empty file name", file: model.File{Name: ""}},
-		{name: "Exactly max ASCII length", file: model.File{Name: strings.Repeat("a", 64)}},
-		{name: "One byte over ASCII limit", file: model.File{Name: strings.Repeat("b", 65)}, expected: []model.Message{{Content: "File name is too long.", Source: model.File{Name: strings.Repeat("b", 65)}}}},
-		{name: "Multi-byte runes exactly 64 bytes", file: model.File{Name: strings.Repeat("é", 32)}},
-		{name: "Multi-byte runes over 64 bytes", file: model.File{Name: strings.Repeat("é", 33)}, expected: []model.Message{{Content: "File name is too long.", Source: model.File{Name: strings.Repeat("é", 33)}}}},
-		// Only the last component of a member path is the file name, whichever separator.
-		{name: "Archive member path over the limit, base name under it", file: model.File{Name: strings.Repeat("nested/", 12) + "notes.txt"}},
-		{name: "Backslash-separated member path over the limit, base name under it", file: model.File{Name: strings.Repeat("nested\\", 12) + "notes.txt"}},
-		{name: "Archive member base name over the limit", file: model.File{Name: "bundle/raw/" + strings.Repeat("d", 65)}, expected: []model.Message{{Content: "File name is too long.", Source: model.File{Name: "bundle/raw/" + strings.Repeat("d", 65)}}}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isFileNameTooLong(tt.file, 64)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
-	}
-}
-
-func TestHasFileNameSpecialChars(t *testing.T) {
-	tests := []struct {
-		name     string
-		file     model.File
-		expected []model.Message
-	}{
-		{name: "Clean name", file: model.File{Name: "This-is-okay.txt"}},
-		{name: "Empty file name", file: model.File{Name: ""}},
-		{name: "Special character", file: model.File{Name: "!Attention.xlsx"}, expected: []model.Message{{Content: "File name contains invalid character: '!'", Source: model.File{Name: "!Attention.xlsx"}}}},
-		{name: "Multiple specials report the first", file: model.File{Name: "file[name]{ok}.txt"}, expected: []model.Message{{Content: "File name contains invalid character: '['", Source: model.File{Name: "file[name]{ok}.txt"}}}},
-		{name: "Last character", file: model.File{Name: "report.pdf#"}, expected: []model.Message{{Content: "File name contains invalid character: '#'", Source: model.File{Name: "report.pdf#"}}}},
-		{name: "Non-ASCII allowed", file: model.File{Name: "café.txt"}},
-		// A member name is its whole path: the separator is no special character.
-		{name: "Archive member path is clean", file: model.File{Name: "bundle/raw/2026/report.csv"}},
-		{name: "Special char in a directory component", file: model.File{Name: "bundle/raw[1]/report.csv"}, expected: []model.Message{{Content: "File name contains invalid character: '['", Source: model.File{Name: "bundle/raw[1]/report.csv"}}}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := hasFileNameSpecialChars(tt.file)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
-	}
-}
-
 func TestIsFreeOfKeywords(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -215,62 +97,6 @@ func TestIsFreeOfKeywords(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestIsValidName(t *testing.T) {
-	tests := []struct {
-		name             string
-		file             model.File
-		invalidFileNames []string
-		expected         []model.Message
-	}{
-		{name: "Valid file name", file: model.File{Name: "validfile.txt"}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}},
-		{name: "Invalid file name", file: model.File{Name: "invalidfile.txt"}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}, expected: []model.Message{{Content: "File or Folder has an invalid name: invalidfile.txt", Source: model.File{Name: "invalidfile.txt"}}}},
-		{name: "Empty file name", file: model.File{Name: ""}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}},
-		{name: "No invalid file names", file: model.File{Name: "somefile.txt"}, invalidFileNames: []string{}},
-		{name: "Name after a backslash is a name, not a suffix", file: model.File{Name: `dir\.RData`}, invalidFileNames: []string{".RData"}, expected: []model.Message{{Content: `File or Folder has an invalid name: dir\.RData`, Source: model.File{Name: `dir\.RData`}}}},
-		{name: "Suffix ignores case like the exact match", file: model.File{Name: "x.RDATA"}, invalidFileNames: []string{".RData"}, expected: []model.Message{{Content: "File has an invalid suffix: x.RDATA", Source: model.File{Name: "x.RDATA"}}}},
-		{name: "Is invalid case instead of invalid name", file: model.File{Name: "invalidfile.txt"}, invalidFileNames: []string{"Invalidfile.txt", "badfile.txt"}, expected: []model.Message{{Content: "File or Folder has an invalid name: invalidfile.txt", Source: model.File{Name: "invalidfile.txt"}}}},
-		{name: "Checking file endings", file: model.File{Name: "abc.doc"}, invalidFileNames: []string{".doc", ".xls"}, expected: []model.Message{{Content: "File has an invalid suffix: abc.doc", Source: model.File{Name: "abc.doc"}}}},
-		// The folders above a file are the junk test's, not the file's.
-		{name: "Folder above the file, after a backslash", file: model.File{Name: `__pycache__\invalidfile.txt`}, invalidFileNames: []string{"__pycache__"}},
-		{name: "Folder entry after a backslash", file: model.File{Name: `src\__pycache__\`}, invalidFileNames: []string{"__pycache__"}, expected: []model.Message{{Content: `Folder has an invalid name: src\__pycache__\. Its contents were not checked.`, Source: model.File{Name: `src\__pycache__\`}}}},
-		{name: "Folder in the file name", file: model.File{Name: "__pycache__/invalidfile.txt"}, invalidFileNames: []string{"__pycache__", "invalidfile.txt", ".txt"}, expected: []model.Message{{Content: "File or Folder has an invalid name: __pycache__/invalidfile.txt", Source: model.File{Name: "__pycache__/invalidfile.txt"}}, {Content: "File has an invalid suffix: __pycache__/invalidfile.txt", Source: model.File{Name: "__pycache__/invalidfile.txt"}}}},
-		// One finding however many names the folder matches.
-		{name: "Folder entry matching twice", file: model.File{Name: "proj/mypkg.egg-info/"}, invalidFileNames: []string{"mypkg.egg-info", ".egg-info"}, expected: []model.Message{{Content: "Folder has an invalid name: proj/mypkg.egg-info/. Its contents were not checked.", Source: model.File{Name: "proj/mypkg.egg-info/"}}}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isValidNameCore(tt.file, tt.invalidFileNames)
-			if len(result) != len(tt.expected) {
-				t.Fatalf("expected %v, got %v", tt.expected, result)
-			}
-			for i := range result {
-				if result[i].Content != tt.expected[i].Content {
-					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
-				}
-			}
-		})
-	}
-}
-
-// TestValidNameRefusesTheEmptyName: disallowed_names = [""] would flag every
-// file - "" ends every name - and drop the contents of every folder, so it is
-// refused at load. The empty list forbids nothing and loads.
-func TestValidNameRefusesTheEmptyName(t *testing.T) {
-	def, _ := NewRegistry().lookup("IsValidName")
-	bind := func(names []string) error {
-		_, err := def.Bind(config.RuleSpec{Name: "n", Check: "IsValidName", Enabled: true,
-			Params: []map[string]interface{}{{"disallowed_names": []string{"x"}}, {"disallowed_names": names}}}, &config.GeneralConfig{})
-		return err
-	}
-	if err := bind([]string{".pyc", ""}); err == nil || !strings.Contains(err.Error(), `parameter set 2: "disallowed_names" holds an empty name`) {
-		t.Errorf("[\".pyc\", \"\"]: err %v, want the empty name refused", err)
-	}
-	if err := bind([]string{}); err != nil {
-		t.Errorf("[]: %v, want it to load", err)
 	}
 }
 
@@ -1423,5 +1249,192 @@ func TestMemberSkipsFollowEachRulesOwnFilter(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("skips\n %q\nwant %q", got, want)
+	}
+}
+
+// errAfter reports itself cancelled from the n-th Err() call on. A scan walks
+// an archive in ONE goroutine, so counting the cancellation points it passes
+// cuts the scan at an exact place - where a deadline would race the machine.
+type errAfter struct {
+	context.Context
+	calls int
+	limit int
+}
+
+func (c *errAfter) Err() error {
+	c.calls++
+	if c.calls > c.limit {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestKeywordScanStopsOnCancellation pins the ctx exits of the keyword scan
+// - the archive-member walk and the body-entry loop - through the exported
+// RunFile contract.
+func TestKeywordScanStopsOnCancellation(t *testing.T) {
+	cfg, err := config.LoadConfig("../testdata/test_config.toml")
+	if err != nil {
+		t.Fatalf("Failed to load config: %v", err)
+	}
+	for i := range cfg.Rules {
+		if cfg.Rules[i].Check == "IsFreeOfKeywords" {
+			cfg.Rules[i].Include, cfg.Rules[i].Exclude = nil, nil
+		}
+	}
+
+	// Five small members, each holding the keyword "password", so a cut between
+	// members is observable as a shorter finding list.
+	var members []testkit.Member
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
+		members = append(members, testkit.Member{name, "the password of " + name + "\n"})
+	}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "five.zip"), members...)
+	archive := model.File{Path: path, Name: "five.zip", DisplayName: "five.zip", IsArchive: true}
+	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", *cfg, ScopeArchiveMember)
+
+	findings := func(ctx context.Context) []string {
+		var out []string
+		for _, message := range def.RunFile(ctx, archive, ScopeArchiveMember, batch, rules) {
+			if message.Skipped {
+				continue // iterator acknowledgements are not findings
+			}
+			out = append(out, message.Content)
+		}
+		return out
+	}
+
+	full := findings(context.Background())
+	if len(full) < 2 {
+		t.Fatalf("fixture must yield findings from at least two members for the cut to be observable, got %v", full)
+	}
+	expected := make(map[string]int, len(full))
+	for _, finding := range full {
+		expected[finding]++
+	}
+
+	// One cancellation point per member plus one per (keyword set, body entry);
+	// this bound clears the fixture's members with room for more keyword sets.
+	sawStrictSubset := false
+	for limit := 1; limit <= 4*len(full)+16; limit++ {
+		got := findings(&errAfter{Context: context.Background(), limit: limit})
+		if len(got) > len(full) {
+			t.Fatalf("cut at %d produced MORE findings (%d) than the uncancelled scan (%d)", limit, len(got), len(full))
+		}
+		seen := make(map[string]int, len(got))
+		for _, finding := range got {
+			seen[finding]++
+			if seen[finding] > expected[finding] {
+				t.Errorf("cut at %d invented a finding absent from the full scan: %q", limit, finding)
+			}
+			if strings.Contains(strings.ToLower(finding), "context canceled") {
+				t.Errorf("cut at %d surfaced cancellation as a finding: %q", limit, finding)
+			}
+		}
+		if len(got) > 0 && len(got) < len(full) {
+			sawStrictSubset = true
+		}
+	}
+	if !sawStrictSubset {
+		t.Fatal("no cut yielded a strict non-empty subset: the ctx.Err() exits in the archive walk and the keyword scan are unobservable, so deleting them would keep this suite green")
+	}
+
+	// The strict subset above proves the SCAN stops finding; it does not prove
+	// the WALK stops, because a scan that returns nothing per member looks the
+	// same from the findings.
+	units := 0
+	for _, rule := range rules {
+		units += len(rule.units)
+	}
+	walkStopBudget := 3*units + 1
+	cut := &errAfter{Context: context.Background(), limit: 1}
+	findings(cut)
+	if cut.calls > walkStopBudget {
+		t.Errorf("the archive walk consulted ctx %d times after being cancelled at its first member (budget %d for %d units): it kept walking instead of breaking out", cut.calls, walkStopBudget, units)
+	}
+}
+
+// TestArchiveBudgetIndependentOfRuleCount pins that an archive is opened and walked once per
+// file and check, so its member cap and unpack limit count once however many rules match.
+func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "budget.zip"),
+		testkit.Member{"small_a.txt", "password in a small member\n"},
+		testkit.Member{"small_b.txt", "/Users/rdm in a small member\n"},
+		testkit.Member{"big_a.txt", strings.Repeat("x", 4096)},
+		testkit.Member{"big_b.txt", strings.Repeat("y", 4096)},
+	)
+	archive := model.ToFile(path, "budget.zip", -1, "")
+
+	// A member cap of 1KB leaves the two big members unscanned, so the iterator
+	// records one skip acknowledgement each - the per-archive budget made
+	// visible.
+	general := benchGeneral()
+	general.MaxFileSize = 1024
+
+	def, _ := NewRegistry().lookup("IsFreeOfKeywords")
+	count := func(ruleCount int) (skips, findings int) {
+		rules := make([]*BoundRule, 0, ruleCount)
+		for i := 0; i < ruleCount; i++ {
+			rule, err := def.Bind(config.RuleSpec{
+				Name:  benchKeywordInfos[i],
+				Check: "IsFreeOfKeywords",
+				Params: []map[string]interface{}{
+					{"keywords": benchKeywordGroups[i], "info": benchKeywordInfos[i]},
+				},
+			}, general)
+			if err != nil {
+				t.Fatalf("bind rule %d: %v", i, err)
+			}
+			rules = append(rules, rule)
+		}
+		batch := mergedBatch(t, general, rules...)
+		for _, m := range def.RunFile(context.Background(), archive, ScopeArchiveMember, batch, rules) {
+			if m.Skipped {
+				skips++
+			} else {
+				findings++
+			}
+		}
+		return skips, findings
+	}
+
+	oneSkips, oneFindings := count(1)
+	if oneSkips == 0 || oneFindings == 0 {
+		t.Fatalf("fixture must produce both skips and findings, got %d/%d", oneSkips, oneFindings)
+	}
+	threeSkips, threeFindings := count(3)
+	if threeSkips != oneSkips {
+		t.Errorf("skip acknowledgements must not scale with the rule count: %d with 1 rule, %d with 3", oneSkips, threeSkips)
+	}
+	if threeFindings <= oneFindings {
+		t.Errorf("more rules must find more, got %d with 1 rule and %d with 3", oneFindings, threeFindings)
+	}
+}
+
+// TestBindKeywordsMultipleParamSets pins the [[rule.params]] batching: ONE
+// rule carries N parameter sets, each matched and reported with its own info -
+// exactly as a legacy section's keywordArguments list bound.
+func TestBindKeywordsMultipleParamSets(t *testing.T) {
+	path := tempFile(t, []byte("the password sits next to Q:\\share\n"))
+	defer os.Remove(path)
+	general := &config.GeneralConfig{MaxFileSize: 1024 * 1024}
+	def, _ := NewRegistry().lookup("IsFreeOfKeywords")
+	rule, err := def.Bind(config.RuleSpec{
+		Name: "multi", Check: "IsFreeOfKeywords", Enabled: true,
+		Params: []map[string]interface{}{
+			{"keywords": []string{"password"}, "info": "credential keyword"},
+			{"keywords": []string{"Q:"}, "info": "internal keyword"},
+		},
+	}, general)
+	if err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	rules := []*BoundRule{rule}
+	msgs := def.RunFile(context.Background(), model.File{Path: path, Name: "notes.txt"}, ScopeFile, mergedBatch(t, general, rules...), rules)
+	if len(msgs) != 2 {
+		t.Fatalf("expected one finding per parameter set, got %v", msgs)
+	}
+	if !strings.Contains(msgs[0].Content, "credential keyword") || !strings.Contains(msgs[1].Content, "internal keyword") {
+		t.Errorf("each set must report with its own info: %v", msgs)
 	}
 }

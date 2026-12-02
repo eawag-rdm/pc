@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -715,5 +717,383 @@ func TestRuleSpecFieldNamesAreDecidedAbout(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("config.RuleSpec fields are %v, want %v: decide whether the new one belongs in ruleIdentity", got, want)
+	}
+}
+
+// baseTOML is the [general] section every [[rule]] fixture below shares.
+const baseTOML = "[general]\nmaxFileSize = 1048576\n\n"
+
+// anchors declares the rules Compile requires for the checks not set by the fixture,
+// derived from AnchoredChecks so fixtures cannot drift. The keyword anchor is scoped to
+// "file", so a fixture probing archive members keeps that scope to itself.
+func anchors(except ...string) string {
+	var doc strings.Builder
+	for _, check := range AnchoredChecks() {
+		if slices.Contains(except, check) {
+			continue
+		}
+		doc.WriteString("[[rule]]\nname  = \"anchor-" + check + "\"\ncheck = \"" + check + "\"\n")
+		if check == "IsFreeOfKeywords" {
+			doc.WriteString("scope = [\"file\"]\n")
+		}
+		doc.WriteString("\n")
+	}
+	return doc.String()
+}
+
+// loadAndCompile drives doc through the REAL pipeline both frontends use:
+// LoadConfig, then Compile against the real registry.
+func loadAndCompile(t *testing.T, doc string) (*Plan, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "pc.toml")
+	testkit.WriteFile(t, path, []byte(baseTOML+doc))
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	return Compile(cfg, NewRegistry())
+}
+
+// mustFail asserts the pipeline refuses doc with an error naming every want.
+func mustFail(t *testing.T, doc string, want ...string) {
+	t.Helper()
+	_, err := loadAndCompile(t, doc)
+	if err == nil {
+		t.Fatal("expected a load error")
+	}
+	for _, sub := range want {
+		if !strings.Contains(err.Error(), sub) {
+			t.Errorf("error must name %q: %v", sub, err)
+		}
+	}
+}
+
+func TestRuleDuplicateName(t *testing.T) {
+	mustFail(t, `
+[[rule]]
+name  = "twice"
+check = "HasOnlyASCII"
+
+[[rule]]
+name  = "twice"
+check = "HasNoWhiteSpace"
+`, "twice", "duplicate rule name")
+}
+
+func TestRuleEmptyPatternRejected(t *testing.T) {
+	mustFail(t, `
+[[rule]]
+name    = "empty-pattern"
+check   = "HasOnlyASCII"
+exclude = [""]
+`, "empty-pattern", "empty pattern")
+}
+
+func TestRuleUnknownParamKey(t *testing.T) {
+	mustFail(t, `
+[[rule]]
+name  = "typo-param"
+check = "IsFreeOfKeywords"
+  [rule.params]
+  keywords = ["password"]
+  info     = "found"
+  keyword  = ["typo"]
+`, "typo-param", `unknown key "keyword"`)
+
+	// A check that takes no parameters refuses any [rule.params] key.
+	mustFail(t, `
+[[rule]]
+name  = "params-on-paramless"
+check = "HasOnlyASCII"
+  [rule.params]
+  keywords = ["password"]
+`, "params-on-paramless", "takes no parameters")
+}
+
+func TestRuleContradictoryIncludeExclude(t *testing.T) {
+	mustFail(t, `
+[[rule]]
+name    = "self-cancelling"
+check   = "HasOnlyASCII"
+include = ["\\.csv$"]
+exclude = ["\\.csv$"]
+`, "self-cancelling", "include AND exclude")
+
+	// The gate's honest scope ends there: an exclude that HAPPENS to match
+	// everything is legal - recognizing ".*" while missing its infinitely many
+	// spellings would be a dishonest promise, so the load accepts it.
+	if _, err := loadAndCompile(t, anchors()+`
+[[rule]]
+name    = "excludes-everything"
+check   = "HasOnlyASCII"
+exclude = [".*"]
+`); err != nil {
+		t.Fatalf("an exclude-all pattern is the operator's business: %v", err)
+	}
+}
+
+// TestRuleDisabledLeavesPlan pins the new surface's off switch: enabled = false
+// validates like a live rule but is dispatched nowhere, and no default rule is
+// synthesized in its place - the operator said off.
+func TestRuleDisabledLeavesPlan(t *testing.T) {
+	plan, err := loadAndCompile(t, anchors("HasReadme")+`
+[[rule]]
+name    = "no-readme-check"
+check   = "HasReadme"
+enabled = false
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	for _, entry := range plan.scope(ScopeRepository) {
+		if entry.Def.Name == "HasReadme" {
+			t.Fatal("a disabled rule's check must not be dispatched")
+		}
+	}
+}
+
+// TestRuleAnchorsRequired pins the restored pre-rules contract: the keyword,
+// name and readme checks are load-bearing enough that a config silent about
+// them refuses the load instead of running defaults.
+func TestRuleAnchorsRequired(t *testing.T) {
+	mustFail(t, "",
+		`check "IsFreeOfKeywords" is not configured`,
+		`check "IsValidName" is not configured`,
+		`check "HasReadme" is not configured`)
+}
+
+// TestRuleDuplicateScope pins that a scope named twice is a load error: the
+// rule would enter that scope's plan twice and double its findings.
+func TestRuleDuplicateScope(t *testing.T) {
+	mustFail(t, `
+[[rule]]
+name  = "twice-scoped"
+check = "IsFreeOfKeywords"
+scope = ["file", "file"]
+  [rule.params]
+  keywords = ["password"]
+  info     = "found"
+`, "twice-scoped", "declared twice")
+}
+
+// TestRuleReadmeDefinitionCluster pins the single-source contract around the
+// readme: parameters on ReadMeContainsTOC are refused (it inherits), and a
+// second HasReadme rule is refused (it would define the readme twice).
+func TestRuleReadmeDefinitionCluster(t *testing.T) {
+	mustFail(t, anchors()+`
+[[rule]]
+name  = "toc-names"
+check = "ReadMeContainsTOC"
+  [rule.params]
+  readme_names = ["manual.rst"]
+`, "toc-names", "takes no parameters")
+
+	mustFail(t, anchors("HasReadme")+`
+[[rule]]
+name  = "readme-one"
+check = "HasReadme"
+
+[[rule]]
+name  = "readme-two"
+check = "HasReadme"
+`, "HasReadme", "exactly one rule")
+
+	// Every offending TOC rule is named at once, not one per load.
+	mustFail(t, anchors()+`
+[[rule]]
+name  = "toc-one"
+check = "ReadMeContainsTOC"
+  [rule.params]
+  readme_names = ["a.md"]
+
+[[rule]]
+name  = "toc-two"
+check = "ReadMeContainsTOC"
+  [rule.params]
+  readme_names = ["b.md"]
+`, "toc-one", "toc-two", "takes no parameters")
+}
+
+// TestRuleAmbiguousReadmeBlamesOnlyDeclaredRules pins the other order of the refused pair:
+// two declared readme rules elect neither, so the synthesized TOC rule keeps its defaults
+// and only the two rules written by the operator are blamed, each for its bad key.
+func TestRuleAmbiguousReadmeBlamesOnlyDeclaredRules(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		second string
+	}{
+		{"both enabled", ""},
+		{"second disabled", "enabled = false\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := loadAndCompile(t, anchors("HasReadme")+`
+[[rule]]
+name  = "readme-one"
+check = "HasReadme"
+  [rule.params]
+  readme_nmaes = ["manual.rst"]
+
+[[rule]]
+name  = "readme-two"
+check = "HasReadme"
+`+tc.second+`
+  [rule.params]
+  raedme_names = ["handbook.rst"]
+`)
+			if err == nil {
+				t.Fatal("expected a load error")
+			}
+			for _, want := range []string{
+				`check "HasReadme" allows exactly one rule`,
+				`rule "readme-one": params: unknown key "readme_nmaes"`,
+				`rule "readme-two": params: unknown key "raedme_names"`,
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error must name %q: %v", want, err)
+				}
+			}
+			if phantom := config.DefaultRulePrefix + "ReadMeContainsTOC"; strings.Contains(err.Error(), phantom) {
+				t.Errorf("no fault may be reported against %q, which no config declares: %v", phantom, err)
+			}
+		})
+	}
+}
+
+// TestRuleDisabledReadmeLeavesTOCDefaults pins that a DISABLED HasReadme rule contributes
+// nothing: the synthesized ReadMeContainsTOC keeps the check's default names, so it still
+// recognizes readme.md.
+func TestRuleDisabledReadmeLeavesTOCDefaults(t *testing.T) {
+	dir := t.TempDir()
+	readme := filepath.Join(dir, "readme.md")
+	testkit.WriteFile(t, readme, []byte("lists nothing\n"))
+	plan, err := loadAndCompile(t, anchors("HasReadme")+`
+[[rule]]
+name    = "readme-off"
+check   = "HasReadme"
+enabled = false
+  [rule.params]
+  readme_names = ["manual.rst"]
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	files := []model.File{
+		{Path: readme, Name: "readme.md", RelPath: "readme.md"},
+		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
+	}
+	toc := 0
+	for _, m := range applyChecksFilteredByRepository(context.Background(), &diagSink{}, plan.scope(ScopeRepository), files) {
+		if m.TestName == "ReadMeContainsTOC" && strings.Contains(m.Content, "data.csv") {
+			toc++
+		}
+	}
+	if toc != 1 {
+		t.Fatalf("the default names must recognize readme.md and report the missing file, got %d TOC findings", toc)
+	}
+}
+
+// TestRuleNameMayShadowCheckName pins the synthesized rules' namespace: a
+// [[rule]] reusing a check's name for ANOTHER check must not collide with the
+// default rule synthesized for that check.
+func TestRuleNameMayShadowCheckName(t *testing.T) {
+	plan, err := loadAndCompile(t, anchors()+`
+[[rule]]
+name  = "HasNoWhiteSpace"
+check = "HasOnlyASCII"
+`)
+	if err != nil {
+		t.Fatalf("a rule named after another check must not collide with its default rule: %v", err)
+	}
+	planRule(t, plan, "HasOnlyASCII", ScopeFile)
+	// The shadowed check's default rule is still synthesized and dispatched.
+	planRule(t, plan, "HasNoWhiteSpace", ScopeArchiveFileList)
+}
+
+// TestRuleMemberSubjectDefaultsToPath pins that the member scope selects by PATH unless
+// the rule declares a subject, so a pattern like ^data/ works. A declared subject is respected.
+func TestRuleMemberSubjectDefaultsToPath(t *testing.T) {
+	plan, err := loadAndCompile(t, anchors("IsFreeOfKeywords")+`
+[[rule]]
+name    = "data-members"
+check   = "IsFreeOfKeywords"
+scope   = ["archive-member"]
+include = ["^data/"]
+  [rule.params]
+  keywords = ["password"]
+  info     = "found"
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	rule := planRule(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
+	if rule.Member == nil || rule.Member.Subject() != config.SubjectPath {
+		t.Fatal("an undeclared subject must default to \"path\" at archive-member scope")
+	}
+	var nested, other config.Scratch
+	nested.Set("data/one.csv")
+	other.Set("docs/one.csv")
+	if !rule.Member.MatchScratch(&nested) || rule.Member.MatchScratch(&other) {
+		t.Error("the member selector must match the member path")
+	}
+
+	declared, err := loadAndCompile(t, anchors("IsFreeOfKeywords")+`
+[[rule]]
+name    = "named-members"
+check   = "IsFreeOfKeywords"
+scope   = ["archive-member"]
+subject = "name"
+include = ["\\.csv$"]
+  [rule.params]
+  keywords = ["password"]
+  info     = "found"
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	named := planRule(t, declared, "IsFreeOfKeywords", ScopeArchiveMember)
+	if named.Member == nil || named.Member.Subject() != config.SubjectName {
+		t.Fatal("a declared subject must stay respected at archive-member scope")
+	}
+}
+
+// TestRuleRepositorySubjectDefaultsToPath pins that the repository scope selects by the
+// collection-relative PATH unless the rule declares a subject, as the legacy lists did.
+func TestRuleRepositorySubjectDefaultsToPath(t *testing.T) {
+	plan, err := loadAndCompile(t, anchors("HasReadme")+`
+[[rule]]
+name    = "data-tree"
+check   = "HasReadme"
+include = ["^data"]
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	rule := planRule(t, plan, "HasReadme", ScopeRepository)
+	var subjects gateSubjects
+	subjects.set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
+	if !rule.match(&subjects) {
+		t.Error("an undeclared subject must match the collection-relative path at repository scope")
+	}
+	subjects.set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
+	if rule.match(&subjects) {
+		t.Error("the path default must not fall back to matching the file name")
+	}
+
+	declared, err := loadAndCompile(t, anchors("HasReadme")+`
+[[rule]]
+name    = "named-readme"
+check   = "HasReadme"
+subject = "name"
+include = ["^data"]
+`)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	named := planRule(t, declared, "HasReadme", ScopeRepository)
+	subjects.set(model.File{Name: "data.csv", RelPath: "docs/data.csv"})
+	byName := named.match(&subjects)
+	subjects.set(model.File{Name: "notes.txt", RelPath: "data/notes.txt"})
+	if !byName || named.match(&subjects) {
+		t.Error("a declared \"name\" subject must stay respected at repository scope")
 	}
 }
