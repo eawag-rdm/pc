@@ -884,6 +884,19 @@ func TestProfileFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Output is not valid JSON with profiling: %v", err)
 	}
+
+	t.Run("cpu profile complete on a fatal exit", func(t *testing.T) {
+		badConfig := testkit.WriteFile(t, filepath.Join(tempDir, "bad.toml"), []byte("[general]\nmaxFileSize = -1\n"))
+		cpuPath := filepath.Join(tempDir, "fatal-cpu.prof")
+		wantErrorEnvelope(t, []string{"-config", badConfig, "-cpuprofile", cpuPath, "-json"}, "config_error", "maxFileSize")
+		info, err := os.Stat(cpuPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() == 0 {
+			t.Error("the CPU profile is empty after the fatal exit")
+		}
+	})
 }
 
 func TestUnwritableOutput(t *testing.T) {

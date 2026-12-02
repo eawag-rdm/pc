@@ -52,7 +52,7 @@ func main() {
 		os.Exit(1)
 	}
 	if opts.cpuProfile != "" {
-		stopProfile := startCPUProfile(opts.cpuProfile)
+		stopProfile = startCPUProfile(opts.cpuProfile)
 		defer stopProfile()
 	}
 
@@ -62,7 +62,7 @@ func main() {
 
 	// SIGINT/SIGTERM cancel the scan, which then removes its temp copies. Set up
 	// only now: a signal during collection still ends the process at once.
-	ctx, stop := scanContext(os.Exit)
+	ctx, stop := scanContext(exit)
 	if !opts.noTUI && !opts.json && !opts.plain {
 		runTUI(ctx, stop, opts, cfg.General, plan, files, md, scanLog)
 	} else {
@@ -127,14 +127,26 @@ func startCPUProfile(path string) func() {
 	}
 }
 
+// stopProfile stops and closes the CPU profile, if one was started.
+var stopProfile = func() {}
+
+// exit is os.Exit for every exit after the CPU profile may have started: it
+// stops the profile first, which os.Exit's skipped defers would not.
+func exit(code int) {
+	stopProfile()
+	os.Exit(code)
+}
+
 func writeMemProfile(path string) {
 	f, err := os.Create(path)
 	if err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		exit(1)
 	}
 	defer f.Close()
 	if err := pprof.WriteHeapProfile(f); err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		exit(1)
 	}
 }
 
@@ -152,7 +164,7 @@ func fatal(errorType, message string) {
 	} else {
 		fmt.Printf("{\"error\": \"%s\"}\n", message)
 	}
-	os.Exit(1)
+	exit(1)
 }
 
 func loadConfig(path string) (*config.Config, *checks.Plan) {
