@@ -98,7 +98,7 @@ func runJunkUnder(t *testing.T, general config.GeneralConfig, root string, rules
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := sources.CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1}, plan.JunkFolder, nil)
+	files, _, err := sources.CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1}, plan.JunkFolder, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

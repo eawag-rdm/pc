@@ -45,7 +45,7 @@ The configuration decides where pc gets the files from:
 collector = "LocalCollector"   # or "CkanCollector"
 ```
 
-- With `LocalCollector`, `-location` is a folder on your machine. How deep pc goes into subfolders is set by `maxFolderDepth`; see [Collectors](../configuration/#collectors). `-depth N` overrides it for one run.
+- With `LocalCollector`, `-location` is a folder on your machine. How deep pc goes into subfolders is set by `maxFolderDepth`; see [Collectors](../configuration/#collectors). `-depth N` overrides it for one run. A folder below the limit is listed with a note, and the files in it are not checked.
 - With `CkanCollector`, `-location` is the name of a CKAN package. pc asks the CKAN API for the list of resources and then reads the files from the CKAN file store on the local disk. For a CKAN package pc also checks the package metadata. `-depth` is refused here with a `collector_error`.
 
 ## The outputs

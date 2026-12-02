@@ -76,7 +76,7 @@ func (sg *summaryGenerator) generate() string {
 	sb.WriteString("\n")
 
 	counts := sg.data.Summary
-	notes, notedFiles := sg.notFullyChecked()
+	notes, notedFiles, notedFolders := sg.notFullyChecked()
 
 	if counts.FileFindings+counts.RepositoryFindings+counts.MetadataFindings == 0 {
 		if len(notes) == 0 {
@@ -84,7 +84,7 @@ func (sg *summaryGenerator) generate() string {
 			return sb.String()
 		}
 		sb.WriteString("No issues found in what was checked.\n\n")
-		sg.writeNotFullyChecked(&sb, notes, notedFiles)
+		sg.writeNotFullyChecked(&sb, notes, notedFiles, notedFolders)
 		return sb.String()
 	}
 
@@ -126,7 +126,7 @@ func (sg *summaryGenerator) generate() string {
 	}
 
 	if len(notes) > 0 {
-		sg.writeNotFullyChecked(&sb, notes, notedFiles)
+		sg.writeNotFullyChecked(&sb, notes, notedFiles, notedFolders)
 		sb.WriteString("\n")
 	}
 
@@ -159,10 +159,10 @@ func (sg *summaryGenerator) issuesByCheck(p model.Priority) map[string][]issueIt
 	return byCheck
 }
 
-// notFullyChecked lists the repository's notes, one per note, then each file
-// and member with a note and whether it was skipped, scanned in part or both;
-// files is the number of files and members listed.
-func (sg *summaryGenerator) notFullyChecked() (items []issueItem, files int) {
+// notFullyChecked lists the repository's notes, one per note, then each file,
+// member and folder with a note and whether it was skipped, scanned in part or
+// both; files and folders count what it listed.
+func (sg *summaryGenerator) notFullyChecked() (items []issueItem, files, folders int) {
 	repo := &sg.data.Repository
 	for _, n := range slices.Concat(repo.Skipped, repo.Incomplete) {
 		items = append(items, issueItem{Subject: repositoryLabel, Message: n.Reason})
@@ -181,15 +181,34 @@ func (sg *summaryGenerator) notFullyChecked() (items []issueItem, files int) {
 			continue
 		}
 		items = append(items, issueItem{Subject: report.Label(f.Archive, f.Path), Message: status})
-		files++
+		if isFolder(f) {
+			folders++
+		} else {
+			files++
+		}
 	}
-	return items, files
+	return items, files, folders
 }
 
-func (sg *summaryGenerator) writeNotFullyChecked(sb *strings.Builder, items []issueItem, files int) {
+// folderNote is the type of the note on a folder pc did not enter.
+var folderNote = model.Message{Kind: model.Skip, Subtype: model.FolderContents}.Type()
+
+// isFolder reports whether every note on f is that of a folder not entered.
+func isFolder(f *report.Subject) bool {
+	return len(f.Incomplete) == 0 && !slices.ContainsFunc(f.Skipped, func(n report.Note) bool { return n.Type != folderNote })
+}
+
+func (sg *summaryGenerator) writeNotFullyChecked(sb *strings.Builder, items []issueItem, files, folders int) {
 	sb.WriteString("## Not fully checked")
+	var counts []string
 	if files > 0 {
-		sb.WriteString(" (" + report.Plural(files, "file") + ")")
+		counts = append(counts, report.Plural(files, "file"))
+	}
+	if folders > 0 {
+		counts = append(counts, report.Plural(folders, "folder"))
+	}
+	if len(counts) > 0 {
+		sb.WriteString(" (" + strings.Join(counts, ", ") + ")")
 	}
 	sb.WriteString("\n\n")
 	sb.WriteString(formatIssuesWithTruncation(items, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))

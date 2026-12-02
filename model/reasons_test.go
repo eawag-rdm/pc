@@ -67,6 +67,7 @@ func TestNoteTexts(t *testing.T) {
 		{CheckRun, Cause{Reason: ReasonInternal, Name: "HasReadme"}, "HasReadme skipped: internal error in the check."},
 		{CheckRun, Cause{Reason: ReasonInternal, Name: "IsFreeOfKeywords", Level: CauseMember}, "IsFreeOfKeywords skipped for the archive members: internal error in the check."},
 		{SomeChecks, Cause{Reason: ReasonNotFullyChecked}, "Some checks skipped: the file could not be fully checked (details in the server log)."},
+		{FolderContents, Cause{Reason: ReasonFolderDepth, Limit: 2}, "Folder contents skipped: deeper than maxFolderDepth (2)."},
 	}
 	worded := map[Reason]bool{}
 	for _, tt := range tests {

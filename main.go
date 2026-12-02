@@ -58,15 +58,15 @@ func main() {
 
 	cfg, plan := loadConfig(opts.config)
 	scanLog := &model.Logger{}
-	files, md := collect(opts, cfg, plan, scanLog)
+	files, notes, md := collect(opts, cfg, plan, scanLog)
 
 	// SIGINT/SIGTERM cancel the scan, which then removes its temp copies. Set up
 	// only now: a signal during collection still ends the process at once.
 	ctx, stop := scanContext(exit)
 	if !opts.noTUI && !opts.json && !opts.plain {
-		runTUI(ctx, stop, opts, cfg.General, plan, files, md, scanLog)
+		runTUI(ctx, stop, opts, cfg.General, plan, files, notes, md, scanLog)
 	} else {
-		runPlain(ctx, stop, opts, plan, files, md, scanLog)
+		runPlain(ctx, stop, opts, plan, files, notes, md, scanLog)
 	}
 
 	if opts.memProfile != "" {
@@ -183,9 +183,9 @@ func loadConfig(path string) (*config.Config, *checks.Plan) {
 	return cfg, plan
 }
 
-// collect gathers the files of the configured collector. Zero files is no
-// error: the engine adds a "no files to analyse" notice to the result.
-func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model.Logger) ([]model.File, *metadata.Package) {
+// collect gathers the files of the configured collector and its notes. Zero
+// files is no error: the engine adds a "no files to analyse" notice to the result.
+func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model.Logger) ([]model.File, []model.Message, *metadata.Package) {
 	op, ok := cfg.Operation["main"]
 	if !ok || op == nil {
 		fatal("collector_error", "No [operation.main] collector configured in the config file.")
@@ -196,11 +196,11 @@ func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model
 		if opts.depth != nil {
 			cfg.Local.MaxFolderDepth = *opts.depth
 		}
-		files, err := sources.CollectLocal(opts.location, cfg.Local, plan.JunkFolder, scanLog)
+		files, notes, err := sources.CollectLocal(opts.location, cfg.Local, plan.JunkFolder, scanLog)
 		if err != nil {
 			fatal("collector_error", err.Error())
 		}
-		return files, nil
+		return files, notes, nil
 
 	case "CkanCollector":
 		if opts.depth != nil {
@@ -227,13 +227,13 @@ func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model
 		if err != nil {
 			fatal("collector_error", err.Error())
 		}
-		return files, metadata.FromCKAN(pkg)
+		return files, nil, metadata.FromCKAN(pkg)
 	}
 	fatal("collector_error", "Unknown collector")
-	return nil, nil
+	return nil, nil, nil
 }
 
-func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *config.GeneralConfig, plan *checks.Plan, files []model.File, md *metadata.Package, scanLog *model.Logger) {
+func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *config.GeneralConfig, plan *checks.Plan, files []model.File, notes []model.Message, md *metadata.Package, scanLog *model.Logger) {
 	outputs := fileOutputs(opts.html, opts.jsonFile, opts.plainFile, opts.location)
 	renderJSON := opts.json || opts.jsonFile != ""
 	app := tui.NewScanningApp()
@@ -264,6 +264,7 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 				scanErrors <- errScanInterrupted
 				return
 			}
+			res.Messages = append(res.Messages, notes...)
 
 			rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
 			var doc []byte
@@ -307,7 +308,7 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 	}
 }
 
-func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *checks.Plan, files []model.File, md *metadata.Package, scanLog *model.Logger) {
+func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *checks.Plan, files []model.File, notes []model.Message, md *metadata.Package, scanLog *model.Logger) {
 	outputs := fileOutputs(opts.html, opts.jsonFile, opts.plainFile, opts.location)
 	res := checks.Run(ctx, scanLog, plan, files, md, nil)
 	interrupted := ctx.Err() != nil
@@ -318,6 +319,7 @@ func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *
 		// Partial: never printed or written as a result.
 		fatal("scan_error", errScanInterrupted.Error())
 	}
+	res.Messages = append(res.Messages, notes...)
 
 	rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
 	var doc []byte

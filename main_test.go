@@ -469,12 +469,13 @@ func TestDepthFlag(t *testing.T) {
 		config string
 		depth  []string
 		want   []string
+		note   string
 	}{
-		{"config top level", topOnly, nil, []string{"top.txt"}},
-		{"one level over top level", topOnly, []string{"-depth", "1"}, []string{"a/mid.txt", "top.txt"}},
-		{"unlimited over top level", topOnly, []string{"-depth", "-1"}, []string{"a/b/deep.txt", "a/mid.txt", "top.txt"}},
-		{"config unlimited", unlimited, nil, []string{"a/b/deep.txt", "a/mid.txt", "top.txt"}},
-		{"top level over unlimited", unlimited, []string{"-depth", "0"}, []string{"top.txt"}},
+		{"config top level", topOnly, nil, []string{"top.txt"}, ""},
+		{"one level over top level", topOnly, []string{"-depth", "1"}, []string{"a/mid.txt", "top.txt"}, "a/b: Folder contents skipped: deeper than maxFolderDepth (1)."},
+		{"unlimited over top level", topOnly, []string{"-depth", "-1"}, []string{"a/b/deep.txt", "a/mid.txt", "top.txt"}, ""},
+		{"config unlimited", unlimited, nil, []string{"a/b/deep.txt", "a/mid.txt", "top.txt"}, ""},
+		{"top level over unlimited", unlimited, []string{"-depth", "0"}, []string{"top.txt"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"-config", tc.config, "-location", tree, "-json"}, tc.depth...)
@@ -482,17 +483,30 @@ func TestDepthFlag(t *testing.T) {
 			if err != nil {
 				t.Fatalf("scan failed: %v\n%s", err, out)
 			}
-			var doc struct{ Files []struct{ Path string } }
+			var doc struct {
+				Files []struct {
+					Path    string
+					Skipped []struct{ Reason string }
+				}
+			}
 			if err := json.Unmarshal(out, &doc); err != nil {
 				t.Fatalf("stdout is not the JSON document: %v\n%s", err, out)
 			}
-			var got []string
+			var got, notes []string
 			for _, f := range doc.Files {
-				got = append(got, f.Path)
+				for _, n := range f.Skipped {
+					notes = append(notes, f.Path+": "+n.Reason)
+				}
+				if len(f.Skipped) == 0 {
+					got = append(got, f.Path)
+				}
 			}
 			slices.Sort(got)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("files with findings = %v, want %v", got, tc.want)
+			}
+			if tc.note != "" && !slices.Contains(notes, tc.note) {
+				t.Errorf("notes %q, want %q among them", notes, tc.note)
 			}
 		})
 	}

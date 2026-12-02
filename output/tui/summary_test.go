@@ -45,13 +45,14 @@ func TestSummaryNotesWithoutFindings(t *testing.T) {
 		partly(tgz),
 		skipped(localFile("notes.txt"), "IsFreeOfKeywords", "too big"),
 		partly(localFile("notes.txt")),
+		model.NewSkip(localFile("raw"), model.FolderContents, model.Cause{Reason: model.ReasonFolderDepth, Limit: 1}),
 	}, zip, tgz)
 
 	want := "=== Package Checker Scan Summary ===\nTimestamp: " + testStamp + "\n\n" +
-		"No issues found in what was checked.\n\n## Not fully checked (4 files)\n\n" +
+		"No issues found in what was checked.\n\n## Not fully checked (4 files, 1 folder)\n\n" +
 		"  - Repository: Repository scan stopped\n  - Repository: stopped early\n  - data/raw_sensor.bin: skipped\n" +
 		"  - notes.txt: skipped and scanned in part\n  - package.tar.gz: scanned in part\n" +
-		"  - package.zip > reports/long_report.pdf: skipped\n"
+		"  - package.zip > reports/long_report.pdf: skipped\n  - raw: skipped\n"
 	if got := newSummaryGenerator(data, "", "", 5, 3).generate(); got != want {
 		t.Errorf("summary:\ngot  %q\nwant %q", got, want)
 	}

@@ -68,6 +68,7 @@ const (
 	ReasonReadmeUnreadable
 	ReasonInternal // Name: the check
 	ReasonNotFullyChecked
+	ReasonFolderDepth // Limit: maxFolderDepth
 	reasonEnd
 )
 
@@ -133,6 +134,7 @@ var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonReadmeUnreadable:   {"the ReadMe could not be read", ""},
 	ReasonInternal:           {"internal error in the check", ""},
 	ReasonNotFullyChecked:    {"the file could not be fully checked (details in the server log)", ""},
+	ReasonFolderDepth:        {"deeper than maxFolderDepth ({count})", ""},
 }
 
 var whats = [...]string{
@@ -143,6 +145,7 @@ var whats = [...]string{
 	TOCCheck:             "Table-of-contents check",
 	AllChecks:            "All checks",
 	SomeChecks:           "Some checks",
+	FolderContents:       "Folder contents",
 }
 
 // note builds the one sentence of a skip or warning:

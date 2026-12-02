@@ -31,7 +31,7 @@ func TestCollectLocal(t *testing.T) {
 	}
 
 	// Call CollectLocal
-	collectedFiles, err := CollectLocal(tempDir, config.LocalConfig{}, nil, nil)
+	collectedFiles, _, err := CollectLocal(tempDir, config.LocalConfig{}, nil, nil)
 	if err != nil {
 		t.Fatalf("CollectLocal returned an error: %v", err)
 	}
@@ -75,15 +75,28 @@ func collectedNames(files []model.File) []string {
 	return names
 }
 
-// TestCollectLocalFolderDepth pins depth 0, the top level only; depth 1 and
-// unlimited are pinned by TestCollectLocalRelPath.
 func TestCollectLocalFolderDepth(t *testing.T) {
-	files, err := CollectLocal(depthTestTree(t), config.LocalConfig{MaxFolderDepth: 0}, nil, nil)
+	root := depthTestTree(t)
+	files, _, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: 0}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := collectedNames(files); !slices.Equal(got, []string{"f0.txt"}) {
 		t.Errorf("collected %v, want [f0.txt]", got)
+	}
+	for depth, want := range map[int][]string{
+		0:  {"d1: Folder contents skipped: deeper than maxFolderDepth (0)."},
+		1:  {"d1/d2: Folder contents skipped: deeper than maxFolderDepth (1)."},
+		-1: nil,
+	} {
+		_, notes, _ := CollectLocal(root, config.LocalConfig{MaxFolderDepth: depth}, nil, nil)
+		var got []string
+		for _, n := range notes {
+			got = append(got, n.Source.(model.File).RelPath+": "+n.Content)
+		}
+		if !slices.Equal(got, want) || len(notes) > 0 && (notes[0].Kind != model.Skip || !notes[0].Source.(model.File).IsDir) {
+			t.Errorf("depth %d: notes %q, want folder skips %q", depth, got, want)
+		}
 	}
 }
 
@@ -115,7 +128,7 @@ func TestCollectLocalRelPath(t *testing.T) {
 	}
 
 	t.Run("unlimited walk", func(t *testing.T) {
-		files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1}, nil, nil)
+		files, _, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +147,7 @@ func TestCollectLocalRelPath(t *testing.T) {
 	})
 
 	t.Run("depth-limited walk", func(t *testing.T) {
-		files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: 1}, nil, nil)
+		files, _, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: 1}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +167,7 @@ func TestCollectLocalRelPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(dir)
-		files, err := CollectLocal(".", config.LocalConfig{}, nil, nil)
+		files, _, err := CollectLocal(".", config.LocalConfig{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +177,7 @@ func TestCollectLocalRelPath(t *testing.T) {
 
 func TestCollectLocalMaxFileCount(t *testing.T) {
 	root := depthTestTree(t)
-	files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil, nil)
+	files, _, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +192,7 @@ func TestCollectLocalJunk(t *testing.T) {
 	root := depthTestTree(t)
 	junk := func(f model.File) bool { return f.IsDir && f.Name == "d1" && f.RelPath == "d1" }
 	logger := &model.Logger{}
-	files, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, junk, logger)
+	files, _, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, junk, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

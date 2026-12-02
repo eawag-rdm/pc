@@ -33,9 +33,10 @@ const (
 	AllChecks
 	SomeChecks
 	CheckRun // the check named by Cause.Name, after an internal error
+	FolderContents
 )
 
-var subtypeNames = [...]string{"", "ContentScan", "SecretsScan", "NameChecks", "ContentAndNameChecks", "TOCCheck", "AllChecks", "SomeChecks", "Check"}
+var subtypeNames = [...]string{"", "ContentScan", "SecretsScan", "NameChecks", "ContentAndNameChecks", "TOCCheck", "AllChecks", "SomeChecks", "Check", "FolderContents"}
 
 // Message is one finding, skip or warning about Source.
 type Message struct {
