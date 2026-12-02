@@ -3,11 +3,14 @@ package office
 import (
 	"archive/zip"
 	"bytes"
+	"io"
 	"io/fs"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -191,4 +194,43 @@ func TestReadXLSXSheetReadErrorIsTransient(t *testing.T) {
 	assert.Nil(t, content)
 	assert.False(t, truncated)
 	assert.False(t, incomplete)
+}
+
+// text runs the gate and the kind's reader ("xlsx" or "docx") in one call;
+// a zero MaxText caps the text at the declared size, as a scan does.
+func text(kind string, r io.ReaderAt, size int64, limits Limits) ([][]byte, bool, bool, error) {
+	zr, declared, err := Open(r, size, kind, limits)
+	if err != nil {
+		return nil, false, false, err
+	}
+	if limits.MaxText == 0 {
+		limits.MaxText = declared
+	}
+	return Read(zr, limits, kind)
+}
+
+func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
+	before := runtime.NumGoroutine()
+	data := testkit.AmplifiedXLSX(t, "../../testdata/test.xlsx")
+
+	// The extracted text (~400 KB) busts the cap at the declared size -> truncation
+	// with partial content and NO leaked producer goroutine (drain, not break).
+	content, truncated, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
+	assert.NoError(t, err)
+	assert.True(t, truncated, "amplified fixture must truncate at the text cap")
+	assert.NotEmpty(t, content, "partial content must still be returned")
+	total := 0
+	for _, c := range content {
+		total += len(c)
+	}
+	assert.Greater(t, total, 0)
+	assert.Less(t, total, 64*1024, "content must stop near the cap, not extract everything")
+
+	// Producers exit by drain; allow brief scheduling before comparing.
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
+		runtime.Gosched()
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.LessOrEqual(t, runtime.NumGoroutine(), before, "truncation must not leak the sheet producer goroutine")
 }

@@ -354,3 +354,6 @@ func TestReadDOCXTextCap(t *testing.T) {
 		})
 	}
 }
+
+// testLimits are generous limits for fixture tests.
+var testLimits = Limits{MaxDeclared: 1 << 30}
