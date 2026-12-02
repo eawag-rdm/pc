@@ -85,7 +85,7 @@ What else the compose file sets, and why:
 
 - pc uses up to `maxCores` cores (default 4). The secrets scanner and the PDF workers are separate processes, so the container can briefly use up to twice that.
 - PDF text is read in up to `min(4, maxCores)` worker processes. You see them in `ps` as `pc-server __pc-pdf-worker`. Each one needs memory of its own.
-- `maxMemory` in `[general]` (default 1 GiB) bounds the file content pc holds at once; see [Memory](../configuration/#memory). pc sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless `GOMEMLIMIT` is set. The server logs it at start: `Go memory limit: N bytes`.
+- `maxMemory` bounds the file content in memory; see [Memory](../configuration/#memory). The server logs the Go memory limit at start, in a plain line with `Go memory limit:` after the time.
 - The tmpfs counts as memory. The secrets scan keeps at most a quarter of `maxMemory` of copies there at once (256 MiB at the default): when that is full, it scans the copies and deletes them. This quarter is part of `maxMemory`, not added to it.
 
 ### PDF worker processes
