@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,18 +13,6 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
-
-// asciiRule is one [[rule]] for the parameterless name check, as the config
-// surface produces it.
-func asciiRule(name string, scope []string, include ...string) config.RuleSpec {
-	return config.RuleSpec{
-		Name:    name,
-		Check:   "HasOnlyASCII",
-		Scope:   scope,
-		Enabled: true,
-		Include: include,
-	}
-}
 
 // foldedAsciiRule is asciiRule with ignoreCase on. Two parameterless rules differ
 // only by ignoreCase, or the loader refuses them as one scan. Fixture names are
@@ -128,44 +115,6 @@ func ruleReportMembers(t *testing.T, archive model.File) []string {
 		names = append(names, member.Name)
 	}
 	return names
-}
-
-// ruleDiagsNaming returns the diagnostics of one level whose text names
-// every rule given.
-func ruleDiagsNaming(diags []model.Diagnostic, level model.DiagLevel, names ...string) []model.Diagnostic {
-	var found []model.Diagnostic
-	for _, diag := range diags {
-		if diag.Level != level {
-			continue
-		}
-		named := true
-		for _, name := range names {
-			if !strings.Contains(diag.Message, strconv.Quote(name)) {
-				named = false
-				break
-			}
-		}
-		if named {
-			found = append(found, diag)
-		}
-	}
-	return found
-}
-
-// assertRuleDiags asserts how many rule diagnostics of one level name the given
-// rules, and that each one carries an EMPTY subject - the operator channel that
-// keeps a configuration note out of the depositor-facing response.
-func assertRuleDiags(t *testing.T, diags []model.Diagnostic, level model.DiagLevel, want int, names ...string) {
-	t.Helper()
-	found := ruleDiagsNaming(diags, level, names...)
-	if len(found) != want {
-		t.Fatalf("%s diagnostics naming %v: got %d, want %d (all: %v)", level, names, len(found), want, diags)
-	}
-	for _, diag := range found {
-		if diag.Subject != "" {
-			t.Errorf("a rule diagnostic must carry an empty subject, got %q: %s", diag.Subject, diag.Message)
-		}
-	}
 }
 
 // assertNoDeadRule asserts that no notice accuses the named rule of matching no file,
@@ -372,13 +321,4 @@ func TestRuleReportArchiveFileListFold(t *testing.T) {
 	assertRuleDiags(t, diags, model.DiagWarning, 1, "list-dead")
 	// Disjoint members: the two live rules never met on one file.
 	assertRuleDiags(t, diags, model.DiagWarning, 0, "list-alpha", "list-beta")
-}
-
-// withSecretsRule adds an enabled secrets rule to cfg, its scanner a stand-in
-// script that reports no finding. With it on, Session.Begin serves the phases
-// copies of the plan's entries, and the report must still recognise them.
-func withSecretsRule(t *testing.T, cfg config.Config) config.Config {
-	t.Helper()
-	cfg.Rules = append(slices.Clone(cfg.Rules), testkit.SilentSecretsRule(t))
-	return cfg
 }

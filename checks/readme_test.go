@@ -12,17 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// readmeTestConfig builds the REQUIRED HasReadme rule the readme checks read
-// their filename list from.
-func readmeTestConfig() config.Config {
-	return config.Config{Rules: []config.RuleSpec{{
-		Name: "HasReadme", Check: "HasReadme", Enabled: true,
-		Params: []map[string]interface{}{
-			{"readme_names": []string{"readme.md", "readme.txt"}},
-		},
-	}}}
-}
-
 func TestIsReadme(t *testing.T) {
 	names := []string{"readme.md", "readme.txt"}
 	tests := []struct {

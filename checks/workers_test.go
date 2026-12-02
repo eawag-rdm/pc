@@ -11,25 +11,6 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// TestArchiveWorkers pins the sizing with real semantics behind it: half the
-// budget for memory reasons, but never below two extractions and never above
-// the budget itself. Plain halving returns 1 at a budget of 2 or 3.
-func TestArchiveWorkers(t *testing.T) {
-	cases := []struct{ procs, want int }{
-		{1, 1}, // never more than the budget
-		{2, 2}, // plain halving would serialise here
-		{3, 2},
-		{4, 2},
-		{8, 4},
-		{16, 8},
-	}
-	for _, tc := range cases {
-		if got := archiveWorkers(tc.procs); got != tc.want {
-			t.Errorf("archiveWorkers(%d) = %d, want %d", tc.procs, got, tc.want)
-		}
-	}
-}
-
 // TestRunItems_CancelStopsTakingItems pins the cancellation contract: once ctx is done
 // no item starts, running items finish, and runItems returns after its workers exit.
 func TestRunItems_CancelStopsTakingItems(t *testing.T) {

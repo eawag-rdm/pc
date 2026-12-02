@@ -3,7 +3,6 @@ package checks
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -104,33 +103,6 @@ func benchTextFile(b *testing.B) model.File {
 	path := filepath.Join(b.TempDir(), "measurements.txt")
 	testkit.WriteFile(b, path, benchTextBody())
 	return model.NewFile(path, "measurements.txt", -1, "")
-}
-
-// benchArchiveMembers is the member count the archive gates are stated against.
-const benchArchiveMembers = 1000
-
-// benchArchiveFile writes a zip of benchArchiveMembers small text members, one
-// in five carrying a keyword hit.
-func benchArchiveFile(b *testing.B) model.File {
-	b.Helper()
-	body := "station report, 240 bytes of otherwise unremarkable text about the sampling campaign and its instruments; " +
-		"the numbers below are placeholders for the real series and exist only to give the scanner something to read.\n"
-	members := make([]testkit.Member, 0, benchArchiveMembers)
-	for i := 0; i < benchArchiveMembers; i++ {
-		name := fmt.Sprintf("campaign/site_%03d/report_%04d.txt", i%20, i)
-		content := body
-		switch i % 5 {
-		case 0:
-			content += "credential note: password rotated last week\n"
-		case 1:
-			content += "path note: staged under /Users/rdm/incoming\n"
-		case 2:
-			content += "account note: uploaded by admin\n"
-		}
-		members = append(members, testkit.Member{name, content})
-	}
-	path := testkit.WriteZip(b, filepath.Join(b.TempDir(), "campaign.zip"), members...)
-	return model.NewFile(path, "campaign.zip", -1, "")
 }
 
 func benchmarkIsFreeOfKeywords(b *testing.B, ruleCount int) {

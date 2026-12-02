@@ -12,46 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// anchoredConfig fills in what every config needs to compile - the [general]
-// section and a [[rule]] for each anchored check - so a test that only cares
-// about its own rules can leave both out.
-func anchoredConfig(rules []config.RuleSpec) config.Config {
-	return config.Config{
-		General: &config.GeneralConfig{},
-		Rules:   testkit.WithAnchors(rules, AnchoredChecks()),
-	}
-}
-
-// compileAnchored compiles an anchoredConfig against the real registry, the way
-// both frontends do at startup.
-// admits runs sel over one subject through a Scratch, as the dispatch does.
-func admits(sel *config.Selector, subject string) bool {
-	var sc config.Scratch
-	sc.Set(subject)
-	return sel.MatchScratch(&sc)
-}
-
-func compileAnchored(t *testing.T, cfg config.Config) *Plan {
-	t.Helper()
-	plan, err := Compile(&cfg, NewRegistry())
-	if err != nil {
-		t.Fatalf("compile rules: %v", err)
-	}
-	return plan
-}
-
-// planEntry returns the entry of one check in one scope of a *Plan or a *Session.
-func planEntry(t *testing.T, from interface{ scope(Scope) []PlanEntry }, name string, scope Scope) PlanEntry {
-	t.Helper()
-	for _, entry := range from.scope(scope) {
-		if entry.Def.Name == name {
-			return entry
-		}
-	}
-	t.Fatalf("%s has no entry in scope %s", name, scope)
-	return PlanEntry{}
-}
-
 func TestCompileRejectsUnknownCheck(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true},

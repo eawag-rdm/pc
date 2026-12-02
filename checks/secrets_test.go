@@ -3,156 +3,18 @@ package checks
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
-
-// goScanner is an in-process secretScanner: it records what bind built it
-// with and what each run was handed, and reports what report returns for
-// each file.
-type goScanner struct {
-	report func(path string) []secretFinding        // nil: no finding
-	err    error                                    // returned by every run
-	hook   func(ctx context.Context, run int) error // when set, ends each run, numbered from 0, and may fail it
-	// perRule has the factory build a goScanner of its own for each rule,
-	// in rules by binary, with this one's report and hook.
-	perRule bool
-
-	// What bind built it with.
-	binary   string
-	maxProcs int
-	rules    map[string]*goScanner
-
-	// spool, when set, is measured at each run: the bytes of the copies its
-	// directory holds, in peaks, and its scan folders, in folders.
-	spool    *spool
-	peaks    []int64
-	folders  []int
-	mu       sync.Mutex // guards what the runs record
-	runs     int
-	dirs     []string          // each run's folder
-	paths    []string          // the files the runs read: a symlink's target for a symlink
-	contents map[string]string // the files among paths, read during the run
-	names    [][]string        // per run: the names of the files read, sorted, a copy's number cut
-}
-
-// copyNumber is the sequence number the spool puts before a copy's name.
-var copyNumber = regexp.MustCompile(`^[0-9]+_`)
-
-// Scan walks dir as betterleaks does: every regular file, and every symlink
-// to one, is read - its target for a symlink - and handed to report by the
-// path it is read at.
-func (s *goScanner) Scan(ctx context.Context, dir string) ([]secretFinding, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	run := s.runs
-	s.runs++
-	s.dirs = append(s.dirs, dir)
-	if s.contents == nil {
-		s.contents = map[string]string{}
-	}
-	if s.spool != nil {
-		used, folders := spoolUsage(s.spool.dir)
-		s.peaks, s.folders = append(s.peaks, used), append(s.folders, folders)
-	}
-	var names []string
-	var out []secretFinding
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		read := p
-		if d.Type()&fs.ModeSymlink != 0 {
-			if read, err = filepath.EvalSymlinks(p); err != nil {
-				return err
-			}
-		}
-		if fi, err := os.Stat(read); err != nil || !fi.Mode().IsRegular() {
-			return nil
-		}
-		s.paths = append(s.paths, read)
-		names = append(names, copyNumber.ReplaceAllString(filepath.Base(p), ""))
-		// Read now: a temp copy is gone once the check returns.
-		data, err := os.ReadFile(read)
-		if err != nil {
-			return err
-		}
-		s.contents[read] = string(data)
-		if s.report != nil {
-			for _, fd := range s.report(read) {
-				if fd.Path == read {
-					fd.Path = p
-				}
-				out = append(out, fd)
-			}
-		}
-		return nil
-	})
-	slices.Sort(names)
-	s.names = append(s.names, names)
-	if err != nil {
-		return nil, err
-	}
-	if s.hook != nil {
-		if err := s.hook(ctx, run); err != nil {
-			return nil, err
-		}
-	}
-	return out, s.err
-}
-
-// factory is the scannerFactory bind is handed: it records the binary and the
-// cap and returns the fake itself, or with perRule a new one for the rule.
-func (s *goScanner) factory(binary string, maxProcs int, _ bool) (secretScanner, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.perRule {
-		if s.rules == nil {
-			s.rules = map[string]*goScanner{}
-		}
-		r := &goScanner{report: s.report, hook: s.hook, binary: binary, maxProcs: maxProcs}
-		s.rules[binary] = r
-		return r, nil
-	}
-	s.binary, s.maxProcs = binary, maxProcs
-	return s, nil
-}
-
-// handed reports whether some path the scanner was handed satisfies match.
-func (s *goScanner) handed(match func(string) bool) bool {
-	return slices.ContainsFunc(s.paths, match)
-}
-
-// echoFinding reports one finding (rule "fake-rule", line 1) for every regular
-// file, so a test can map findings back to sources whose temp paths it cannot
-// know in advance.
-func echoFinding(p string) []secretFinding {
-	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
-		return nil
-	}
-	return []secretFinding{{Path: p, Rule: "fake-rule", Line: 1}}
-}
-
-// fakeSecretsRegistry is the real registry with the secrets check's scanner
-// replaced by fake.
-func fakeSecretsRegistry(fake *goScanner) Registry {
-	registry := NewRegistry()
-	registry.defs[registry.index["IsFreeOfSecrets"]].Bind = func(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
-		return bindSecretsWith(spec, general, fake.factory)
-	}
-	return registry
-}
 
 // runSecretsRule runs the secrets check over repository through the registry,
 // with its scanner replaced by fake, in a run of its own: Begin before, End
@@ -162,34 +24,12 @@ func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, reposi
 	return runRepoRuleIn(t, ctx, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, repository, nil)
 }
 
-// testRun is a run for the tests that drive the secrets staging below the
-// registry: its spool is sp and its stage empty. The test's cleanup ends it.
-func testRun(t *testing.T, sp *spool) *Session {
-	t.Helper()
-	s := &Session{spool: sp, stage: testStage()}
-	t.Cleanup(s.End)
-	return s
-}
-
 // testInput is the scanner input of a rule of its own over files, in a
 // testRun of sp.
 func testInput(t *testing.T, sp *spool, files ...model.File) scanInput {
 	t.Helper()
 	run := testRun(t, sp)
 	return scanInput{run: run, rs: run.addScan(&secretAttrs{}), files: files}
-}
-
-// runScan runs the secrets scan of the rule with attrs over repo in in's run,
-// with the rule added to the run first, as Begin adds the plan's.
-func runScan(ctx context.Context, in *scanInput, repo model.Repository, attrs *secretAttrs, limits config.Limits, memberFilter *config.Selector) []model.Message {
-	in.rs = in.run.addScan(attrs)
-	return runSecretsScan(ctx, in, repo, limits, memberFilter)
-}
-
-// testStage is an empty stage with gates, on a secrets side that wants every
-// member.
-func testStage(gates ...secretGate) *secretStage {
-	return &secretStage{gates: gates, wantsAllMembers: true, files: map[string]*stagedFile{}, archives: map[string]*stagedFile{}}
 }
 
 // secretsTestConfig declares one enabled secrets rule with an empty parameter set
@@ -435,15 +275,6 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
-}
-
-// docxXML is a minimal word/document.xml with one paragraph per text.
-func docxXML(paragraphs ...string) string {
-	var body strings.Builder
-	for _, p := range paragraphs {
-		body.WriteString("<w:p><w:r><w:t>" + p + "</w:t></w:r></w:p>")
-	}
-	return `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body.String() + `</w:body></w:document>`
 }
 
 // TestIsFreeOfSecretsTopLevelContainers pins that a top-level pdf, xlsx or
@@ -1027,127 +858,6 @@ func TestSecretScannerProbedAtLoad(t *testing.T) {
 	}
 }
 
-// TestBetterleaksScanArgsAndCap pins how the adapter runs the child: the fixed
-// safety flags, the one folder after them, and the CPU cap, which arrives as
-// an environment variable rather than an argument.
-func TestBetterleaksScanArgsAndCap(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "fake-betterleaks")
-	argsFile := filepath.Join(dir, "args.txt")
-	// The redirect target MUST stay quoted: t.TempDir() puts the test name into
-	// the path, and an unquoted parenthesis or space kills the script silently.
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argsFile + "\"\nprintf 'GOMAXPROCS=%s\\n' \"$GOMAXPROCS\" >> \"" + argsFile + "\"\necho '[]'\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(dir, "scan-1")
-	if _, err := (betterleaks{binary: bin, maxProcs: 2}).Scan(context.Background(), target); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("scanner did not run: %v", err)
-	}
-	args := string(raw)
-	for _, want := range []string{"dir\n", "--redact=100\n", "--max-archive-depth\n0\n", "--exit-code\n0\n", "--follow-symlinks\n", "\n" + target + "\nGOMAXPROCS=2\n"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("scanner run lacks %q: %s", want, args)
-		}
-	}
-}
-
-// TestBetterleaksReportCap pins the cap on the report: a report over it
-// aborts the scan, and one that fills it exactly is read.
-func TestBetterleaksReportCap(t *testing.T) {
-	if testing.Short() {
-		t.Skip("slow: runs without -short (merge gate, CI)")
-	}
-	const prefix, suffix = `[{"RuleID":"r","StartLine":1,"File":"f","Pad":"`, `"}]`
-	want := fmt.Sprintf("report exceeded %d bytes", config.SecretsReportMax)
-	for _, tt := range []struct {
-		name    string
-		pad     int
-		wantErr bool
-	}{
-		{"over the cap", config.SecretsReportMax, true},
-		{"filling the cap", config.SecretsReportMax - len(prefix) - len(suffix), false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			bin := filepath.Join(dir, "fake-betterleaks")
-			script := "#!/bin/sh\n" +
-				"printf '%s' '" + prefix + "'\n" +
-				"head -c " + fmt.Sprint(tt.pad) + " /dev/zero | tr '\\0' a\n" +
-				"printf '%s' '" + suffix + "'\n"
-			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			found, err := betterleaks{binary: bin}.Scan(context.Background(), dir)
-			if tt.wantErr {
-				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("err = %v, want %q", err, want)
-				}
-			} else if err != nil || len(found) != 1 {
-				t.Errorf("got %d findings, err %v; want 1, nil", len(found), err)
-			}
-		})
-	}
-}
-
-func TestBetterleaksScanEdgeCases(t *testing.T) {
-	scan := func(binary string, dir string) ([]secretFinding, error) {
-		return betterleaks{binary: binary, maxProcs: 1}.Scan(context.Background(), dir)
-	}
-	// A relative path is refused.
-	if _, err := scan("true", "relative"); err == nil {
-		t.Error("expected error for relative path")
-	}
-	// A failing binary surfaces stderr.
-	dir := t.TempDir()
-	failing := filepath.Join(dir, "failing")
-	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := scan(failing, dir); err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Errorf("expected stderr in error, got %v", err)
-	}
-	// Junk stdout is a parse error, valid JSON parses.
-	junk := filepath.Join(dir, "junk")
-	if err := os.WriteFile(junk, []byte("#!/bin/sh\necho 'not json'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := scan(junk, dir); err == nil {
-		t.Error("expected parse error for junk output")
-	}
-	good := filepath.Join(dir, "good")
-	// A file found through a symlink is named by the link, not its target.
-	report := `[{"RuleID": "r", "StartLine": 1, "File": "/f"}, {"RuleID": "s", "StartLine": 2, "File": "/target", "SymlinkFile": "/dir/files/link"}]`
-	if err := os.WriteFile(good, []byte("#!/bin/sh\ncat <<'EOF'\n"+report+"\nEOF\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	fs, err := scan(good, dir)
-	want := []secretFinding{{Path: "/f", Rule: "r", Line: 1}, {Path: "/dir/files/link", Rule: "s", Line: 2}}
-	if err != nil || !slices.Equal(fs, want) {
-		t.Errorf("got %v, %v; want %v", fs, err, want)
-	}
-	// JSON `null` means no findings.
-	null := filepath.Join(dir, "null")
-	if err := os.WriteFile(null, []byte("#!/bin/sh\necho null\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if fs, err := scan(null, dir); err != nil || fs != nil {
-		t.Errorf("null report should be no findings, got %v, %v", fs, err)
-	}
-	// JSON `[]` (betterleaks v1.9.0+) also means no findings.
-	empty := filepath.Join(dir, "empty")
-	if err := os.WriteFile(empty, []byte("#!/bin/sh\necho '[]'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if fs, err := scan(empty, dir); err != nil || len(fs) != 0 {
-		t.Errorf("[] report should be no findings, got %v, %v", fs, err)
-	}
-}
-
 // TestIsFreeOfSecretsRealBinary exercises the full path against a real
 // betterleaks binary on PATH (see testkit.Tool).
 func TestIsFreeOfSecretsRealBinary(t *testing.T) {
@@ -1501,33 +1211,6 @@ func TestCheckSecretAttrsMaxFileSizeValues(t *testing.T) {
 	}
 }
 
-// TestScanFileName pins the one temp-file name: the sanitised base, ".txt"
-// after extracted text, and a cap that keeps the tail so that any sequence
-// prefix plus the name stays within NAME_MAX.
-func TestScanFileName(t *testing.T) {
-	long := strings.Repeat("a", 300) + ".env"
-	tests := []struct {
-		name      string
-		extracted bool
-		want      string
-	}{
-		{"dir/notes.docx", true, "notes.docx.txt"},
-		{"inner/run.log", false, "run.log"},
-		{"naïve data.csv", false, "na_ve_data.csv"},
-		{long, false, long[len(long)-(nameMax-scanSeqMax):]},
-		{long, true, (long + ".txt")[len(long)+4-(nameMax-scanSeqMax):]},
-	}
-	for _, tt := range tests {
-		got := scanFileName(tt.name, tt.extracted)
-		if got != tt.want {
-			t.Errorf("scanFileName(%.20q…, %v) = %.40q…, want %.40q…", tt.name, tt.extracted, got, tt.want)
-		}
-		if len(got)+scanSeqMax > nameMax {
-			t.Errorf("scanFileName(%.20q…) is %d bytes: no room for the prefix", tt.name, len(got))
-		}
-	}
-}
-
 // TestIsFreeOfSecretsExtractedMemberNames pins which member copies end in .txt: PDF
 // text, also for a PDF found by its content under another name, but not a text
 // member that is only named .pdf.
@@ -1654,31 +1337,6 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	}
 }
 
-// keywordsAndSecrets is the keyword check beside one secrets rule.
-func keywordsAndSecrets(maxFileSize int64, exclude ...string) config.Config {
-	cfg := keywordConfig([]string{"token"})
-	params := map[string]interface{}{}
-	if maxFileSize > 0 {
-		params["maxFileSize"] = maxFileSize
-	}
-	cfg.Rules = append(cfg.Rules, config.RuleSpec{
-		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true, Exclude: exclude,
-		Params: []map[string]interface{}{params},
-	})
-	return cfg
-}
-
-// secretsFound counts the findings among msgs.
-func secretsFound(msgs []model.Message) int {
-	n := 0
-	for _, m := range msgs {
-		if strings.HasPrefix(m.Content, "Possible secret") {
-			n++
-		}
-	}
-	return n
-}
-
 // TestSecretsScanHasNoBinaryNote: a binary member is skipped by the content
 // scan, but the secrets scan says nothing about it, as about a binary file at
 // the top level - on its own walk and on one it shares with the keyword check.
@@ -1710,5 +1368,23 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 		if len(rec.skips) != 0 {
 			t.Errorf("stopped %v: a shared walk hands the secrets scan %+v, want no binary skip", stopped, rec.skips)
 		}
+	}
+}
+
+// TestSecretsExtractionUsesPool: the secrets scan's own extraction draws from
+// the run's pool and words its note as a secrets-scan skip.
+func TestSecretsExtractionUsesPool(t *testing.T) {
+	pdf := namedFile(t, "a.pdf", testkit.PDF("text"))
+	in := testInput(t, newSpool(0, nil), pdf)
+	in.run.pool = parsers.NewMemoryPool(100)
+	msgs := stageFile(context.Background(), &in, 0, smallLimits)
+	want := "Secrets scan skipped: needs more memory than maxMemory allows (100 bytes)."
+	if len(msgs) != 1 || msgs[0].Content != want {
+		t.Errorf("want %q, got %+v", want, msgs)
+	}
+	in.run.pool = parsers.NewMemoryPool(1 << 30) // fits: released once staged
+	stageFile(context.Background(), &in, 0, smallLimits)
+	if n := in.run.pool.Used(); n != 0 {
+		t.Errorf("%d bytes still reserved", n)
 	}
 }

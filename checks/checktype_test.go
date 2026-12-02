@@ -8,167 +8,7 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/testkit"
 )
-
-// bindTestRule compiles cfg through the real boot gate, Compile, and returns the plan entry
-// of the named check in one scope. Fixtures are validated as a whole, and only enabled rules
-// are planned, so a check test runs the rules the scan would actually dispatch.
-func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
-	t.Helper()
-	return bindTestRuleIn(t, NewRegistry(), name, cfg, scope)
-}
-
-// bindTestRuleIn is bindTestRule against registry, for a fixture that swaps
-// one check's Bind (the secrets check's scanner).
-func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
-	t.Helper()
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
-	if cfg.General == nil {
-		cfg.General = &config.GeneralConfig{}
-	}
-	plan, err := Compile(&cfg, registry)
-	if err != nil {
-		t.Fatalf("compile rules: %v", err)
-	}
-	for _, entry := range plan.scope(scope) {
-		if entry.Def.Name == name {
-			return *entry.Def, entry.Rules, entry.Batch
-		}
-	}
-
-	// The scope is empty: name WHICH of the three reasons, so a fixture that
-	// forgot Enabled: true does not read like a missing declaration.
-	specs, _ := ruleSpecs(&cfg, registry) // its error, if any, already failed the compile
-	assembled, live := 0, 0
-	for _, spec := range specs {
-		if spec.Check != name {
-			continue
-		}
-		assembled++
-		if spec.Enabled {
-			live++
-		}
-	}
-	switch {
-	case assembled == 0:
-		t.Fatalf("check %q is not registered", name)
-	case live == 0:
-		t.Fatalf("every rule of check %q is disabled, so none is planned", name)
-	default:
-		def, _ := registry.lookup(name)
-		t.Fatalf("no rule of check %q resolves to scope %s; the check serves %v", name, scope, defaultScopes(def))
-	}
-	return CheckType{}, nil, nil
-}
-
-// mergedBatch is the batch a plan entry carries, for rules bound BY HAND: the
-// scan bounds plus the merge node, which every acquisition of a merged scope
-// walks. A fixture that goes through bindTestRule gets both from the plan.
-func mergedBatch(t testing.TB, general *config.GeneralConfig, rules ...*BoundRule) *Batch {
-	t.Helper()
-	batch := newBatch(general)
-	node, err := mergeUnits(rules)
-	if err != nil {
-		t.Fatalf("merge units: %v", err)
-	}
-	batch.merged = node
-	return batch
-}
-
-// runRule runs one check over one file through its bound rules, batched as the
-// dispatch batches them.
-func runRule(t testing.TB, name string, cfg config.Config, scope Scope, file model.File) []model.Message {
-	t.Helper()
-	def, rules, batch := bindTestRule(t, name, cfg, scope)
-	return def.RunFile(context.Background(), file, scope, batch, rules)
-}
-
-// runRepoRule is runRule for the repository-scoped checks, whose rules narrow
-// the file set before the check sees it.
-func runRepoRule(t testing.TB, name string, cfg config.Config, repository model.Repository) []model.Message {
-	t.Helper()
-	return runRepoRuleIn(t, context.Background(), NewRegistry(), name, cfg, repository, nil)
-}
-
-// runRepoRuleIn is runRepoRule against registry and under ctx, in a run of
-// its own - Begin before, End after - as the engine runs it: the secrets
-// check runs only in one.
-func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository model.Repository, logger *model.Logger) []model.Message {
-	t.Helper()
-	bindTestRuleIn(t, registry, name, cfg, ScopeRepository) // fails a fixture that plans no such rule, naming why
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
-	if cfg.General == nil {
-		cfg.General = &config.GeneralConfig{}
-	}
-	plan, err := Compile(&cfg, registry)
-	if err != nil {
-		t.Fatalf("compile rules: %v", err)
-	}
-	sess := plan.Begin(logger)
-	defer sess.End()
-	for _, entry := range sess.scope(ScopeRepository) {
-		if entry.Def.Name == name {
-			return entry.Def.RunRepository(ctx, repository, entry.Batch, entry.Rules)
-		}
-	}
-	t.Fatalf("no %s entry in the run", name)
-	return nil
-}
-
-// TestRegistryScopesCoverDispatch pins that every check names a scope, sets the runner that
-// scope needs, and the keyword check owns both the file and the archive-member scope.
-func TestRegistryScopesCoverDispatch(t *testing.T) {
-	want := map[string][]Scope{
-		"HasOnlyASCII":            {ScopeFile, ScopeArchiveFileList},
-		"HasNoWhiteSpace":         {ScopeArchiveFileList},
-		"IsValidName":             {ScopeFile, ScopeArchiveFileList},
-		"HasFileNameSpecialChars": {ScopeFile, ScopeArchiveFileList},
-		"IsFileNameTooLong":       {ScopeFile, ScopeArchiveFileList},
-		"IsFreeOfKeywords":        {ScopeFile, ScopeArchiveMember},
-		"HasReadme":               {ScopeRepository},
-		"ReadMeContainsTOC":       {ScopeRepository},
-		"IsFreeOfSecrets":         {ScopeRepository},
-		"IsNotPublisherPDF":       {ScopeFile, ScopeArchiveFileList},
-	}
-	registry := NewRegistry()
-	if registry.len() != len(want) {
-		t.Fatalf("registry holds %d checks, want %d", registry.len(), len(want))
-	}
-	for name, scopes := range want {
-		def, known := registry.lookup(name)
-		if !known {
-			t.Fatalf("check %q is not registered", name)
-		}
-		for scope := Scope(0); scope < numScopes; scope++ {
-			expected := false
-			for _, s := range scopes {
-				expected = expected || s == scope
-			}
-			if def.Scopes.has(scope) != expected {
-				t.Errorf("%s: scope %s = %v, want %v", name, scope, def.Scopes.has(scope), expected)
-			}
-		}
-	}
-	for _, def := range registry.checkDefs() {
-		if def.Scopes == 0 {
-			t.Errorf("%s: no scopes", def.Name)
-		}
-		fileScoped := def.Scopes.has(ScopeFile) || def.Scopes.has(ScopeArchiveFileList) || def.Scopes.has(ScopeArchiveMember)
-		if fileScoped && (def.RunFile == nil || def.RunRepository != nil) {
-			t.Errorf("%s: a file-scoped check must set RunFile and only that", def.Name)
-		}
-		if def.Scopes.has(ScopeRepository) && (def.RunRepository == nil || def.RunFile != nil) {
-			t.Errorf("%s: a repository check must set RunRepository and only that", def.Name)
-		}
-		if (def.RunFile == nil) == (def.RunRepository == nil) {
-			t.Errorf("%s: exactly one of RunFile / RunRepository must be set", def.Name)
-		}
-		if def.Bind == nil {
-			t.Errorf("%s: no Bind", def.Name)
-		}
-	}
-}
 
 // TestMatchMemberGate pins the member gate the archive loop consults per member: a member
 // selector admits case-insensitively what its pattern reaches, against the subject the rule
@@ -372,5 +212,84 @@ func TestEntryWithNoMatchedRuleRunsNoUnit(t *testing.T) {
 	}
 	if msgs := def.RunFile(context.Background(), file, ScopeFile, batch, nil); len(msgs) != 0 {
 		t.Errorf("no rule matched the file, so nothing may report on it: %v", msgs)
+	}
+}
+
+// ruleAdmits compiles cfg and reports whether the file-scope rule of check admits
+// the file. Selectors are never compiled at match time, so every filter test
+// goes through the startup compile.
+func ruleAdmits(t *testing.T, cfg config.Config, check string, file model.File) bool {
+	t.Helper()
+	var subjects gateSubjects
+	subjects.set(file)
+	return planRule(t, compilePlan(t, cfg), check, ScopeFile).match(&subjects)
+}
+
+func TestRuleAdmitsFile(t *testing.T) {
+	asciiRule := func(include, exclude []string) config.Config {
+		return config.Config{Rules: []config.RuleSpec{
+			{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: include, Exclude: exclude},
+		}}
+	}
+	tests := []struct {
+		name         string
+		config       config.Config
+		expectedSkip bool
+	}{
+		{"No include or exclude", asciiRule(nil, nil), false},
+		{"File in include", asciiRule([]string{"test.txt"}, nil), false},
+		{"File matches include regex", asciiRule([]string{`.+\.txt`}, nil), false},
+		{"File not in include", asciiRule([]string{"other.txt"}, nil), true},
+		{"File in exclude", asciiRule(nil, []string{"txt"}), true},
+		{"File not in exclude", asciiRule(nil, []string{"other.txt"}), false},
+		{"Lists belong to a different check", config.Config{Rules: []config.RuleSpec{
+			{Name: "IsValidName", Check: "IsValidName", Enabled: true, Include: []string{"other.txt"}},
+		}}, false},
+		{"Repository-scoped rule is not a file filter", config.Config{Rules: []config.RuleSpec{
+			{Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false, Include: []string{"other.txt"}},
+		}}, false},
+		{"No rules at all", config.Config{}, false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result := !ruleAdmits(t, test.config, "HasOnlyASCII", model.File{Name: "test.txt"})
+			if result != test.expectedSkip {
+				t.Errorf("%v: rule skipped file = %v; want %v", test.name, result, test.expectedSkip)
+			}
+		})
+	}
+}
+
+// TestMatchPatterns pins the pattern semantics of a compiled rule selector:
+// unanchored RE2 over the file name, one compiled pattern per list entry (never
+// a joined expression).
+func TestMatchPatterns(t *testing.T) {
+	tests := []struct {
+		name          string
+		list          []string
+		str           string
+		expectedMatch bool
+	}{
+		{"Single pattern match", []string{"test"}, "this is a test", true},
+		{"Single pattern no match", []string{"test"}, "this is a sample", false},
+		{"Multiple patterns match", []string{"test", "sample"}, "this is a sample", true},
+		{"Multiple patterns no match", []string{"test", "example"}, "this is a sample", false},
+		{"Regex pattern match", []string{`t.st`}, "this is a test", true},
+		// Per-pattern compilation scopes an inline flag to its own entry.
+		{"Inline flag does not leak into the next pattern", []string{"(?i)readme", "LICENSE"}, "license.txt", false},
+		{"Inline flag applies to the pattern that spells it", []string{"(?i)readme", "LICENSE"}, "README.md", true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := config.Config{Rules: []config.RuleSpec{
+				{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: test.list},
+			}}
+			result := ruleAdmits(t, cfg, "HasOnlyASCII", model.File{Name: test.str})
+			if result != test.expectedMatch {
+				t.Errorf("%v: selector match of %v against %q = %v; want %v", test.name, test.list, test.str, result, test.expectedMatch)
+			}
+		})
 	}
 }

@@ -1025,3 +1025,54 @@ include = ["^data"]
 		t.Error("a declared \"name\" subject must stay respected at repository scope")
 	}
 }
+
+// TestCompileSynthesizesDefaultRules is the guard against silently deleting
+// a check no rule names: the shipped configs leave ReadMeContainsTOC (and,
+// in testdata, three name checks) undeclared.
+func TestCompileSynthesizesDefaultRules(t *testing.T) {
+	dir := t.TempDir()
+	readme := filepath.Join(dir, "myreadme.md")
+	testkit.WriteFile(t, readme, []byte("only lists itself\n"))
+	cfg := planConfig([]config.RuleSpec{
+		// No rule for ReadMeContainsTOC, none for HasOnlyASCII.
+		{Name: "HasReadme", Check: "HasReadme", Enabled: true, Params: []map[string]interface{}{
+			{"readme_names": []string{"myreadme.md"}},
+		}},
+	})
+	plan := compilePlan(t, cfg)
+
+	// The parameterless check is synthesized into both of its scopes and runs.
+	naive := model.File{Name: "naïve.csv", RelPath: "naïve.csv"}
+	var subjects gateSubjects
+	subjects.set(naive)
+	for _, scope := range []Scope{ScopeFile, ScopeArchiveFileList} {
+		rule := planRule(t, plan, "HasOnlyASCII", scope)
+		if !rule.match(&subjects) {
+			t.Errorf("a synthesized rule must carry an empty selector that admits everything (%s)", scope)
+		}
+	}
+
+	// The synthesized TOC rule is bound to the CONFIGURED readme name, not to
+	// some default: it must recognise myreadme.md as the readme and report the
+	// file missing from it.
+	repo := model.Repository{Files: []model.File{
+		{Path: readme, Name: "myreadme.md", RelPath: "myreadme.md"},
+		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
+	}}
+	msgs := runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), repo.Files)
+	toc := 0
+	for _, m := range msgs {
+		if m.Check == "ReadMeContainsTOC" {
+			toc++
+			if !strings.Contains(m.Content, "data.csv") {
+				t.Errorf("the TOC rule must report the file missing from the readme: %q", m.Content)
+			}
+		}
+		if m.Check == "HasReadme" {
+			t.Errorf("myreadme.md is the configured readme, so HasReadme must stay silent: %q", m.Content)
+		}
+	}
+	if toc != 1 {
+		t.Fatalf("expected exactly one ReadMeContainsTOC message, got %d: %v", toc, msgs)
+	}
+}

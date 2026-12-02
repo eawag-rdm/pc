@@ -20,148 +20,6 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// secretLines is a goScanner report: one finding for each line of the file
-// at p that holds "SECRET".
-func secretLines(p string) []secretFinding {
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return nil
-	}
-	var out []secretFinding
-	for i, line := range strings.Split(string(data), "\n") {
-		if strings.Contains(line, "SECRET") {
-			out = append(out, secretFinding{Path: p, Rule: "fake", Line: i + 1})
-		}
-	}
-	return out
-}
-
-// spoolUsage is the bytes of the copies in the spool's directory and the
-// number of scan folders in it.
-func spoolUsage(dir string) (used int64, folders int) {
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if e.IsDir() {
-			folders++
-			continue
-		}
-		if fi, err := e.Info(); err == nil {
-			used += fi.Size()
-		}
-	}
-	return used, folders
-}
-
-// batchFiles writes the package of the batch tests: plain files scanned where
-// they are, a docx whose text is copied, a zip and a tar.gz of small members,
-// every third with a secret. No copy is over 200 bytes.
-func batchFiles(t *testing.T) []model.File {
-	t.Helper()
-	dir := t.TempDir()
-	var files []model.File
-	write := func(name string, data []byte) {
-		p := filepath.Join(dir, name)
-		testkit.WriteFile(t, p, data)
-		files = append(files, model.NewFile(p, "", -1, ""))
-	}
-	member := func(i int) string {
-		body := fmt.Sprintf("line one of %d\n", i)
-		if i%3 == 0 {
-			body += fmt.Sprintf("key = SECRET%d\nagain SECRET\n", i)
-		}
-		return body + strings.Repeat("x", 40) + "\n"
-	}
-	var zipped, tarred []testkit.Member
-	for i := range 30 {
-		zipped = append(zipped, testkit.Member{fmt.Sprintf("dir/m%02d.txt", i), member(i)})
-	}
-	for i := range 10 {
-		tarred = append(tarred, testkit.Member{fmt.Sprintf("t%02d.txt", i), member(i)})
-	}
-	write("a.txt", []byte("key = SECRETa\n"))
-	write("b.txt", []byte("nothing here\n"))
-	write("notes.docx", testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("token SECRET in a doc")}))
-	write("data.zip", testkit.Zip(t, zipped...))
-	write("tree.tar.gz", testkit.TarGz(t, tarred...))
-	write("c.txt", []byte("one\nSECRET two\n"))
-	return files
-}
-
-// batchConfig is the keyword check, when keywords, beside the given secrets
-// rules, each run by the scanner named like the rule.
-func batchConfig(keywords bool, secrets ...config.RuleSpec) config.Config {
-	cfg := keywordConfig([]string{"token"})
-	cfg.Rules[0].Enabled = keywords
-	for _, r := range secrets {
-		r.Check, r.Enabled = "IsFreeOfSecrets", true
-		params := map[string]interface{}{"binary": r.Name}
-		for _, p := range r.Params {
-			for k, v := range p {
-				params[k] = v
-			}
-		}
-		r.Params = []map[string]interface{}{params}
-		cfg.Rules = append(cfg.Rules, r)
-	}
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
-	return cfg
-}
-
-// batchScanners is a fake whose rules each get a scanner of their own.
-func batchScanners(hook func(ctx context.Context, run int) error) *goScanner {
-	return &goScanner{report: secretLines, perRule: true, hook: hook}
-}
-
-// batchRun is one analysis: the secrets messages rendered in order, the
-// run's session and its diagnostics.
-type batchRun struct {
-	secrets  []string
-	keywords []model.Message
-	sess     *Session
-	diags    []model.Diagnostic
-}
-
-// renderSecret is one secrets message as a comparable line.
-func renderSecret(m model.Message) string {
-	src := "repository"
-	if f, ok := m.Source.(model.File); ok {
-		src = f.ArchiveName + ">" + f.Name
-	}
-	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Kind != model.Finding, m.Transient, m.Rules)
-}
-
-// runBatched runs cfg over files with the secrets scan's temporary space set
-// to budget (0: the default), the rules' scanners built by fake.
-func runBatched(t *testing.T, ctx context.Context, cfg config.Config, files []model.File, budget int64, fake *goScanner) batchRun {
-	t.Helper()
-	t.Setenv("TMPDIR", t.TempDir())
-	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
-	if err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-	var run batchRun
-	plan.onBegin = func(s *Session) {
-		if budget > 0 {
-			s.spool.budget = budget
-		}
-		run.sess = s
-		for _, r := range fake.rules {
-			r.spool = s.spool
-		}
-	}
-	msgs, diags, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
-	run.diags = diags
-	for _, m := range msgs {
-		switch m.Check {
-		case "IsFreeOfSecrets":
-			run.secrets = append(run.secrets, renderSecret(m))
-		case "IsFreeOfKeywords":
-			run.keywords = append(run.keywords, m)
-		}
-	}
-	return run
-}
-
 // Two secrets rules that read different files: one the top-level files but
 // b.txt, and the tar.gz members; two the zip members alone. A selector is
 // also the rule's member filter, so they exclude rather than include.
@@ -721,4 +579,56 @@ func TestSecretBatchesRealBinary(t *testing.T) {
 	if !slices.Equal(batched, whole) {
 		t.Errorf("batched run differs:\ngot:  %q\nwant: %q", batched, whole)
 	}
+}
+
+// TestScanFileName pins the one temp-file name: the sanitised base, ".txt"
+// after extracted text, and a cap that keeps the tail so that any sequence
+// prefix plus the name stays within NAME_MAX.
+func TestScanFileName(t *testing.T) {
+	long := strings.Repeat("a", 300) + ".env"
+	tests := []struct {
+		name      string
+		extracted bool
+		want      string
+	}{
+		{"dir/notes.docx", true, "notes.docx.txt"},
+		{"inner/run.log", false, "run.log"},
+		{"naïve data.csv", false, "na_ve_data.csv"},
+		{long, false, long[len(long)-(nameMax-scanSeqMax):]},
+		{long, true, (long + ".txt")[len(long)+4-(nameMax-scanSeqMax):]},
+	}
+	for _, tt := range tests {
+		got := scanFileName(tt.name, tt.extracted)
+		if got != tt.want {
+			t.Errorf("scanFileName(%.20q…, %v) = %.40q…, want %.40q…", tt.name, tt.extracted, got, tt.want)
+		}
+		if len(got)+scanSeqMax > nameMax {
+			t.Errorf("scanFileName(%.20q…) is %d bytes: no room for the prefix", tt.name, len(got))
+		}
+	}
+}
+
+// keywordsAndSecrets is the keyword check beside one secrets rule.
+func keywordsAndSecrets(maxFileSize int64, exclude ...string) config.Config {
+	cfg := keywordConfig([]string{"token"})
+	params := map[string]interface{}{}
+	if maxFileSize > 0 {
+		params["maxFileSize"] = maxFileSize
+	}
+	cfg.Rules = append(cfg.Rules, config.RuleSpec{
+		Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true, Exclude: exclude,
+		Params: []map[string]interface{}{params},
+	})
+	return cfg
+}
+
+// secretsFound counts the findings among msgs.
+func secretsFound(msgs []model.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if strings.HasPrefix(m.Content, "Possible secret") {
+			n++
+		}
+	}
+	return n
 }
