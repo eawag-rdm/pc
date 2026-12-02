@@ -359,8 +359,8 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		// The walk admitted the union of the rules' filters: a member's skip
 		// stands, as its finding would, only where one rule's own filter
 		// admits the member. The secrets scan above keeps them all.
-		skips = slices.DeleteFunc(slices.Clone(skips), func(s parsers.Skip) bool {
-			if s.Level != parsers.SkipMember {
+		skips = slices.DeleteFunc(slices.Clone(skips), func(s model.Cause) bool {
+			if s.Level != model.CauseMember {
 				return false
 			}
 			pathScratch.Set(s.Member)
@@ -451,7 +451,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
 	} else if !parsers.IsSupportedArchive(file.Name) {
 		// A binary file is not scanned; an archive is left to the archive pass.
-		messages = append(messages, acks(contentScan, file, []parsers.Skip{{Kind: parsers.SkipBinary}})...)
+		messages = append(messages, acks(contentScan, file, []model.Cause{{Reason: model.ReasonBinary}})...)
 	}
 	return messages
 }

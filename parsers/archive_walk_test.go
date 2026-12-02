@@ -33,7 +33,7 @@ func archiveAt(path, name string) model.File {
 
 // walkAll walks an archive to its end and returns the members it handed over,
 // in walk order, and its skips.
-func walkAll(ctx context.Context, archive model.File, lim config.Limits, admit *config.Selector) ([]Member, []Skip) {
+func walkAll(ctx context.Context, archive model.File, lim config.Limits, admit *config.Selector) ([]Member, []model.Cause) {
 	w := newWalker(ctx, nil, archive, WalkRequest{Limits: lim, Admit: admit})
 	return w.drain(nil), w.skips
 }
@@ -358,7 +358,7 @@ func TestArchiveIterator_MemberSizeSkipEmitsMessages(t *testing.T) {
 				t.Fatalf("expected at least one member size-skip message for %s", ext)
 			}
 			for _, m := range skips {
-				if m.Kind != SkipSize {
+				if m.Reason != model.ReasonSize {
 					t.Errorf("expected a member size skip, got %+v", m)
 				}
 				if m.Member == "" {
@@ -441,40 +441,40 @@ func TestSniffThenRead(t *testing.T) {
 // last one read there - so that counts when the member is opened.
 func TestSevenZipUnpackLimit(t *testing.T) {
 	members := []namedText{{"a.txt", strings.Repeat("a", 100)}, {"big.txt", strings.Repeat("b", 2000)}, {"c.txt", strings.Repeat("c", 100)}}
-	walk := func(path, name string, limit int64) ([]string, []Skip, int64) {
+	walk := func(path, name string, limit int64) ([]string, []model.Cause, int64) {
 		w := newWalker(context.Background(), nil, archiveAt(path, name),
 			WalkRequest{Limits: config.Limits{MaxFileSize: 1500, MaxUnpackedSize: limit, MaxArchiveMemberCount: 1000}})
 		return memberNames(w.drain(nil)), w.skips, w.unpacked.used
 	}
-	sizeSkip := Skip{Kind: SkipSize, Level: SkipMember, Member: "big.txt", Size: 2000, Limit: 1500}
+	sizeSkip := model.Cause{Reason: model.ReasonSize, Level: model.CauseMember, Member: "big.txt", Size: 2000, Limit: 1500}
 
 	solid := sevenZipSolid(t, members)
 	names, skips, used := walk(solid, "a.7z", 2200)
 	assert.Equal(t, []string{"a.txt", "c.txt"}, names, "exactly at the limit")
-	assert.Equal(t, []Skip{sizeSkip}, skips)
+	assert.Equal(t, []model.Cause{sizeSkip}, skips)
 	assert.Equal(t, int64(2200), used, "the skipped member counts when c.txt is opened")
 
 	names, skips, _ = walk(solid, "a.7z", 2199)
 	assert.Equal(t, []string{"a.txt"}, names, "one byte short: the walk stops before c.txt")
-	assert.Equal(t, []Skip{sizeSkip, {Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 2199}}, skips)
+	assert.Equal(t, []model.Cause{sizeSkip, {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 2199}}, skips)
 
 	// A member after the last one opened is never decoded: nothing stops.
 	names, skips, _ = walk(sevenZipSolid(t, members[:2]), "a.7z", 100)
 	assert.Equal(t, []string{"a.txt"}, names)
-	assert.Equal(t, []Skip{sizeSkip}, skips)
+	assert.Equal(t, []model.Cause{sizeSkip}, skips)
 
 	// The unread rest of a binary member read only for its sniff counts
 	// when the next member of its folder is opened.
 	bin := namedText{"bin.dat", strings.Repeat("\x00", 1200)}
 	names, skips, used = walk(sevenZipSolid(t, []namedText{members[0], bin, members[2]}), "a.7z", 1<<20)
 	assert.Equal(t, []string{"a.txt", "c.txt"}, names)
-	assert.Equal(t, []Skip{{Kind: SkipBinary, Level: SkipMember, Member: "bin.dat", Size: 1200}}, skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "bin.dat", Size: 1200}}, skips)
 	assert.Equal(t, int64(1400), used, "sniffed 512, the other 688 when c.txt is opened")
 
 	// A compressed (LZMA2) 7z: one member, the limit one byte short of it.
 	names, skips, _ = walk(lzma2Archive(t), "a.7z", int64(len(sevenZipText))-1)
 	assert.Empty(t, names)
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: int64(len(sevenZipText)) - 1}}, skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: int64(len(sevenZipText)) - 1}}, skips)
 	names, skips, _ = walk(lzma2Archive(t), "a.7z", int64(len(sevenZipText)))
 	assert.Equal(t, []string{"a.txt"}, names)
 	assert.Empty(t, skips)
@@ -482,7 +482,7 @@ func TestSevenZipUnpackLimit(t *testing.T) {
 	// One folder per member: the skipped member is never decoded.
 	names, skips, used = walk(sevenZipStored(t, members), "a.7z", 200)
 	assert.Equal(t, []string{"a.txt", "c.txt"}, names)
-	assert.Equal(t, []Skip{sizeSkip}, skips)
+	assert.Equal(t, []model.Cause{sizeSkip}, skips)
 	assert.Equal(t, int64(200), used)
 
 	// Control: zip counts only what it reads.
@@ -490,7 +490,7 @@ func TestSevenZipUnpackLimit(t *testing.T) {
 		testkit.Member{members[0].name, members[0].text}, testkit.Member{members[1].name, members[1].text}, testkit.Member{members[2].name, members[2].text})
 	names, skips, used = walk(zipPath, "a.zip", 200)
 	assert.Equal(t, []string{"a.txt", "c.txt"}, names)
-	assert.Equal(t, []Skip{sizeSkip}, skips)
+	assert.Equal(t, []model.Cause{sizeSkip}, skips)
 	assert.Equal(t, int64(200), used)
 }
 
@@ -512,7 +512,7 @@ func TestWholeMemberTurnedAwayBeforeRead(t *testing.T) {
 			lim.MaxUnpackedSize = 100 + int64(len(data)) - 1
 			w := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: lim})
 			assert.Equal(t, []string{"plain.txt"}, memberNames(w.drain(nil)))
-			assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: lim.MaxUnpackedSize}}, w.skips)
+			assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: lim.MaxUnpackedSize}}, w.skips)
 			assert.LessOrEqual(t, w.unpacked.used, lim.MaxUnpackedSize, "the member was not read")
 		})
 	}
@@ -534,7 +534,7 @@ func TestUnpackLimitStopsEachFormat(t *testing.T) {
 			lim.MaxUnpackedSize = sum + int64(len(all[9].Content)) - 1
 			got, skips := walkAll(context.Background(), archiveAt(path, "ten_valid_files"+ext), lim, nil)
 			assert.Equal(t, memberNames(all[:9]), memberNames(got))
-			assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: lim.MaxUnpackedSize}}, skips)
+			assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: lim.MaxUnpackedSize}}, skips)
 		})
 	}
 }
@@ -585,10 +585,10 @@ func TestTarGzUnpackLimitStopsIteration(t *testing.T) {
 
 	found := false
 	for _, m := range nfi.skips {
-		if m.Kind == SkipUnpackLimit {
+		if m.Reason == model.ReasonUnpackLimit {
 			found = true
 		}
-		assert.NotEqual(t, SkipDamaged, m.Kind, "the unpack limit is not damage")
+		assert.NotEqual(t, model.ReasonDamaged, m.Reason, "the unpack limit is not damage")
 	}
 	assert.True(t, found, "expected the unpack-limit note, got %+v", nfi.skips)
 	assert.LessOrEqual(t, nfi.unpacked.used, nfi.unpacked.limit+64*1024, "decompression must stop within one chunk of the limit")
@@ -608,7 +608,7 @@ func TestTarGzUnpackLimitDuringRead(t *testing.T) {
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "many.tar.gz"),
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 2000, MaxArchiveMemberCount: 1000}})
 	nfi.drain(nil)
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 2000}}, nfi.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 2000}}, nfi.skips)
 }
 
 // TestSparseTarMembersCountTheirHoles: a sparse member's holes are stored as
@@ -622,7 +622,7 @@ func TestSparseTarMembersCountTheirHoles(t *testing.T) {
 			assert.Equal(t, []string{"s1.txt"}, memberNames(members))
 			require.Len(t, members, 1)
 			assert.Len(t, members[0].Content, 1<<20, "the holes are handed on as zeros")
-			assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 1536 << 10}}, w.skips)
+			assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 1536 << 10}}, w.skips)
 			assert.LessOrEqual(t, w.unpacked.used, lim.MaxUnpackedSize)
 		})
 	}
@@ -646,7 +646,7 @@ func TestTarGzExactFitHasNoNote(t *testing.T) {
 	w = newWalker(context.Background(), nil, archiveAt(path, "two.tar.gz"),
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: exact - 1, MaxArchiveMemberCount: 1000}})
 	assert.Equal(t, []string{"a.txt"}, memberNames(w.drain(nil)))
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: exact - 1}}, w.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: exact - 1}}, w.skips)
 }
 
 // TestMemberReadErrorAcknowledged: a member that opens but fails while being
@@ -731,7 +731,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 
 	skipped := map[string]int{}
 	for _, m := range u.skips {
-		assert.Equal(t, SkipUnreadable, m.Kind)
+		assert.Equal(t, model.ReasonUnreadable, m.Reason)
 		assert.False(t, m.Transient, "a corrupt member is permanent")
 		skipped[m.Member]++
 	}
@@ -746,7 +746,7 @@ func TestMemberTransientReadErrorNotCached(t *testing.T) {
 	eio := &fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}
 	u.read("a.txt", 100, iotest.ErrReader(eio))
 	if msgs := u.skips; assert.Len(t, msgs, 1) {
-		assert.Equal(t, SkipUnreadable, msgs[0].Kind)
+		assert.Equal(t, model.ReasonUnreadable, msgs[0].Reason)
 		assert.True(t, msgs[0].Transient)
 	}
 }
@@ -832,7 +832,7 @@ func TestTarGzMemberNamesIncludeTheMemberPastTheLimit(t *testing.T) {
 		got = append(got, n.Name)
 	}
 	assert.Equal(t, []string{"a.txt", "big.txt"}, got)
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 4 * 1024}}, nfi.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 4 * 1024}}, nfi.skips)
 }
 
 func TestOOXMLMemberExtraction(t *testing.T) {
@@ -881,7 +881,7 @@ func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 	writeZip := func(members ...testkit.Member) string {
 		return testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), members...)
 	}
-	walk := func(path string, limit int64) (map[string]string, []Skip, int64) {
+	walk := func(path string, limit int64) (map[string]string, []model.Cause, int64) {
 		nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 			WalkRequest{Limits: config.Limits{MaxFileSize: 1 << 20, MaxUnpackedSize: limit, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}})
 		got := map[string]string{}
@@ -912,7 +912,7 @@ func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 
 	got, skips, _ = walk(path, upToInner-1)
 	assert.Empty(t, got, "the inner parts of text.xlsx pass the limit: nothing after empty.xlsx")
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: upToInner - 1}}, skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: upToInner - 1}}, skips)
 
 	// A docx counts only the parts its reader decompresses: its image does not.
 	report := testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")},
@@ -930,7 +930,7 @@ func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 func TestOOXMLMemberExtractedTextCounts(t *testing.T) {
 	xlsx := buildAmplifiedXLSX(t)
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), testkit.Member{"big.xlsx", string(xlsx)}, testkit.Member{"plain.txt", "after\n"})
-	walk := func(limit int64) ([]Member, []Skip, int64) {
+	walk := func(limit int64) ([]Member, []model.Cause, int64) {
 		w := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 			WalkRequest{Limits: config.Limits{MaxFileSize: 10 << 20, MaxUnpackedSize: limit, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}})
 		return w.drain(nil), w.skips, w.unpacked.used
@@ -943,7 +943,7 @@ func TestOOXMLMemberExtractedTextCounts(t *testing.T) {
 	limit := used - text - int64(len("after\n")) + text/2
 	members, skips, _ := walk(limit)
 	assert.Empty(t, members, "the text does not fit: neither it nor the member behind it is handed on")
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limit}}, skips, "no note on text never scanned")
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limit}}, skips, "no note on text never scanned")
 }
 
 func TestOOXMLMemberRowErrorAck(t *testing.T) {
@@ -963,7 +963,7 @@ func TestOOXMLMemberRowErrorAck(t *testing.T) {
 	assert.Equal(t, map[string][]byte{"mixed.xlsx": []byte("alpha \n")}, got, "the readable rows are still scanned")
 	acked := map[string]int{}
 	for _, m := range nfi.skips {
-		if m.Kind == SkipWorkbookIncomplete {
+		if m.Reason == model.ReasonWorkbookIncomplete {
 			acked[m.Member]++
 		}
 	}
@@ -988,7 +988,7 @@ func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
 	assert.Equal(t, map[string][]byte{"report.docx": []byte("password\nfooter"), "plain.txt": []byte("ordinary text content\n")}, got)
 	acked := map[string]int{}
 	for _, m := range nfi.skips {
-		if m.Kind == SkipDocumentIncomplete {
+		if m.Reason == model.ReasonDocumentIncomplete {
 			acked[m.Member]++
 		}
 	}
@@ -999,7 +999,7 @@ func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
 	limits.MaxUnpackedSize = nfi.unpacked.used - int64(len("ordinary text content\n")) - 1
 	stop := newWalker(context.Background(), nil, archiveAt(path, "members.zip"), WalkRequest{Limits: limits})
 	assert.Empty(t, stop.drain(nil))
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limits.MaxUnpackedSize}}, stop.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, stop.skips)
 }
 
 func TestOOXMLMemberGateReject(t *testing.T) {
@@ -1032,7 +1032,7 @@ func TestOOXMLMemberGateReject(t *testing.T) {
 	assert.Equal(t, []string{"safe.txt"}, names)
 	foundGate := false
 	for _, m := range nfi.skips {
-		if m.Kind == SkipOOXMLDeclared {
+		if m.Reason == model.ReasonOOXMLDeclared {
 			foundGate = true
 		}
 	}
@@ -1047,10 +1047,10 @@ func TestOOXMLMemberMisnamedTextFallback(t *testing.T) {
 	assert.Equal(t, "csv,misnamed,as,xlsx\nplain,text\n", string(members[0].Content), "misnamed text member must be scanned raw")
 }
 
-func countMemberCountAcks(skips []Skip) int {
+func countMemberCountAcks(skips []model.Cause) int {
 	n := 0
 	for _, m := range skips {
-		if m.Kind == SkipMemberCount {
+		if m.Reason == model.ReasonMemberCount {
 			n++
 		}
 	}
@@ -1174,12 +1174,12 @@ func TestSkipAckPrecedence(t *testing.T) {
 
 	skips := nfi.skips
 	assert.Len(t, skips, 2)
-	byName := map[string]SkipKind{}
+	byName := map[string]model.Reason{}
 	for _, m := range skips {
-		byName[m.Member] = m.Kind
+		byName[m.Member] = m.Reason
 	}
-	assert.Equal(t, SkipSize, byName["big.txt"], "oversized member must be size-labeled even with the count spent")
-	assert.Equal(t, SkipUnpackLimit, byName[""], "the archive stops at c.txt")
+	assert.Equal(t, model.ReasonSize, byName["big.txt"], "oversized member must be size-labeled even with the count spent")
+	assert.Equal(t, model.ReasonUnpackLimit, byName[""], "the archive stops at c.txt")
 	assert.NotContains(t, byName, "skip.blst", "name-filtered members must not be acknowledged")
 }
 
@@ -1211,7 +1211,7 @@ func TestTruncatedTarMemberYieldsTruncatedContent(t *testing.T) {
 	assert.Equal(t, 1, count)
 	msgs := nfi.skips
 	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, SkipDamaged, msgs[0].Kind)
+		assert.Equal(t, model.ReasonDamaged, msgs[0].Reason)
 		assert.False(t, msgs[0].Transient)
 	}
 }
@@ -1227,7 +1227,7 @@ func TestTarNotATarAcknowledgedAsCorrupt(t *testing.T) {
 	assert.Empty(t, nfi.drain(nil))
 	msgs := nfi.skips
 	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, SkipCorrupt, msgs[0].Kind)
+		assert.Equal(t, model.ReasonCorrupt, msgs[0].Reason)
 		assert.False(t, msgs[0].Transient)
 	}
 }
@@ -1247,7 +1247,7 @@ func TestTarReadErrorMidWalkIsTransient(t *testing.T) {
 	nfi.walkTar(tar.NewReader(io.MultiReader(&buf, iotest.ErrReader(&fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}))))
 	msgs := nfi.skips
 	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, SkipUnreadable, msgs[0].Kind)
+		assert.Equal(t, model.ReasonUnreadable, msgs[0].Reason)
 		assert.True(t, msgs[0].Transient)
 	}
 }
@@ -1423,7 +1423,7 @@ func TestArchiveMemberWithEmptyName(t *testing.T) {
 			}
 			assert.Equal(t, map[string]int{"a.txt": 1, "c.txt": 1}, yielded)
 			size := int64(len(namelessMembers[1].text))
-			assert.Equal(t, []Skip{{Kind: SkipNameless, Level: SkipMember, Size: size}}, u.skips)
+			assert.Equal(t, []model.Cause{{Reason: model.ReasonNameless, Level: model.CauseMember, Size: size}}, u.skips)
 		})
 	}
 }

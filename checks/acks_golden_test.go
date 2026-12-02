@@ -77,17 +77,17 @@ func writeAckFile(t *testing.T, name string, data []byte) model.File {
 }
 
 // loadAckSkips reads ackSkipsPath into the skips it holds, by id.
-func loadAckSkips(t *testing.T) map[string]parsers.Skip {
+func loadAckSkips(t *testing.T) map[string]model.Cause {
 	t.Helper()
-	kinds := map[string]parsers.SkipKind{}
+	kinds := map[string]model.Reason{}
 	for _, k := range allSkipKinds() {
 		kinds[k.String()] = k
 	}
-	levels := map[string]parsers.SkipLevel{}
+	levels := map[string]model.CauseLevel{}
 	for _, l := range skipLevels {
 		levels[l.String()] = l
 	}
-	out := map[string]parsers.Skip{}
+	out := map[string]model.Cause{}
 	for id, cols := range testkit.LoadTable(t, ackSkipsPath) {
 		if len(cols) != 6 {
 			t.Fatalf("malformed typed skip %q: %q", id, cols)
@@ -107,18 +107,18 @@ func loadAckSkips(t *testing.T) map[string]parsers.Skip {
 				t.Fatalf("typed skip %q: %v", id, err)
 			}
 		}
-		out[id] = parsers.Skip{Kind: kind, Level: level, Member: cols[2], Size: n[0], Limit: n[1], Limit2: n[2]}
+		out[id] = model.Cause{Reason: kind, Level: level, Member: cols[2], Size: n[0], Limit: n[1], Limit2: n[2]}
 	}
 	return out
 }
 
-var skipLevels = []parsers.SkipLevel{parsers.SkipFile, parsers.SkipArchive, parsers.SkipMember}
+var skipLevels = []model.CauseLevel{model.CauseFile, model.CauseArchive, model.CauseMember}
 
 // allSkipKinds is every named kind, up to the first number without a name:
 // the parsers tests make sure no kind lacks one.
-func allSkipKinds() []parsers.SkipKind {
-	var out []parsers.SkipKind
-	for k := parsers.SkipKind(1); !strings.HasPrefix(k.String(), "SkipKind("); k++ {
+func allSkipKinds() []model.Reason {
+	var out []model.Reason
+	for k := model.Reason(1); !strings.HasPrefix(k.String(), "SkipKind("); k++ {
 		out = append(out, k)
 	}
 	return out
@@ -137,8 +137,8 @@ func extractAcks(t *testing.T, file model.File, limits config.Limits) ackRun {
 }
 
 // typedAcks words one skip no fixture here reaches, about file.
-func typedAcks(file model.File, s parsers.Skip) ackRun {
-	return ackRun{msgs: acks(contentScan, file, []parsers.Skip{s}), file: file}
+func typedAcks(file model.File, s model.Cause) ackRun {
+	return ackRun{msgs: acks(contentScan, file, []model.Cause{s}), file: file}
 }
 
 const ackXLSXNS = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
@@ -243,7 +243,7 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 		return extractAcks(t, writeAckFile(t, "two.pdf", testkit.PDF("one", "two")), limits)
 	},
 	"file-pool": func(t *testing.T) ackRun {
-		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPool, Limit: 1000})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, model.Cause{Reason: model.ReasonPool, Limit: 1000})
 	},
 	"file-pdf-unparsable": func(t *testing.T) ackRun {
 		return extractAcks(t, writeAckFile(t, "bad.pdf", []byte("%PDF-1.4\nthis is not a pdf body\n")), ackLimits)
@@ -254,13 +254,13 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 	// No fixture fails the PDF engine, times out or crashes a worker from
 	// this package: the skips the extraction records for them are worded here.
 	"file-pdf-engine": func(t *testing.T) ackRun {
-		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPDFEngine, Transient: true})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, model.Cause{Reason: model.ReasonPDFEngine, Transient: true})
 	},
 	"file-pdf-timeout": func(t *testing.T) ackRun {
-		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPDFTimeout})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, model.Cause{Reason: model.ReasonPDFTimeout})
 	},
 	"file-pdf-crashed": func(t *testing.T) ackRun {
-		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, parsers.Skip{Kind: parsers.SkipPDFCrashed})
+		return typedAcks(model.File{Path: "/data/doc.pdf", Name: "doc.pdf"}, model.Cause{Reason: model.ReasonPDFCrashed})
 	},
 	"file-pdf-truncated": func(t *testing.T) ackRun {
 		limits := ackLimits
@@ -383,13 +383,13 @@ var checkAckProducers = map[string]func(t *testing.T) ackRun{
 
 	// The name checks' notes about an archive's member list.
 	"names-member-count": nameAck("a.zip", func(f model.File) model.Message {
-		return archiveWalkSkipMessage(f, parsers.SkipMemberCount, ackLimits)
+		return archiveWalkSkipMessage(f, model.ReasonMemberCount, ackLimits)
 	}),
 	"names-member-count-tar-gz": nameAck("a.tar.gz", func(f model.File) model.Message {
-		return archiveWalkSkipMessage(f, parsers.SkipMemberCount, ackLimits)
+		return archiveWalkSkipMessage(f, model.ReasonMemberCount, ackLimits)
 	}),
 	"names-unpack-limit": nameAck("a.tar.gz", func(f model.File) model.Message {
-		return archiveWalkSkipMessage(f, parsers.SkipUnpackLimit, ackLimits)
+		return archiveWalkSkipMessage(f, model.ReasonUnpackLimit, ackLimits)
 	}),
 	"totals-zip":          nameAck("a.zip", func(f model.File) model.Message { return archiveTotalSkip(f, "zip", "maxSizeZip", 1000, true) }),
 	"totals-zip-no-names": nameAck("a.zip", func(f model.File) model.Message { return archiveTotalSkip(f, "zip", "maxSizeZip", 1000, false) }),
@@ -506,9 +506,9 @@ func TestAckTextWordsEveryKind(t *testing.T) {
 		t.Fatal("no kinds")
 	}
 	for _, l := range skipLevels {
-		fallback := ackText(contentScan, parsers.Skip{Level: l})
+		fallback := ackText(contentScan, model.Cause{Level: l})
 		for _, k := range kinds {
-			if got := ackText(contentScan, parsers.Skip{Kind: k, Level: l}); got == fallback {
+			if got := ackText(contentScan, model.Cause{Reason: k, Level: l}); got == fallback {
 				t.Errorf("%v at %v has no sentence of its own", k, l)
 			}
 		}
@@ -541,7 +541,7 @@ func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
 		t.Errorf("the member acknowledgement points back as %q, the finding as %q; want both %q", ack.ArchiveName, finding.ArchiveName, "Survey archive")
 	}
 
-	got := acks(contentScan, archive, []parsers.Skip{{Kind: parsers.SkipCorrupt, Level: parsers.SkipArchive}})
+	got := acks(contentScan, archive, []model.Cause{{Reason: model.ReasonCorrupt, Level: model.CauseArchive}})
 	if len(got) != 1 || got[0].Source != model.Source(archive) {
 		t.Errorf("the archive acknowledgement must be on the archive File itself, got %+v", got)
 	}
@@ -565,7 +565,7 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 
 	// The shared walk, ended by hand as the keyword check ends it: whole, and
 	// stopped by a copy that could not be written after the binary member.
-	binary := []parsers.Skip{{Kind: parsers.SkipBinary, Level: parsers.SkipMember, Member: "raw/blob.bin"}}
+	binary := []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "raw/blob.bin"}}
 	for _, stopped := range []bool{false, true} {
 		var rec stagedFile
 		a := testRun(t, newSpool(0, nil)).newArchiveStage(&rec)
@@ -582,7 +582,7 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 // TestZipDirectoryNote: a zip listing refused for the size of its central
 // directory says so, with the bound.
 func TestZipDirectoryNote(t *testing.T) {
-	m := archiveWalkSkipMessage(model.File{Name: "big.zip"}, parsers.SkipZipDirectory, config.Limits{})
+	m := archiveWalkSkipMessage(model.File{Name: "big.zip"}, model.ReasonZipDirectory, config.Limits{})
 	if want := "Skipped name checks of archive members: the zip's central directory exceeds the maximum of 67108864 bytes (64 MiB)."; m.Content != want {
 		t.Errorf("%q, want %q", m.Content, want)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -103,10 +104,10 @@ func TestPDFMemberSizeLimitIsInclusive(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		limit int64
-		want  []Skip
+		want  []model.Cause
 	}{
 		{"at the limit", int64(len(pdf)), nil},
-		{"one byte over", int64(len(pdf)) - 1, []Skip{{Kind: SkipPDFTooLarge, Level: SkipMember, Member: "doc.pdf", Size: int64(len(pdf)), Limit: int64(len(pdf)) - 1}}},
+		{"one byte over", int64(len(pdf)) - 1, []model.Cause{{Reason: model.ReasonPDFTooLarge, Level: model.CauseMember, Member: "doc.pdf", Size: int64(len(pdf)), Limit: int64(len(pdf)) - 1}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			limits := testMemberLimits
@@ -185,7 +186,7 @@ func TestPDFMemberWallClockBudgetBreaker(t *testing.T) {
 
 	msgs := u.skips
 	require.Len(t, msgs, 1, "exactly one archive-level ack, then silence")
-	assert.Equal(t, SkipPDFTime, msgs[0].Kind, "budget ack is archive-level")
+	assert.Equal(t, model.ReasonPDFTime, msgs[0].Reason, "budget ack is archive-level")
 	assert.False(t, msgs[0].Transient, "an exhausted PDF time budget is cached like any other cap")
 }
 
@@ -204,7 +205,7 @@ func TestPDFMemberImageOnlyNotYielded(t *testing.T) {
 	// the same report as a scanned-and-clean document.
 	msgs := u.skips
 	assert.Len(t, msgs, 1)
-	assert.Equal(t, SkipPDFNoText, msgs[0].Kind)
+	assert.Equal(t, model.ReasonPDFNoText, msgs[0].Reason)
 }
 
 func TestContentRoutedPDFMemberScanned(t *testing.T) {
@@ -251,7 +252,7 @@ func TestContentRoutedNonPDFSkippedAsBinary(t *testing.T) {
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
 	got := drainMembers(u)
 	assert.NotContains(t, got, "blob.bin")
-	assert.Equal(t, []Skip{{Kind: SkipBinary, Level: SkipMember, Member: "blob.bin", Size: int64(len(junk))}}, u.skips,
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "blob.bin", Size: int64(len(junk))}}, u.skips,
 		"a content-routed non-PDF is a binary member, not a PDF that failed")
 }
 
@@ -264,7 +265,7 @@ func TestPDFMemberMisnamedBinarySkippedAsBinary(t *testing.T) {
 	got := drainMembers(u)
 	assert.NotContains(t, got, "fake.pdf")
 	assert.Contains(t, got, "readme.txt")
-	assert.Equal(t, []Skip{{Kind: SkipBinary, Level: SkipMember, Member: "fake.pdf", Size: int64(len(junk))}}, u.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "fake.pdf", Size: int64(len(junk))}}, u.skips)
 }
 
 func TestPDFMemberMisnamedTextBuffered(t *testing.T) {
@@ -290,13 +291,13 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 
 	msgs := u.skips
 	assert.Len(t, msgs, 1)
-	assert.Equal(t, SkipPDFTruncated, msgs[0].Kind)
+	assert.Equal(t, model.ReasonPDFTruncated, msgs[0].Reason)
 
 	// No room for the text: the walk stops, with no note on text never scanned.
 	limits.MaxUnpackedSize = 1 << 20
 	u = newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
 	assert.Empty(t, drainMembers(u))
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 1 << 20}}, u.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 1 << 20}}, u.skips)
 }
 
 // TestPDFMemberCountsTowardUnpackLimit: a PDF member counts its own
@@ -313,7 +314,7 @@ func TestPDFMemberCountsTowardUnpackLimit(t *testing.T) {
 	got := drainMembers(u)
 	assert.Contains(t, got, "doc.pdf")
 	assert.NotContains(t, got, "big.txt", "the PDF's bytes must shrink what is left")
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: limits.MaxUnpackedSize}}, u.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, u.skips)
 }
 
 // TestZeroPDFArchiveKeepsRuntimeLazy re-executes itself in a child process that has never
@@ -360,13 +361,13 @@ func TestBinaryMembersSkippedAsBinary(t *testing.T) {
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
 	assert.Equal(t, []string{"notes.txt"}, memberNames(u.drain(nil)))
 	sizes := map[string]int{"routed": len(pdfJunk), "paper.docx": len(paper)}
-	var want []Skip
+	var want []model.Cause
 	for _, name := range []string{"a.bin", "fake.docx", "paper.docx", "fake.pdf", "routed"} {
 		size, ok := sizes[name]
 		if !ok {
 			size = len(junk)
 		}
-		want = append(want, Skip{Kind: SkipBinary, Level: SkipMember, Member: name, Size: int64(size)})
+		want = append(want, model.Cause{Reason: model.ReasonBinary, Level: model.CauseMember, Member: name, Size: int64(size)})
 	}
 	assert.Equal(t, want, u.skips)
 }

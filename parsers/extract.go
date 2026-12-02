@@ -17,9 +17,9 @@ import (
 )
 
 // ExtractText returns a top-level xlsx/docx/PDF's text, held in pool until the caller releases
-// held, and SkipFile skips for what it missed; ok false: no such container, scan it as a file.
+// held, and CauseFile skips for what it missed; ok false: no such container, scan it as a file.
 // OOXML sees ctx only while waiting on the pool; cancelled, ok comes without text or skips.
-func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
+func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
 	if kind := ooxmlKind(file.Name); kind != "" {
 		// Library, text and its lowercase copy each take up to the declared size.
 		ol := ooxmlLimits{MaxDeclared: limits.ContainerBudget() / 3}
@@ -34,11 +34,11 @@ func ExtractText(ctx context.Context, logger *model.Logger, file model.File, lim
 }
 
 // ReserveFile reserves n bytes of pool for one read. ok false: do not read;
-// skips holds the SkipPool note, or nothing when ctx was cancelled.
-func ReserveFile(ctx context.Context, pool *MemoryPool, n int64) (held Reservation, skips []Skip, ok bool) {
+// skips holds the ReasonPool note, or nothing when ctx was cancelled.
+func ReserveFile(ctx context.Context, pool *MemoryPool, n int64) (held Reservation, skips []model.Cause, ok bool) {
 	held, err := pool.Reserve(ctx, n)
 	if errors.Is(err, errExceedsPool) {
-		return held, []Skip{{Kind: SkipPool, Limit: pool.Capacity()}}, false
+		return held, []model.Cause{{Reason: model.ReasonPool, Limit: pool.Capacity()}}, false
 	}
 	return held, nil, err == nil
 }
@@ -52,67 +52,67 @@ func ExtractsText(name string) bool {
 
 // ooxmlSkip is the skip an xlsx/docx read that failed with err gets, top-level
 // file and archive member alike.
-func ooxmlSkip(err error, limits ooxmlLimits) Skip {
+func ooxmlSkip(err error, limits ooxmlLimits) model.Cause {
 	switch {
 	case errors.Is(err, errOOXMLDeclaredSize):
-		return Skip{Kind: SkipOOXMLDeclared, Limit: limits.MaxDeclared}
+		return model.Cause{Reason: model.ReasonOOXMLDeclared, Limit: limits.MaxDeclared}
 	case IsTransientReadError(err):
-		return Skip{Kind: SkipUnreadable, Transient: true}
+		return model.Cause{Reason: model.ReasonUnreadable, Transient: true}
 	}
-	return Skip{Kind: SkipOOXMLUnparsable}
+	return model.Cause{Reason: model.ReasonOOXMLUnparsable}
 }
 
 // incompleteSkip is the kind of an xlsx/docx container that read only in part.
-func incompleteSkip(kind string) SkipKind {
+func incompleteSkip(kind string) model.Reason {
 	if kind == "xlsx" {
-		return SkipWorkbookIncomplete
+		return model.ReasonWorkbookIncomplete
 	}
-	return SkipDocumentIncomplete
+	return model.ReasonDocumentIncomplete
 }
 
 // pdfSkip is the skip a PDF extraction that failed with err gets, top-level
 // file and archive member alike. ok is false for a cancelled scan.
-func pdfSkip(err error, limits pdfLimits) (s Skip, ok bool) {
+func pdfSkip(err error, limits pdfLimits) (s model.Cause, ok bool) {
 	switch {
 	case errors.Is(err, errPDFTooLarge):
-		return Skip{Kind: SkipPDFTooLarge, Limit: limits.MaxFileBytes}, true
+		return model.Cause{Reason: model.ReasonPDFTooLarge, Limit: limits.MaxFileBytes}, true
 	case errors.Is(err, errPDFTooManyPages):
-		return Skip{Kind: SkipPDFPages, Limit: int64(limits.MaxPages)}, true
+		return model.Cause{Reason: model.ReasonPDFPages, Limit: int64(limits.MaxPages)}, true
 	case errors.Is(err, errPDFRuntime):
-		return Skip{Kind: SkipPDFEngine, Transient: true}, true
+		return model.Cause{Reason: model.ReasonPDFEngine, Transient: true}, true
 	case errors.Is(err, errPDFTimeout):
-		return Skip{Kind: SkipPDFTimeout}, true
+		return model.Cause{Reason: model.ReasonPDFTimeout}, true
 	case errors.Is(err, errPDFWorkerCrashed):
-		return Skip{Kind: SkipPDFCrashed}, true
+		return model.Cause{Reason: model.ReasonPDFCrashed}, true
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		return Skip{}, false
+		return model.Cause{}, false
 	}
-	return Skip{Kind: SkipPDFUnparsable}, true
+	return model.Cause{Reason: model.ReasonPDFUnparsable}, true
 }
 
 // pdfTextSkip is the skip a PDF that extracted without error gets: n is the
 // length of its text, and ok is false when it read in full.
-func pdfTextSkip(n int, truncated bool, limits pdfLimits) (s Skip, ok bool) {
+func pdfTextSkip(n int, truncated bool, limits pdfLimits) (s model.Cause, ok bool) {
 	switch {
 	case n == 0:
 		// Scanned/image-only PDF: the highest-risk shape (secrets live in
 		// the image), so it must not read as "scanned and clean".
-		return Skip{Kind: SkipPDFNoText}, true
+		return model.Cause{Reason: model.ReasonPDFNoText}, true
 	case truncated:
-		return Skip{Kind: SkipPDFTruncated, Limit: int64(limits.MaxPages), Limit2: limits.MaxTextBytes}, true
+		return model.Cause{Reason: model.ReasonPDFTruncated, Limit: int64(limits.MaxPages), Limit2: limits.MaxTextBytes}, true
 	}
-	return Skip{}, false
+	return model.Cause{}, false
 }
 
 // extractOOXMLFile reads a top-level xlsx/docx; ok = false: not a zip at all.
 // Once the index is read it reserves 3x the declared size of the parts it reads.
-func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File, limits ooxmlLimits, kind string, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
-	failed := func(err error) ([][]byte, Reservation, []Skip, bool) {
+func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File, limits ooxmlLimits, kind string, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
+	failed := func(err error) ([][]byte, Reservation, []model.Cause, bool) {
 		s := ooxmlSkip(err, limits)
-		if s.Kind != SkipOOXMLDeclared {
+		if s.Reason != model.ReasonOOXMLDeclared {
 			logger.FileWarningOf(file, "Error reading %s file '%s': %v", kind, file.Path, err)
 		}
-		return nil, Reservation{}, []Skip{s}, true
+		return nil, Reservation{}, []model.Cause{s}, true
 	}
 	f, err := os.Open(file.Path)
 	if err != nil {
@@ -141,11 +141,11 @@ func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File
 		return failed(err)
 	}
 	if incomplete {
-		skips = append(skips, Skip{Kind: incompleteSkip(kind)})
+		skips = append(skips, model.Cause{Reason: incompleteSkip(kind)})
 	}
 	if truncated {
 		// Partial content WAS scanned - walk-cap wording, not "Skipped".
-		skips = append(skips, Skip{Kind: SkipTextTruncated, Limit: limits.MaxText})
+		skips = append(skips, model.Cause{Reason: model.ReasonTextTruncated, Limit: limits.MaxText})
 	}
 	return content, Reservation{}, skips, true
 }
@@ -181,7 +181,7 @@ func totalTextLen(pages [][]byte) int {
 // extractPDFFile reads a top-level PDF. ok = false means the bytes carry no PDF
 // magic (PDFium accepts "%PDF" at any offset up to 1024 - a prefix-only check
 // would be a one-byte-prepend evasion vector).
-func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
+func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
 	// The effective PDF extraction bounds: the page knob, the text cap
 	// the pool reservation assumes, and the internal wall-time backstop.
 	limits := pdfLimits{
@@ -190,9 +190,9 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		MaxTextBytes: al.PDFTextCap(),
 		Timeout:      defaultPDFTimeout,
 	}
-	readAck := func(err error) []Skip {
+	readAck := func(err error) []model.Cause {
 		logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
-		return []Skip{{Kind: SkipUnreadable, Transient: IsTransientReadError(err)}}
+		return []model.Cause{{Reason: model.ReasonUnreadable, Transient: IsTransientReadError(err)}}
 	}
 
 	f, err := os.Open(file.Path)
@@ -226,7 +226,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	// Gate on size before reading the body at all: an over-limit PDF costs
 	// one stat, not a full read.
 	if st.Size() > limits.MaxFileBytes {
-		return nil, Reservation{}, []Skip{{Kind: SkipPDFTooLarge, Limit: limits.MaxFileBytes}}, true
+		return nil, Reservation{}, []model.Cause{{Reason: model.ReasonPDFTooLarge, Limit: limits.MaxFileBytes}}, true
 	}
 	r, poolSkips, reserved := ReserveFile(ctx, pool, al.PDFNeed(st.Size()))
 	if !reserved {
@@ -252,20 +252,20 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		if !ok {
 			return nil, Reservation{}, nil, true
 		}
-		switch s.Kind {
-		case SkipPDFEngine:
+		switch s.Reason {
+		case model.ReasonPDFEngine:
 			logger.FileWarningOf(file, "PDF engine unavailable: %v", err)
-		case SkipPDFUnparsable:
+		case model.ReasonPDFUnparsable:
 			logger.FileWarningOf(file, "Error reading PDF '%s': %v", file.Path, err)
 		}
-		return nil, Reservation{}, []Skip{s}, true
+		return nil, Reservation{}, []model.Cause{s}, true
 	}
 	textLen := totalTextLen(pages)
 	if s, ok := pdfTextSkip(textLen, truncated, limits); ok {
 		if textLen == 0 {
-			return nil, Reservation{}, []Skip{s}, true
+			return nil, Reservation{}, []model.Cause{s}, true
 		}
-		return pages, Reservation{}, []Skip{s}, true
+		return pages, Reservation{}, []model.Cause{s}, true
 	}
 	return pages, Reservation{}, nil, true
 }

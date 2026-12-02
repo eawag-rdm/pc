@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -386,6 +387,6 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
 	skips := nfi.skips
 	if assert.Len(t, skips, 1) {
-		assert.Equal(t, SkipOOXMLUnparsable, skips[0].Kind)
+		assert.Equal(t, model.ReasonOOXMLUnparsable, skips[0].Reason)
 	}
 }

@@ -35,7 +35,7 @@ type stagedItem struct {
 type stagedFile struct {
 	wants    []bool // the secrets rules that read it: a rule reads no other's record
 	items    []stagedItem
-	skips    []parsers.Skip
+	skips    []model.Cause
 	tooLarge []tooLarge // the copies not written for their size, in walk order
 	lost     bool       // the spool's failure left it, or part of it, unscanned
 	done     bool       // its walk or extraction finished, uncancelled; an unfinished record is not used
@@ -114,7 +114,7 @@ func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stage
 // stageText records the text the keyword check extracted from f under batch,
 // writing it to the spool when the extraction is the secrets side's - same
 // limits - and some secrets rule reads f.
-func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []parsers.Skip) {
+func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []model.Cause) {
 	s.extractions.Add(1)
 	st := s.stage
 	if batch.limits != st.limits {
@@ -135,7 +135,7 @@ func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, tex
 
 // writeText stages the text extracted from the top-level file f in rec, for the
 // secrets rules rec.wants names.
-func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, skips []parsers.Skip) {
+func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, skips []model.Cause) {
 	switch {
 	case s.spool.failed():
 		rec.lost = true
@@ -240,7 +240,7 @@ func (a *archiveStage) add(ctx context.Context, m parsers.Member) {
 
 // end records the walk's skips, without a binary member's. The record counts as
 // finished only when the caller had not cancelled.
-func (a *archiveStage) end(ctx context.Context, skips []parsers.Skip) {
+func (a *archiveStage) end(ctx context.Context, skips []model.Cause) {
 	if a == nil {
 		return
 	}
@@ -255,8 +255,8 @@ func (a *archiveStage) end(ctx context.Context, skips []parsers.Skip) {
 	}
 	if len(a.rec.tooLarge) > 0 {
 		// Their notes speak of a scan that never happened.
-		a.rec.skips = slices.DeleteFunc(slices.Clone(a.rec.skips), func(s parsers.Skip) bool {
-			return s.Level == parsers.SkipMember && slices.ContainsFunc(a.rec.tooLarge, func(t tooLarge) bool { return t.member == s.Member })
+		a.rec.skips = slices.DeleteFunc(slices.Clone(a.rec.skips), func(s model.Cause) bool {
+			return s.Level == model.CauseMember && slices.ContainsFunc(a.rec.tooLarge, func(t tooLarge) bool { return t.member == s.Member })
 		})
 	}
 	a.rec.done = ctx.Err() == nil

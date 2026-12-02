@@ -23,7 +23,7 @@ const (
 
 // acks words what the parsers could not read in full of src - a top-level file,
 // or an archive and its members - as acknowledgements of the named scan.
-func acks(noun string, src model.File, skips []parsers.Skip) []model.Message {
+func acks(noun string, src model.File, skips []model.Cause) []model.Message {
 	if len(skips) == 0 {
 		return nil
 	}
@@ -33,7 +33,7 @@ func acks(noun string, src model.File, skips []parsers.Skip) []model.Message {
 		// to it as a finding's member does: by its display name. A member
 		// without a name has nothing to be named by, so it stays on src.
 		subject := src
-		if s.Level == parsers.SkipMember && s.Member != "" {
+		if s.Level == model.CauseMember && s.Member != "" {
 			subject = model.NewMember(src, s.Member, s.Size)
 		}
 		m := model.Skip(subject, ackText(noun, s))
@@ -45,10 +45,10 @@ func acks(noun string, src model.File, skips []parsers.Skip) []model.Message {
 
 // ackText words one skip. A sentence is "Skipped", "Stopped" or "...
 // incomplete" as the scan did not run, ran in part, or read all but some parts.
-func ackText(noun string, s parsers.Skip) string {
+func ackText(noun string, s model.Cause) string {
 	what := s.Level.String() // file, archive or member
 	of := what
-	if s.Level == parsers.SkipMember {
+	if s.Level == model.CauseMember {
 		of = "archive member"
 	}
 	skipped := func(tail string) string { return "Skipped " + noun + " of " + of + ": " + tail }
@@ -56,62 +56,62 @@ func ackText(noun string, s parsers.Skip) string {
 	incomplete := func(part string) string {
 		return strings.ToUpper(noun[:1]) + noun[1:] + " of " + of + " incomplete: parts of the " + part + " could not be read; scanned the rest."
 	}
-	switch s.Kind {
-	case parsers.SkipUnreadable:
+	switch s.Reason {
+	case model.ReasonUnreadable:
 		return skipped(what + " could not be read.")
-	case parsers.SkipBinary:
+	case model.ReasonBinary:
 		return skipped(what + " is binary.")
-	case parsers.SkipCorrupt:
+	case model.ReasonCorrupt:
 		return skipped("archive is corrupt or not a valid archive.")
-	case parsers.SkipDamaged:
+	case model.ReasonDamaged:
 		return stopped("archive is corrupt or truncated; scanned only the members before the damage.")
-	case parsers.SkipUnpackLimit:
+	case model.ReasonUnpackLimit:
 		return stopped(unpackLimit(s.Limit) + "; the remaining members were not scanned.")
-	case parsers.SkipMemberCount:
+	case model.ReasonMemberCount:
 		// The maximum, not the count: for the tar family the exact total is
 		// unknowable without decompressing the whole stream.
 		return skipped(fmt.Sprintf("scannable member count exceeds maximum (%d).", s.Limit))
-	case parsers.SkipZipDirectory:
+	case model.ReasonZipDirectory:
 		// Only the name listing records it today; archiveWalkSkipMessage words it there.
 		return skipped(fmt.Sprintf("the zip's central directory exceeds the maximum of %d bytes (64 MiB).", parsers.MaxZipDirectory))
-	case parsers.SkipPDFTime:
+	case model.ReasonPDFTime:
 		return fmt.Sprintf("Stopped PDF extraction for archive: cumulative PDF extraction time exceeds %s; remaining PDF members not scanned.", parsers.MaxArchivePDFTime)
-	case parsers.SkipPDFEngine:
-		if s.Level == parsers.SkipArchive {
+	case model.ReasonPDFEngine:
+		if s.Level == model.CauseArchive {
 			return "Stopped PDF extraction for archive: PDF engine unavailable; PDF members not scanned."
 		}
 		return skipped("PDF engine unavailable.")
-	case parsers.SkipSize:
+	case model.ReasonSize:
 		return skipped(fmt.Sprintf("larger than maxFileSize (%d bytes).", s.Limit))
-	case parsers.SkipOverrun:
+	case model.ReasonOverrun:
 		return skipped(fmt.Sprintf("content exceeds declared size (%d bytes).", s.Size))
-	case parsers.SkipNameless:
+	case model.ReasonNameless:
 		return skipped("member has no name.")
-	case parsers.SkipOOXMLDeclared:
+	case model.ReasonOOXMLDeclared:
 		return skipped(fmt.Sprintf("container declares more data than allowed (%d bytes, from maxMemory).", s.Limit))
-	case parsers.SkipOOXMLUnparsable:
+	case model.ReasonOOXMLUnparsable:
 		return skipped("container could not be parsed.")
-	case parsers.SkipWorkbookIncomplete:
+	case model.ReasonWorkbookIncomplete:
 		return incomplete("workbook")
-	case parsers.SkipDocumentIncomplete:
+	case model.ReasonDocumentIncomplete:
 		return incomplete("document")
-	case parsers.SkipTextTruncated:
+	case model.ReasonTextTruncated:
 		return stopped(fmt.Sprintf("extracted text exceeds %d bytes; scanned the first part only.", s.Limit))
-	case parsers.SkipPDFTooLarge:
+	case model.ReasonPDFTooLarge:
 		return skipped(fmt.Sprintf("PDF exceeds the maximum PDF size (%d bytes).", s.Limit))
-	case parsers.SkipPDFPages:
+	case model.ReasonPDFPages:
 		return skipped(fmt.Sprintf("PDF exceeds the maximum page count (%d).", s.Limit))
-	case parsers.SkipPDFTimeout:
+	case model.ReasonPDFTimeout:
 		return skipped("PDF extraction timed out.")
-	case parsers.SkipPDFCrashed:
+	case model.ReasonPDFCrashed:
 		return skipped("PDF worker crashed on the document.")
-	case parsers.SkipPDFUnparsable:
+	case model.ReasonPDFUnparsable:
 		return skipped("PDF could not be parsed.")
-	case parsers.SkipPDFNoText:
+	case model.ReasonPDFNoText:
 		return skipped("PDF contains no extractable text.")
-	case parsers.SkipPool:
+	case model.ReasonPool:
 		return skipped(fmt.Sprintf("it needs more memory than the memory pool allows (%d bytes, from maxMemory).", s.Limit))
-	case parsers.SkipPDFTruncated:
+	case model.ReasonPDFTruncated:
 		return stopped(fmt.Sprintf("PDF exceeds %d pages or %d extracted bytes; scanned the first part only.", s.Limit, s.Limit2))
 	}
 	return skipped("not read.")
@@ -150,12 +150,12 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 
 // archiveWalkSkipMessage acknowledges an archive whose member names were not
 // checked because the listing hit the bound that stop names.
-func archiveWalkSkipMessage(archiveFile model.File, stop parsers.SkipKind, lim config.Limits) model.Message {
+func archiveWalkSkipMessage(archiveFile model.File, stop model.Reason, lim config.Limits) model.Message {
 	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", lim.MaxArchiveMemberCount)
 	switch stop {
-	case parsers.SkipUnpackLimit:
+	case model.ReasonUnpackLimit:
 		reason = "Skipped name checks of archive members: " + unpackLimit(lim.MaxUnpackedSize) + "."
-	case parsers.SkipZipDirectory:
+	case model.ReasonZipDirectory:
 		reason = fmt.Sprintf("Skipped name checks of archive members: the zip's central directory exceeds the maximum of %d bytes (64 MiB).", parsers.MaxZipDirectory)
 	}
 	skip := model.Skip(archiveFile, reason)

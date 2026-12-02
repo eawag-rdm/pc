@@ -210,7 +210,7 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 			if err != nil || stop != 0 || len(list) != 3 {
 				t.Errorf("listing: %d members, stop %v, err %v; want 3 and no stop", len(list), stop, err)
 			}
-			if _, stop, _ := ReadArchiveFileList(archive, lim, nil); stop != SkipMemberCount {
+			if _, stop, _ := ReadArchiveFileList(archive, lim, nil); stop != model.ReasonMemberCount {
 				t.Errorf("without a junk test: stop %v, want the member count", stop)
 			}
 			if skips := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: lim, Junk: junk}, func(Member) bool { return true }); len(skips) != 0 {
@@ -259,7 +259,7 @@ func TestJunkMembersDoNotCount7z(t *testing.T) {
 	if list, stop, err := ReadArchiveFileList(archive, lim, junk); err != nil || stop != 0 || len(list) != len(kept) {
 		t.Errorf("with the junk test: %d members, stop %v, err %v; want %d and no stop", len(list), stop, err, len(kept))
 	}
-	if _, stop, _ := ReadArchiveFileList(archive, lim, nil); stop != SkipMemberCount {
+	if _, stop, _ := ReadArchiveFileList(archive, lim, nil); stop != model.ReasonMemberCount {
 		t.Errorf("without a junk test: stop %v, want the member count", stop)
 	}
 }

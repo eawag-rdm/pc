@@ -352,10 +352,10 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits
 
 // dropUnscanned leaves out the member skips about the member failed, and
 // those about binary members.
-func dropUnscanned(skips []parsers.Skip, failed string) []parsers.Skip {
-	kept := make([]parsers.Skip, 0, len(skips))
+func dropUnscanned(skips []model.Cause, failed string) []model.Cause {
+	kept := make([]model.Cause, 0, len(skips))
 	for _, s := range skips {
-		if s.Level == parsers.SkipMember && s.Member == failed || isBinarySkip(s) {
+		if s.Level == model.CauseMember && s.Member == failed || isBinarySkip(s) {
 			continue
 		}
 		kept = append(kept, s)
@@ -365,7 +365,7 @@ func dropUnscanned(skips []parsers.Skip, failed string) []parsers.Skip {
 
 // isBinarySkip reports a binary member's skip, which the secrets scan leaves
 // out (see archiveStage.end).
-func isBinarySkip(s parsers.Skip) bool { return s.Kind == parsers.SkipBinary }
+func isBinarySkip(s model.Cause) bool { return s.Reason == model.ReasonBinary }
 
 // condenseSecretFindings folds the scanner's per-secret findings into one
 // message per file: every rule listed once with its match lines (capped at

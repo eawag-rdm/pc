@@ -32,17 +32,17 @@ const (
 )
 
 // formatAckSkip is a skip as ackSkipsPath holds it, after the id, with size
-// in its column: the Skip's kind and level by name, member, size, limit and
+// in its column: the Cause's kind and level by name, member, size, limit and
 // limit2.
-func formatAckSkip(s Skip, size string) string {
-	return strings.Join([]string{s.Kind.String(), s.Level.String(), s.Member, size,
+func formatAckSkip(s model.Cause, size string) string {
+	return strings.Join([]string{s.Reason.String(), s.Level.String(), s.Member, size,
 		strconv.FormatInt(s.Limit, 10), strconv.FormatInt(s.Limit2, 10)}, "\t")
 }
 
 // ackRun is what one producer hands back: the skips of one walk, and the
 // member's size where it is the length of a compressed fixture.
 type ackRun struct {
-	skips       []Skip
+	skips       []model.Cause
 	fixtureSize int64
 }
 
@@ -155,7 +155,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		// Defense in depth against library bugs: no archive reaches it, so the
 		// recording path is driven directly.
 		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), WalkRequest{Limits: smallLimits})
-		u.skipMember(SkipOverrun, "m.txt", 77, 0)
+		u.skipMember(model.ReasonOverrun, "m.txt", 77, 0)
 		return ackRun{skips: u.skips}
 	},
 	"member-unreadable": func(t *testing.T) ackRun {
@@ -274,7 +274,7 @@ func TestReaderAcksMatchGolden(t *testing.T) {
 				// nothing else to be named by; the typed table pins the level.
 				assert.Empty(t, s.Member)
 			case strings.HasPrefix(want.Subject, "member:"):
-				assert.Equal(t, SkipMember, s.Level)
+				assert.Equal(t, model.CauseMember, s.Level)
 				assert.Equal(t, strings.TrimPrefix(want.Subject, "member:"), s.Member)
 			default:
 				t.Fatalf("subject %q is not one the iterator records", want.Subject)

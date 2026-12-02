@@ -166,7 +166,7 @@ func writePeakTarGzOf(b testing.TB, dir, name string, from, to int) []model.File
 }
 
 // TestTextFileReservesFlat: a top-level text file reserves textFileReserve
-// (one byte less is the SkipPool note); a binary file reserves nothing.
+// (one byte less is the ReasonPool note); a binary file reserves nothing.
 func TestTextFileReservesFlat(t *testing.T) {
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 	b := *batch

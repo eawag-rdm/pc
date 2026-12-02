@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/bodgit/sevenzip"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,7 +72,7 @@ func TestArchiveMemberOpenErrorIsTransient(t *testing.T) {
 			skips := u.skips
 			assert.Len(t, skips, 10)
 			for _, s := range skips {
-				assert.Equal(t, SkipUnreadable, s.Kind, s.Member)
+				assert.Equal(t, model.ReasonUnreadable, s.Reason, s.Member)
 				assert.True(t, s.Transient, s.Member)
 			}
 		})

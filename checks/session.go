@@ -110,7 +110,7 @@ func (p *Plan) newSecretStage() *secretStage {
 // offerText hands the run the text the keyword check extracted from a top-level
 // file under batch - parsers.ExtractText's results - for the secrets scan to
 // reuse.
-func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []parsers.Skip, ok bool) {
+func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []model.Cause, ok bool) {
 	if s == nil || !ok {
 		return
 	}
