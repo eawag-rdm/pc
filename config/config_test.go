@@ -656,11 +656,11 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 	})
 
 	t.Run("all faults in one load", func(t *testing.T) {
-		_, err := loadTOML(t, "[general]\nmaxFileSize = -1\nsummaryIntroText = 5\n[server.smtp]\nport = \"25\"\n[operation.main]\ncollector = 5\n")
+		_, err := loadTOML(t, "rule = 5\n[general]\nmaxFileSize = -1\nsummaryIntroText = 5\n[server.smtp]\nport = \"25\"\n[operation.main]\ncollector = 5\n")
 		if err == nil {
 			t.Fatal("expected a load error")
 		}
-		for _, want := range []string{"maxFileSize", "summaryIntroText", "[server.smtp] port", "[operation.main] collector"} {
+		for _, want := range []string{"maxFileSize", "summaryIntroText", "[server.smtp] port", "[[rule]] must be an array of tables, got int64", "[operation.main] collector"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("aggregated error must name %s: %v", want, err)
 			}

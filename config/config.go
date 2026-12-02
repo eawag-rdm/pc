@@ -213,9 +213,7 @@ func parseConfig(filename string) (*Config, error) {
 	}
 	parseGeneral(raw, c, add)
 	parseServer(raw, c, add)
-	if err := parseRules(raw, c, add); err != nil {
-		return nil, err
-	}
+	parseRules(raw, c, add)
 	add(c.General.Limits().validateMemory(secretsEnabled(c.Rules)))
 	parseCollectors(raw, c, add)
 	parseOperations(raw, c, add)
@@ -342,15 +340,16 @@ func parseServer(raw map[string]interface{}, c *Config, add func(error)) {
 }
 
 // parseRules reads the [[rule]] sections, the primary check-configuration
-// surface; a [[rule]] that is not an array of tables fails the load at once.
-func parseRules(raw map[string]interface{}, c *Config, add func(error)) error {
+// surface; a [[rule]] that is not an array of tables adds an error and no rules.
+func parseRules(raw map[string]interface{}, c *Config, add func(error)) {
 	rulesRaw, present := raw["rule"]
 	if !present {
-		return nil
+		return
 	}
 	ruleTables, ok := rulesRaw.([]map[string]interface{})
 	if !ok {
-		return fmt.Errorf("[[rule]] must be an array of tables, got %T", rulesRaw)
+		add(fmt.Errorf("[[rule]] must be an array of tables, got %T", rulesRaw))
+		return
 	}
 	c.Rules = make([]RuleSpec, 0, len(ruleTables))
 	for i, table := range ruleTables {
@@ -361,7 +360,6 @@ func parseRules(raw map[string]interface{}, c *Config, add func(error)) error {
 		}
 		c.Rules = append(c.Rules, spec)
 	}
-	return nil
 }
 
 // parseCollectors reads collectors in key order: joined errors keep a stable order.
