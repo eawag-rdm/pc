@@ -12,12 +12,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
@@ -26,11 +28,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// archiveAt is the archive File a walk test walks: a path and a name.
-func archiveAt(path, name string) model.File {
-	return model.File{Path: path, Name: name}
-}
 
 // walkAll walks an archive to its end and returns the members it handed over,
 // in walk order, and its skips.
@@ -57,12 +54,6 @@ func memberNames(members []Member) []string {
 		names[i] = m.Name
 	}
 	return names
-}
-
-// testLimits is the generous limit set most walk tests run under, with the
-// member size limit the test varies.
-func testLimits(maxMemberSize int64) config.Limits {
-	return config.Limits{MaxFileSize: maxMemberSize, MaxUnpackedSize: 100 * 1024 * 1024, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}
 }
 
 func TestIterareEmpty(t *testing.T) {
@@ -1484,4 +1475,614 @@ func lzma2Archive(t *testing.T) string {
 	body := append([]byte{0x01, byte((len(sevenZipText) - 1) >> 8), byte(len(sevenZipText) - 1)}, sevenZipText...)
 	body = append(body, 0x00)
 	return writeSevenZip(t, body, sevenZipHeader(uint64(len(body)), sevenZipLZMA2, []byte{0}, uint64(len(sevenZipText))))
+}
+
+// drainMembers walks u to its end and returns the yielded member names keyed
+// to their content.
+func drainMembers(u *walker) map[string][]byte {
+	got := map[string][]byte{}
+	for _, m := range u.drain(nil) {
+		got[m.Name] = m.Content
+	}
+	return got
+}
+
+func TestPDFMemberExtractedInZip(t *testing.T) {
+	pdf := testkit.PDF("clean cover", "archived secret token here")
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"docs/report.pdf", string(pdf)},
+		{"readme.txt", "plain text\n"}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	got := drainMembers(u)
+	assert.Contains(t, got, "docs/report.pdf")
+	assert.Contains(t, string(got["docs/report.pdf"]), "archived secret token")
+	assert.Contains(t, got, "readme.txt")
+	assert.Empty(t, u.skips)
+	// Each member counts its bytes, and the PDF also the text extracted from it.
+	assert.Equal(t, int64(len(pdf)+len(got["docs/report.pdf"])+len("plain text\n")), u.unpacked.used)
+}
+
+// TestPDFMemberSizeLimitIsInclusive pins MaxPDFFileSize as the largest PDF
+// member read: one exactly at it is extracted, one byte over it is skipped.
+func TestPDFMemberSizeLimitIsInclusive(t *testing.T) {
+	pdf := testkit.PDF("archived secret token here")
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"doc.pdf", string(pdf)}}...)
+	for _, tc := range []struct {
+		name  string
+		limit int64
+		want  []model.Cause
+	}{
+		{"at the limit", int64(len(pdf)), nil},
+		{"one byte over", int64(len(pdf)) - 1, []model.Cause{{Reason: model.ReasonPDFTooLarge, Level: model.CauseMember, Member: "doc.pdf", Size: int64(len(pdf)), Limit: int64(len(pdf)) - 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := testMemberLimits
+			limits.MaxPDFFileSize = tc.limit
+			u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
+			_, read := drainMembers(u)["doc.pdf"]
+			if read != (tc.want == nil) {
+				t.Errorf("doc.pdf read = %v at a limit of %d for %d bytes", read, tc.limit, len(pdf))
+			}
+			assert.Equal(t, tc.want, u.skips)
+		})
+	}
+}
+
+func TestPDFMemberCancelledScanStaysSilent(t *testing.T) {
+	// The caller gave up before this archive was walked: the PDF member is neither decompressed
+	// nor extracted, and must not be blamed for it. The walk ends, so the text member behind it
+	// is not yielded either.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(testkit.PDF("archived secret token here"))},
+		{"readme.txt", "plain text\n"}}...)
+	u := newWalker(ctx, nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	assert.Empty(t, drainMembers(u), "a cancelled scan must yield nothing from the PDF member on")
+	assert.Empty(t, u.skips, "an extractable PDF member skipped for cancellation adds no ack")
+}
+
+func TestPDFMemberCancelledZipWalkStops(t *testing.T) {
+	// The index loop has to leave when the member handler ended the walk, or
+	// it opens, decompresses, counts and yields the member behind it for
+	// nobody.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	pdf := testkit.PDF("archived secret token here")
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(pdf)},
+		{"readme.txt", "plain text\n"}}...)
+
+	u := newWalker(ctx, nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	assert.Empty(t, drainMembers(u), "the member behind the cancellation point must not be yielded")
+	assert.Equal(t, int64(len(pdf)), u.unpacked.used, "nor counted toward the unpack limit")
+}
+
+func TestPDFMemberCancelledTarGzWalkStops(t *testing.T) {
+	// Same cancellation, streamed shape: the tar walk decompresses member by
+	// member, so the loop has to leave on the ended iteration instead of
+	// pulling the next member's body through the gzip reader for nobody.
+	path := filepath.Join(t.TempDir(), "cancelled.tar.gz")
+	testkit.WriteTarGz(t, path, []testkit.Member{
+		{"a.txt", "plain text\n"},
+		{"doc.pdf", string(testkit.PDF("archived secret token here"))},
+		{"big.txt", strings.Repeat("t", 1024*1024)}}...)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	u := newWalker(ctx, nil, archiveAt(path, "cancelled.tar.gz"), WalkRequest{Limits: testMemberLimits})
+	got := drainMembers(u)
+	assert.Len(t, got, 1, "the member behind the cancellation point must not be yielded")
+	assert.Contains(t, got, "a.txt", "the member before the cancellation point stays scanned")
+	assert.Less(t, u.unpacked.used, int64(64*1024), "nor decompressed")
+	assert.Empty(t, u.skips, "an extractable PDF member skipped for cancellation adds no ack")
+}
+
+func TestPDFMemberWallClockBudgetBreaker(t *testing.T) {
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"a.pdf", string(testkit.PDF("first pdf"))},
+		{"keep.txt", "still scanned\n"},
+		{"b.pdf", string(testkit.PDF("second pdf"))}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	u.pdfTime = config.ArchivePDFTime // budget already exhausted
+	got := drainMembers(u)
+	assert.NotContains(t, got, "a.pdf")
+	assert.NotContains(t, got, "b.pdf")
+	assert.Contains(t, got, "keep.txt", "non-PDF members must keep scanning")
+
+	msgs := u.skips
+	require.Len(t, msgs, 1, "exactly one archive-level ack, then silence")
+	assert.Equal(t, model.ReasonPDFTime, msgs[0].Reason, "budget ack is archive-level")
+	assert.False(t, msgs[0].Transient, "an exhausted PDF time budget is cached like any other cap")
+}
+
+func TestPDFMemberImageOnlyNotYielded(t *testing.T) {
+	// Three pages, no text: placeholder pages must not merge into a member
+	// of bare newlines.
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"scan.pdf", string(testkit.PDF("", "", ""))},
+		{"readme.txt", "plain text\n"}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	got := drainMembers(u)
+	assert.NotContains(t, got, "scan.pdf")
+	assert.Contains(t, got, "readme.txt")
+
+	// Must be acknowledged, not silently dropped: an unscanned scan is not
+	// the same report as a scanned-and-clean document.
+	msgs := u.skips
+	assert.Len(t, msgs, 1)
+	assert.Equal(t, model.ReasonPDFNoText, msgs[0].Reason)
+}
+
+func TestContentRoutedPDFMemberScanned(t *testing.T) {
+	// The extension is the attacker's to choose: a genuine PDF named
+	// without .pdf must still be extracted, not dropped as binary.
+	pdf := testkit.PDF(strings.Repeat("filler ", 3000), "secret token in a renamed pdf")
+	require.Greater(t, len(pdf), config.TextSniff, "bytes past the sniff must reach the reader")
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"attachment", string(pdf)},
+		{"report.pdf ", string(pdf)}, // trailing space: extractors normalize it away
+	}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	got := drainMembers(u)
+	for _, name := range []string{"attachment", "report.pdf "} {
+		assert.Equal(t, 3000, strings.Count(string(got[name]), "filler"), name)
+		assert.Contains(t, string(got[name]), "secret token", name)
+	}
+}
+
+// TestIteratorExtracted pins what Extracted tells the caller: true for text pc extracted from
+// a PDF or an OOXML container, false for a member's own bytes, misnamed ones included.
+func TestIteratorExtracted(t *testing.T) {
+	pdf := testkit.PDF("text of a pdf")
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", testkit.DOCXPara("text of a docx")})
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(pdf)},
+		{"attachment", string(pdf)},
+		{"notes.pdf", "plain text misnamed pdf\n"},
+		{"magic-late.pdf", strings.Repeat("filler line\n", 200) + "see %PDF-1.4 spec\n" + strings.Repeat("filler line\n", 50)},
+		{"fake.docx", "plain text misnamed docx\n"},
+		{"plain.txt", "plain text\n"},
+		{"real.docx", string(docx)}}...)
+	want := map[string]bool{"doc.pdf": true, "attachment": true, "notes.pdf": false, "magic-late.pdf": false, "fake.docx": false, "plain.txt": false, "real.docx": true}
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	got := map[string]bool{}
+	for _, m := range u.drain(nil) {
+		got[m.Name] = m.Extracted
+	}
+	assert.Equal(t, want, got)
+	assert.Empty(t, u.skips)
+}
+
+func TestContentRoutedNonPDFSkippedAsBinary(t *testing.T) {
+	// Binary member that merely contains the magic bytes: routed, fails to
+	// parse, and is skipped as binary like any other binary member.
+	junk := append(bytes.Repeat([]byte{0x00, 0x13}, 64), []byte("%PDF-1.4 not really")...)
+	junk = append(junk, bytes.Repeat([]byte{0x42, 0x00}, 512)...)
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"blob.bin", string(junk)}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	got := drainMembers(u)
+	assert.NotContains(t, got, "blob.bin")
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "blob.bin", Size: int64(len(junk))}}, u.skips,
+		"a content-routed non-PDF is a binary member, not a PDF that failed")
+}
+
+func TestPDFMemberMisnamedBinarySkippedAsBinary(t *testing.T) {
+	junk := bytes.Repeat([]byte{0x00, 0x13, 0x42, 0x99}, 2048) // no magic, not text
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"fake.pdf", string(junk)},
+		{"readme.txt", "plain text\n"}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	got := drainMembers(u)
+	assert.NotContains(t, got, "fake.pdf")
+	assert.Contains(t, got, "readme.txt")
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "fake.pdf", Size: int64(len(junk))}}, u.skips)
+}
+
+func TestPDFMemberMisnamedTextBuffered(t *testing.T) {
+	text := []byte("plain text with a secret keyword inside\n" + strings.Repeat("filler line\n", 200))
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"notes.pdf", string(text)}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+	got := drainMembers(u)
+	assert.Equal(t, text, got["notes.pdf"], "text member misnamed .pdf must be raw-buffered in full")
+}
+
+func TestPDFMemberTextCapTruncates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
+	pdf := densePDF(t)
+	limits := testMemberLimits
+	limits.MaxPDFPages = 1
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{{"dense.pdf", string(pdf)}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
+	got := drainMembers(u)
+	assert.Contains(t, got, "dense.pdf")
+	assert.Equal(t, config.PDFPageText, len(got["dense.pdf"]), "member text must stop at the cap")
+
+	// No room for the text: the walk stops, with no note on text never scanned.
+	limits.MaxUnpackedSize = int64(len(pdf)) + config.PDFPageText/2
+	u = newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
+	assert.Empty(t, drainMembers(u))
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, u.skips)
+}
+
+// TestPDFMemberCountsTowardUnpackLimit: a PDF member counts its own
+// declared size, so the member behind it may pass the limit.
+func TestPDFMemberCountsTowardUnpackLimit(t *testing.T) {
+	pdf := testkit.PDF("member secret text")
+	bigText := bytes.Repeat([]byte("x"), 64)
+	limits := testMemberLimits
+	limits.MaxUnpackedSize = int64(len(pdf) + 63)
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"doc.pdf", string(pdf)},
+		{"big.txt", string(bigText)}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
+	got := drainMembers(u)
+	assert.Contains(t, got, "doc.pdf")
+	assert.NotContains(t, got, "big.txt", "the PDF's bytes must shrink what is left")
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, u.skips)
+}
+
+// A closed pool fails every job with pdf.ErrRuntime; in a child, so the closed pool dies with it.
+func TestPDFEngineDownIsOneArchiveNote(t *testing.T) {
+	if !testkit.RunInChild(t) {
+		return
+	}
+	doc := string(testkit.PDF("text"))
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "one.zip"), testkit.Member{"a.pdf", doc})
+	require.Contains(t, drainMembers(newWalker(context.Background(), nil, archiveAt(path, "one.zip"), WalkRequest{Limits: testMemberLimits})), "a.pdf")
+	pdf.Close()
+	path = testkit.WriteZip(t, filepath.Join(t.TempDir(), "two.zip"), testkit.Member{"a.pdf", doc}, testkit.Member{"b.pdf", doc})
+	u := newWalker(context.Background(), nil, archiveAt(path, "two.zip"), WalkRequest{Limits: testMemberLimits})
+	assert.Empty(t, drainMembers(u))
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonPDFEngineMembers, Level: model.CauseArchive, Transient: true}}, u.skips)
+}
+
+// TestZeroPDFArchiveKeepsRuntimeLazy re-executes itself in a child process that has never
+// touched a PDF: an in-process check is worthless, since an earlier test may have initialised the pool.
+func TestZeroPDFArchiveKeepsRuntimeLazy(t *testing.T) {
+	if os.Getenv("PC_LAZY_PDF_CHILD") == "1" {
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+			{"readme.txt", "plain text\n"},
+			{"data.csv", "a,b\n1,2\n"}}...)
+		u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
+		got := drainMembers(u)
+		assert.Len(t, got, 2)
+		if pdf.Started() {
+			t.Fatal("PDF-free archive iteration must not initialize the wasm runtime")
+		}
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=TestZeroPDFArchiveKeepsRuntimeLazy", "-test.v")
+	cmd.Env = append(os.Environ(), "PC_LAZY_PDF_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child run failed: %v\n%s", err, out)
+	}
+}
+
+// TestBinaryMembersSkippedAsBinary pins that every member dropped as binary gets the one binary
+// skip, whichever route found it binary, and text members are still yielded.
+func TestBinaryMembersSkippedAsBinary(t *testing.T) {
+	junk := string(bytes.Repeat([]byte{0x00, 0x13, 0x42, 0x99}, 64))
+	pdfJunk := "%PDF-1.4" + junk
+	// A real PDF named as OOXML: its start is printable, so only the PDF
+	// marker keeps it from being read as text.
+	paper := string(testkit.PDF("a paper"))
+	limits := testMemberLimits
+	limits.MaxPDFFileSize = int64(len(pdfJunk)) - 1
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
+		{"a.bin", junk},
+		{"fake.docx", junk},
+		{"paper.docx", paper},
+		{"fake.pdf", junk},
+		{"routed", pdfJunk},
+		{"notes.txt", "plain text\n"}}...)
+	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
+	assert.Equal(t, []string{"notes.txt"}, memberNames(u.drain(nil)))
+	sizes := map[string]int{"routed": len(pdfJunk), "paper.docx": len(paper)}
+	var want []model.Cause
+	for _, name := range []string{"a.bin", "fake.docx", "paper.docx", "fake.pdf", "routed"} {
+		size, ok := sizes[name]
+		if !ok {
+			size = len(junk)
+		}
+		want = append(want, model.Cause{Reason: model.ReasonBinary, Level: model.CauseMember, Member: name, Size: int64(size)})
+	}
+	assert.Equal(t, want, u.skips)
+}
+
+// ackRun is what one producer hands back: the skips of one walk, and the
+// member's size where it is the length of a compressed fixture.
+type ackRun struct {
+	skips       []model.Cause
+	fixtureSize int64
+}
+
+// walkAcks walks the archive at path with the given limits and returns its
+// skips.
+func walkAcks(path, name string, limits config.Limits) ackRun {
+	u := newWalker(context.Background(), nil, archiveAt(path, name), WalkRequest{Limits: limits})
+	drainMembers(u)
+	return ackRun{skips: u.skips}
+}
+
+// walkMember is walkAcks over a zip holding the one member, whose bytes come
+// from a compressor: their length is the member size the skip carries.
+func walkMember(t *testing.T, name string, data []byte, limits config.Limits) ackRun {
+	run := walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{name, string(data)}), "a.zip", limits)
+	run.fixtureSize = int64(len(data))
+	return run
+}
+
+// readerAckProducers produce each acknowledgement the archive iterator builds.
+// Every producer yields exactly one acknowledgement.
+var readerAckProducers = map[string]func(t *testing.T) ackRun{
+	"archive-unreadable": func(t *testing.T) ackRun {
+		return walkAcks(filepath.Join(t.TempDir(), "missing.zip"), "missing.zip", smallLimits)
+	},
+	"archive-corrupt": func(t *testing.T) ackRun {
+		path := filepath.Join(t.TempDir(), "bad.zip")
+		require.NoError(t, os.WriteFile(path, []byte("not a zip archive"), 0o600))
+		return walkAcks(path, "bad.zip", smallLimits)
+	},
+	"archive-damaged": func(t *testing.T) ackRun {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		for _, name := range []string{"a.txt", "b.txt"} {
+			require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: 10, Typeflag: tar.TypeReg}))
+			_, err := tw.Write([]byte("0123456789"))
+			require.NoError(t, err)
+		}
+		require.NoError(t, tw.Close())
+		path := filepath.Join(t.TempDir(), "cut.tar")
+		// The first member whole, the second header cut in half.
+		require.NoError(t, os.WriteFile(path, buf.Bytes()[:1024+256], 0o600))
+		return walkAcks(path, "cut.tar", smallLimits)
+	},
+	// One unpack limit, one sentence, for every archive type.
+	"archive-unpack-limit": func(t *testing.T) ackRun {
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), // over 3000 at d.txt
+			testkit.Member{"a.txt", strings.Repeat("a", 900)},
+			testkit.Member{"b.txt", strings.Repeat("b", 900)},
+			testkit.Member{"c.txt", strings.Repeat("c", 900)},
+			testkit.Member{"d.txt", strings.Repeat("d", 900)},
+		), "a.zip", smallLimits)
+	},
+	"archive-unpack-limit-tar-gz": func(t *testing.T) ackRun {
+		path := filepath.Join(t.TempDir(), "flood.tar.gz")
+		testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", strings.Repeat("x", 13000)}}...) // over 3000
+		return walkAcks(path, "flood.tar.gz", smallLimits)
+	},
+	"archive-member-count": func(t *testing.T) ackRun {
+		var members []testkit.Member
+		for _, n := range []string{"1", "2", "3", "4", "5", "6", "7", "8"} {
+			members = append(members, testkit.Member{n + ".txt", string([]byte("text " + n + "\n"))})
+		}
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), members...), "many.zip", smallLimits)
+	},
+
+	"archive-pdf-time": func(t *testing.T) ackRun {
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))})
+		u := newWalker(context.Background(), nil, archiveAt(path, "pdfs.zip"), WalkRequest{Limits: testMemberLimits})
+		u.pdfTime = config.ArchivePDFTime
+		drainMembers(u)
+		return ackRun{skips: u.skips}
+	},
+
+	"member-pool": func(t *testing.T) ackRun {
+		// A text member held whole needs 4 x 900 bytes.
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"big.txt", strings.Repeat("x", 900)})
+		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: smallLimits, Pool: NewMemoryPool(3599)})
+		drainMembers(u)
+		return ackRun{skips: u.skips}
+	},
+	"member-size": func(t *testing.T) ackRun {
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"dir/big.txt", strings.Repeat("x", 1500)}), "a.zip", smallLimits)
+	},
+	"member-binary": func(t *testing.T) ackRun {
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"),
+			testkit.Member{"raw/blob.bin", "\x00\x01\x02\x00\xff\xfe"}), "a.zip", smallLimits)
+	},
+	"member-nameless": func(t *testing.T) ackRun {
+		return walkAcks(namelessArchive(t, ".zip"), "nameless.zip", smallLimits)
+	},
+	"member-overrun": func(t *testing.T) ackRun {
+		// Defense in depth against library bugs: no archive reaches it, so the
+		// recording path is driven directly.
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), WalkRequest{Limits: smallLimits})
+		u.skipMember(model.ReasonOverrun, "m.txt", 77, 0)
+		return ackRun{skips: u.skips}
+	},
+	"member-unreadable": func(t *testing.T) ackRun {
+		// A stored member with one data byte flipped fails its checksum.
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: "a.txt", Method: zip.Store})
+		require.NoError(t, err)
+		_, err = w.Write([]byte("plain member text\n"))
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		data := buf.Bytes()
+		i := bytes.Index(data, []byte("plain member text"))
+		require.GreaterOrEqual(t, i, 0)
+		data[i] = 'P'
+		path := filepath.Join(t.TempDir(), "crc.zip")
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+		return walkAcks(path, "crc.zip", smallLimits)
+	},
+	"member-unreadable-transient": func(t *testing.T) ackRun {
+		// A failed read a retry may clear: no fixture fails that way on demand.
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.tar", "a.tar"), WalkRequest{Limits: smallLimits})
+		u.recordReadSkip("m.txt", 5, &fs.PathError{Op: "read", Path: "/data/a.tar", Err: syscall.EIO})
+		return ackRun{skips: u.skips}
+	},
+	"member-ooxml-unparsable": func(t *testing.T) ackRun {
+		doc := testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`)}
+		return walkMember(t, "dup.docx", testkit.Zip(t, doc, doc), testMemberLimits)
+	},
+	"member-ooxml-incomplete-workbook": func(t *testing.T) ackRun {
+		bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
+		xlsx := testkit.XLSX(t, zip.Deflate, `<sst><si><t>alpha</t></si></sst>`, []string{bad}, 1)
+		return walkMember(t, "bad.xlsx", xlsx, testMemberLimits)
+	},
+	"member-ooxml-incomplete-document": func(t *testing.T) ackRun {
+		docx := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("password")}, testkit.Member{"word/header1.xml", ""})
+		return walkMember(t, "report.docx", docx, testMemberLimits)
+	},
+	"member-ooxml-truncated": func(t *testing.T) ackRun {
+		return walkMember(t, "big.xlsx", testkit.AmplifiedXLSX(t, "../testdata/test.xlsx"), testMemberLimits)
+	},
+	"member-pdf-too-large": func(t *testing.T) ackRun {
+		limits := testMemberLimits
+		limits.MaxPDFFileSize = 100
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"big.pdf", string(testkit.PDF("text"))}), "a.zip", limits)
+	},
+	"archive-pdf-time-cut": func(t *testing.T) ackRun {
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"slow.pdf", string(testkit.PDF("some text"))})
+		warm := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
+		require.Contains(t, drainMembers(warm), "slow.pdf")
+		u := newWalker(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
+		u.pdfTime = config.ArchivePDFTime - time.Nanosecond
+		drainMembers(u)
+		return ackRun{skips: u.skips}
+	},
+	"member-pdf-timeout": func(t *testing.T) ackRun {
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), WalkRequest{Limits: testMemberLimits})
+		u.pdfFailed(pdf.ErrTimeout, pdf.Limits{Timeout: config.PDFTimeout}, "slow.pdf", 584, true)
+		return ackRun{skips: u.skips}
+	},
+	"member-pdf-crashed": func(t *testing.T) ackRun {
+		// The pdf tests pin that a worker dying on the job is pdf.ErrCrashed.
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), WalkRequest{Limits: testMemberLimits})
+		u.pdfFailed(fmt.Errorf("%w: unexpected EOF", pdf.ErrCrashed), pdf.Limits{}, "a.pdf", 579, true)
+		return ackRun{skips: u.skips}
+	},
+	"member-pdf-pages": func(t *testing.T) ackRun {
+		limits := testMemberLimits
+		limits.MaxPDFPages = 1
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"two.pdf", string(testkit.PDF("one", "two"))}), "a.zip", limits)
+	},
+	"member-pdf-unparsable": func(t *testing.T) ackRun {
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"bad.pdf", "%PDF-1.4\nthis is not a pdf body\n"})
+		var logger model.Logger
+		u := newWalker(context.Background(), &logger, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
+		drainMembers(u)
+		diags := logger.Drain()
+		require.Len(t, diags, 1)
+		require.NotNil(t, diags[0].File)
+		assert.Equal(t, "a.zip > bad.pdf", diags[0].File.ArchiveName+" > "+diags[0].File.RelPath, "the diagnostic names the member")
+		return ackRun{skips: u.skips}
+	},
+	"member-pdf-no-text": func(t *testing.T) ackRun {
+		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"scan.pdf", string(testkit.PDF("", ""))}), "a.zip", testMemberLimits)
+	},
+	"member-pdf-truncated": func(t *testing.T) ackRun {
+		limits := testMemberLimits
+		limits.MaxPDFPages = 1
+		return walkMember(t, "dense.pdf", densePDF(t), limits)
+	},
+}
+
+// readerAckWants is the one cause each producer's walk records; a fixture
+// producer's Size is the fixture's length.
+var readerAckWants = map[string]model.Cause{
+	"archive-corrupt":                  {Reason: model.ReasonCorrupt, Level: model.CauseArchive},
+	"archive-damaged":                  {Reason: model.ReasonDamaged, Level: model.CauseArchive},
+	"archive-member-count":             {Reason: model.ReasonMemberCountStop, Level: model.CauseArchive, Limit: 7},
+	"archive-pdf-time":                 {Reason: model.ReasonPDFTime, Level: model.CauseArchive, Limit: 120},
+	"archive-pdf-time-cut":             {Reason: model.ReasonPDFTime, Level: model.CauseArchive, Limit: 120},
+	"archive-unpack-limit":             {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
+	"archive-unpack-limit-tar-gz":      {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
+	"archive-unreadable":               {Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: true},
+	"member-binary":                    {Reason: model.ReasonBinary, Level: model.CauseMember, Member: "raw/blob.bin", Size: 6},
+	"member-nameless":                  {Reason: model.ReasonNameless, Level: model.CauseMember, Size: 16},
+	"member-ooxml-incomplete-document": {Reason: model.ReasonDocumentIncomplete, Level: model.CauseMember, Member: "report.docx"},
+	"member-ooxml-incomplete-workbook": {Reason: model.ReasonWorkbookIncomplete, Level: model.CauseMember, Member: "bad.xlsx"},
+	"member-ooxml-truncated":           {Reason: model.ReasonTextTruncated, Level: model.CauseMember, Member: "big.xlsx", Limit: 31588},
+	"member-ooxml-unparsable":          {Reason: model.ReasonOOXMLUnparsable, Level: model.CauseMember, Member: "dup.docx"},
+	"member-overrun":                   {Reason: model.ReasonOverrun, Level: model.CauseMember, Member: "m.txt", Size: 77},
+	"member-pdf-crashed":               {Reason: model.ReasonPDFCrashed, Level: model.CauseMember, Member: "a.pdf", Size: 579},
+	"member-pdf-no-text":               {Reason: model.ReasonPDFNoText, Level: model.CauseMember, Member: "scan.pdf", Size: 828},
+	"member-pdf-pages":                 {Reason: model.ReasonPDFPages, Level: model.CauseMember, Member: "two.pdf", Size: 834, Limit: 1},
+	"member-pdf-timeout":               {Reason: model.ReasonPDFTimeout, Level: model.CauseMember, Member: "slow.pdf", Size: 584, Limit: 30},
+	"member-pdf-too-large":             {Reason: model.ReasonPDFTooLarge, Level: model.CauseMember, Member: "big.pdf", Size: 579, Limit: 100},
+	"member-pdf-truncated":             {Reason: model.ReasonPDFTruncated, Level: model.CauseMember, Member: "dense.pdf", Limit: config.PDFPageText, Page: 1},
+	"member-pdf-unparsable":            {Reason: model.ReasonPDFUnparsable, Level: model.CauseMember, Member: "bad.pdf", Size: 32},
+	"member-pool":                      {Reason: model.ReasonPool, Level: model.CauseMember, Member: "big.txt", Size: 900, Limit: 3599},
+	"member-size":                      {Reason: model.ReasonSize, Level: model.CauseMember, Member: "dir/big.txt", Size: 1500, Limit: 1000},
+	"member-unreadable":                {Reason: model.ReasonUnreadable, Level: model.CauseMember, Member: "a.txt", Size: 18},
+	"member-unreadable-transient":      {Reason: model.ReasonUnreadable, Level: model.CauseMember, Member: "m.txt", Size: 5, Transient: true},
+}
+
+// TestReaderAcks pins the one cause the archive iterator records for each
+// fixture.
+func TestReaderAcks(t *testing.T) {
+	require.Len(t, readerAckProducers, len(readerAckWants))
+	for id, produce := range readerAckProducers {
+		t.Run(id, func(t *testing.T) {
+			want, ok := readerAckWants[id]
+			require.True(t, ok, "no expected cause for %q", id)
+			run := produce(t)
+			require.Len(t, run.skips, 1, "%+v", run.skips)
+			if run.fixtureSize != 0 {
+				want.Size = run.fixtureSize
+			}
+			assert.Equal(t, want, run.skips[0])
+		})
+	}
+}
+
+// TestWalkReservesPerMember: each kind of member needs exactly its 3.2 amount plus
+// the zip's file list (one byte less is the pool note) and holds kept while yield
+// runs: a PDF only its text's copies. A file list as large as the pool ends the walk.
+func TestWalkReservesPerMember(t *testing.T) {
+	text := strings.Repeat("plain text line\n", 40)
+	four := func(s int64) int64 { return 4 * s }
+	body := testkit.DOCXBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)
+	docx := func(s int64) int64 { return s + 3*int64(len(body)) }
+	for _, m := range []struct {
+		name, content string
+		need          func(s int64) int64
+		kept          func(s int64) int64
+	}{
+		{"a.txt", text, four, four},
+		{"doc.docx", string(testkit.Zip(t, testkit.Member{testkit.DOCXDocument, body})), docx, docx},
+		{"misnamed.xlsx", text, four, four},
+		{"doc.pdf", string(testkit.PDF("pdf text")), poolLimits.PDFNeed, func(int64) int64 { return 3 * int64(len("pdf text")) }},
+		{"misnamed.pdf", text, four, four},
+	} {
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Member{m.name, m.content})
+		need := m.need(int64(len(m.content))) + config.ZipIndexEntry
+		pool := NewMemoryPool(need)
+		var held []int64
+		WalkArchive(t.Context(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: poolLimits, Pool: pool}, func(Member) bool {
+			held = append(held, pool.Used())
+			return true
+		})
+		assert.Equal(t, []int64{m.kept(int64(len(m.content))) + config.ZipIndexEntry}, held, m.name)
+		assert.Zero(t, pool.Used(), m.name)
+		short := WalkArchive(t.Context(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: poolLimits, Pool: NewMemoryPool(need - 1)}, func(Member) bool { return true })
+		assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Level: model.CauseMember, Member: m.name, Size: int64(len(m.content)), Limit: need - 1}}, short, m.name)
+	}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Member{"a.txt", text})
+	index := WalkArchive(t.Context(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: poolLimits, Pool: NewMemoryPool(config.ZipIndexEntry)}, func(Member) bool { return true })
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Level: model.CauseArchive, Limit: config.ZipIndexEntry}}, index)
+}
+
+// TestWalkCancelledWhileWaiting: a walk waiting on a full pool ends silently
+// when its ctx is cancelled: the binary member after it is never met.
+func TestWalkCancelledWhileWaiting(t *testing.T) {
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Member{"a.txt", "text\n"}, testkit.Member{"b.bin", "\x00\x01\x02"})
+	pool := NewMemoryPool(1 << 20)
+	other, _ := pool.Reserve(t.Context(), 1<<20)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := newWalker(ctx, nil, archiveAt(path, "a.zip"), WalkRequest{Limits: poolLimits, Pool: pool})
+	assert.Empty(t, w.drain(nil))
+	assert.Empty(t, w.skips, "a cancelled walk records nothing")
+	other.Release()
+	assert.Zero(t, pool.Used())
 }
