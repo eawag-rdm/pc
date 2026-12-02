@@ -1,4 +1,4 @@
-package checks
+package metadata
 
 import (
 	"encoding/json"
@@ -12,16 +12,16 @@ import (
 )
 
 func TestRequired(t *testing.T) {
-	if MetaRequired().Fn(nil) == "" {
+	if Required().Fn(nil) == "" {
 		t.Error("Required should fail on no values")
 	}
-	if msg := MetaRequired().Fn([]string{"x"}); msg != "" {
+	if msg := Required().Fn([]string{"x"}); msg != "" {
 		t.Errorf("Required should pass with a value, got %q", msg)
 	}
 }
 
 func TestEquals(t *testing.T) {
-	r := MetaEquals("public")
+	r := Equals("public")
 	if msg := r.Fn([]string{"public"}); msg != "" {
 		t.Errorf("expected pass, got %q", msg)
 	}
@@ -37,16 +37,16 @@ func TestEquals(t *testing.T) {
 }
 
 func TestMetaTitleFormat(t *testing.T) {
-	if msg := metaTitleFormat().Fn([]string{"Data for: Explaining Crop Residue Management"}); msg != "" {
+	if msg := titleFormat().Fn([]string{"Data for: Explaining Crop Residue Management"}); msg != "" {
 		t.Errorf("expected pass, got %q", msg)
 	}
-	if metaTitleFormat().Fn([]string{"Public perception of microplastics pollution"}) == "" {
+	if titleFormat().Fn([]string{"Public perception of microplastics pollution"}) == "" {
 		t.Error("expected fail for a title without the 'Data for:' prefix")
 	}
 }
 
 func TestMetaAuthorFormat(t *testing.T) {
-	r := metaAuthorFormat()
+	r := authorFormat()
 
 	pass := [][]string{
 		{"Kollmann, Josianne <josianne.kollmann@eawag.ch>"},
@@ -75,23 +75,23 @@ func TestMetaAuthorFormat(t *testing.T) {
 }
 
 func TestMetaDateExpired(t *testing.T) {
-	if msg := metaDateExpired().Fn([]string{"2000-01-01"}); msg != "" {
+	if msg := dateExpired().Fn([]string{"2000-01-01"}); msg != "" {
 		t.Errorf("a past date should pass, got %q", msg)
 	}
-	if msg := metaDateExpired().Fn(nil); msg != "" {
+	if msg := dateExpired().Fn(nil); msg != "" {
 		t.Errorf("an absent embargo should pass, got %q", msg)
 	}
 
 	// Future and unparseable values are distinct problems with distinct messages.
-	future := metaDateExpired().Fn([]string{"2999-01-01"})
+	future := dateExpired().Fn([]string{"2999-01-01"})
 	if !strings.Contains(future, "not yet expired") {
 		t.Errorf("a future date should report 'not yet expired', got %q", future)
 	}
-	invalid := metaDateExpired().Fn([]string{"not-a-date"})
+	invalid := dateExpired().Fn([]string{"not-a-date"})
 	if !strings.Contains(invalid, "not a recognized date") {
 		t.Errorf("an unparseable date should report 'not a recognized date', got %q", invalid)
 	}
-	both := metaDateExpired().Fn([]string{"not-a-date", "2999-01-01"})
+	both := dateExpired().Fn([]string{"not-a-date", "2999-01-01"})
 	if !strings.Contains(both, "not a recognized date") || !strings.Contains(both, "not yet expired") {
 		t.Errorf("mixed values should report both problems, got %q", both)
 	}
@@ -99,7 +99,7 @@ func TestMetaDateExpired(t *testing.T) {
 
 func loadResult(t *testing.T, file string) *sources.Package {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("../testdata", file))
+	raw, err := os.ReadFile(filepath.Join("../../testdata", file))
 	if err != nil {
 		t.Fatalf("read fixture %s: %v", file, err)
 	}
@@ -144,11 +144,11 @@ func TestCKANMetadataFixtures(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m := NewCKANMetadata(loadResult(t, tc.file))
+			m := FromCKAN(loadResult(t, tc.file))
 			if len(m.Entities) != tc.entities {
 				t.Fatalf("expected %d entities, got %d", tc.entities, len(m.Entities))
 			}
-			by := countByTest(RunMetadataChecks(m))
+			by := countByTest(Check(m))
 			for check, want := range tc.want {
 				if by[check] != want {
 					t.Errorf("expected %d %s failures, got %d", want, check, by[check])

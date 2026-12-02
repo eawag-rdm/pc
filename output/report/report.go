@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -78,7 +77,7 @@ type Count struct {
 }
 
 // RuleCount is the number of findings that name a rule, with the rule's own
-// data from checks.RuleInfo.
+// data from model.RuleInfo.
 type RuleCount struct {
 	Rule     string         `json:"rule"`
 	Check    string         `json:"check"`
@@ -188,8 +187,8 @@ type builder struct {
 	archives map[string]*archive // absolute path -> archive; built on first use
 	index    map[key]int
 	entries  []entry
-	info     map[string]checks.RuleInfo // Build's rules argument
-	rules    map[*string]ruleSet        // first element of a message's Rules -> the report's copy
+	info     map[string]model.RuleInfo // Build's rules argument
+	rules    map[*string]ruleSet       // first element of a message's Rules -> the report's copy
 }
 
 // ruleSet is the report's copy of a message's Rules and their priority.
@@ -201,12 +200,12 @@ type ruleSet struct {
 // Build makes the report. files is the collected file list; pdfs the PDFs the
 // run saw; rules the rules' own data by rule name (checks.Plan.RuleInfo; nil:
 // none). Build only reads rules. now is the report's timestamp.
-func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]checks.RuleInfo, now time.Time) *Report {
+func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]model.RuleInfo, now time.Time) *Report {
 	r := &Report{Timestamp: now, Repository: Block{Findings: []Finding{}, Skipped: []Note{}, Incomplete: []Note{}},
 		Metadata: []Entity{}, Checks: []Count{}, Rules: []RuleCount{}, Errors: []Notice{}, Warnings: []Notice{}}
 	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files)), info: rules}
-	var entities map[*checks.MetaEntity]int
+	var entities map[*model.Entity]int
 
 	for i := range msgs {
 		m := &msgs[i]
@@ -222,7 +221,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 			// The repository's own notes, and any note without a file.
 			addNote(&r.Repository.Skipped, &r.Repository.Incomplete, m)
 		default:
-			ent, ok := m.Source.(*checks.MetaEntity)
+			ent, ok := m.Source.(*model.Entity)
 			if !ok {
 				// model.Repository, or a source no check produces today: it is
 				// the repository's.
@@ -230,7 +229,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 				continue
 			}
 			if entities == nil {
-				entities = make(map[*checks.MetaEntity]int)
+				entities = make(map[*model.Entity]int)
 			}
 			idx, seen := entities[ent]
 			if !seen {
@@ -239,7 +238,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 				r.Metadata = append(r.Metadata, Entity{Kind: ent.Kind, Name: ent.Name})
 			}
 			f := b.finding(m)
-			f.Priority = checks.MetadataPriority
+			f.Priority = model.MetadataPriority
 			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, f)
 			r.Summary.MetadataFindings++
 		}

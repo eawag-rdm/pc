@@ -633,7 +633,7 @@ func fixturePlan(f outputtest.Fixture) *checks.Plan {
 	var order []string
 	byCheck := map[string][]model.Message{}
 	for _, m := range f.Messages {
-		if _, isMeta := m.Source.(*checks.MetaEntity); isMeta {
+		if _, isMeta := m.Source.(*model.Entity); isMeta {
 			continue
 		}
 		if _, seen := byCheck[m.TestName]; !seen {

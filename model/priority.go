@@ -21,6 +21,10 @@ const (
 // declared rule produced.
 const DefaultPriority = PriorityShould
 
+// MetadataPriority is the priority of every metadata finding: each metadata
+// check is a condition of publication.
+const MetadataPriority = PriorityMust
+
 // levels is the one list of the levels: the name the config and the JSON use,
 // and the label the outputs show. Index = Priority.
 var levels = [...]struct{ name, label string }{

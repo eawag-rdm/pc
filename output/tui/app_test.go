@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/outputtest"
@@ -344,7 +343,7 @@ func TestFileDetailsRuleMessage(t *testing.T) {
 	app := newTestApp(report.Build([]model.Message{
 		found(file, "IsFreeOfKeywords", "hit 1", "words"),
 		found(file, "IsFreeOfKeywords", "hit 2", "words", "plain"),
-	}, nil, []model.File{file}, nil, map[string]checks.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
+	}, nil, []model.File{file}, nil, map[string]model.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
 	got := app.details.GetText(false)
 	want := "   hit 1\n   [::d]words: " + safeText("Mean [it]") + "[::-]\n"
 	if !strings.Contains(got, want) || strings.Count(got, "words: ") != 1 || strings.Contains(got, "plain: ") {
@@ -480,7 +479,7 @@ func TestListCountInTheMostUrgentColour(t *testing.T) {
 	app := newTestApp(report.Build([]model.Message{
 		found(file, "IsFreeOfKeywords", "hit", "words"),
 		found(file, "IsValidName", "bad", "names"),
-	}, nil, []model.File{file}, nil, map[string]checks.RuleInfo{
+	}, nil, []model.File{file}, nil, map[string]model.RuleInfo{
 		"words": {Priority: model.PriorityRecommended},
 		"names": {Priority: model.PriorityMust},
 	}, testTime))
@@ -507,7 +506,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	msgs := []model.Message{
 		found(member, "IsValidName", taggedName, taggedName),
 		skipped(member, "IsValidName", taggedName),
-		{Content: taggedName, Source: &checks.MetaEntity{Kind: taggedName, Name: taggedName}, TestName: "IsValidName"},
+		{Content: taggedName, Source: &model.Entity{Kind: taggedName, Name: taggedName}, TestName: "IsValidName"},
 	}
 	diags := []model.Diagnostic{
 		{Level: model.DiagError, Message: taggedName, Timestamp: testStamp},

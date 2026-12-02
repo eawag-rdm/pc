@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/gdamore/tcell/v2"
@@ -27,7 +26,7 @@ func overviewReport() *report.Report {
 		found(model.Repository{}, "HasReadme", "no readme"),
 	}
 	files := []model.File{localFile("a.txt"), b, c, localFile("d.txt"), localFile("clean.txt")}
-	return report.Build(msgs, nil, files, nil, map[string]checks.RuleInfo{
+	return report.Build(msgs, nil, files, nil, map[string]model.RuleInfo{
 		"names": {Priority: model.PriorityRecommended},
 		"words": {Priority: model.PriorityMust},
 	}, testTime)

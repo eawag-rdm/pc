@@ -1,8 +1,15 @@
 package model
 
-// Source identifies what a Message refers to: a File, a Repository or a
-// *checks.MetaEntity.
+// Source identifies what a Message refers to: a File, a Repository or an
+// *Entity.
 type Source interface{}
+
+// Entity is a unit of a package's metadata: a "package" or a "resource".
+type Entity struct {
+	Kind   string              // "package" | "resource"
+	Name   string              // human-readable label
+	Fields map[string][]string // field name -> values (blanks dropped)
+}
 
 // Kind is what a Message is.
 type Kind uint8
@@ -44,6 +51,13 @@ type Message struct {
 	Transient bool
 	Kind      Kind
 	Subtype   Subtype
+}
+
+// RuleInfo is a declared rule's own data, which the outputs show with its
+// findings.
+type RuleInfo struct {
+	Message  string   // explains the rule's findings; empty: none
+	Priority Priority // as configured, else DefaultPriority
 }
 
 // NewFinding is a failed check's message about src.

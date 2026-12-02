@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
@@ -433,10 +434,10 @@ func buildFiles(t *testing.T) []model.File {
 
 // buildMetadata returns metadata whose checks all fail, so RunChecks yields a
 // known, non-empty message set.
-func buildMetadata() *CKANMetadata {
-	md := &CKANMetadata{}
-	md.Entity("package", "pkg-one").Field("author", nil, MetaRequired())
-	md.Entity("resource", "res-one").Field("description", nil, MetaRequired())
+func buildMetadata() *metadata.CKANMetadata {
+	md := &metadata.CKANMetadata{}
+	md.Entity("package", "pkg-one").Field("author", nil, metadata.Required())
+	md.Entity("resource", "res-one").Field("description", nil, metadata.Required())
 	return md
 }
 
@@ -462,7 +463,7 @@ func planFor(t *testing.T, cfg config.Config) *Plan {
 }
 
 func isMetadataMessage(m model.Message) bool {
-	_, ok := m.Source.(*MetaEntity)
+	_, ok := m.Source.(*model.Entity)
 	return ok
 }
 
@@ -483,7 +484,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 	files := buildFiles(t)
 	md := buildMetadata()
 
-	want := RunMetadataChecks(md)
+	want := metadata.Check(md)
 	if len(want) == 0 {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}

@@ -5,7 +5,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -377,7 +376,7 @@ func TestSummaryGenerator_CustomTruncationSettings(t *testing.T) {
 func summaryFixture(s string) string {
 	arch := localFile("arch" + s + ".zip")
 	data := buildReport([]model.Message{
-		{Content: "meta" + s, Source: &checks.MetaEntity{Kind: "resource" + s, Name: "res" + s}, TestName: "M"},
+		{Content: "meta" + s, Source: &model.Entity{Kind: "resource" + s, Name: "res" + s}, TestName: "M"},
 		found(localFile("dir"+s+"/a.txt"), "Check"+s, "msg"+s),
 		found(localFile("dir"+s+"/b.txt"), "Check"+s, "msg"+s),
 		found(memberOf(arch, "inner"+s+".txt"), "Other", "found"+s),

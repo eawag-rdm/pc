@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
+	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -30,7 +30,7 @@ type Fixture struct {
 	// Rules is the rules' data by rule name, as the compiled plan gives it:
 	// every rule of the fixture but "secrets" has a message; the levels mix,
 	// and one finding names a should and a must rule.
-	Rules map[string]checks.RuleInfo
+	Rules map[string]model.RuleInfo
 }
 
 // The fixture's files. Local files live under /scan, CKAN resources under
@@ -85,10 +85,10 @@ func note(newNote func(model.Source, model.Subtype, model.Cause) model.Message, 
 
 // Build returns the fixture.
 func Build() Fixture {
-	md := &checks.CKANMetadata{}
-	md.Entity("package", "pkg-one").Field("author", nil, checks.MetaRequired())
-	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, checks.MetaRequired(), checks.MetaEquals("public"))
-	msgs := checks.RunMetadataChecks(md)
+	md := &metadata.CKANMetadata{}
+	md.Entity("package", "pkg-one").Field("author", nil, metadata.Required())
+	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, metadata.Required(), metadata.Equals("public"))
+	msgs := metadata.Check(md)
 
 	repo := model.Repository{}
 	readmeA := model.NewMember(zipA, "readme.txt", 10)
@@ -137,7 +137,7 @@ func Build() Fixture {
 			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,
 		},
 		PDFs: []model.File{manualPDF, guideA},
-		Rules: map[string]checks.RuleInfo{
+		Rules: map[string]model.RuleInfo{
 			"keywords":        {Priority: model.PriorityShould, Message: "Sensitive words were found. Remove or anonymise them before you publish."},
 			"keywords-strict": {Priority: model.PriorityMust, Message: "These words must never appear in a published file."},
 			"names":           {Priority: model.PriorityRecommended, Message: "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv."},

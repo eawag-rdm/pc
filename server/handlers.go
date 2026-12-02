@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eawag-rdm/pc/checks"
+	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	jsonformatter "github.com/eawag-rdm/pc/output/json"
@@ -47,7 +48,7 @@ type handler struct {
 	plan *checks.Plan
 	// rules is the plan's rule data for the report, built once with the
 	// handler; Build only reads it.
-	rules map[string]checks.RuleInfo
+	rules map[string]model.RuleInfo
 
 	// limiter is the proxy-aware fixed-window rate limiter applied to /analyze
 	// only. Only a test sets it to nil, to bypass the rate-limit middleware.
@@ -390,7 +391,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 
 	// Metadata checks first, then the file checks. ctx carries the
 	// whole-analysis deadline.
-	res := checks.Run(ctx, scanLog, h.plan, files, checks.NewCKANMetadata(pkg), nil)
+	res := checks.Run(ctx, scanLog, h.plan, files, metadata.FromCKAN(pkg), nil)
 	messages := res.Messages
 
 	if h.afterChecks != nil {

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output"
 	"github.com/eawag-rdm/pc/output/report"
@@ -242,7 +241,7 @@ func TestSummaryGolden(t *testing.T) {
 func TestDetailsListTheFirstEntries(t *testing.T) {
 	const n = maxEntries + 50
 	one := localFile("one.txt")
-	entity := &checks.MetaEntity{Kind: "package", Name: "pkg"}
+	entity := &model.Entity{Kind: "package", Name: "pkg"}
 	var (
 		msgs  []model.Message
 		files []model.File

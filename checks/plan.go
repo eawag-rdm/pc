@@ -54,7 +54,7 @@ type Plan struct {
 	// every batch of the plan carries the same.
 	limits config.Limits
 
-	rules map[string]RuleInfo
+	rules map[string]model.RuleInfo
 
 	// junkFiles and junkMembers are the junk tests (junkTest) of the file and
 	// the archive-file-list scope; nil finds no junk.
@@ -99,17 +99,10 @@ func (p *Plan) add(scope Scope, ct CheckType, rule *BoundRule) {
 	})
 }
 
-// RuleInfo is a declared rule's own data, which the outputs show with its
-// findings.
-type RuleInfo struct {
-	Message  string         // explains the rule's findings; empty: none
-	Priority model.Priority // as configured, else model.DefaultPriority
-}
-
 // RuleInfo returns the data of each enabled declared rule by rule name. A
 // synthesized default rule has no entry. The map is a fresh copy, nil when
 // the plan has no declared rule.
-func (p *Plan) RuleInfo() map[string]RuleInfo {
+func (p *Plan) RuleInfo() map[string]model.RuleInfo {
 	if len(p.rules) == 0 {
 		return nil
 	}
@@ -206,9 +199,9 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 		}
 		if spec.Enabled && declared {
 			if plan.rules == nil {
-				plan.rules = make(map[string]RuleInfo)
+				plan.rules = make(map[string]model.RuleInfo)
 			}
-			plan.rules[spec.Name] = RuleInfo{Message: spec.Message, Priority: priority}
+			plan.rules[spec.Name] = model.RuleInfo{Message: spec.Message, Priority: priority}
 		}
 		for i, scope := range scopes {
 			// Validated like any other rule, but a disabled rule stays out of

@@ -282,19 +282,19 @@ func TestPlanRuleInfo(t *testing.T) {
 		{Name: "length", Check: "IsFileNameTooLong", Enabled: true, Priority: "recommended"},
 	}))
 	got := plan.RuleInfo()
-	want := map[string]RuleInfo{
+	want := map[string]model.RuleInfo{
 		"ascii":  {Message: "Use ASCII names.", Priority: model.PriorityMust},
 		"length": {Priority: model.PriorityRecommended},
 	}
 	// The anchors set no priority: they get the default. Every other check
 	// has a synthesized default rule, which has no entry.
 	for _, check := range AnchoredChecks() {
-		want[check] = RuleInfo{Priority: model.DefaultPriority}
+		want[check] = model.RuleInfo{Priority: model.DefaultPriority}
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("RuleInfo() = %+v, want %+v", got, want)
 	}
-	got["ascii"] = RuleInfo{}
+	got["ascii"] = model.RuleInfo{}
 	if plan.RuleInfo()["ascii"].Message != "Use ASCII names." {
 		t.Error("RuleInfo() hands out the plan's own map")
 	}

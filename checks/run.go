@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
@@ -604,8 +605,8 @@ type Result struct {
 // Run is the single entry point for the checks, shared by the CLI and the
 // server. md and progress may be nil. A cancelled ctx gives a partial result
 // without a marker: the caller reads ctx.Err().
-func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *CKANMetadata, progress ProgressCallback) Result {
-	messages := RunMetadataChecks(md)
+func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *metadata.CKANMetadata, progress ProgressCallback) Result {
+	messages := metadata.Check(md)
 	fileMessages, diagnostics, pdfs := runAll(ctx, logger, plan, files, progress)
 	messages = append(messages, fileMessages...)
 	return Result{

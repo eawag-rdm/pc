@@ -7,7 +7,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/outputtest"
@@ -84,7 +83,7 @@ func TestFormatter_FormatResults_NeutralisesControlCharacters(t *testing.T) {
 		zip := local("a.zip")
 		member := model.NewMember(zip, name, 1)
 		messages := []model.Message{
-			{Content: "metadata " + name, Source: &checks.MetaEntity{Kind: "package", Name: name}, TestName: "Meta"},
+			{Content: "metadata " + name, Source: &model.Entity{Kind: "package", Name: name}, TestName: "Meta"},
 			{Content: "readme misses " + name, Source: model.Repository{}, TestName: "ReadMeContainsTOC"},
 			{Content: "single " + name, Source: file, TestName: "HasNoWhiteSpace", Rules: []string{"rule " + name}},
 			{Content: "multi " + name, Source: file, TestName: "check " + name},

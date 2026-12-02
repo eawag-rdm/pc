@@ -1,4 +1,4 @@
-package checks
+package metadata
 
 import (
 	"regexp"
@@ -20,9 +20,9 @@ func checkEach(values []string, problem string, pred func(string) bool) string {
 	return problem + ": " + strings.Join(bad, "; ")
 }
 
-// MetaRequired fails when a field has no values.
-func MetaRequired() MetaRule {
-	return MetaRule{Name: "Required", Fn: func(values []string) string {
+// Required fails when a field has no values.
+func Required() Rule {
+	return Rule{Name: "Required", Fn: func(values []string) string {
 		if len(values) == 0 {
 			return "required, but not set"
 		}
@@ -30,19 +30,19 @@ func MetaRequired() MetaRule {
 	}}
 }
 
-// MetaEquals fails for any value that does not equal want. Absent fields pass
-// vacuously; pair with MetaRequired to also assert presence.
-func MetaEquals(want string) MetaRule {
-	return MetaRule{Name: "Equals", Fn: func(values []string) string {
+// Equals fails for any value that does not equal want. Absent fields pass
+// vacuously; pair with Required to also assert presence.
+func Equals(want string) Rule {
+	return Rule{Name: "Equals", Fn: func(values []string) string {
 		return checkEach(values, "must be \""+want+"\", got", func(s string) bool {
 			return s == want
 		})
 	}}
 }
 
-// matchRule builds a regex-backed MetaRule for simple per-value format checks.
-func matchRule(name string, re *regexp.Regexp) MetaRule {
-	return MetaRule{Name: name, Fn: func(values []string) string {
+// matchRule builds a regex-backed Rule for simple per-value format checks.
+func matchRule(name string, re *regexp.Regexp) Rule {
+	return Rule{Name: name, Fn: func(values []string) string {
 		return checkEach(values, "invalid format", re.MatchString)
 	}}
 }
@@ -50,8 +50,8 @@ func matchRule(name string, re *regexp.Regexp) MetaRule {
 // titleRe: a publication data package title must read "Data for: ...".
 var titleRe = regexp.MustCompile(`^Data for: \S`)
 
-// metaTitleFormat checks the title follows "Data for: [title of paper]".
-func metaTitleFormat() MetaRule { return matchRule("TitleFormat", titleRe) }
+// titleFormat checks the title follows "Data for: [title of paper]".
+func titleFormat() Rule { return matchRule("TitleFormat", titleRe) }
 
 // Author-format patterns, ported from the CKAN-side validator
 // eaw_schema_validate_author_format.
@@ -61,11 +61,11 @@ var (
 	authorWithoutEmail = regexp.MustCompile(`^[^,]+,\s*.+$`)
 )
 
-// metaAuthorFormat checks the Eawag author rules: the first author is
+// authorFormat checks the Eawag author rules: the first author is
 // "Lastname, Firstname <email>" or "Abbrev: Full Name"; later authors may omit
 // the email.
-func metaAuthorFormat() MetaRule {
-	return MetaRule{Name: "AuthorFormat", Fn: func(values []string) string {
+func authorFormat() Rule {
+	return Rule{Name: "AuthorFormat", Fn: func(values []string) string {
 		for i, author := range values {
 			author = strings.TrimSpace(author)
 			if author == "" {
@@ -79,17 +79,15 @@ func metaAuthorFormat() MetaRule {
 	}}
 }
 
-// checkAuthor validates one author entry; "" means valid.
+// checkAuthor validates one author entry; "" means valid. The cases go from
+// the most specific shape (institution, colon, email) to a bare name.
 func checkAuthor(author string, isFirst bool) string {
 	switch {
-	// Valid institution - accepted in any position.
 	case authorInstitution.MatchString(author):
 		return ""
-	// A colon, but not a valid institution.
 	case strings.Contains(author, ":"):
 		return `institution must read "Abbrev: Full Name" ` +
 			`(abbreviation 2+ letters, first uppercase): ` + author
-	// Email markers but no comma - missing comma.
 	case strings.ContainsAny(author, "<@") && !strings.Contains(author, ","):
 		if isFirst {
 			return `first author must be "Lastname, Firstname <email@domain>" ` +
@@ -97,13 +95,11 @@ func checkAuthor(author string, isFirst bool) string {
 		}
 		return `author must be "Lastname, Firstname <email@domain>" ` +
 			`or "Lastname, Firstname": ` + author
-	// A comma and email markers - the email must be well-formed.
 	case strings.ContainsAny(author, "<@"):
 		if !authorWithEmail.MatchString(author) {
 			return `author email invalid, use "Lastname, Firstname <email@domain>": ` + author
 		}
 		return ""
-	// A comma, no email.
 	case strings.Contains(author, ","):
 		if authorWithoutEmail.MatchString(author) {
 			if isFirst {
@@ -113,7 +109,7 @@ func checkAuthor(author string, isFirst bool) string {
 			return ""
 		}
 		fallthrough
-	// A bare name - no comma, no email, no colon.
+	// A bare name, or a comma entry that fits no pattern.
 	default:
 		if isFirst {
 			return `first author must be "Lastname, Firstname <email@domain>" ` +
@@ -141,10 +137,10 @@ func parseDate(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// metaDateExpired checks that a date field, if set, is a valid date in the past
+// dateExpired checks that a date field, if set, is a valid date in the past
 // - e.g. an embargo that must already have ended.
-func metaDateExpired() MetaRule {
-	return MetaRule{Name: "DateExpired", Fn: func(values []string) string {
+func dateExpired() Rule {
+	return Rule{Name: "DateExpired", Fn: func(values []string) string {
 		var invalid, future []string
 		for _, v := range values {
 			t, ok := parseDate(v)

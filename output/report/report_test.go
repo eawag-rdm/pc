@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
+	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/outputtest"
 )
@@ -25,7 +25,7 @@ func TestBuildOrderIndependent(t *testing.T) {
 	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
 	md := 0
 	for md < len(f.Messages) {
-		if _, ok := f.Messages[md].Source.(*checks.MetaEntity); !ok {
+		if _, ok := f.Messages[md].Source.(*model.Entity); !ok {
 			break
 		}
 		md++
@@ -246,12 +246,12 @@ func TestBuildDirectories(t *testing.T) {
 }
 
 // TestBuildMetadataFinding: a metadata finding is built like a file's,
-// its rules included, but its priority is checks.MetadataPriority.
+// its rules included, but its priority is model.MetadataPriority.
 func TestBuildMetadataFinding(t *testing.T) {
-	ent := &checks.MetaEntity{Kind: "package", Name: "p"}
+	ent := &model.Entity{Kind: "package", Name: "p"}
 	msgs := []model.Message{{Source: ent, TestName: "Required", Content: "missing", Rules: []string{"meta"}}}
 	r := Build(msgs, nil, nil, nil, nil, now)
-	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}, Priority: checks.MetadataPriority}
+	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}, Priority: model.MetadataPriority}
 	if len(r.Metadata) != 1 || len(r.Metadata[0].Findings) != 1 || !reflect.DeepEqual(r.Metadata[0].Findings[0], want) {
 		t.Errorf("metadata = %+v", r.Metadata)
 	}
@@ -292,12 +292,12 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 
 // TestBuildPriority: a finding takes the most urgent priority of its rules,
 // whatever their order; without a rule, or with a rule the plan does not
-// know, the default; a metadata finding checks.MetadataPriority.
+// know, the default; a metadata finding model.MetadataPriority.
 func TestBuildPriority(t *testing.T) {
 	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
-	md := &checks.CKANMetadata{}
-	md.Entity("package", "p").Field("author", nil, checks.MetaRequired())
-	msgs := append(checks.RunMetadataChecks(md),
+	md := &metadata.CKANMetadata{}
+	md.Entity("package", "p").Field("author", nil, metadata.Required())
+	msgs := append(metadata.Check(md),
 		model.Message{Content: "strict first", Source: file, TestName: "A", Rules: []string{"strict", "loose"}},
 		model.Message{Content: "loose first", Source: file, TestName: "B", Rules: []string{"loose", "strict"}},
 		model.Message{Content: "loose and nice", Source: file, TestName: "C", Rules: []string{"loose", "nice"}},
@@ -306,7 +306,7 @@ func TestBuildPriority(t *testing.T) {
 		model.Message{Kind: model.Skip, Content: "skipped", Source: file},
 		model.Message{Kind: model.Skip, Content: "skipped", Source: model.Repository{}},
 	)
-	rules := map[string]checks.RuleInfo{
+	rules := map[string]model.RuleInfo{
 		"strict": {Priority: model.PriorityMust},
 		"loose":  {Priority: model.PriorityShould},
 		"nice":   {Priority: model.PriorityRecommended},
@@ -323,10 +323,10 @@ func TestBuildPriority(t *testing.T) {
 		"loose and nice": model.PriorityShould,
 		"no rule":        model.DefaultPriority,
 		"unknown rule":   model.DefaultPriority,
-		`package "p", field "author": required, but not set`: checks.MetadataPriority,
+		`package "p", field "author": required, but not set`: model.MetadataPriority,
 	}
-	if checks.MetadataPriority != model.PriorityMust {
-		t.Errorf("MetadataPriority = %v, want must", checks.MetadataPriority)
+	if model.MetadataPriority != model.PriorityMust {
+		t.Errorf("MetadataPriority = %v, want must", model.MetadataPriority)
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("finding priorities = %v, want %v", got, want)
