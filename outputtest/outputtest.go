@@ -119,7 +119,7 @@ func Build() Fixture {
 		note(model.NewSkip, notesB, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: true}),
 		note(model.NewSkip, repoFile, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
 		note(model.NewSkip, zipA, "", model.NameChecks, model.Cause{Reason: model.ReasonZipDirectory, Limit: 64 << 20}),
-		note(model.NewWarning, guideA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonPDFTruncated, Limit: 10 << 20}),
+		note(model.NewWarning, guideA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonPDFTruncated, Limit: 1 << 20, Page: 4}),
 	)
 
 	return Fixture{

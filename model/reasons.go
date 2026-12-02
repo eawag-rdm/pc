@@ -50,7 +50,8 @@ const (
 	ReasonPDFCrashed
 	ReasonPDFUnparsable
 	ReasonPDFNoText
-	ReasonPDFTruncated // Limit: the PDF text cap
+	ReasonPDFTruncated      // Limit: the per-page text cap; Page: the page
+	ReasonPDFPagesTruncated // as ReasonPDFTruncated; More: the further pages
 	ReasonBinary
 	ReasonZipDirectory // Limit: the zip directory cap
 	ReasonPool         // Limit: the memory pool's capacity
@@ -80,13 +81,15 @@ type Cause struct {
 	Size      int64  // the declared size of the member or file
 	Limit     int64  // the one number the text shows
 	Count     int    // the files a package-wide note covers
+	Page      int    // the first PDF page a note is about, 1-based
+	More      int    // the further PDF pages it is about
 	Name      string // the archive type or the check, where the reason says so
 	Transient bool
 }
 
-// texts words every reason. A notDone part makes CauseNotes a warning. In
-// both parts {bytes}, {count}, {time} show Limit, {size} Size, {level} Level,
-// {type} and {key} the archive type and its setting, {rest} what the What lost.
+// texts words every reason. A notDone part makes CauseNotes a warning. In both parts
+// {bytes}, {count}, {time} show Limit, {size} Size, {level} Level, {page} Page, {more}
+// More, {type} and {key} the archive type and its setting, {rest} what the What lost.
 var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonUnreadable:         {"the {level} could not be read", ""},
 	ReasonCorrupt:            {"the archive is corrupt or not a valid archive", ""},
@@ -111,7 +114,8 @@ var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonPDFCrashed:         {"the PDF reader failed on this file", ""},
 	ReasonPDFUnparsable:      {"the PDF could not be read", ""},
 	ReasonPDFNoText:          {"the PDF has no text (scanned images?)", ""},
-	ReasonPDFTruncated:       {"the PDF text is larger than {bytes} (1 MiB per page of maxPDFPages)", "only the first {bytes} were scanned"},
+	ReasonPDFTruncated:       {"page {page} has more than {bytes} of text", "the rest of that page was not scanned"},
+	ReasonPDFPagesTruncated:  {"page {page} and {more} have more than {bytes} of text each", "the rest of those pages was not scanned"},
 	ReasonBinary:             {"binary file", ""},
 	ReasonZipDirectory:       {"the zip's file list is larger than {bytes} (fixed)", ""},
 	ReasonPool:               {"needs more memory than maxMemory allows ({bytes})", ""},
@@ -198,6 +202,13 @@ func token(t string, what Subtype, c Cause) string {
 		return byteSize(c.Size)
 	case "level":
 		return c.Level.String()
+	case "page":
+		return strconv.Itoa(c.Page)
+	case "more":
+		if c.More == 1 {
+			return "1 more page"
+		}
+		return strconv.Itoa(c.More) + " more pages"
 	case "type":
 		return c.Name
 	case "key": // the setting is named after the type: "tar.gz" -> "maxSizeTarGz"

@@ -11,6 +11,7 @@ const (
 	defaultMaxArchiveMemberCount = 1000        // unpack candidates per archive
 	defaultMaxPDFFileSize        = 1024 * 1024 // PDF admission gate (bytes); larger PDFs are not read at all
 	defaultMaxPDFPages           = 10          // page ceiling per PDF; a longer document is skipped whole, not truncated
+	PDFPageText                  = 1 << 20     // text read of each PDF page (bytes); the rest of the page is cut
 
 	defaultMaxSizeZip, defaultMaxSize7z    = 5 << 30, 1 << 30 // package totals per archive type (bytes)
 	defaultMaxSizeTar, defaultMaxSizeTarGz = 5 << 30, 500 << 20
@@ -54,9 +55,9 @@ func (l Limits) SpoolBudget() int64 { return l.MaxMemory / 4 }
 // more than a third of it is skipped; an archived one reserves it for its text.
 func (l Limits) ContainerBudget() int64 { return l.MaxMemory / 4 }
 
-// PDFTextCap caps the text extracted from one PDF, and each copy of it the pool
-// reserves: 1 MiB per allowed page.
-func (l Limits) PDFTextCap() int64 { return int64(l.MaxPDFPages) << 20 }
+// PDFTextCap bounds the text extracted from one PDF, and each copy of it the
+// pool reserves: PDFPageText per allowed page.
+func (l Limits) PDFTextCap() int64 { return int64(l.MaxPDFPages) * PDFPageText }
 
 // PDFNeed is the pool reservation of one PDF: raw bytes plus pages, joined and lowercase text.
 func (l Limits) PDFNeed(size int64) int64 { return size + 3*l.PDFTextCap() }

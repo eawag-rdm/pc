@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -29,13 +30,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-var testPDFLimits = pdfLimits{MaxFileBytes: 5 * 1024 * 1024, MaxPages: 500, MaxTextBytes: 10 * 1024 * 1024, Timeout: 30 * time.Second}
+var testPDFLimits = pdfLimits{MaxFileBytes: 5 * 1024 * 1024, MaxPages: 500, MaxPageText: 1 << 20, Timeout: 30 * time.Second}
 
 func TestReadPDFExtractsPerPageText(t *testing.T) {
 	data := testkit.PDF("alpha secret on page one", "beta token on page two")
-	pages, truncated, err := readPDF(context.Background(), nil, data, testPDFLimits)
+	pages, cut, err := readPDF(context.Background(), nil, data, testPDFLimits)
 	assert.NoError(t, err)
-	assert.False(t, truncated)
+	assert.Zero(t, cut)
 	assert.Len(t, pages, 2)
 	assert.Contains(t, string(pages[0]), "alpha secret")
 	assert.Contains(t, string(pages[1]), "beta token")
@@ -47,16 +48,16 @@ func TestReadPDFPageCapRejectsWholeDocument(t *testing.T) {
 	data := testkit.PDF("page one text", "page two text", "page three hidden", "page four hidden", "page five hidden")
 	limits := testPDFLimits
 	limits.MaxPages = 2
-	pages, truncated, err := readPDF(context.Background(), nil, data, limits)
+	pages, cut, err := readPDF(context.Background(), nil, data, limits)
 	assert.ErrorIs(t, err, errPDFTooManyPages)
 	assert.Nil(t, pages, "no page may be extracted from an over-length document")
-	assert.False(t, truncated)
+	assert.Zero(t, cut)
 
 	// Exactly at the ceiling is still scanned in full.
 	limits.MaxPages = 5
-	pages, truncated, err = readPDF(context.Background(), nil, data, limits)
+	pages, cut, err = readPDF(context.Background(), nil, data, limits)
 	assert.NoError(t, err)
-	assert.False(t, truncated)
+	assert.Zero(t, cut)
 	assert.Len(t, pages, 5)
 }
 
@@ -73,18 +74,19 @@ func TestReadPDFFileSizeGate(t *testing.T) {
 	assert.Len(t, pages, 1)
 }
 
-func TestReadPDFTextCap(t *testing.T) {
-	data := testkit.PDF("word " + strings.Repeat("filler ", 50))
+func TestReadPDFTextCapPerPage(t *testing.T) {
+	long := "word " + strings.Repeat("filler ", 50)
+	data := testkit.PDF("intro", long, "secret on page three", long)
 	limits := testPDFLimits
-	limits.MaxTextBytes = 16
-	pages, truncated, err := readPDF(context.Background(), nil, data, limits)
-	assert.NoError(t, err)
-	assert.True(t, truncated)
-	total := 0
-	for _, p := range pages {
-		total += len(p)
-	}
-	assert.LessOrEqual(t, total, 16+4, "extraction must stop at the byte cap (UTF-8 slack allowed)")
+	limits.MaxPageText = 24
+	pages, cut, err := readPDF(context.Background(), nil, data, limits)
+	require.NoError(t, err)
+	assert.Equal(t, pdfCut{First: 2, Pages: 2}, cut)
+	s, _ := pdfTextSkip(totalTextLen(pages), cut, limits)
+	assert.Equal(t, model.Cause{Reason: model.ReasonPDFPagesTruncated, Limit: 24, Page: 2, More: 1}, s)
+	require.Len(t, pages, 4)
+	assert.Len(t, pages[1], 24, "the long page is read up to the cap")
+	assert.Contains(t, string(pages[2]), "secret on page three", "the pages after a cut one are read")
 }
 
 func TestReadPDFDamagedMiddlePageKeepsIndexes(t *testing.T) {
@@ -93,9 +95,9 @@ func TestReadPDFDamagedMiddlePageKeepsIndexes(t *testing.T) {
 	// must keep a placeholder so later pages keep their index.
 	data := testkit.PDF("first page text", "second page text", "third page text")
 	data = bytes.Replace(data, []byte("/Kids [3 0 R 5 0 R 7 0 R]"), []byte("/Kids [3 0 R 99 0 R 7 0 R]"), 1)
-	pages, truncated, err := readPDF(context.Background(), nil, data, testPDFLimits)
+	pages, cut, err := readPDF(context.Background(), nil, data, testPDFLimits)
 	assert.NoError(t, err)
-	assert.False(t, truncated)
+	assert.Zero(t, cut)
 	assert.Len(t, pages, 3)
 	assert.Empty(t, pages[1])
 	assert.Contains(t, string(pages[2]), "third page", "damaged page 2 must not shift page 3's index")
@@ -113,11 +115,11 @@ func TestReadPDFMalformed(t *testing.T) {
 
 func TestReadPDFFailClosedLimits(t *testing.T) {
 	data := testkit.PDF("text")
-	_, _, err := readPDF(context.Background(), nil, data, pdfLimits{MaxFileBytes: 1 << 20, MaxPages: 0, MaxTextBytes: 1024})
+	_, _, err := readPDF(context.Background(), nil, data, pdfLimits{MaxFileBytes: 1 << 20, MaxPages: 0, MaxPageText: 1024})
 	assert.Error(t, err)
-	_, _, err = readPDF(context.Background(), nil, data, pdfLimits{MaxFileBytes: 1 << 20, MaxPages: 10, MaxTextBytes: 0})
+	_, _, err = readPDF(context.Background(), nil, data, pdfLimits{MaxFileBytes: 1 << 20, MaxPages: 10, MaxPageText: 0})
 	assert.Error(t, err)
-	_, _, err = readPDF(context.Background(), nil, data, pdfLimits{MaxFileBytes: 0, MaxPages: 10, MaxTextBytes: 1024})
+	_, _, err = readPDF(context.Background(), nil, data, pdfLimits{MaxFileBytes: 0, MaxPages: 10, MaxPageText: 1024})
 	assert.Error(t, err, "a zero size limit must fail closed, never mean unlimited")
 }
 
@@ -135,10 +137,10 @@ func TestReadPDFTimeoutDiscardsContent(t *testing.T) {
 	data := testkit.PDF("timeout page one", "timeout page two")
 	limits := testPDFLimits
 	limits.Timeout = time.Nanosecond
-	pages, truncated, err := readPDF(context.Background(), nil, data, limits)
+	pages, cut, err := readPDF(context.Background(), nil, data, limits)
 	assert.ErrorIs(t, err, errPDFTimeout)
 	assert.Nil(t, pages, "timeout must discard partial content (determinism)")
-	assert.False(t, truncated)
+	assert.Zero(t, cut)
 }
 
 // The three shapes that matter: per-job worker overhead (one page), extraction throughput
@@ -182,16 +184,16 @@ func unusedPDFPool(t *testing.T) *pdfWorkerPool {
 // readOutcome is one readPDF return, so a test can wait on the call with a
 // bound instead of hanging the suite when a worker is never killed.
 type readOutcome struct {
-	pages     [][]byte
-	truncated bool
-	err       error
+	pages [][]byte
+	cut   pdfCut
+	err   error
 }
 
 func readPDFAsync(ctx context.Context, data []byte, limits pdfLimits) <-chan readOutcome {
 	done := make(chan readOutcome, 1)
 	go func() {
-		pages, truncated, err := readPDF(ctx, nil, data, limits)
-		done <- readOutcome{pages: pages, truncated: truncated, err: err}
+		pages, cut, err := readPDF(ctx, nil, data, limits)
+		done <- readOutcome{pages: pages, cut: cut, err: err}
 	}()
 	return done
 }
@@ -248,10 +250,10 @@ func TestReadPDFCancelledBeforeAnyWork(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	pages, truncated, err := readPDF(ctx, nil, testkit.PDF("never extracted"), testPDFLimits)
+	pages, cut, err := readPDF(ctx, nil, testkit.PDF("never extracted"), testPDFLimits)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, pages)
-	assert.False(t, truncated)
+	assert.Zero(t, cut)
 	assert.Equal(t, 0, calls, "a cancelled call must not reach the pool at all")
 }
 
@@ -288,10 +290,10 @@ func TestReadPDFCancellationAbortsRunningScan(t *testing.T) {
 	limits := testPDFLimits
 	limits.Timeout = time.Second
 	cut := &errAfter{Context: context.Background(), limit: 1}
-	pages, truncated, extractTime, err := readPDFTimed(cut, nil, data, limits)
+	pages, gotCut, extractTime, err := readPDFTimed(cut, nil, data, limits)
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, pages, "an aborted scan must return no content (determinism)")
-	assert.False(t, truncated)
+	assert.Zero(t, gotCut)
 	assert.Positive(t, extractTime, "the abort must land after acquisition, not on the pre-pool gate")
 	assert.Len(t, pool.idle, 1, "the worker must go back to the pool untouched, without the job")
 }

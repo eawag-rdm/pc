@@ -93,14 +93,16 @@ func pdfSkip(err error, limits pdfLimits) (s model.Cause, ok bool) {
 
 // pdfTextSkip is the skip a PDF that extracted without error gets: n is the
 // length of its text, and ok is false when it read in full.
-func pdfTextSkip(n int, truncated bool, limits pdfLimits) (s model.Cause, ok bool) {
+func pdfTextSkip(n int, cut pdfCut, limits pdfLimits) (s model.Cause, ok bool) {
 	switch {
 	case n == 0:
 		// Scanned/image-only PDF: the highest-risk shape (secrets live in
 		// the image), so it must not read as "scanned and clean".
 		return model.Cause{Reason: model.ReasonPDFNoText}, true
-	case truncated:
-		return model.Cause{Reason: model.ReasonPDFTruncated, Limit: limits.MaxTextBytes}, true
+	case cut.Pages == 1:
+		return model.Cause{Reason: model.ReasonPDFTruncated, Limit: limits.MaxPageText, Page: cut.First}, true
+	case cut.Pages > 1:
+		return model.Cause{Reason: model.ReasonPDFPagesTruncated, Limit: limits.MaxPageText, Page: cut.First, More: cut.Pages - 1}, true
 	}
 	return model.Cause{}, false
 }
@@ -183,12 +185,12 @@ func totalTextLen(pages [][]byte) int {
 // magic (PDFium accepts "%PDF" at any offset up to 1024 - a prefix-only check
 // would be a one-byte-prepend evasion vector).
 func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
-	// The effective PDF extraction bounds: the page knob, the text cap
-	// the pool reservation assumes, and the internal wall-time backstop.
+	// The effective PDF extraction bounds: the page knob, the text cap per
+	// page the pool reservation assumes, and the internal wall-time backstop.
 	limits := pdfLimits{
 		MaxFileBytes: al.MaxPDFFileSize,
 		MaxPages:     al.MaxPDFPages,
-		MaxTextBytes: al.PDFTextCap(),
+		MaxPageText:  config.PDFPageText,
 		Timeout:      defaultPDFTimeout,
 	}
 	readAck := func(err error) []model.Cause {
@@ -247,7 +249,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		data = data[:len(head)+rest] // file shrank between stat and read
 	}
 
-	pages, truncated, err := readPDF(ctx, logger, data, limits)
+	pages, cut, err := readPDF(ctx, logger, data, limits)
 	if err != nil {
 		s, ok := pdfSkip(err, limits)
 		if !ok {
@@ -262,7 +264,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		return nil, Reservation{}, []model.Cause{s}, true
 	}
 	textLen := totalTextLen(pages)
-	if s, ok := pdfTextSkip(textLen, truncated, limits); ok {
+	if s, ok := pdfTextSkip(textLen, cut, limits); ok {
 		if textLen == 0 {
 			return nil, Reservation{}, []model.Cause{s}, true
 		}

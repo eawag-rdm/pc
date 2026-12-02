@@ -64,11 +64,11 @@ maxCores = 4
 
 ### PDF limits
 
-`maxPDFFileSize` and `maxPDFPages` decide whether a PDF is read at all. A PDF over either limit is skipped whole, and the skip message names the limit. Only the text cap below can cut a PDF short.
+`maxPDFFileSize` and `maxPDFPages` decide whether a PDF is read at all. A PDF over either limit is skipped whole, and the skip message names the limit. Only the text cap per page below can cut a PDF short.
 
 The defaults are low: 1 MiB and 10 pages. Longer reports are not checked with them. Raise the limits if your packages contain longer PDFs. Reading more pages costs more CPU time in proportion.
 
-The text of one PDF is capped at 1 MiB per page of `maxPDFPages` (10 MiB with the default). Longer text is cut there; the part before the cut is scanned and the cut is reported.
+pc reads up to 1 MiB of text from each page. The rest of a longer page is not scanned, and pc goes on with the next page. The file is listed as scanned in part, with the page: `Content scan incomplete: page 4 has more than 1 MiB of text; the rest of that page was not scanned.`
 
 Other PDFs that are skipped with their own reason: files without text (scans), files that cannot be parsed, and files that take more than 30 seconds.
 

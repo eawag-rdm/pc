@@ -269,7 +269,7 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	case got := <-done:
 		assert.ErrorIs(t, got.err, errPDFTimeout)
 		assert.Nil(t, got.pages, "a killed extraction must return no partial content (determinism)")
-		assert.False(t, got.truncated)
+		assert.Zero(t, got.cut)
 	case <-time.After(limits.Timeout + pdfWorkerGrace + 5*time.Second):
 		t.Fatal("readPDF never returned: the wedged worker was not killed")
 	}
@@ -401,7 +401,7 @@ func TestPDFResultRoundTripsEveryErrorCode(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			sent := pdfResult{
 				Pages:        [][]byte{nil, []byte("page two")},
-				Truncated:    true,
+				Cut:          pdfCut{First: 2, Pages: 1},
 				ExtractNanos: 42,
 				ErrCode:      test.code,
 				Detail:       test.detail,
@@ -413,7 +413,7 @@ func TestPDFResultRoundTripsEveryErrorCode(t *testing.T) {
 
 			assert.Len(t, got.Pages, 2, "empty page placeholders must survive the wire")
 			assert.Equal(t, "page two", string(got.Pages[1]))
-			assert.True(t, got.Truncated)
+			assert.Equal(t, pdfCut{First: 2, Pages: 1}, got.Cut)
 			assert.Equal(t, int64(42), got.ExtractNanos)
 
 			err := pdfErrFromWire(got.ErrCode, got.Detail)

@@ -27,10 +27,10 @@ const pdfWorkerArg = "__pc-pdf-worker"
 
 // pdfProtocolVersion is the wire contract between parent and worker. Bump it on
 // any change to the job header, pdfResult or an error code's meaning.
-const pdfProtocolVersion uint8 = 2
+const pdfProtocolVersion uint8 = 3
 
 // pdfJobHeaderBytes is the fixed little-endian job header: data length, page
-// ceiling, text budget, timeout - four int64s, then the document itself.
+// ceiling, text cap per page, timeout - four int64s, then the document itself.
 const pdfJobHeaderBytes = 32
 
 // pdfWorkerSentinelInstalled records that this binary hands over to the worker
@@ -51,13 +51,16 @@ type pdfHello struct {
 type pdfJob struct {
 	Data         []byte
 	MaxPages     int
-	MaxTextBytes int64
+	MaxPageText  int64
 	TimeoutNanos int64
 }
 
+// pdfCut names the pages cut at the text cap: the first, 1-based, and how many.
+type pdfCut struct{ First, Pages int }
+
 type pdfResult struct {
 	Pages        [][]byte
-	Truncated    bool
+	Cut          pdfCut
 	ExtractNanos int64
 	ErrCode      uint8
 	Detail       string
@@ -170,7 +173,7 @@ func readPDFJob(r io.Reader, buf *[]byte) (pdfJob, error) {
 	job := pdfJob{
 		Data:         (*buf)[:dataLen],
 		MaxPages:     int(binary.LittleEndian.Uint64(hdr[8:])),
-		MaxTextBytes: int64(binary.LittleEndian.Uint64(hdr[16:])),
+		MaxPageText:  int64(binary.LittleEndian.Uint64(hdr[16:])),
 		TimeoutNanos: int64(binary.LittleEndian.Uint64(hdr[24:])),
 	}
 	if _, err := io.ReadFull(r, job.Data); err != nil {
@@ -273,10 +276,10 @@ func runPDFJob(pool pdfium.Pool, job pdfJob) pdfResult {
 	}
 	defer instance.Close()
 
-	pages, truncated, code, detail := extractPDF(instance, job, start.Add(time.Duration(job.TimeoutNanos)))
+	pages, cut, code, detail := extractPDF(instance, job, start.Add(time.Duration(job.TimeoutNanos)))
 	return pdfResult{
 		Pages:        pages,
-		Truncated:    truncated,
+		Cut:          cut,
 		ExtractNanos: int64(time.Since(start)),
 		ErrCode:      code,
 		Detail:       detail,
@@ -284,19 +287,19 @@ func runPDFJob(pool pdfium.Pool, job pdfJob) pdfResult {
 }
 
 // extractPDF is the extraction itself: the page-count gate, the page loop and
-// the text cap, on one pdfium instance.
-func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [][]byte, truncated bool, code uint8, detail string) {
+// the text cap per page, on one pdfium instance.
+func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [][]byte, cut pdfCut, code uint8, detail string) {
 	expired := func() bool { return !time.Now().Before(deadline) }
 	if expired() {
-		return nil, false, pdfErrTimeout, ""
+		return nil, pdfCut{}, pdfErrTimeout, ""
 	}
 
 	docRes, err := instance.OpenDocument(&requests.OpenDocument{File: &job.Data})
 	if err != nil {
 		if expired() {
-			return nil, false, pdfErrTimeout, ""
+			return nil, pdfCut{}, pdfErrTimeout, ""
 		}
-		return nil, false, pdfErrOther, err.Error()
+		return nil, pdfCut{}, pdfErrOther, err.Error()
 	}
 	defer func() {
 		_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{Document: docRes.Document})
@@ -305,29 +308,28 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 	countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: docRes.Document})
 	if err != nil {
 		if expired() {
-			return nil, false, pdfErrTimeout, ""
+			return nil, pdfCut{}, pdfErrTimeout, ""
 		}
-		return nil, false, pdfErrOther, err.Error()
+		return nil, pdfCut{}, pdfErrOther, err.Error()
 	}
 	// All-or-nothing: reject before loading a single page. The count is ~1% of
 	// an extraction, so a long document is cheap to turn away, and the caller
 	// never has to reason about a partially-scanned report.
 	if countRes.PageCount > job.MaxPages {
-		return nil, false, pdfErrTooManyPages, fmt.Sprintf("%d pages", countRes.PageCount)
+		return nil, pdfCut{}, pdfErrTooManyPages, fmt.Sprintf("%d pages", countRes.PageCount)
 	}
 
 	pages = make([][]byte, 0, countRes.PageCount)
-	var total int64
 	for i := 0; i < countRes.PageCount; i++ {
 		if expired() {
-			return nil, false, pdfErrTimeout, ""
+			return nil, pdfCut{}, pdfErrTimeout, ""
 		}
 		tp, err := instance.FPDFText_LoadPage(&requests.FPDFText_LoadPage{
 			Page: requests.Page{ByIndex: &requests.PageByIndex{Document: docRes.Document, Index: i}},
 		})
 		if err != nil {
 			if expired() {
-				return nil, false, pdfErrTimeout, ""
+				return nil, pdfCut{}, pdfErrTimeout, ""
 			}
 			// Unreadable page: scan the rest, but keep its placeholder so
 			// later pages keep their index.
@@ -337,13 +339,13 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 
 		// Raw single-call extraction: the convenience GetPageText crosses the
 		// wasm boundary once PER CHARACTER.
-		remaining := job.MaxTextBytes - total
 		var pageText string
+		capped := false
 		if cc, err := instance.FPDFText_CountChars(&requests.FPDFText_CountChars{TextPage: tp.TextPage}); err == nil && cc.Count > 0 {
 			n := cc.Count
-			if int64(n) > remaining {
-				n = int(remaining)
-				truncated = true
+			if int64(n) > job.MaxPageText {
+				n = int(job.MaxPageText)
+				capped = true
 			}
 			if res, err := instance.FPDFText_GetText(&requests.FPDFText_GetText{TextPage: tp.TextPage, StartIndex: 0, Count: n}); err == nil {
 				pageText = res.Text
@@ -351,24 +353,25 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 		}
 		_, _ = instance.FPDFText_ClosePage(&requests.FPDFText_ClosePage{TextPage: tp.TextPage})
 
-		if pageText != "" {
-			b := []byte(pageText)
-			if int64(len(b)) > remaining {
-				b = b[:remaining]
-				truncated = true
-			}
-			pages = append(pages, b)
-			total += int64(len(b))
-			if total >= job.MaxTextBytes {
-				truncated = true
-				break
-			}
-		} else {
+		if pageText == "" {
 			// Keep page indexes aligned with the document even when a page
 			// carries no text.
 			pages = append(pages, nil)
+			continue
+		}
+		b := []byte(pageText)
+		if int64(len(b)) > job.MaxPageText {
+			b = b[:job.MaxPageText]
+			capped = true
+		}
+		pages = append(pages, b)
+		if capped {
+			if cut.Pages == 0 {
+				cut.First = i + 1
+			}
+			cut.Pages++
 		}
 	}
 
-	return pages, truncated, pdfErrNone, ""
+	return pages, cut, pdfErrNone, ""
 }

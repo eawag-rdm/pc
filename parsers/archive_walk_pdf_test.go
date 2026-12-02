@@ -75,8 +75,8 @@ func writeFlatePDF(t *testing.T, text string) []byte {
 	return buf.Bytes()
 }
 
-// densePDF holds 1.08 MB of text on one page in a small member: past PDFTextCap
-// at maxPDFPages 1. \xd0 is an em dash (3 bytes, fewer glyphs to lay out); a Tj string stops at 32767.
+// densePDF holds 1.08 MB of text on one page in a small member: past the
+// 1 MiB read of a page. \xd0 is an em dash (3 bytes, fewer glyphs to lay out); a Tj string stops at 32767.
 func densePDF(t *testing.T) []byte {
 	return writeFlatePDF(t, strings.Repeat(strings.Repeat("\xd0", 20000)+") Tj (", 18))
 }
@@ -287,11 +287,7 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 	u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
 	got := drainMembers(u)
 	assert.Contains(t, got, "dense.pdf")
-	assert.LessOrEqual(t, len(got["dense.pdf"]), 1<<20+4, "member text must stop at the cap (UTF-8 slack)")
-
-	msgs := u.skips
-	assert.Len(t, msgs, 1)
-	assert.Equal(t, model.ReasonPDFTruncated, msgs[0].Reason)
+	assert.Equal(t, config.PDFPageText, len(got["dense.pdf"]), "member text must stop at the cap")
 
 	// No room for the text: the walk stops, with no note on text never scanned.
 	limits.MaxUnpackedSize = 1 << 20

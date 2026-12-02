@@ -283,7 +283,7 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"byRule", "b/data.zip &gt; readme.txt</button>", ""},
 		{"skipped", ">Repository</button>", ""},
 		{"skipped", "member could not be read", ""},
-		{"guide", `<li class="sk"><i>in part</i><div><b>IsFreeOfKeywords</b><span>Content scan incomplete: the PDF text`, ""},
+		{"guide", `<li class="sk"><i>in part</i><div><b>IsFreeOfKeywords</b><span>Content scan incomplete: page 4 has`, ""},
 		{"guide", "archive member · 0 findings · 0 skips · scanned in part", ""},
 		{"list", `<span class="tg sk">in part</span>`, ""},
 		{"incomplete", ">a/data.zip &gt; docs/guide.pdf</button>", ""},

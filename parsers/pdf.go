@@ -24,7 +24,7 @@ import (
 type pdfLimits struct {
 	MaxFileBytes int64
 	MaxPages     int
-	MaxTextBytes int64
+	MaxPageText  int64 // text read of each page; the rest of the page is cut
 	Timeout      time.Duration
 }
 
@@ -609,7 +609,7 @@ func (w *pdfWorker) writeJob(job pdfJob) error {
 	var hdr [pdfJobHeaderBytes]byte
 	binary.LittleEndian.PutUint64(hdr[0:], uint64(len(job.Data)))
 	binary.LittleEndian.PutUint64(hdr[8:], uint64(job.MaxPages))
-	binary.LittleEndian.PutUint64(hdr[16:], uint64(job.MaxTextBytes))
+	binary.LittleEndian.PutUint64(hdr[16:], uint64(job.MaxPageText))
 	binary.LittleEndian.PutUint64(hdr[24:], uint64(job.TimeoutNanos))
 	if _, err := w.jobs.Write(hdr[:]); err != nil {
 		return err
@@ -687,9 +687,9 @@ func totalPageBytes(pages [][]byte) int64 {
 
 // readPDF extracts the text of each page, one entry per page in document order;
 // callers scan the pages joined into one body.
-func readPDF(ctx context.Context, logger *model.Logger, data []byte, limits pdfLimits) (pages [][]byte, truncated bool, err error) {
-	pages, truncated, _, err = readPDFTimed(ctx, logger, data, limits)
-	return pages, truncated, err
+func readPDF(ctx context.Context, logger *model.Logger, data []byte, limits pdfLimits) (pages [][]byte, cut pdfCut, err error) {
+	pages, cut, _, err = readPDFTimed(ctx, logger, data, limits)
+	return pages, cut, err
 }
 
 // pdfExchange is one job's trip over the wire: the worker's answer, or the
@@ -701,24 +701,24 @@ type pdfExchange struct {
 
 // readPDFTimed additionally reports how long extraction itself took, EXCLUDING
 // the pool wait.
-func readPDFTimed(ctx context.Context, logger *model.Logger, data []byte, limits pdfLimits) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
-	if limits.MaxPages <= 0 || limits.MaxTextBytes <= 0 || limits.MaxFileBytes <= 0 {
-		return nil, false, 0, fmt.Errorf("pdf limits must be positive")
+func readPDFTimed(ctx context.Context, logger *model.Logger, data []byte, limits pdfLimits) (pages [][]byte, cut pdfCut, extractTime time.Duration, err error) {
+	if limits.MaxPages <= 0 || limits.MaxPageText <= 0 || limits.MaxFileBytes <= 0 {
+		return nil, pdfCut{}, 0, fmt.Errorf("pdf limits must be positive")
 	}
 	// Before the pool: an oversized document must not be what first starts a
 	// worker, nor cross a pipe to be rejected on the far side. maxPDFInputBytes
 	// is the sandbox backstop; the configured gate is normally far stricter.
 	if int64(len(data)) > min(limits.MaxFileBytes, maxPDFInputBytes) {
-		return nil, false, 0, errPDFTooLarge
+		return nil, pdfCut{}, 0, errPDFTooLarge
 	}
 	// Checked before the pool: a caller that has already given up must not pay
 	// for runtime init or occupy a worker.
 	if cerr := ctx.Err(); cerr != nil {
-		return nil, false, 0, cerr
+		return nil, pdfCut{}, 0, cerr
 	}
 	pool, err := pdfPool()
 	if err != nil {
-		return nil, false, 0, fmt.Errorf("%w: %v", errPDFRuntime, err)
+		return nil, pdfCut{}, 0, fmt.Errorf("%w: %v", errPDFRuntime, err)
 	}
 
 	timeout := limits.Timeout
@@ -726,31 +726,31 @@ func readPDFTimed(ctx context.Context, logger *model.Logger, data []byte, limits
 		timeout = defaultPDFTimeout
 	}
 
-	pages, truncated, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, timeout, time.Time{})
+	pages, cut, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, timeout, time.Time{})
 	// One dead worker proves less than two: the document gets one more on
 	// another worker, within what is left of its timeout after the first
 	// attempt.
 	if errors.Is(err, errPDFWorkerCrashed) {
 		if remaining := timeout - extractTime; remaining > pool.timings.grace {
 			retryStart := time.Now()
-			retryPages, retryTruncated, _, retryErr := readPDFOnce(ctx, logger, pool, data, limits, remaining, retryStart)
+			retryPages, retryCut, _, retryErr := readPDFOnce(ctx, logger, pool, data, limits, remaining, retryStart)
 			extractTime += time.Since(retryStart)
 			// A retry that found no worker in its time leaves the crash as the
 			// verdict, unless the caller's context has ended: that outranks both.
 			switch {
 			case !errors.Is(retryErr, context.DeadlineExceeded):
-				pages, truncated, err = retryPages, retryTruncated, retryErr
+				pages, cut, err = retryPages, retryCut, retryErr
 			case ctx.Err() != nil:
 				err = ctx.Err()
 			}
 		}
 	}
-	return pages, truncated, extractTime, err
+	return pages, cut, extractTime, err
 }
 
 // readPDFOnce is one attempt on one worker, with timeout the document's
 // timeout, or for a retry what is left of it.
-func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, data []byte, limits pdfLimits, timeout time.Duration, since time.Time) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
+func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, data []byte, limits pdfLimits, timeout time.Duration, since time.Time) (pages [][]byte, cut pdfCut, extractTime time.Duration, err error) {
 	acquireCtx, cancel := ctx, func() {}
 	if !since.IsZero() {
 		acquireCtx, cancel = context.WithDeadline(ctx, since.Add(timeout-pool.timings.grace))
@@ -760,16 +760,16 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			if errors.Is(err, cerr) {
-				return nil, false, 0, cerr
+				return nil, pdfCut{}, 0, cerr
 			}
 			// A pool that failed for its own reasons around a cancellation
 			// would otherwise be invisible.
-			return nil, false, 0, fmt.Errorf("%w (worker: %v)", cerr, err)
+			return nil, pdfCut{}, 0, fmt.Errorf("%w (worker: %v)", cerr, err)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, false, 0, err
+			return nil, pdfCut{}, 0, err
 		}
-		return nil, false, 0, fmt.Errorf("%w: %v", errPDFRuntime, err)
+		return nil, pdfCut{}, 0, fmt.Errorf("%w: %v", errPDFRuntime, err)
 	}
 	// A first attempt's clock starts only once a worker is held, for the same
 	// reason its acquisition waits on the caller's context alone; a retry's wait
@@ -783,13 +783,13 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 	// ended while we queued must not pay for a document parse.
 	if cerr := ctx.Err(); cerr != nil {
 		pool.release(w) // untouched, so still fit for the next job
-		return nil, false, time.Since(start), cerr
+		return nil, pdfCut{}, time.Since(start), cerr
 	}
 
 	job := pdfJob{
 		Data:         data,
 		MaxPages:     limits.MaxPages,
-		MaxTextBytes: limits.MaxTextBytes,
+		MaxPageText:  limits.MaxPageText,
 		TimeoutNanos: int64(timeout),
 	}
 	// The exchange runs on its own goroutine so a wedged worker cannot pin the
@@ -825,12 +825,12 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 		// above would report either: the cancellation outranks the extraction's
 		// own outcome, so it is decided here rather than by scheduling.
 		if cerr := ctx.Err(); cerr != nil {
-			return nil, false, time.Since(start), cerr
+			return nil, pdfCut{}, time.Since(start), cerr
 		}
 		if ex.err != nil {
-			return nil, false, time.Since(start), ex.err
+			return nil, pdfCut{}, time.Since(start), ex.err
 		}
-		return ex.res.Pages, ex.res.Truncated, time.Duration(ex.res.ExtractNanos), pdfErrFromWire(ex.res.ErrCode, ex.res.Detail)
+		return ex.res.Pages, ex.res.Cut, time.Duration(ex.res.ExtractNanos), pdfErrFromWire(ex.res.ErrCode, ex.res.Detail)
 	case <-ctx.Done():
 		cerr := ctxCause(ctx)
 		// The content is discarded either way, but an answer already on its way
@@ -843,12 +843,12 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 			pool.retire(w)
 			<-done
 		}
-		return nil, false, time.Since(start), cerr
+		return nil, pdfCut{}, time.Since(start), cerr
 	case <-timer.C:
 		// Past its own deadline plus the grace, the worker is not extracting
 		// any more, it is stuck: nothing but the signal ends it.
 		pool.discard(w, "killed: no answer within the job timeout", logger)
 		<-done
-		return nil, false, time.Since(start), errPDFTimeout
+		return nil, pdfCut{}, time.Since(start), errPDFTimeout
 	}
 }

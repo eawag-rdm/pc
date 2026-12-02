@@ -734,7 +734,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	limits := pdfLimits{
 		MaxFileBytes: w.lim.MaxPDFFileSize,
 		MaxPages:     w.lim.MaxPDFPages,
-		MaxTextBytes: w.lim.PDFTextCap(),
+		MaxPageText:  config.PDFPageText,
 		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
 		// defaultPDFTimeout.
@@ -743,7 +743,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	// Charge extraction only: pool queue time belongs to whoever held the
 	// worker, and charging it here would let a busy pool silently consume this
 	// archive's scan budget.
-	pageBlocks, truncated, extractTime, err := readPDFTimed(w.ctx, w.logger, data, limits)
+	pageBlocks, cut, extractTime, err := readPDFTimed(w.ctx, w.logger, data, limits)
 	w.pdfTime += extractTime
 
 	if err != nil {
@@ -781,17 +781,10 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		}
 	}
 	text := bytes.Join(nonEmpty, []byte("\n"))
-	if int64(len(text)) > limits.MaxTextBytes {
-		// The join separators are not part of the extracted text readPDF
-		// capped, so without this the text could exceed the cap by one byte
-		// per page.
-		text = text[:limits.MaxTextBytes]
-		truncated = true
-	}
 	if len(text) > 0 && !w.unpack(uint64(len(text))) {
 		return
 	}
-	if s, ok := pdfTextSkip(len(text), truncated, limits); ok {
+	if s, ok := pdfTextSkip(len(text), cut, limits); ok {
 		w.addMemberSkip(s, name, declared)
 		if len(text) == 0 {
 			return

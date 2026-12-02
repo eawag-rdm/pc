@@ -55,7 +55,7 @@ Archive: a/data.zip
 [green]Scanned in part (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Content scan incomplete: the PDF text is larger than 10 MiB (1 MiB per page of maxPDFPages); only the first 10 MiB were scanned.
+   Content scan incomplete: page 4 has more than 1 MiB of text; the rest of that page was not scanned.
 == Files 2:   └ readme.txt: 1 ==
 [yellow::b]a/data.zip > readme.txt[-::-]
 Name: readme.txt
@@ -358,7 +358,7 @@ Every package needs a readme at the top level that explains its files.
 
 [aqua]1.[-] a/data.zip > docs/guide.pdf
    [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Content scan incomplete: the PDF text is larger than 10 MiB (1 MiB per page of maxPDFPages); only the first 10 MiB were scanned.[::-]
+   [::d]Reason: Content scan incomplete: page 4 has more than 1 MiB of text; the rest of that page was not scanned.[::-]
 == tab PDFs ==
 [yellow::b]PDF files (2)[-::-]
 
