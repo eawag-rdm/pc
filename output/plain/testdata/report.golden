@@ -85,7 +85,7 @@ Rules:
   • (repository) [IsFreeOfSecrets]: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
 
 ◐  Scanned in part:
-  • a/data.zip > docs/guide.pdf [IsFreeOfKeywords]: Content scan incomplete: page 4 has more than 1 MiB of text; the rest of that page was not scanned.
+  • a/data.zip > docs/guide.pdf [IsFreeOfKeywords]: Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned.
 
 === Diagnostics ===
   ERROR   results.csv: open /store/resources/abc/def/0123456789: permission denied

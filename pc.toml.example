@@ -47,7 +47,7 @@
 maxFileSize = 1073741824
 # Most data unpacked from one archive (bytes) - 2GB; past it the archive's scan stops (0 = default, not unlimited)
 maxUnpackedSize = 2147483648
-# RAM pool for file content held at once, whole run (bytes) - 2GB; must hold one PDF and its worker, ~94MB at the default PDF limits, ~126MB with a secrets rule (0 = default 1GB); Go's soft memory limit is this + 256MB
+# RAM pool for file content held at once, whole run (bytes) - 2GB; must hold one PDF and its worker, ~68MB at the default PDF limits, ~91MB with a secrets rule (0 = default 1GB); Go's soft memory limit is this + 256MB
 maxMemory = 2147483648
 # Package total of zip archives whose content is scanned (bytes, on disk) - 5GB; past it, in path order, an archive's content is skipped (0 = default)
 maxSizeZip = 5368709120

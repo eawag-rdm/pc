@@ -18,7 +18,7 @@ func TestMaxMemoryValidation(t *testing.T) {
 		{"secrets rule: a quarter is taken off", fmt.Sprintf("maxMemory = %d\n%s", need, secrets), fmt.Sprintf("the memory pool has %d", need-need/4)},
 		{"secrets rule: a third more loads", fmt.Sprintf("maxMemory = %d\n%s", 4*(need/3+1), secrets), ""},
 		{"disabled secrets rule takes nothing", fmt.Sprintf("maxMemory = %d\n%senabled = false\n", need, secrets), ""},
-		{"too many pages", "maxPDFPages = 400\n", "[general] maxPDFPages (400) is too large for the memory pool (1073741824 bytes)"},
+		{"too many pages", "maxPDFPages = 2000\n", "[general] maxPDFPages (2000) is too large for the memory pool (1073741824 bytes)"},
 		{"huge maxPDFFileSize", "maxPDFFileSize = 9223372036854775807\n", "one PDF and its PDF worker need up to 9223372036854775807 bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

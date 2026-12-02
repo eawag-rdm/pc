@@ -88,10 +88,10 @@ func writeFlatePDF(t *testing.T, text string) []byte {
 	return buf.Bytes()
 }
 
-// densePDF holds 1.08 MB of text on one page in a small member: past the
-// 1 MiB read of a page. \xd0 is an em dash (3 bytes, fewer glyphs to lay out); a Tj string stops at 32767.
+// densePDF holds 180 KB of text on one page in a small member: past the
+// 128 KiB read of a page. \xd0 is an em dash (3 bytes, fewer glyphs to lay out); a Tj string stops at 32767.
 func densePDF(t *testing.T) []byte {
-	return writeFlatePDF(t, strings.Repeat(strings.Repeat("\xd0", 20000)+") Tj (", 18))
+	return writeFlatePDF(t, strings.Repeat(strings.Repeat("\xd0", 20000)+") Tj (", 3))
 }
 
 func TestPDFMemberExtractedInZip(t *testing.T) {
@@ -303,10 +303,10 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 	assert.Equal(t, config.PDFPageText, len(got["dense.pdf"]), "member text must stop at the cap")
 
 	// No room for the text: the walk stops, with no note on text never scanned.
-	limits.MaxUnpackedSize = 1 << 20
+	limits.MaxUnpackedSize = int64(len(pdf)) + config.PDFPageText/2
 	u = newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: limits})
 	assert.Empty(t, drainMembers(u))
-	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 1 << 20}}, u.skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, u.skips)
 }
 
 // TestPDFMemberCountsTowardUnpackLimit: a PDF member counts its own

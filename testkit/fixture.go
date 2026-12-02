@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/eawag-rdm/pc/checks/metadata"
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -108,7 +109,7 @@ func Build() Fixture {
 		checkNote(model.NewSkip, notesB, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: true}),
 		checkNote(model.NewSkip, repoFile, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
 		checkNote(model.NewSkip, zipA, "", model.NameChecks, model.Cause{Reason: model.ReasonZipDirectory, Limit: 64 << 20}),
-		checkNote(model.NewWarning, guideA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonPDFTruncated, Limit: 1 << 20, Page: 4}),
+		checkNote(model.NewWarning, guideA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonPDFTruncated, Limit: config.PDFPageText, Page: 4}),
 	)
 
 	return Fixture{

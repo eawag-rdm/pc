@@ -77,9 +77,9 @@ const (
 	// PDFTimeout backstops the extraction of one PDF; a constant, not a
 	// setting, so a knob cannot tune nondeterminism into the scan.
 	PDFTimeout = 30 * time.Second
-	// PDFPageText is the text read of each PDF page (bytes); the rest of the
-	// page is cut.
-	PDFPageText = 1 << 20
+	// PDFPageText is the text read of each PDF page (bytes), the rest is cut; a dense page
+	// measured ~20 KiB. Each PDF reserves PDFTextCopies × maxPDFPages × this; may need tweaking.
+	PDFPageText = 128 << 10
 	// PDFWasmMemory caps the wasm sandbox of one PDF helper process (bytes).
 	PDFWasmMemory = 1 << 30
 	// PDFInputMax is the largest PDF a helper accepts (bytes): half the wasm

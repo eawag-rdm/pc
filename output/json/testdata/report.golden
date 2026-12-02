@@ -55,7 +55,7 @@
         {
           "type": "IncompleteContentScan",
           "check": "IsFreeOfKeywords",
-          "reason": "Content scan incomplete: page 4 has more than 1 MiB of text; the rest of that page was not scanned."
+          "reason": "Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned."
         }
       ]
     },
