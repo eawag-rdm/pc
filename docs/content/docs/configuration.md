@@ -160,7 +160,7 @@ attrs = {url = "https://example.com", token = "", verify = true, ckan_storage_pa
 | `verify` | `true` checks the TLS certificate of CKAN. |
 | `ckan_storage_path` | Folder of the CKAN file store on this machine. pc reads uploaded resources from `resources/` below it. |
 
-pc reads resource files from disk and never downloads them. It supports the default CKAN file store only. Cloud storage back ends such as S3 do not work, because the files are not on the local disk.
+pc reads resource files from disk and never downloads them. It supports the default CKAN file store only. Cloud storage back ends such as S3 do not work, because the files are not on the local disk. A resource that is not an uploaded file, usually a link, is not checked; a note names it.
 
 ## [operation.main] {#operation-main}
 

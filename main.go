@@ -223,11 +223,11 @@ func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model
 		if err != nil {
 			fatal("collector_error", err.Error())
 		}
-		files, err := sources.CollectCKAN(pkg, cfg.CKAN)
+		files, notes, err := sources.CollectCKAN(pkg, cfg.CKAN)
 		if err != nil {
 			fatal("collector_error", err.Error())
 		}
-		return files, nil, metadata.FromCKAN(pkg)
+		return files, notes, metadata.FromCKAN(pkg)
 	}
 	fatal("collector_error", "Unknown collector")
 	return nil, nil, nil

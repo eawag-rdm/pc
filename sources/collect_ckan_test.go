@@ -42,7 +42,7 @@ func TestCKANResources(t *testing.T) {
 	}
 
 	// Call the function to test
-	files, _, err := ckanResources(&doc.Result)
+	files, _, _, err := ckanResources(&doc.Result)
 	if err != nil {
 		t.Fatalf("ckanResources returned an error: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestCKANCollectorRelPath(t *testing.T) {
 		{"url_type": "upload", "name": "data file.csv", "url": resURL(namedID, "data%20file.csv"), "size": float64(5)},
 		{"url_type": "upload", "name": "", "url": resURL(unnamedID, "blob.csv"), "size": float64(5)},
 	})
-	files, err := CollectCKAN(pkg, &config.CKANConfig{URL: "http://example.invalid", StoragePath: root})
+	files, _, err := CollectCKAN(pkg, &config.CKANConfig{URL: "http://example.invalid", StoragePath: root})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -140,6 +140,7 @@ func TestCKANResourcesMalformedAndSkips(t *testing.T) {
 		wantErrContains []string
 		wantFiles       int
 		wantFileName    string
+		wantNote        string
 	}{
 		{
 			name:            "both null",
@@ -178,10 +179,9 @@ func TestCKANResourcesMalformedAndSkips(t *testing.T) {
 			wantErrContains: []string{"res-id-xyz", pkg},
 		},
 		{
-			name:      "external link (url_type null, url present) is skipped",
-			resource:  map[string]interface{}{"name": "res-doi", "url_type": nil, "url": "https://doi.org/10.25678/0000nn"},
-			wantErr:   false,
-			wantFiles: 0,
+			name:     "external link (url_type null, url present) gets the note naming it",
+			resource: map[string]interface{}{"name": "res-doi", "url_type": nil, "url": "https://doi.org/10.25678/0000nn"},
+			wantNote: "Resource skipped: 'res-doi' is not an uploaded file (a link, for example).",
 		},
 		{
 			name: "valid upload is processed",
@@ -232,7 +232,7 @@ func TestCKANResourcesMalformedAndSkips(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			files, _, err := ckanResources(buildPackage(t, pkg, []map[string]interface{}{tt.resource}))
+			files, _, notes, err := ckanResources(buildPackage(t, pkg, []map[string]interface{}{tt.resource}))
 
 			if tt.wantErr {
 				if err == nil {
@@ -255,6 +255,12 @@ func TestCKANResourcesMalformedAndSkips(t *testing.T) {
 			if tt.wantFileName != "" && files[0].Name != tt.wantFileName {
 				t.Errorf("expected file name %q, got %q", tt.wantFileName, files[0].Name)
 			}
+			if tt.wantNote != "" && (len(notes) != 1 || notes[0].Content != tt.wantNote || notes[0].Kind != model.Skip) {
+				t.Errorf("notes %+v, want one skip %q", notes, tt.wantNote)
+			}
+			if tt.wantNote == "" && len(notes) != 0 {
+				t.Errorf("notes %+v, want none", notes)
+			}
 		})
 	}
 }
@@ -274,7 +280,7 @@ func TestCKANCollectorRefusesInvalidConfig(t *testing.T) {
 		if _, err := NewCKANClient(&cc); err == nil || err.Error() != want.Error() {
 			t.Errorf("%+v: NewCKANClient err = %v, want %v", cc, err, want)
 		}
-		if _, err := CollectCKAN(&Package{}, &cc); err == nil || err.Error() != want.Error() {
+		if _, _, err := CollectCKAN(&Package{}, &cc); err == nil || err.Error() != want.Error() {
 			t.Errorf("%+v: CollectCKAN err = %v, want %v", cc, err, want)
 		}
 	}
@@ -285,7 +291,7 @@ func TestCKANCollectorRefusesInvalidConfig(t *testing.T) {
 // dereference.
 func TestCKANCollectorMissingSectionNoPanic(t *testing.T) {
 	_, clientErr := NewCKANClient(nil)
-	_, collectErr := CollectCKAN(&Package{}, nil)
+	_, _, collectErr := CollectCKAN(&Package{}, nil)
 	for _, err := range []error{clientErr, collectErr} {
 		if err == nil || !strings.Contains(err.Error(), "CkanCollector configuration is missing") {
 			t.Errorf("err = %v, want the missing configuration named", err)
@@ -354,7 +360,7 @@ func TestStorageRootRefused(t *testing.T) {
 		{"/srv/ckan", "/srv/ckan/resources/abc/def/123"},
 		{"/srv/ckan/", "/srv/ckan/resources/abc/def/123"},
 	} {
-		_, collectErr := CollectCKAN(&Package{}, &config.CKANConfig{URL: "http://example.invalid", StoragePath: tt.root})
+		_, _, collectErr := CollectCKAN(&Package{}, &config.CKANConfig{URL: "http://example.invalid", StoragePath: tt.root})
 		if tt.want == "" {
 			if collectErr == nil || !strings.Contains(collectErr.Error(), "absolute path below the filesystem root") {
 				t.Errorf("root %q: CollectCKAN err = %v, want the root refused", tt.root, collectErr)

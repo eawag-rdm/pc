@@ -84,7 +84,7 @@ A **note** in `skipped` or `incomplete` has these keys:
 
 | Key | Meaning |
 |---|---|
-| `type` | `Skipped` or `Incomplete`, then what: `ContentScan`, `SecretsScan`, `NameChecks`, `ContentAndNameChecks`, `TOCCheck`, `AllChecks` or `SomeChecks`. `SkippedCheck` is a check that stopped on an internal error. `SkippedFolderContents` is a folder pc did not enter because of `maxFolderDepth`. |
+| `type` | `Skipped` or `Incomplete`, then what: `ContentScan`, `SecretsScan`, `NameChecks`, `ContentAndNameChecks`, `TOCCheck`, `AllChecks` or `SomeChecks`. `SkippedCheck` is a check that stopped on an internal error. `SkippedFolderContents` is a folder pc did not enter because of `maxFolderDepth`. `SkippedResource` is a CKAN resource that is not an uploaded file, usually a link. |
 | `check` | *Optional.* The check that could not finish. Left out when pc itself or a limit stopped the work, for example the package total of an archive type. |
 | `reason` | The full sentence: what, why and, for a part scan, what was not done. |
 

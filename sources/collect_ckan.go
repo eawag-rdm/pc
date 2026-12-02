@@ -50,11 +50,12 @@ func packageLabel(pkg *Package) string {
 }
 
 // ckanResources returns the package's upload resources as files, each still
-// carrying its CKAN download URL as Path, and the resource ids in the same
-// order.
-func ckanResources(pkg *Package) ([]model.File, []string, error) {
+// carrying its CKAN download URL as Path, the resource ids in the same order,
+// and a note naming each resource that is no upload.
+func ckanResources(pkg *Package) ([]model.File, []string, []model.Message, error) {
 	files := []model.File{}
 	ids := []string{}
+	var notes []model.Message
 	pkgName := packageLabel(pkg)
 
 	for _, res := range pkg.Resources {
@@ -65,7 +66,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 		// A resource missing BOTH url_type and url is malformed: stop collection
 		// and tell the user exactly which resource so they can fix it.
 		if res.URLType.empty() && res.URL.empty() {
-			return nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
+			return nil, nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
 				"The resource '%s' in package '%s' is malformed and can not be processed. "+
 					"The url_type is missing. Files should have a URL type 'upload', "+
 					"external links should carry a URL, and DataStore resources use 'datastore'. "+
@@ -74,13 +75,15 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 			)}
 		}
 
-		if urlType, _ := res.URLType.Str(); urlType == "upload" {
+		if urlType, _ := res.URLType.Str(); urlType != "upload" {
+			notes = append(notes, model.NewSkip(model.Repository{}, model.Resource, model.Cause{Reason: model.ReasonLinkResource, Name: resourceDisplayLabel(res)}))
+		} else {
 			// An "upload" resource must carry name, url and size.
 			name, okName := res.Name.Str()
 			resURL, okURL := res.URL.Str()
 			size, okSize := res.Size.number()
 			if !okName || !okURL || !okSize {
-				return nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
+				return nil, nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
 					"The resource '%s' in package '%s' is an upload but is missing required "+
 						"metadata (name, url or size) and can not be processed. "+
 						"Something must have gone wrong creating this resource. Please recreate/reupload it.",
@@ -104,7 +107,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 			ids = append(ids, id)
 		}
 	}
-	return files, ids, nil
+	return files, ids, notes, nil
 }
 
 // localPath translates a CKAN resource download URL into the local
@@ -206,22 +209,23 @@ func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath
 }
 
 // CollectCKAN maps an already-fetched package to its upload files, resolved to
-// their local FileStore paths. It performs no network IO.
-func CollectCKAN(pkg *Package, cc *config.CKANConfig) ([]model.File, error) {
+// their local FileStore paths, and notes the resources that are no upload. It
+// performs no network IO.
+func CollectCKAN(pkg *Package, cc *config.CKANConfig) ([]model.File, []model.Message, error) {
 	if err := cc.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	files, ids, err := ckanResources(pkg)
+	files, ids, notes, err := ckanResources(pkg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i, file := range files {
 		localPath, err := resolveLocalResource(file.Path, file.Label(), ids[i], cc.StoragePath)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		files[i].Path = localPath
 	}
-	return files, nil
+	return files, notes, nil
 }

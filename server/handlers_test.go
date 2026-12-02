@@ -180,6 +180,37 @@ func TestHandler_Analyze_NoUploadResources_OK(t *testing.T) {
 	}
 }
 
+func TestHandler_Analyze_LinkResourceNamedInNote(t *testing.T) {
+	storage := t.TempDir()
+	testkit.WriteFile(t, storage+"/resources/abc/def/0123456789", []byte("plain text\n"))
+	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"success":true,"result":{"name":"mixed-pkg","resources":[`+
+			`{"url_type":"upload","url":"https://ckan.example.org/dataset/x/resource/abcdef0123456789/download/notes.txt","name":"notes.txt","size":11},`+
+			`{"url_type":null,"url":"https://doi.org/10.25678/0000nn","name":"DOI"}]}}`)
+	}))
+	defer ckan.Close()
+	cfg := ckanPCConfig(ckan.URL)
+	cfg.CKAN.StoragePath = storage
+
+	rr := analyzeWithToken(testHandler(cfg, discardLogger()), "mixed-pkg", "tok")
+	var doc struct {
+		Summary struct {
+			Files        int
+			FilesSkipped int `json:"files_skipped"`
+		}
+		Repository struct {
+			Skipped []struct{ Type, Reason string }
+		}
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &doc); err != nil || rr.Code != http.StatusOK {
+		t.Fatalf("status %d, body %s: %v", rr.Code, rr.Body.String(), err)
+	}
+	want := []struct{ Type, Reason string }{{"SkippedResource", "Resource skipped: 'DOI' is not an uploaded file (a link, for example)."}}
+	if fmt.Sprint(doc.Repository.Skipped) != fmt.Sprint(want) || doc.Summary.Files != 1 || doc.Summary.FilesSkipped != 0 {
+		t.Errorf("repository skipped %v, files %d, files skipped %d; want %v, 1, 0", doc.Repository.Skipped, doc.Summary.Files, doc.Summary.FilesSkipped, want)
+	}
+}
+
 // mapKeys returns the keys of a decoded JSON object, for test diagnostics.
 func mapKeys(m map[string]json.RawMessage) []string {
 	keys := make([]string, 0, len(m))

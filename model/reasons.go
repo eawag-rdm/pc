@@ -68,7 +68,8 @@ const (
 	ReasonReadmeUnreadable
 	ReasonInternal // Name: the check
 	ReasonNotFullyChecked
-	ReasonFolderDepth // Limit: maxFolderDepth
+	ReasonFolderDepth  // Limit: maxFolderDepth
+	ReasonLinkResource // Name: the resource
 	reasonEnd
 )
 
@@ -84,14 +85,14 @@ type Cause struct {
 	Count     int    // the files a package-wide note covers
 	Page      int    // the first PDF page a note is about, 1-based
 	More      int    // the further PDF pages it is about
-	Name      string // the archive type or the check, where the reason says so
+	Name      string // the archive type, the check or the resource, where the reason says so
 	Transient bool
 	Unscanned bool
 }
 
 // texts words every reason. A notDone part makes CauseNotes a warning (unless Unscanned). In both parts
 // {bytes}, {count}, {time} show Limit, {size} Size, {level} Level, {page} Page, {more}
-// More, {type} and {key} the archive type and its setting, {rest} what the What lost.
+// More, {type} and {key} the archive type and its setting, {name} Name, {rest} what the What lost.
 var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonUnreadable:         {"the {level} could not be read", ""},
 	ReasonCorrupt:            {"the archive is corrupt or not a valid archive", ""},
@@ -135,6 +136,7 @@ var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonInternal:           {"internal error in the check", ""},
 	ReasonNotFullyChecked:    {"the file could not be fully checked (details in the server log)", ""},
 	ReasonFolderDepth:        {"deeper than maxFolderDepth ({count})", ""},
+	ReasonLinkResource:       {"'{name}' is not an uploaded file (a link, for example)", ""},
 }
 
 var whats = [...]string{
@@ -146,6 +148,7 @@ var whats = [...]string{
 	AllChecks:            "All checks",
 	SomeChecks:           "Some checks",
 	FolderContents:       "Folder contents",
+	Resource:             "Resource",
 }
 
 // note builds the one sentence of a skip or warning:
@@ -212,7 +215,7 @@ func token(t string, what Subtype, c Cause) string {
 			return "1 more page"
 		}
 		return strconv.Itoa(c.More) + " more pages"
-	case "type":
+	case "type", "name":
 		return c.Name
 	case "key": // the setting is named after the type: "tar.gz" -> "maxSizeTarGz"
 		key := "maxSize"

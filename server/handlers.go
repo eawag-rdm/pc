@@ -367,10 +367,11 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	}
 
 	var files []model.File
+	var notes []model.Message
 	if err == nil {
 		// File mapping + local path resolution work from the fetched document
 		// (no further CKAN calls), as does the metadata mapping below.
-		files, err = sources.CollectCKAN(pkg, h.pcConfig.CKAN)
+		files, notes, err = sources.CollectCKAN(pkg, h.pcConfig.CKAN)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
 	if err != nil {
@@ -383,7 +384,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// Metadata checks first, then the file checks. ctx carries the
 	// whole-analysis deadline.
 	res := checks.Run(ctx, scanLog, h.plan, files, metadata.FromCKAN(pkg), nil)
-	messages := res.Messages
+	messages := append(res.Messages, notes...)
 
 	if h.afterChecks != nil {
 		h.afterChecks()
