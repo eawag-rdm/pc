@@ -16,8 +16,21 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/testkit"
 )
+
+// TestMain asserts the lazy-init guarantee before any test runs, so -shuffle and -run cannot
+// hide it: a run that never sees a PDF must never start the wasm runtime.
+func TestMain(m *testing.M) {
+	// The pool starts workers by re-executing this binary: the child must run a worker loop.
+	pdf.RunWorker()
+	if pdf.Started() {
+		fmt.Fprintln(os.Stderr, "FAIL: PDF runtime initialized before any test ran - lazy-init guarantee broken (package-level init touched the pool)")
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
 
 var testMemberLimits = config.Limits{
 	MaxFileSize:           10 * 1024 * 1024,
@@ -226,7 +239,7 @@ func TestContentRoutedPDFMemberScanned(t *testing.T) {
 // a PDF or an OOXML container, false for a member's own bytes, misnamed ones included.
 func TestIteratorExtracted(t *testing.T) {
 	pdf := testkit.PDF("text of a pdf")
-	docx := testkit.Zip(t, testkit.Member{"word/document.xml", docxPara("text of a docx")})
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", testkit.DOCXPara("text of a docx")})
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), []testkit.Member{
 		{"doc.pdf", string(pdf)},
 		{"attachment", string(pdf)},
@@ -313,6 +326,21 @@ func TestPDFMemberCountsTowardUnpackLimit(t *testing.T) {
 	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, u.skips)
 }
 
+// A closed pool fails every job with pdf.ErrRuntime; in a child, so the closed pool dies with it.
+func TestPDFEngineDownIsOneArchiveNote(t *testing.T) {
+	if !testkit.RunInChild(t) {
+		return
+	}
+	doc := string(testkit.PDF("text"))
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "one.zip"), testkit.Member{"a.pdf", doc})
+	require.Contains(t, drainMembers(newWalker(context.Background(), nil, archiveAt(path, "one.zip"), WalkRequest{Limits: testMemberLimits})), "a.pdf")
+	pdf.Close()
+	path = testkit.WriteZip(t, filepath.Join(t.TempDir(), "two.zip"), testkit.Member{"a.pdf", doc}, testkit.Member{"b.pdf", doc})
+	u := newWalker(context.Background(), nil, archiveAt(path, "two.zip"), WalkRequest{Limits: testMemberLimits})
+	assert.Empty(t, drainMembers(u))
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonPDFEngineMembers, Level: model.CauseArchive, Transient: true}}, u.skips)
+}
+
 // TestZeroPDFArchiveKeepsRuntimeLazy re-executes itself in a child process that has never
 // touched a PDF: an in-process check is worthless, since an earlier test may have initialised the pool.
 func TestZeroPDFArchiveKeepsRuntimeLazy(t *testing.T) {
@@ -323,7 +351,7 @@ func TestZeroPDFArchiveKeepsRuntimeLazy(t *testing.T) {
 		u := newWalker(context.Background(), nil, archiveAt(path, "fixture.zip"), WalkRequest{Limits: testMemberLimits})
 		got := drainMembers(u)
 		assert.Len(t, got, 2)
-		if pdfRuntimeInitialized() {
+		if pdf.Started() {
 			t.Fatal("PDF-free archive iteration must not initialize the wasm runtime")
 		}
 		return

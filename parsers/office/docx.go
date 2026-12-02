@@ -1,4 +1,4 @@
-package parsers
+package office
 
 import (
 	"archive/zip"
@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/eawag-rdm/pc/model"
 )
 
 var (
@@ -18,7 +20,7 @@ var (
 // readDOCXZip extracts a gated docx: document, headers, footers, notes, comments (a block
 // per paragraph), then external link targets; streamed, the text stops at MaxText in
 // whole blocks, and an unreadable part other than the document sets incomplete.
-func readDOCXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
+func readDOCXZip(zr *zip.Reader, limits Limits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	var doc *zip.File
 	var texts, rels []*zip.File
 	seen := make(map[string]bool)
@@ -57,7 +59,7 @@ func readDOCXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncate
 			read = t.readExternalTargets
 		}
 		if err := read(f); err != nil {
-			if IsTransientReadError(err) {
+			if model.IsTransientRead(err) {
 				return nil, false, false, err
 			}
 			incomplete = true // text this part added before the error is kept

@@ -18,7 +18,7 @@ import (
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/sources"
 	"github.com/eawag-rdm/pc/testkit"
 )
@@ -27,7 +27,7 @@ import (
 // Without the handover the pool refuses to start workers, so a PDF added later would be
 // acknowledged as an unavailable engine while the suite stayed green.
 func TestMain(m *testing.M) {
-	parsers.HandlePDFWorkerSentinel()
+	pdf.RunWorker()
 	os.Exit(m.Run())
 }
 

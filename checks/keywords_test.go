@@ -14,7 +14,6 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -790,7 +789,7 @@ func failingReadPath(t *testing.T) string {
 		t.Skipf("no %s: %v", path, err)
 	}
 	defer f.Close()
-	if _, err := f.Read(make([]byte, 1)); !parsers.IsTransientReadError(err) {
+	if _, err := f.Read(make([]byte, 1)); !model.IsTransientRead(err) {
 		t.Skipf("%s read = %v, want a read failure", path, err)
 	}
 	return path

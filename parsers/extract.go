@@ -1,29 +1,27 @@
 package parsers
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers/office"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 )
 
 // ExtractText returns a top-level xlsx/docx/PDF's text, held in pool until the caller releases
 // held, and CauseFile skips for what it missed; ok false: no such container, scan it as a file.
 // OOXML sees ctx only while waiting on the pool; cancelled, ok comes without text or skips.
 func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
-	if kind := ooxmlKind(file.Name); kind != "" {
+	if kind := office.Kind(file.Name); kind != "" {
 		// Library, text and its lowercase copy each take up to the declared size.
-		ol := ooxmlLimits{MaxDeclared: limits.ContainerBudget() / 3}
+		ol := office.Limits{MaxDeclared: limits.ContainerBudget() / 3}
 		if text, held, skips, ok := extractOOXMLFile(ctx, logger, file, ol, kind, pool); ok {
 			return text, held, skips, true
 		}
@@ -48,16 +46,16 @@ func ReserveFile(ctx context.Context, pool *MemoryPool, n int64) (held Reservati
 // name: an xlsx/docx or a pdf. A file so named that is no such container is
 // then scanned where it is.
 func ExtractsText(name string) bool {
-	return ooxmlKind(name) != "" || strings.EqualFold(filepath.Ext(name), ".pdf")
+	return office.Kind(name) != "" || strings.EqualFold(filepath.Ext(name), ".pdf")
 }
 
 // ooxmlSkip is the skip an xlsx/docx read that failed with err gets, top-level
 // file and archive member alike.
-func ooxmlSkip(err error, limits ooxmlLimits) model.Cause {
+func ooxmlSkip(err error, limits office.Limits) model.Cause {
 	switch {
-	case errors.Is(err, errOOXMLDeclaredSize):
+	case errors.Is(err, office.ErrDeclaredSize):
 		return model.Cause{Reason: model.ReasonOOXMLDeclared, Limit: limits.MaxDeclared}
-	case IsTransientReadError(err):
+	case model.IsTransientRead(err):
 		return model.Cause{Reason: model.ReasonUnreadable, Transient: true}
 	}
 	return model.Cause{Reason: model.ReasonOOXMLUnparsable}
@@ -73,17 +71,17 @@ func incompleteSkip(kind string) model.Reason {
 
 // pdfSkip is the skip a PDF extraction that failed with err gets, top-level
 // file and archive member alike. ok is false for a cancelled scan.
-func pdfSkip(err error, limits pdfLimits) (s model.Cause, ok bool) {
+func pdfSkip(err error, limits pdf.Limits) (s model.Cause, ok bool) {
 	switch {
-	case errors.Is(err, errPDFTooLarge):
+	case errors.Is(err, pdf.ErrTooLarge):
 		return model.Cause{Reason: model.ReasonPDFTooLarge, Limit: limits.MaxFileBytes}, true
-	case errors.Is(err, errPDFTooManyPages):
+	case errors.Is(err, pdf.ErrTooManyPages):
 		return model.Cause{Reason: model.ReasonPDFPages, Limit: int64(limits.MaxPages)}, true
-	case errors.Is(err, errPDFRuntime):
+	case errors.Is(err, pdf.ErrRuntime):
 		return model.Cause{Reason: model.ReasonPDFEngine, Transient: true}, true
-	case errors.Is(err, errPDFTimeout):
+	case errors.Is(err, pdf.ErrTimeout):
 		return model.Cause{Reason: model.ReasonPDFTimeout, Limit: int64(limits.Timeout / time.Second)}, true
-	case errors.Is(err, errPDFWorkerCrashed):
+	case errors.Is(err, pdf.ErrCrashed):
 		return model.Cause{Reason: model.ReasonPDFCrashed}, true
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		return model.Cause{}, false
@@ -93,7 +91,7 @@ func pdfSkip(err error, limits pdfLimits) (s model.Cause, ok bool) {
 
 // pdfTextSkip is the skip a PDF that extracted without error gets: n is the
 // length of its text, and ok is false when it read in full.
-func pdfTextSkip(n int, cut pdfCut, limits pdfLimits) (s model.Cause, ok bool) {
+func pdfTextSkip(n int, cut pdf.Cut, limits pdf.Limits) (s model.Cause, ok bool) {
 	switch {
 	case n == 0:
 		// Scanned/image-only PDF: the highest-risk shape (secrets live in
@@ -109,7 +107,7 @@ func pdfTextSkip(n int, cut pdfCut, limits pdfLimits) (s model.Cause, ok bool) {
 
 // extractOOXMLFile reads a top-level xlsx/docx; ok = false: not a zip at all.
 // Once the index is read it reserves 3x the declared size of the parts it reads.
-func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File, limits ooxmlLimits, kind string, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
+func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File, limits office.Limits, kind string, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
 	failed := func(err error) ([][]byte, Reservation, []model.Cause, bool) {
 		s := ooxmlSkip(err, limits)
 		if s.Reason != model.ReasonOOXMLDeclared {
@@ -126,8 +124,8 @@ func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File
 	if err != nil {
 		return failed(err)
 	}
-	zr, declared, err := ooxmlZipReader(f, fi.Size(), kind, limits)
-	if errors.Is(err, errOOXMLNotZip) {
+	zr, declared, err := office.Open(f, fi.Size(), kind, limits)
+	if errors.Is(err, office.ErrNotZip) {
 		return nil, Reservation{}, nil, false
 	}
 	if err != nil {
@@ -139,7 +137,7 @@ func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File
 	}
 	defer holdWithText(&text, &held, r)
 	limits.MaxText = declared
-	content, truncated, incomplete, err := readOOXMLZip(zr, limits, kind)
+	content, truncated, incomplete, err := office.Read(zr, limits, kind)
 	if err != nil {
 		return failed(err)
 	}
@@ -163,14 +161,6 @@ func holdWithText(text *[][]byte, held *Reservation, r Reservation) {
 	*held = r
 }
 
-// readOOXMLZip reads an opened xlsx or docx container.
-func readOOXMLZip(zr *zip.Reader, limits ooxmlLimits, kind string) ([][]byte, bool, bool, error) {
-	if kind == "xlsx" {
-		return readXLSXZip(zr, limits)
-	}
-	return readDOCXZip(zr, limits)
-}
-
 // totalTextLen sums extracted page blocks (nil placeholders keep page
 // numbering aligned, so len(pages) alone says nothing about content).
 func totalTextLen(pages [][]byte) int {
@@ -187,15 +177,15 @@ func totalTextLen(pages [][]byte) int {
 func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
 	// The effective PDF extraction bounds: the page knob, the text cap per
 	// page the pool reservation assumes, and the internal wall-time backstop.
-	limits := pdfLimits{
+	limits := pdf.Limits{
 		MaxFileBytes: al.MaxPDFFileSize,
 		MaxPages:     al.MaxPDFPages,
 		MaxPageText:  config.PDFPageText,
-		Timeout:      defaultPDFTimeout,
+		Timeout:      pdf.DefaultTimeout,
 	}
 	readAck := func(err error) []model.Cause {
 		logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)
-		return []model.Cause{{Reason: model.ReasonUnreadable, Transient: IsTransientReadError(err)}}
+		return []model.Cause{{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)}}
 	}
 
 	f, err := os.Open(file.Path)
@@ -204,13 +194,13 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	}
 	defer f.Close()
 
-	head := make([]byte, pdfMagicWindow)
+	head := make([]byte, pdf.MagicWindow)
 	n, err := io.ReadFull(f, head)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return nil, Reservation{}, readAck(err), true
 	}
 	head = head[:n]
-	if !bytes.Contains(head, pdfMagic) {
+	if !pdf.HasMagic(head) {
 		return nil, Reservation{}, nil, false
 	}
 
@@ -249,7 +239,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		data = data[:len(head)+rest] // file shrank between stat and read
 	}
 
-	pages, cut, err := readPDF(ctx, logger, data, limits)
+	pages, cut, err := pdf.Read(ctx, logger, data, limits)
 	if err != nil {
 		s, ok := pdfSkip(err, limits)
 		if !ok {
@@ -271,18 +261,4 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		return pages, Reservation{}, []model.Cause{s}, true
 	}
 	return pages, Reservation{}, nil, true
-}
-
-// IsTransientReadError reports whether a failed read of a file may succeed on a
-// retry: an *fs.PathError in the chain, as os.Open, os.Stat, os.ReadFile,
-// File.Read and File.ReadAt return.
-func IsTransientReadError(err error) bool {
-	var pe *fs.PathError
-	if !errors.As(err, &pe) {
-		return false
-	}
-	return !errors.Is(err, syscall.EISDIR) &&
-		!errors.Is(err, syscall.ENOTDIR) &&
-		!errors.Is(err, syscall.ENAMETOOLONG) &&
-		!errors.Is(err, syscall.ELOOP)
 }

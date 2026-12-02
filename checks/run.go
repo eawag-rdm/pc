@@ -271,7 +271,7 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 	if err != nil {
 		sess.logger.WarnFile(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
 		c := model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive}
-		if parsers.IsTransientReadError(err) {
+		if model.IsTransientRead(err) {
 			c.Reason, c.Transient = model.ReasonUnreadable, true
 		}
 		return append(messages, model.NewSkip(archiveFile, model.NameChecks, c))

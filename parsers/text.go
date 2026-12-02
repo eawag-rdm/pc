@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+
+	"github.com/eawag-rdm/pc/parsers/pdf"
 )
 
 // textExtensions are the names that make a file text whatever its bytes.
@@ -59,5 +61,5 @@ func isTextSample(b []byte) bool {
 // text: a PDF, wherever its header sits in the sample, and not a text file
 // that merely mentions the magic.
 func isPDFSample(b []byte) bool {
-	return bytes.Contains(b, pdfMagic) && !strings.HasPrefix(http.DetectContentType(b), "text/")
+	return pdf.HasMagic(b) && !strings.HasPrefix(http.DetectContentType(b), "text/")
 }

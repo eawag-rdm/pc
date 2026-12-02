@@ -13,7 +13,7 @@ import (
 
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
-	"github.com/eawag-rdm/pc/parsers"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/server"
 )
 
@@ -21,7 +21,7 @@ func main() {
 	// Before anything else, including flag parsing: the PDF pool extracts in
 	// worker processes that are this binary re-executed with an argv sentinel,
 	// and such a process runs the worker loop instead of a server.
-	parsers.HandlePDFWorkerSentinel()
+	pdf.RunWorker()
 
 	// The server is configured entirely from the TOML file - no tunable flags.
 	configPath := flag.String("config", "", "Path to PC config file (pc.toml); if omitted, standard locations are searched")
@@ -104,7 +104,7 @@ func main() {
 			checks.RemoveTempDirs()
 		} else {
 			// Only on a drain that finished: then no worker is mid-job.
-			parsers.ClosePDFWorkers()
+			pdf.Close()
 		}
 		close(shutdownComplete)
 	}()

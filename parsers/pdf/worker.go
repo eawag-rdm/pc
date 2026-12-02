@@ -1,4 +1,4 @@
-package parsers
+package pdf
 
 import (
 	"bufio"
@@ -55,12 +55,12 @@ type pdfJob struct {
 	TimeoutNanos int64
 }
 
-// pdfCut names the pages cut at the text cap: the first, 1-based, and how many.
-type pdfCut struct{ First, Pages int }
+// Cut names the pages cut at the text cap: the first, 1-based, and how many.
+type Cut struct{ First, Pages int }
 
 type pdfResult struct {
 	Pages        [][]byte
-	Cut          pdfCut
+	Cut          Cut
 	ExtractNanos int64
 	ErrCode      uint8
 	Detail       string
@@ -85,11 +85,11 @@ func pdfErrFromWire(code uint8, detail string) error {
 	case pdfErrNone:
 		return nil
 	case pdfErrTimeout:
-		sentinel = errPDFTimeout
+		sentinel = ErrTimeout
 	case pdfErrTooManyPages:
-		sentinel = errPDFTooManyPages
+		sentinel = ErrTooManyPages
 	case pdfErrRuntime:
-		sentinel = errPDFRuntime
+		sentinel = ErrRuntime
 	default:
 		if detail == "" {
 			return errors.New("pdf worker reported an unspecified error")
@@ -102,10 +102,10 @@ func pdfErrFromWire(code uint8, detail string) error {
 	return fmt.Errorf("%w: %s", sentinel, detail)
 }
 
-// HandlePDFWorkerSentinel hands this process over to the worker loop when it
+// RunWorker hands this process over to the worker loop when it
 // was started as one. Every pc main and every TestMain driving the checks must
 // call it first: the PDF pool re-executes the running binary.
-func HandlePDFWorkerSentinel() {
+func RunWorker() {
 	pdfWorkerSentinelInstalled.Store(true)
 	if len(os.Args) > 1 && os.Args[1] == pdfWorkerArg {
 		pdfWorkerSelf.Store(true)
@@ -288,18 +288,18 @@ func runPDFJob(pool pdfium.Pool, job pdfJob) pdfResult {
 
 // extractPDF is the extraction itself: the page-count gate, the page loop and
 // the text cap per page, on one pdfium instance.
-func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [][]byte, cut pdfCut, code uint8, detail string) {
+func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [][]byte, cut Cut, code uint8, detail string) {
 	expired := func() bool { return !time.Now().Before(deadline) }
 	if expired() {
-		return nil, pdfCut{}, pdfErrTimeout, ""
+		return nil, Cut{}, pdfErrTimeout, ""
 	}
 
 	docRes, err := instance.OpenDocument(&requests.OpenDocument{File: &job.Data})
 	if err != nil {
 		if expired() {
-			return nil, pdfCut{}, pdfErrTimeout, ""
+			return nil, Cut{}, pdfErrTimeout, ""
 		}
-		return nil, pdfCut{}, pdfErrOther, err.Error()
+		return nil, Cut{}, pdfErrOther, err.Error()
 	}
 	defer func() {
 		_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{Document: docRes.Document})
@@ -308,28 +308,28 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 	countRes, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: docRes.Document})
 	if err != nil {
 		if expired() {
-			return nil, pdfCut{}, pdfErrTimeout, ""
+			return nil, Cut{}, pdfErrTimeout, ""
 		}
-		return nil, pdfCut{}, pdfErrOther, err.Error()
+		return nil, Cut{}, pdfErrOther, err.Error()
 	}
 	// All-or-nothing: reject before loading a single page. The count is ~1% of
 	// an extraction, so a long document is cheap to turn away, and the caller
 	// never has to reason about a partially-scanned report.
 	if countRes.PageCount > job.MaxPages {
-		return nil, pdfCut{}, pdfErrTooManyPages, fmt.Sprintf("%d pages", countRes.PageCount)
+		return nil, Cut{}, pdfErrTooManyPages, fmt.Sprintf("%d pages", countRes.PageCount)
 	}
 
 	pages = make([][]byte, 0, countRes.PageCount)
 	for i := 0; i < countRes.PageCount; i++ {
 		if expired() {
-			return nil, pdfCut{}, pdfErrTimeout, ""
+			return nil, Cut{}, pdfErrTimeout, ""
 		}
 		tp, err := instance.FPDFText_LoadPage(&requests.FPDFText_LoadPage{
 			Page: requests.Page{ByIndex: &requests.PageByIndex{Document: docRes.Document, Index: i}},
 		})
 		if err != nil {
 			if expired() {
-				return nil, pdfCut{}, pdfErrTimeout, ""
+				return nil, Cut{}, pdfErrTimeout, ""
 			}
 			// Unreadable page: scan the rest, but keep its placeholder so
 			// later pages keep their index.

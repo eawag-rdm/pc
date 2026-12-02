@@ -1,4 +1,4 @@
-package parsers
+package office
 
 import (
 	"archive/zip"
@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/eawag-rdm/pc/model"
 	"github.com/thedatashed/xlsxreader"
 )
 
@@ -25,7 +26,7 @@ var bufferPool = sync.Pool{
 // readXLSXZip extracts per-sheet text from a gated xlsx; the text stops at MaxText
 // (truncated, the prefix still returned), an unparseable row or sheet sets incomplete,
 // and a transient read error is returned as err.
-func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncated bool, incomplete bool, err error) {
+func readXLSXZip(zr *zip.Reader, limits Limits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	if err := checkSharedStringsCount(zr, limits.MaxDeclared); err != nil {
 		return nil, false, false, err
 	}
@@ -58,7 +59,7 @@ func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncate
 				continue // drain so the producer goroutine exits
 			}
 			if row.Error != nil && !errors.Is(row.Error, errXLSXReadBudget) {
-				if IsTransientReadError(row.Error) {
+				if model.IsTransientRead(row.Error) {
 					err, truncated = row.Error, true // drain, open no further sheet
 					continue
 				}
@@ -158,7 +159,7 @@ func checkSharedStringsCount(zr *zip.Reader, maxDeclared int64) error {
 			return fmt.Errorf("xlsx sharedStrings count %d is negative", count)
 		}
 		if int64(count) > maxDeclared/16 {
-			return fmt.Errorf("%w: xlsx sharedStrings count %d would pre-allocate more than the %d-byte declared-size limit", errOOXMLDeclaredSize, count, maxDeclared)
+			return fmt.Errorf("%w: xlsx sharedStrings count %d would pre-allocate more than the %d-byte declared-size limit", ErrDeclaredSize, count, maxDeclared)
 		}
 		return nil
 	}

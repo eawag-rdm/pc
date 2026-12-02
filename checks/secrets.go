@@ -295,7 +295,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	fi, err := os.Stat(f.Path)
 	if err != nil {
 		in.logger.WarnFile(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
-		return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
+		return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
 	}
 	if !fi.Mode().IsRegular() {
 		return nil
@@ -309,7 +309,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	if !ok {
 		if err := in.addFile(i); err != nil {
 			in.logger.WarnFile(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
-			return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
+			return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
 		}
 		return nil
 	}

@@ -25,7 +25,7 @@ import (
 	plainformatter "github.com/eawag-rdm/pc/output/plain"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/output/tui"
-	"github.com/eawag-rdm/pc/parsers"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/sources"
 )
 
@@ -34,7 +34,7 @@ func main() {
 	// Before anything else, including flag parsing: the PDF pool extracts in
 	// worker processes that are this binary re-executed with an argv sentinel,
 	// and such a process runs the worker loop instead of a scan.
-	parsers.HandlePDFWorkerSentinel()
+	pdf.RunWorker()
 
 	// Small CLI: collect files via the configured collector, apply the checks,
 	// and render the results (TUI by default; -json/-plain to stdout and

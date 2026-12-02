@@ -11,6 +11,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,8 @@ import (
 	"testing"
 
 	"github.com/eawag-rdm/pc/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Member is one archive entry, {name, content}. Archives hold their members
@@ -156,6 +159,106 @@ func PDF(texts ...string) []byte {
 		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
 	}
 	fmt.Fprintf(&buf, "trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), xrefStart)
+	return buf.Bytes()
+}
+
+// DOCXDocument is the main document part of a docx.
+const DOCXDocument = "word/document.xml"
+
+// DOCXBody wraps body in a minimal w:document.
+func DOCXBody(body string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+		body + `</w:body></w:document>`
+}
+
+// DOCXPara is a document part holding one paragraph per text.
+func DOCXPara(texts ...string) string {
+	var body strings.Builder
+	for _, text := range texts {
+		body.WriteString(`<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>`)
+	}
+	return DOCXBody(body.String())
+}
+
+// XLSX assembles an in-memory xlsx whose entries use method, with one worksheet part per
+// sheetData entry and nEntries sheet entries cycling over them. sst == "" omits sharedStrings.
+func XLSX(t *testing.T, method uint16, sst string, sheetData []string, nEntries int) []byte {
+	t.Helper()
+	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+	parts := map[string]string{"xl/styles.xml": `<styleSheet ` + ns + `/>`}
+	var wb, rels strings.Builder
+	wb.WriteString(`<workbook ` + ns + ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
+	rels.WriteString(`<Relationships>`)
+	for i, data := range sheetData {
+		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Target="worksheets/sheet%d.xml"/>`, i, i)
+		if data != "" {
+			data = `<worksheet ` + ns + `><sheetData>` + data + `</sheetData></worksheet>`
+		}
+		parts[fmt.Sprintf("xl/worksheets/sheet%d.xml", i)] = data
+	}
+	for i := 0; i < nEntries; i++ {
+		fmt.Fprintf(&wb, `<sheet name="S%d" r:id="rId%d"/>`, i, i%len(sheetData))
+	}
+	wb.WriteString(`</sheets></workbook>`)
+	rels.WriteString(`</Relationships>`)
+	parts["xl/workbook.xml"] = wb.String()
+	parts["xl/_rels/workbook.xml.rels"] = rels.String()
+	if sst != "" {
+		parts["xl/sharedStrings.xml"] = sst
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range slices.Sorted(maps.Keys(parts)) {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: method})
+		require.NoError(t, err)
+		_, err = w.Write([]byte(parts[name]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// AmplifiedXLSX rebuilds the xlsx at path with one 2 KB shared string referenced by 200
+// cells: each zip entry stays small, but the extracted text is ~400 KB, which the text cap stops.
+func AmplifiedXLSX(t *testing.T, path string) []byte {
+	t.Helper()
+	src, err := zip.OpenReader(path)
+	assert.NoError(t, err)
+	defer src.Close()
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range src.File {
+		if f.Name == "xl/worksheets/sheet1.xml" || f.Name == "xl/sharedStrings.xml" {
+			continue
+		}
+		w, err := zw.Create(f.Name)
+		assert.NoError(t, err)
+		rc, err := f.Open()
+		assert.NoError(t, err)
+		_, err = io.Copy(w, rc)
+		rc.Close()
+		assert.NoError(t, err)
+	}
+
+	big := strings.Repeat("A", 2048)
+	w, err := zw.Create("xl/sharedStrings.xml")
+	assert.NoError(t, err)
+	_, err = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>` + big + `</t></si></sst>`))
+	assert.NoError(t, err)
+
+	var sheet bytes.Buffer
+	sheet.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`)
+	for i := 1; i <= 200; i++ {
+		fmt.Fprintf(&sheet, `<row r="%d"><c r="A%d" t="s"><v>0</v></c></row>`, i, i)
+	}
+	sheet.WriteString(`</sheetData></worksheet>`)
+	w, err = zw.Create("xl/worksheets/sheet1.xml")
+	assert.NoError(t, err)
+	_, err = w.Write(sheet.Bytes())
+	assert.NoError(t, err)
+	assert.NoError(t, zw.Close())
 	return buf.Bytes()
 }
 

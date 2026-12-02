@@ -1,4 +1,4 @@
-package parsers
+package pdf
 
 import (
 	"bufio"
@@ -214,11 +214,18 @@ func TestPDFWorkerCrashIsRetriedOnAnotherWorker(t *testing.T) {
 	t.Setenv(pdfStubMarkerEnv, filepath.Join(t.TempDir(), "died"))
 	pool := stubWorkerPool(t, stubDieOnce)
 
-	pages, _, err := readPDF(context.Background(), nil, testkit.PDF("retried page"), testPDFLimits)
+	pages, _, err := Read(context.Background(), nil, testkit.PDF("retried page"), testPDFLimits)
 	require.NoError(t, err, "the retry on another worker must answer for the crashed one")
 	require.Len(t, pages, 1)
 	assert.Equal(t, "stub page", string(pages[0]))
 	assert.Len(t, pool.idle, 1, "the worker that answered goes back to the pool")
+}
+
+func TestPDFWorkerDeathIsCrash(t *testing.T) {
+	// The retry on another worker dies too: that is the verdict.
+	stubWorkerPool(t, stubDieMidJob)
+	_, _, err := Read(context.Background(), nil, testkit.PDF("text"), testPDFLimits)
+	assert.ErrorIs(t, err, ErrCrashed)
 }
 
 func TestPDFWorkerRetiredWhenIdleTooLong(t *testing.T) {
@@ -229,7 +236,7 @@ func TestPDFWorkerRetiredWhenIdleTooLong(t *testing.T) {
 	timings.sweep = 10 * time.Millisecond
 	pool := installPDFPool(t, newPDFWorkerPool(testExecutable(t), 1, timings))
 
-	pages, _, err := readPDF(context.Background(), nil, testkit.PDF("idle page"), testPDFLimits)
+	pages, _, err := Read(context.Background(), nil, testkit.PDF("idle page"), testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	require.Len(t, pool.idle, 1)
@@ -251,7 +258,7 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	pool := singleWorkerPool(t)
 	data := testkit.PDF("wedged worker page")
 
-	pages, _, err := readPDF(context.Background(), nil, data, testPDFLimits)
+	pages, _, err := Read(context.Background(), nil, data, testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 
@@ -267,14 +274,14 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	done := readPDFAsync(context.Background(), data, limits)
 	select {
 	case got := <-done:
-		assert.ErrorIs(t, got.err, errPDFTimeout)
+		assert.ErrorIs(t, got.err, ErrTimeout)
 		assert.Nil(t, got.pages, "a killed extraction must return no partial content (determinism)")
 		assert.Zero(t, got.cut)
 	case <-time.After(limits.Timeout + pdfWorkerGrace + 5*time.Second):
-		t.Fatal("readPDF never returned: the wedged worker was not killed")
+		t.Fatal("Read never returned: the wedged worker was not killed")
 	}
 
-	pages, _, err = readPDF(context.Background(), nil, data, testPDFLimits)
+	pages, _, err = Read(context.Background(), nil, data, testPDFLimits)
 	assert.NoError(t, err)
 	assert.Len(t, pages, 1)
 }
@@ -298,7 +305,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 
 	// A warm pool first, so the process that reads the outsized document below
 	// is one this test holds and can watch afterwards.
-	pages, _, err := readPDF(context.Background(), nil, testkit.PDF("recycle page"), limits)
+	pages, _, err := Read(context.Background(), nil, testkit.PDF("recycle page"), limits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w := <-pool.idle
@@ -306,7 +313,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 
 	big := outsizedPDF()
 	require.Greater(t, len(big), pdfRecycleInputBytes, "the fixture must cross the recycle gate")
-	pages, _, err = readPDF(context.Background(), nil, big, limits)
+	pages, _, err = Read(context.Background(), nil, big, limits)
 	require.NoError(t, err, "an outsized document is still extracted in full; only the worker is replaced")
 	require.Len(t, pages, 1)
 	require.Contains(t, string(pages[0]), "outsized page")
@@ -321,7 +328,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 
 	// The extracted text is the other way a worker grows past what it should
 	// keep: a dense document is small on the wire in, large on the wire out.
-	pages, _, err = readPDF(context.Background(), nil, testkit.PDF("recycle page"), testPDFLimits)
+	pages, _, err = Read(context.Background(), nil, testkit.PDF("recycle page"), testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w = <-pool.idle
@@ -336,23 +343,23 @@ func TestClosedPDFWorkerPoolRefusesJobs(t *testing.T) {
 	// processes the shutdown just ended.
 	pool := singleWorkerPool(t)
 	data := testkit.PDF("closed pool page")
-	pages, _, err := readPDF(context.Background(), nil, data, testPDFLimits)
+	pages, _, err := Read(context.Background(), nil, data, testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w := <-pool.idle
 	pool.idle <- w
 
-	ClosePDFWorkers()
+	Close()
 	select {
 	case <-w.exited:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close left an idle worker running")
 	}
 
-	ClosePDFWorkers() // second close must be safe
+	Close() // second close must be safe
 
-	_, _, err = readPDF(context.Background(), nil, data, testPDFLimits)
-	assert.ErrorIs(t, err, errPDFRuntime, "a job after the shutdown must be refused, not served by a new process")
+	_, _, err = Read(context.Background(), nil, data, testPDFLimits)
+	assert.ErrorIs(t, err, ErrRuntime, "a job after the shutdown must be refused, not served by a new process")
 	assert.Empty(t, pool.idle, "a closed pool must start nothing")
 }
 
@@ -393,15 +400,15 @@ func TestPDFResultRoundTripsEveryErrorCode(t *testing.T) {
 		want     string
 	}{
 		{"ok", pdfErrNone, "", nil, ""},
-		{"timeout", pdfErrTimeout, "", errPDFTimeout, "pdf extraction timed out"},
-		{"too many pages", pdfErrTooManyPages, "7 pages", errPDFTooManyPages, "pdf has too many pages: 7 pages"},
-		{"runtime", pdfErrRuntime, "wasm init failed", errPDFRuntime, "pdf engine unavailable: wasm init failed"},
+		{"timeout", pdfErrTimeout, "", ErrTimeout, "pdf extraction timed out"},
+		{"too many pages", pdfErrTooManyPages, "7 pages", ErrTooManyPages, "pdf has too many pages: 7 pages"},
+		{"runtime", pdfErrRuntime, "wasm init failed", ErrRuntime, "pdf engine unavailable: wasm init failed"},
 		{"other", pdfErrOther, "could not open document", nil, "could not open document"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sent := pdfResult{
 				Pages:        [][]byte{nil, []byte("page two")},
-				Cut:          pdfCut{First: 2, Pages: 1},
+				Cut:          Cut{First: 2, Pages: 1},
 				ExtractNanos: 42,
 				ErrCode:      test.code,
 				Detail:       test.detail,
@@ -413,7 +420,7 @@ func TestPDFResultRoundTripsEveryErrorCode(t *testing.T) {
 
 			assert.Len(t, got.Pages, 2, "empty page placeholders must survive the wire")
 			assert.Equal(t, "page two", string(got.Pages[1]))
-			assert.Equal(t, pdfCut{First: 2, Pages: 1}, got.Cut)
+			assert.Equal(t, Cut{First: 2, Pages: 1}, got.Cut)
 			assert.Equal(t, int64(42), got.ExtractNanos)
 
 			err := pdfErrFromWire(got.ErrCode, got.Detail)

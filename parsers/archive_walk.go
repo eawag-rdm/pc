@@ -19,6 +19,8 @@ import (
 	"github.com/bodgit/sevenzip"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers/office"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 )
 
 // Member is one scannable archive member as WalkArchive hands it over.
@@ -35,6 +37,11 @@ type Member struct {
 }
 
 var errUnpackLimit = errors.New("archive unpack limit exceeded")
+
+// MaxArchivePDFTime bounds cumulative PDF extraction wall-time per archive
+// iterator: without it a crafted archive of many pathological members amplifies
+// the per-member timeout to hours inside one check item.
+const MaxArchivePDFTime = 4 * pdf.DefaultTimeout
 
 // unpackCount is the data unpacked from one archive, counted against
 // config.Limits.MaxUnpackedSize: the bomb protection of one archive. A
@@ -285,7 +292,7 @@ func (w *walker) addMemberSkip(s model.Cause, name string, size int64) {
 // whose first header could not be read, or a tar read failure a retry may
 // clear.
 func (w *walker) recordUnreadableArchive(err error) {
-	if IsTransientReadError(err) {
+	if model.IsTransientRead(err) {
 		w.skipArchive(model.ReasonUnreadable, 0).Transient = true
 		return
 	}
@@ -299,7 +306,7 @@ func (w *walker) recordReadSkip(name string, declared int64, err error) {
 		w.stopUnpacking()
 		return
 	}
-	w.skipMember(model.ReasonUnreadable, name, declared, 0).Transient = IsTransientReadError(err)
+	w.skipMember(model.ReasonUnreadable, name, declared, 0).Transient = model.IsTransientRead(err)
 }
 
 // admitMember reports whether a member survives the name filter, the first and
@@ -396,7 +403,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 				if w.names != nil {
 					w.names.Finish()
 				}
-			case !headerSeen || IsTransientReadError(err):
+			case !headerSeen || model.IsTransientRead(err):
 				w.recordUnreadableArchive(err)
 			default:
 				w.skipArchive(model.ReasonDamaged, 0)
@@ -521,7 +528,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 // ack-or-yield tail.
 func (w *walker) read(name string, declared int64, r io.Reader) {
 	defer w.release()
-	if kind := ooxmlKind(name); kind != "" {
+	if kind := office.Kind(name); kind != "" {
 		w.readOOXML(name, declared, r, kind)
 		return
 	}
@@ -539,7 +546,7 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 	if !isText {
 		// A PDF without the .pdf extension would classify as binary: route it
 		// by its magic bytes.
-		if prefix := w.sniff[:w.sniffLen]; bytes.Contains(prefix, pdfMagic) {
+		if prefix := w.sniff[:w.sniffLen]; pdf.HasMagic(prefix) {
 			w.readPDF(name, declared, r, prefix, false)
 			return
 		}
@@ -600,18 +607,18 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
 
-	limits := ooxmlLimits{MaxDeclared: w.lim.ContainerBudget() / 3}
+	limits := office.Limits{MaxDeclared: w.lim.ContainerBudget() / 3}
 	var content [][]byte
 	var truncated, incomplete bool
-	zr, declaredPart, err := ooxmlZipReader(bytes.NewReader(data), declared, kind, limits)
+	zr, declaredPart, err := office.Open(bytes.NewReader(data), declared, kind, limits)
 	if err == nil {
 		if !w.unpack(uint64(declaredPart)) {
 			return
 		}
 		limits.MaxText = declaredPart
-		content, truncated, incomplete, err = readOOXMLZip(zr, limits, kind)
+		content, truncated, incomplete, err = office.Read(zr, limits, kind)
 	}
-	if errors.Is(err, errOOXMLNotZip) {
+	if errors.Is(err, office.ErrNotZip) {
 		// Misnamed member: its first bytes decide by the text rule, as for any
 		// member whose name is no text one. A PDF named as OOXML is no text
 		// either, however printable its start: it is skipped as binary.
@@ -664,7 +671,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		return
 	}
 
-	prefix := make([]byte, min(declared, pdfMagicWindow))
+	prefix := make([]byte, min(declared, pdf.MagicWindow))
 	copy(prefix, consumed)
 	if int64(len(consumed)) < int64(len(prefix)) {
 		pn, err := io.ReadFull(r, prefix[len(consumed):])
@@ -689,7 +696,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		return data
 	}
 
-	if !bytes.Contains(prefix, pdfMagic) {
+	if !pdf.HasMagic(prefix) {
 		// Misnamed member without the PDF magic: its first bytes decide by the
 		// text rule, as for any member whose name is no text one.
 		if !isTextSample(prefix[:min(len(prefix), len(w.sniff))]) {
@@ -731,44 +738,23 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if data == nil {
 		return
 	}
-	limits := pdfLimits{
+	limits := pdf.Limits{
 		MaxFileBytes: w.lim.MaxPDFFileSize,
 		MaxPages:     w.lim.MaxPDFPages,
 		MaxPageText:  config.PDFPageText,
 		// Clamped to what is left, so MaxArchivePDFTime is a real ceiling
 		// rather than a floor the last member can overshoot by a full
-		// defaultPDFTimeout.
-		Timeout: min(defaultPDFTimeout, remainingBudget),
+		// pdf.DefaultTimeout.
+		Timeout: min(pdf.DefaultTimeout, remainingBudget),
 	}
 	// Charge extraction only: pool queue time belongs to whoever held the
 	// worker, and charging it here would let a busy pool silently consume this
 	// archive's scan budget.
-	pageBlocks, cut, extractTime, err := readPDFTimed(w.ctx, w.logger, data, limits)
+	pageBlocks, cut, extractTime, err := pdf.ReadTimed(w.ctx, w.logger, data, limits)
 	w.pdfTime += extractTime
 
 	if err != nil {
-		s, ok := pdfSkip(err, limits)
-		switch {
-		case !ok:
-			// The scan was abandoned, not the member: silent, because an ack
-			// would blame a readable document for the caller giving up.
-			return
-		case s.Reason == model.ReasonPDFEngine:
-			// One honest archive-level cause beats one bogus per-member parse
-			// failure for every PDF in the archive.
-			if !w.pdfAck {
-				w.pdfAck = true
-				w.skipArchive(model.ReasonPDFEngineMembers, 0).Transient = true
-			}
-			return
-		case s.Reason == model.ReasonPDFUnparsable:
-			if !byName {
-				w.skipMember(model.ReasonBinary, name, declared, 0) // content-routed non-PDF
-				return
-			}
-			w.warn("Cannot parse PDF member '%s' -> %v", name, err)
-		}
-		w.addMemberSkip(s, name, declared)
+		w.pdfFailed(err, limits, name, declared, byName)
 		return
 	}
 
@@ -791,6 +777,32 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		}
 	}
 	w.emit(name, text, true)
+}
+
+// pdfFailed records why a PDF member gave no text; a cancelled scan records nothing.
+func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared int64, byName bool) {
+	s, ok := pdfSkip(err, limits)
+	switch {
+	case !ok:
+		// The scan was abandoned, not the member: silent, because an ack
+		// would blame a readable document for the caller giving up.
+		return
+	case s.Reason == model.ReasonPDFEngine:
+		// One honest archive-level cause beats one bogus per-member parse
+		// failure for every PDF in the archive.
+		if !w.pdfAck {
+			w.pdfAck = true
+			w.skipArchive(model.ReasonPDFEngineMembers, 0).Transient = true
+		}
+		return
+	case s.Reason == model.ReasonPDFUnparsable:
+		if !byName {
+			w.skipMember(model.ReasonBinary, name, declared, 0) // content-routed non-PDF
+			return
+		}
+		w.warn("Cannot parse PDF member '%s' -> %v", name, err)
+	}
+	w.addMemberSkip(s, name, declared)
 }
 
 // sniffThenRead classifies member name by the rule top-level files follow

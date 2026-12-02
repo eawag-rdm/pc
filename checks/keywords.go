@@ -246,7 +246,7 @@ func fileReadSkip(file model.File, err error) []model.Message {
 	if file.IsArchive {
 		return nil
 	}
-	return []model.Message{model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: parsers.IsTransientReadError(err)})}
+	return []model.Message{model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
 }
 
 func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
@@ -259,7 +259,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		if !file.IsArchive {
 			return messages
 		}
-		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: parsers.IsTransientReadError(err)}))
+		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: model.IsTransientRead(err)}))
 	}
 
 	// The run's secrets scan, when it shares this walk, stages every member the

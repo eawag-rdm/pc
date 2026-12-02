@@ -12,14 +12,14 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
 // TestMain hands over to the PDF worker loop when the binary was re-executed as a worker:
 // extraction runs in a subprocess started from this test binary, which must not run the suite again.
 func TestMain(m *testing.M) {
-	parsers.HandlePDFWorkerSentinel()
+	pdf.RunWorker()
 	os.Exit(m.Run())
 }
 
@@ -382,7 +382,7 @@ func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
 	}
 
 	// The same file for a request that dies mid-scan: the first Err() call is
-	// the gate before the whole-document read, the second readPDF's own pre-
+	// the gate before the whole-document read, the second pdf.Read's own pre-
 	// pool gate, the third the one it makes holding a worker.
 	ctx := &errAfter{Context: context.Background(), limit: 2}
 	for _, m := range def.RunFile(ctx, file, ScopeFile, batch, rules) {

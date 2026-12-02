@@ -1,14 +1,11 @@
-package parsers
+package office
 
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/eawag-rdm/pc/model"
@@ -18,9 +15,9 @@ import (
 )
 
 func TestReadDOCXFile(t *testing.T) {
-	data, err := os.ReadFile("../testdata/test.docx")
+	data, err := os.ReadFile("../../testdata/test.docx")
 	require.NoError(t, err)
-	content, _, _, err := ooxmlText("docx", bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+	content, _, _, err := text("docx", bytes.NewReader(data), int64(len(data)), testLimits)
 	if err != nil {
 		t.Fatalf("Failed to read XLSX file: %v", err)
 	}
@@ -32,16 +29,7 @@ func TestReadDOCXFile(t *testing.T) {
 	assert.Equal(t, expectedContent, content)
 }
 
-const (
-	docxDocPart  = "word/document.xml"
-	docxRelsPart = "word/_rels/document.xml.rels"
-)
-
-// docxBody wraps body in a minimal w:document.
-func docxBody(body string) string {
-	return `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
-		body + `</w:body></w:document>`
-}
+const docxRelsPart = "word/_rels/document.xml.rels"
 
 // docxRels wraps relationship elements in a Relationships part.
 func docxRels(rels string) string {
@@ -49,11 +37,11 @@ func docxRels(rels string) string {
 		rels + `</Relationships>`
 }
 
-// readDOCXBytes is ooxmlText("docx") on in-memory data, for tests that expect every
+// readDOCXBytes is text("docx") on in-memory data, for tests that expect every
 // part to be read: an incomplete result fails the test.
-func readDOCXBytes(t testing.TB, data []byte, limits ooxmlLimits) ([][]byte, bool, error) {
+func readDOCXBytes(t testing.TB, data []byte, limits Limits) ([][]byte, bool, error) {
 	t.Helper()
-	content, truncated, incomplete, err := ooxmlText("docx", bytes.NewReader(data), int64(len(data)), limits)
+	content, truncated, incomplete, err := text("docx", bytes.NewReader(data), int64(len(data)), limits)
 	if incomplete {
 		t.Error("unexpected incomplete result")
 	}
@@ -109,8 +97,8 @@ func TestReadDOCXText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			data := testkit.Zip(t, testkit.Member{docxDocPart, docxBody(tt.body)})
-			content, truncated, err := readDOCXBytes(t, data, testOOXMLLimits)
+			data := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(tt.body)})
+			content, truncated, err := readDOCXBytes(t, data, testLimits)
 			assert.NoError(t, err)
 			assert.False(t, truncated)
 			got := make([]string, len(content))
@@ -125,8 +113,8 @@ func TestReadDOCXText(t *testing.T) {
 func TestReadDOCXOtherPrefix(t *testing.T) {
 	doc := `<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><x:body>` +
 		`<x:p><x:r><x:t>word</x:t></x:r></x:p><a:p><a:r><a:t>drawing</a:t></a:r></a:p></x:body></x:document>`
-	data := testkit.Zip(t, testkit.Member{docxDocPart, doc})
-	content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
+	data := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, doc})
+	content, _, err := readDOCXBytes(t, data, testLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("word"), []byte("drawing")}, content)
 }
@@ -134,43 +122,34 @@ func TestReadDOCXOtherPrefix(t *testing.T) {
 // RawToken does not match tags, so input cut between elements ends cleanly;
 // the open paragraph is still returned.
 func TestReadDOCXUnclosedParagraph(t *testing.T) {
-	data := testkit.Zip(t, testkit.Member{docxDocPart, `<w:document><w:body><w:p><w:r><w:t>x</w:t>`})
-	content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
+	data := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, `<w:document><w:body><w:p><w:r><w:t>x</w:t>`})
+	content, _, err := readDOCXBytes(t, data, testLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("x")}, content)
 }
 
 func TestReadDOCXLinkTargets(t *testing.T) {
-	doc := testkit.Member{docxDocPart, docxBody(`<w:p><w:r><w:t>text</w:t></w:r></w:p>`)}
+	doc := testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>text</w:t></w:r></w:p>`)}
 	rels := testkit.Member{docxRelsPart, docxRels(
 		`<Relationship Id="rId1" Type="t/styles" Target="styles.xml"/>` +
 			`<Relationship Id="rId2" Type="t/hyperlink" Target="https://example.org/a?b=1&amp;c=2" TargetMode="External"/>` +
 			`<Relationship Id="rId3" Type="t/hyperlink" Target="" TargetMode="External"/>` +
 			`<Relationship Id="rId4" Type="t/hyperlink" Target="internal.xml" TargetMode="Internal"/>`)}
 
-	content, _, err := readDOCXBytes(t, testkit.Zip(t, doc, rels), testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, testkit.Zip(t, doc, rels), testLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("text"), []byte("https://example.org/a?b=1&c=2")}, content)
 
-	content, _, err = readDOCXBytes(t, testkit.Zip(t, doc), testOOXMLLimits)
+	content, _, err = readDOCXBytes(t, testkit.Zip(t, doc), testLimits)
 	assert.NoError(t, err, "a missing relationships part is fine")
 	assert.Equal(t, [][]byte{[]byte("text")}, content)
-}
-
-// docxPara is a document part holding one paragraph per text.
-func docxPara(texts ...string) string {
-	var body strings.Builder
-	for _, text := range texts {
-		body.WriteString(`<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>`)
-	}
-	return docxBody(body.String())
 }
 
 func TestReadDOCXOtherTextParts(t *testing.T) {
 	for _, name := range []string{"word/header1.xml", "word/footer2.xml", "word/footnotes.xml", "word/endnotes.xml", "word/comments.xml"} {
 		t.Run(name, func(t *testing.T) {
-			data := testkit.Zip(t, testkit.Member{docxDocPart, docxPara("body")}, testkit.Member{name, docxPara("marker")})
-			content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
+			data := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("body")}, testkit.Member{name, testkit.DOCXPara("marker")})
+			content, _, err := readDOCXBytes(t, data, testLimits)
 			assert.NoError(t, err)
 			assert.Equal(t, [][]byte{[]byte("body"), []byte("marker")}, content)
 		})
@@ -184,14 +163,14 @@ func TestReadDOCXPartOrderAndRels(t *testing.T) {
 		return docxRels(`<Relationship Id="rId1" Type="t/hyperlink" Target="` + target + `" TargetMode="External"/>`)
 	}
 	data := testkit.Zip(t,
-		testkit.Member{"word/header1.xml", docxPara("header")},
+		testkit.Member{"word/header1.xml", testkit.DOCXPara("header")},
 		testkit.Member{"word/_rels/header1.xml.rels", link("https://header.example")},
 		testkit.Member{"word/_rels/document.xml.rels", link("https://doc.example")},
-		testkit.Member{docxDocPart, docxPara("document")},
+		testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("document")},
 		testkit.Member{"word/_rels/styles.xml.rels", link("https://styles.example")},
-		testkit.Member{"word/footer1.xml", docxPara("footer")},
+		testkit.Member{"word/footer1.xml", testkit.DOCXPara("footer")},
 	)
-	content, _, err := readDOCXBytes(t, data, testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, data, testLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("document"), []byte("header"), []byte("footer"),
 		[]byte("https://header.example"), []byte("https://doc.example")}, content)
@@ -200,14 +179,14 @@ func TestReadDOCXPartOrderAndRels(t *testing.T) {
 // Entries that are not text parts are never opened: each is malformed XML
 // that would fail the container if it were parsed.
 func TestReadDOCXPartsNotRead(t *testing.T) {
-	members := []testkit.Member{{docxDocPart, docxPara("document")}}
+	members := []testkit.Member{{testkit.DOCXDocument, testkit.DOCXPara("document")}}
 	for _, name := range []string{
 		"word/styles.xml", "word/glossary/document.xml", "word/headers/x.xml", "word/Header1.xml",
 		"header1.xml", "word/header1.xml.bak", "word/_rels/header1.xml", "word/_rels/headers/x.xml.rels",
 	} {
 		members = append(members, testkit.Member{name, `<w:p><w:r><w:t>marker</w:t></w:r></w:p><`})
 	}
-	content, _, err := readDOCXBytes(t, testkit.Zip(t, members...), testOOXMLLimits)
+	content, _, err := readDOCXBytes(t, testkit.Zip(t, members...), testLimits)
 	assert.NoError(t, err)
 	assert.Equal(t, [][]byte{[]byte("document")}, content)
 }
@@ -215,20 +194,20 @@ func TestReadDOCXPartsNotRead(t *testing.T) {
 // Once a block of one part is refused, no later part is opened.
 func TestReadDOCXCapAcrossParts(t *testing.T) {
 	data := testkit.Zip(t,
-		testkit.Member{docxDocPart, docxPara("aaaa")},
-		testkit.Member{"word/header1.xml", docxPara("bbbbbbbb")},
+		testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("aaaa")},
+		testkit.Member{"word/header1.xml", testkit.DOCXPara("bbbbbbbb")},
 		testkit.Member{"word/footer1.xml", `<`},
 	)
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	assert.NoError(t, err)
-	content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxText: 9})
+	content, truncated, _, err := readDOCXZip(zr, Limits{MaxText: 9})
 	assert.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Equal(t, [][]byte{[]byte("aaaa")}, content)
 }
 
 func TestReadDOCXPartErrors(t *testing.T) {
-	doc := testkit.Member{docxDocPart, docxBody(`<w:p><w:r><w:t>text</w:t></w:r></w:p>`)}
+	doc := testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>text</w:t></w:r></w:p>`)}
 	rels := testkit.Member{docxRelsPart, docxRels("")}
 	tests := []struct {
 		name    string
@@ -238,14 +217,14 @@ func TestReadDOCXPartErrors(t *testing.T) {
 		{"duplicate document", []testkit.Member{doc, doc}, errDOCXDuplicatePart},
 		{"duplicate rels", []testkit.Member{doc, rels, rels}, errDOCXDuplicatePart},
 		{"missing document", []testkit.Member{rels, {"Word/document.xml", doc[1]}}, errDOCXNoDocument},
-		{"empty document", []testkit.Member{{docxDocPart, ""}}, io.ErrUnexpectedEOF},
-		{"character data only", []testkit.Member{{docxDocPart, "password"}}, io.ErrUnexpectedEOF},
+		{"empty document", []testkit.Member{{testkit.DOCXDocument, ""}}, io.ErrUnexpectedEOF},
+		{"character data only", []testkit.Member{{testkit.DOCXDocument, "password"}}, io.ErrUnexpectedEOF},
 		{"duplicate header", []testkit.Member{doc, {"word/header1.xml", doc[1]}, {"word/header1.xml", doc[1]}}, errDOCXDuplicatePart},
 		{"duplicate header rels", []testkit.Member{doc, {"word/_rels/header1.xml.rels", rels[1]}, {"word/_rels/header1.xml.rels", rels[1]}}, errDOCXDuplicatePart},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			content, truncated, err := readDOCXBytes(t, testkit.Zip(t, tt.members...), testOOXMLLimits)
+			content, truncated, err := readDOCXBytes(t, testkit.Zip(t, tt.members...), testLimits)
 			assert.ErrorIs(t, err, tt.want)
 			assert.Nil(t, content)
 			assert.False(t, truncated)
@@ -256,9 +235,9 @@ func TestReadDOCXPartErrors(t *testing.T) {
 func TestReadDOCXMalformed(t *testing.T) {
 	for _, doc := range []string{
 		`<w:document><w:body><w:p><w:r><w:t>x</w:t></w:r`, // cut inside a tag
-		docxBody(`<w:p><w:r><w:t>a & b</w:t></w:r></w:p>`),
+		testkit.DOCXBody(`<w:p><w:r><w:t>a & b</w:t></w:r></w:p>`),
 	} {
-		content, _, err := readDOCXBytes(t, testkit.Zip(t, testkit.Member{docxDocPart, doc}), testOOXMLLimits)
+		content, _, err := readDOCXBytes(t, testkit.Zip(t, testkit.Member{testkit.DOCXDocument, doc}), testLimits)
 		assert.Error(t, err, doc)
 		assert.Nil(t, content, doc)
 	}
@@ -267,7 +246,7 @@ func TestReadDOCXMalformed(t *testing.T) {
 // Only the document part fails the container. Any other part that cannot be
 // read is skipped and reported as incomplete; the rest is returned.
 func TestReadDOCXDamagedParts(t *testing.T) {
-	doc := testkit.Member{docxDocPart, docxPara("password")}
+	doc := testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("password")}
 	tests := []struct {
 		name       string
 		members    []testkit.Member
@@ -277,16 +256,16 @@ func TestReadDOCXDamagedParts(t *testing.T) {
 	}{
 		{"empty header", []testkit.Member{doc, {"word/header1.xml", ""}}, [][]byte{[]byte("password")}, true, false},
 		{"empty footer", []testkit.Member{doc, {"word/footer1.xml", ""}}, [][]byte{[]byte("password")}, true, false},
-		{"undefined entity in comments", []testkit.Member{doc, {"word/comments.xml", docxPara("a&nbsp;b")}}, [][]byte{[]byte("password")}, true, false},
+		{"undefined entity in comments", []testkit.Member{doc, {"word/comments.xml", testkit.DOCXPara("a&nbsp;b")}}, [][]byte{[]byte("password")}, true, false},
 		{"broken relationships part", []testkit.Member{doc, {docxRelsPart, `<Relationships><`}}, [][]byte{[]byte("password")}, true, false},
-		{"later parts still read", []testkit.Member{doc, {"word/header1.xml", ""}, {"word/footer1.xml", docxPara("footer")}},
+		{"later parts still read", []testkit.Member{doc, {"word/header1.xml", ""}, {"word/footer1.xml", testkit.DOCXPara("footer")}},
 			[][]byte{[]byte("password"), []byte("footer")}, true, false},
-		{"broken document part", []testkit.Member{{docxDocPart, `<w:document><w:body><w:p><`}, {"word/header1.xml", docxPara("header")}}, nil, false, true},
+		{"broken document part", []testkit.Member{{testkit.DOCXDocument, `<w:document><w:body><w:p><`}, {"word/header1.xml", testkit.DOCXPara("header")}}, nil, false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data := testkit.Zip(t, tt.members...)
-			content, truncated, incomplete, err := ooxmlText("docx", bytes.NewReader(data), int64(len(data)), testOOXMLLimits)
+			content, truncated, incomplete, err := text("docx", bytes.NewReader(data), int64(len(data)), testLimits)
 			assert.Equal(t, tt.wantErr, err != nil, err)
 			assert.Equal(t, tt.want, content)
 			assert.False(t, truncated)
@@ -298,7 +277,7 @@ func TestReadDOCXDamagedParts(t *testing.T) {
 // A transient read error in a part other than the document fails the read; it
 // is not reported as incomplete.
 func TestReadDOCXAuxiliaryPartReadErrorIsTransient(t *testing.T) {
-	data := testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")}, testkit.Member{"word/header1.xml", docxPara("header")})
+	data := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("password")}, testkit.Member{"word/header1.xml", testkit.DOCXPara("header")})
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
@@ -311,8 +290,8 @@ func TestReadDOCXAuxiliaryPartReadErrorIsTransient(t *testing.T) {
 	}
 	hdrOff := dataOff - 30 - int64(len(f.Name)) - int64(len(f.Extra)) // local file header
 
-	content, truncated, incomplete, err := ooxmlText("docx", failAtReader{bytes.NewReader(data), hdrOff}, int64(len(data)), testOOXMLLimits)
-	assert.True(t, IsTransientReadError(err), "got %v", err)
+	content, truncated, incomplete, err := text("docx", failAtReader{bytes.NewReader(data), hdrOff}, int64(len(data)), testLimits)
+	assert.True(t, model.IsTransientRead(err), "got %v", err)
 	assert.Nil(t, content)
 	assert.False(t, truncated)
 	assert.False(t, incomplete)
@@ -356,7 +335,7 @@ func TestReadDOCXTextCap(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			members := []testkit.Member{{docxDocPart, string([]byte(tt.doc))}}
+			members := []testkit.Member{{testkit.DOCXDocument, string([]byte(tt.doc))}}
 			if tt.rels != "" {
 				members = append(members, testkit.Member{docxRelsPart, string([]byte(tt.rels))})
 			}
@@ -364,7 +343,7 @@ func TestReadDOCXTextCap(t *testing.T) {
 			zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 			assert.NoError(t, err)
 
-			content, truncated, _, err := readDOCXZip(zr, ooxmlLimits{MaxText: tt.textCap})
+			content, truncated, _, err := readDOCXZip(zr, Limits{MaxText: tt.textCap})
 			assert.NoError(t, err)
 			assert.True(t, truncated)
 			got := make([]string, len(content))
@@ -373,20 +352,5 @@ func TestReadDOCXTextCap(t *testing.T) {
 			}
 			assert.Equal(t, tt.want, got)
 		})
-	}
-}
-
-// A docx member with a duplicate document part is acknowledged as unparsable
-// and yields no text.
-func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
-	doc := testkit.Member{docxDocPart, docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`)}
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"dup.docx", string(testkit.Zip(t, doc, doc))}}...)
-
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		WalkRequest{Limits: testLimits(10 << 20)})
-	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
-	skips := nfi.skips
-	if assert.Len(t, skips, 1) {
-		assert.Equal(t, model.ReasonOOXMLUnparsable, skips[0].Reason)
 	}
 }

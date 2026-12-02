@@ -21,6 +21,7 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -500,12 +501,12 @@ func TestSevenZipUnpackLimit(t *testing.T) {
 func TestWholeMemberTurnedAwayBeforeRead(t *testing.T) {
 	plain := testkit.Member{"plain.txt", strings.Repeat("p", 100)}
 	for name, data := range map[string][]byte{
-		"a.xlsx": buildXLSX(t, zip.Deflate, "", []string{strings.Repeat(`<row/>`, 2000)}, 1),
+		"a.xlsx": testkit.XLSX(t, zip.Deflate, "", []string{strings.Repeat(`<row/>`, 2000)}, 1),
 		"a.pdf":  testkit.PDF(strings.Repeat("x", 3000)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if name == "a.pdf" {
-				require.Greater(t, len(data), pdfMagicWindow, "larger than the prefix read before the rest")
+				require.Greater(t, len(data), pdf.MagicWindow, "larger than the prefix read before the rest")
 			}
 			path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), plain, testkit.Member{name, string(data)})
 			lim := testMemberLimits
@@ -685,7 +686,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	pdfHead := append([]byte("%PDF-1.4\n"), text(2*pdfMagicWindow)...)
+	pdfHead := append([]byte("%PDF-1.4\n"), text(2*pdf.MagicWindow)...)
 	// Valid documents with a wrong CRC32: only reading to EOF reveals it.
 	readFixture := func(name string) []byte {
 		data, err := os.ReadFile(filepath.Join("../testdata", name))
@@ -693,7 +694,7 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 		return data
 	}
 	smallPDF := writeFlatePDF(t, "secret keyword")
-	require.Less(t, len(smallPDF), pdfMagicWindow, "the PDF must fit the magic prefix")
+	require.Less(t, len(smallPDF), pdf.MagicWindow, "the PDF must fit the magic prefix")
 
 	members := []func(*zip.Writer){
 		func(zw *zip.Writer) {
@@ -707,11 +708,11 @@ func TestMemberReadErrorAcknowledged(t *testing.T) {
 		corrupt("sheet.xlsx", nil, 4096),
 		corrupt("prefix.pdf", nil, 4096),
 		corrupt("rest.pdf", pdfHead, 8192),
-		corrupt("misnamed.pdf", text(2*pdfMagicWindow), 8192),
+		corrupt("misnamed.pdf", text(2*pdf.MagicWindow), 8192),
 		badCRC("crc.xlsx", readFixture("test.xlsx")),
 		badCRC("crc.docx", readFixture("test.docx")),
 		badCRC("crc.pdf", smallPDF),
-		badCRC("crc-misnamed.pdf", text(2*pdfMagicWindow)),
+		badCRC("crc-misnamed.pdf", text(2*pdf.MagicWindow)),
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -836,7 +837,7 @@ func TestTarGzMemberNamesIncludeTheMemberPastTheLimit(t *testing.T) {
 }
 
 func TestOOXMLMemberExtraction(t *testing.T) {
-	xlsxData := buildAmplifiedXLSX(t)
+	xlsxData := testkit.AmplifiedXLSX(t, "../testdata/test.xlsx")
 	docxData, err := os.ReadFile("../testdata/test.docx")
 	assert.NoError(t, err)
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
@@ -861,7 +862,7 @@ func TestOOXMLMemberExtraction(t *testing.T) {
 // A cancelled caller ends the walk before an OOXML member is parsed, silently.
 // The live-context control is TestOOXMLMemberExtraction.
 func TestOOXMLMemberCancelledContext(t *testing.T) {
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"report.xlsx", string(buildAmplifiedXLSX(t))}}...)
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"report.xlsx", string(testkit.AmplifiedXLSX(t, "../testdata/test.xlsx"))}}...)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	nfi := newWalker(ctx, nil, archiveAt(path, "members.zip"),
@@ -876,7 +877,11 @@ func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 	inner := func(data []byte) int64 {
 		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		require.NoError(t, err)
-		return declaredTotal(zr)
+		var sum int64
+		for _, f := range zr.File {
+			sum += int64(f.UncompressedSize64)
+		}
+		return sum
 	}
 	writeZip := func(members ...testkit.Member) string {
 		return testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), members...)
@@ -895,8 +900,8 @@ func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 	// A text-less workbook counts like one with text. Room for both
 	// workbooks, the text and the plain member exactly; less stops the walk
 	// at the second workbook's inner parts.
-	empty := buildXLSX(t, zip.Deflate, "", []string{strings.Repeat(`<row/>`, 2000)}, 1)
-	withText := buildXLSX(t, zip.Deflate, `<sst><si><t>SECRETWORD</t></si></sst>`, []string{`<row r="1"><c t="s"><v>0</v></c></row>`}, 1)
+	empty := testkit.XLSX(t, zip.Deflate, "", []string{strings.Repeat(`<row/>`, 2000)}, 1)
+	withText := testkit.XLSX(t, zip.Deflate, `<sst><si><t>SECRETWORD</t></si></sst>`, []string{`<row r="1"><c t="s"><v>0</v></c></row>`}, 1)
 	path := writeZip(testkit.Member{"empty.xlsx", string(empty)}, testkit.Member{"text.xlsx", string(withText)}, plain)
 	got, _, _ := walk(path, 1<<20)
 	text := int64(len(got["text.xlsx"]))
@@ -915,20 +920,20 @@ func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: upToInner - 1}}, skips)
 
 	// A docx counts only the parts its reader decompresses: its image does not.
-	report := testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")},
+	report := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("password")},
 		testkit.Member{"word/media/image1.png", strings.Repeat("x", 6000)})
 	path = writeZip(testkit.Member{"r1.docx", string(report)}, plain)
 	got, skips, used = walk(path, 1<<20)
 	assert.Contains(t, got["r1.docx"], "password")
 	assert.Empty(t, skips)
-	assert.Equal(t, int64(len(report)+len(docxPara("password"))+len(got["r1.docx"])+len(plain[1])), used)
+	assert.Equal(t, int64(len(report)+len(testkit.DOCXPara("password"))+len(got["r1.docx"])+len(plain[1])), used)
 }
 
 // TestOOXMLMemberExtractedTextCounts: a small workbook whose cells repeat one
 // long shared string expands to far more text than it holds; that text counts
 // toward the limit and stops the archive before it is handed on.
 func TestOOXMLMemberExtractedTextCounts(t *testing.T) {
-	xlsx := buildAmplifiedXLSX(t)
+	xlsx := testkit.AmplifiedXLSX(t, "../testdata/test.xlsx")
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), testkit.Member{"big.xlsx", string(xlsx)}, testkit.Member{"plain.txt", "after\n"})
 	walk := func(limit int64) ([]Member, []model.Cause, int64) {
 		w := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
@@ -950,8 +955,8 @@ func TestOOXMLMemberRowErrorAck(t *testing.T) {
 	sst := `<sst><si><t>alpha</t></si></sst>`
 	bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
-		{"mixed.xlsx", string(buildXLSX(t, zip.Deflate, sst, []string{`<row r="1"><c r="A1" t="s"><v>0</v></c></row>` + bad}, 1))},
-		{"onlybad.xlsx", string(buildXLSX(t, zip.Deflate, sst, []string{bad}, 1))},
+		{"mixed.xlsx", string(testkit.XLSX(t, zip.Deflate, sst, []string{`<row r="1"><c r="A1" t="s"><v>0</v></c></row>` + bad}, 1))},
+		{"onlybad.xlsx", string(testkit.XLSX(t, zip.Deflate, sst, []string{bad}, 1))},
 	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
 		WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
@@ -974,8 +979,8 @@ func TestOOXMLMemberRowErrorAck(t *testing.T) {
 // of the document and the later members are still scanned.
 func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
-		{"report.docx", string(testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")}, testkit.Member{"word/header1.xml", ""},
-			testkit.Member{"word/footer1.xml", docxPara("footer")}))},
+		{"report.docx", string(testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("password")}, testkit.Member{"word/header1.xml", ""},
+			testkit.Member{"word/footer1.xml", testkit.DOCXPara("footer")}))},
 		{"plain.txt", "ordinary text content\n"},
 	}...)
 	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
@@ -1000,6 +1005,21 @@ func TestOOXMLMemberDOCXDamagedPartAck(t *testing.T) {
 	stop := newWalker(context.Background(), nil, archiveAt(path, "members.zip"), WalkRequest{Limits: limits})
 	assert.Empty(t, stop.drain(nil))
 	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, stop.skips)
+}
+
+// A docx member with a duplicate document part is acknowledged as unparsable
+// and yields no text.
+func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
+	doc := testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`)}
+	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"dup.docx", string(testkit.Zip(t, doc, doc))}}...)
+
+	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
+		WalkRequest{Limits: testLimits(10 << 20)})
+	assert.Empty(t, nfi.drain(nil), "the member must not be yielded")
+	skips := nfi.skips
+	if assert.Len(t, skips, 1) {
+		assert.Equal(t, model.ReasonOOXMLUnparsable, skips[0].Reason)
+	}
 }
 
 func TestOOXMLMemberGateReject(t *testing.T) {

@@ -75,7 +75,7 @@ func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *B
 		if ends, err = readEnds(file.Path, *buf); err != nil {
 			batch.logger.WarnFile(file, "IsNotPublisherPDF: cannot read '%s': %v", file.Path, err)
 		}
-		// 1028 mirrors pdfMagicWindow in parsers/pdf.go: "%PDF" at any offset up to 1024.
+		// 1028 mirrors pdf.MagicWindow in parsers/pdf/pdf.go: "%PDF" at any offset up to 1024.
 		if len(ends) > 0 && !bytes.Contains(ends[0][:min(len(ends[0]), 1028)], pdfHeader) {
 			ends = nil // no PDF: only its name is checked
 		}

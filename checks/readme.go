@@ -10,7 +10,6 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 )
 
 /*
@@ -135,7 +134,7 @@ func readMeContainsTOC(repository model.Repository, names []string, maxFileSize 
 
 	if err != nil {
 		logger.WarnFile(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
-		return []model.Message{model.NewSkip(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeUnreadable, Transient: parsers.IsTransientReadError(err)})}
+		return []model.Message{model.NewSkip(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeUnreadable, Transient: model.IsTransientRead(err)})}
 	}
 
 	missing_files := []string{}

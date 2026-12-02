@@ -1,4 +1,5 @@
-package parsers
+// Package office extracts the text of docx and xlsx documents.
+package office
 
 import (
 	"archive/zip"
@@ -9,9 +10,9 @@ import (
 	"strings"
 )
 
-// ooxmlKind reports the OOXML container kind for a path or member name
+// Kind reports the OOXML container kind for a path or member name
 // ("xlsx", "docx", or ""). Case-insensitive.
-func ooxmlKind(path string) string {
+func Kind(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".xlsx":
 		return "xlsx"
@@ -21,28 +22,28 @@ func ooxmlKind(path string) string {
 	return ""
 }
 
-// ooxmlLimits bounds xlsx/docx extraction. Like pdfLimits it fails closed:
+// Limits bounds xlsx/docx extraction. Like pdf.Limits it fails closed:
 // non-positive limits mean nothing is extracted.
-type ooxmlLimits struct {
+type Limits struct {
 	MaxDeclared int64 // declared size of the parts (xlsx: every entry, docx: the parts read); ContainerBudget/3 in a scan
 	MaxText     int64 // extracted text; that declared size in a scan
 }
 
-// errOOXMLDeclaredSize rejects a container whose zip index declares more data
+// ErrDeclaredSize rejects a container whose zip index declares more data
 // than its limits allow (checked before any decompression).
-var errOOXMLDeclaredSize = errors.New("ooxml container declares too much data")
+var ErrDeclaredSize = errors.New("ooxml container declares too much data")
 
-// errOOXMLNotZip marks input that does not open as a zip container at all
+// ErrNotZip marks input that does not open as a zip container at all
 // (e.g. a text file misnamed .xlsx); callers fall back to their generic flow.
-var errOOXMLNotZip = errors.New("not a zip container")
+var ErrNotZip = errors.New("not a zip container")
 
-// ooxmlZipReader opens the container and returns the declared size of its parts (every
+// Open opens the container and returns the declared size of its parts (every
 // entry of an xlsx, the parts a docx reader reads), refused over MaxDeclared before any
 // decompression; sound because archive/zip hard-stops at declared sizes.
-func ooxmlZipReader(r io.ReaderAt, size int64, kind string, limits ooxmlLimits) (*zip.Reader, int64, error) {
+func Open(r io.ReaderAt, size int64, kind string, limits Limits) (*zip.Reader, int64, error) {
 	zr, err := zip.NewReader(io.NewSectionReader(r, 0, size), size)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %v", errOOXMLNotZip, err)
+		return nil, 0, fmt.Errorf("%w: %v", ErrNotZip, err)
 	}
 	var sum uint64
 	for _, f := range zr.File {
@@ -54,8 +55,16 @@ func ooxmlZipReader(r io.ReaderAt, size int64, kind string, limits ooxmlLimits) 
 		declared := f.UncompressedSize64
 		sum += declared
 		if declared > 0 && (sum < declared || limits.MaxDeclared <= 0 || sum > uint64(limits.MaxDeclared)) {
-			return nil, 0, fmt.Errorf("%w: declared total exceeds %d bytes", errOOXMLDeclaredSize, limits.MaxDeclared)
+			return nil, 0, fmt.Errorf("%w: declared total exceeds %d bytes", ErrDeclaredSize, limits.MaxDeclared)
 		}
 	}
 	return zr, int64(sum), nil
+}
+
+// Read reads an opened xlsx or docx container.
+func Read(zr *zip.Reader, limits Limits, kind string) (content [][]byte, truncated, incomplete bool, err error) {
+	if kind == "xlsx" {
+		return readXLSXZip(zr, limits)
+	}
+	return readDOCXZip(zr, limits)
 }

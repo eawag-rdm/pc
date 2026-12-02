@@ -5,7 +5,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -111,13 +111,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		drainMembers(u)
 		return ackRun{skips: u.skips}
 	},
-	"archive-pdf-engine": func(t *testing.T) ackRun {
-		savePDFRuntime(t)
-		resetPDFRuntime()
-		pdfInitCooldown = 10 * time.Second
-		initFn = func() (*pdfWorkerPool, error) { return nil, errors.New("wasm init failed") }
-		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))}), "pdfs.zip", testMemberLimits)
-	},
 
 	"member-pool": func(t *testing.T) ackRun {
 		// A text member held whole needs 4 x 900 bytes.
@@ -177,20 +170,20 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"bomb.xlsx", raw.String()}), "a.zip", smallLimits)
 	},
 	"member-ooxml-unparsable": func(t *testing.T) ackRun {
-		doc := testkit.Member{docxDocPart, docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`)}
+		doc := testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`)}
 		return walkMember(t, "dup.docx", testkit.Zip(t, doc, doc), testMemberLimits)
 	},
 	"member-ooxml-incomplete-workbook": func(t *testing.T) ackRun {
 		bad := `<row r="2"><c r="A2" t="s"><v>99</v></c><c r="B2" t="inlineStr"><is><t>secret</t></is></c></row>`
-		xlsx := buildXLSX(t, zip.Deflate, `<sst><si><t>alpha</t></si></sst>`, []string{bad}, 1)
+		xlsx := testkit.XLSX(t, zip.Deflate, `<sst><si><t>alpha</t></si></sst>`, []string{bad}, 1)
 		return walkMember(t, "bad.xlsx", xlsx, testMemberLimits)
 	},
 	"member-ooxml-incomplete-document": func(t *testing.T) ackRun {
-		docx := testkit.Zip(t, testkit.Member{docxDocPart, docxPara("password")}, testkit.Member{"word/header1.xml", ""})
+		docx := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXPara("password")}, testkit.Member{"word/header1.xml", ""})
 		return walkMember(t, "report.docx", docx, testMemberLimits)
 	},
 	"member-ooxml-truncated": func(t *testing.T) ackRun {
-		return walkMember(t, "big.xlsx", buildAmplifiedXLSX(t), testMemberLimits)
+		return walkMember(t, "big.xlsx", testkit.AmplifiedXLSX(t, "../testdata/test.xlsx"), testMemberLimits)
 	},
 	"member-pdf-too-large": func(t *testing.T) ackRun {
 		limits := testMemberLimits
@@ -207,8 +200,10 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return ackRun{skips: u.skips}
 	},
 	"member-pdf-crashed": func(t *testing.T) ackRun {
-		stubWorkerPool(t, stubDieMidJob)
-		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"a.pdf", string(testkit.PDF("text"))}), "a.zip", testMemberLimits)
+		// The pdf tests pin that a worker dying on the job is pdf.ErrCrashed.
+		u := newWalker(context.Background(), nil, archiveAt("/data/a.zip", "a.zip"), WalkRequest{Limits: testMemberLimits})
+		u.pdfFailed(fmt.Errorf("%w: unexpected EOF", pdf.ErrCrashed), pdf.Limits{}, "a.pdf", 579, true)
+		return ackRun{skips: u.skips}
 	},
 	"member-pdf-pages": func(t *testing.T) ackRun {
 		limits := testMemberLimits
@@ -234,7 +229,6 @@ var readerAckWants = map[string]model.Cause{
 	"archive-corrupt":                  {Reason: model.ReasonCorrupt, Level: model.CauseArchive},
 	"archive-damaged":                  {Reason: model.ReasonDamaged, Level: model.CauseArchive},
 	"archive-member-count":             {Reason: model.ReasonMemberCount, Level: model.CauseArchive, Limit: 7},
-	"archive-pdf-engine":               {Reason: model.ReasonPDFEngineMembers, Level: model.CauseArchive, Transient: true},
 	"archive-pdf-time":                 {Reason: model.ReasonPDFTime, Level: model.CauseArchive, Limit: 120},
 	"archive-unpack-limit":             {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
 	"archive-unpack-limit-tar-gz":      {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
@@ -278,6 +272,20 @@ func TestReaderAcks(t *testing.T) {
 	}
 }
 
+func TestReadPDFTextCapPerPage(t *testing.T) {
+	long := "word " + strings.Repeat("filler ", 50)
+	data := testkit.PDF("intro", long, "secret on page three", long)
+	limits := pdf.Limits{MaxFileBytes: 5 * 1024 * 1024, MaxPages: 500, MaxPageText: 24, Timeout: 30 * time.Second}
+	pages, cut, err := pdf.Read(context.Background(), nil, data, limits)
+	require.NoError(t, err)
+	assert.Equal(t, pdf.Cut{First: 2, Pages: 2}, cut)
+	s, _ := pdfTextSkip(totalTextLen(pages), cut, limits)
+	assert.Equal(t, model.Cause{Reason: model.ReasonPDFPagesTruncated, Limit: 24, Page: 2, More: 1}, s)
+	require.Len(t, pages, 4)
+	assert.Len(t, pages[1], 24, "the long page is read up to the cap")
+	assert.Contains(t, string(pages[2]), "secret on page three", "the pages after a cut one are read")
+}
+
 // poolLimits are testMemberLimits with a 4 KiB maxMemory (container budget
 // 1 KiB); a PDF needs its size plus 3 x 10 MiB of text.
 var poolLimits = func() config.Limits {
@@ -297,7 +305,7 @@ func TestWalkReservesPerMember(t *testing.T) {
 		need          func(s int64) int64
 	}{
 		{"a.txt", text, four},
-		{"doc.docx", string(testkit.Zip(t, testkit.Member{docxDocPart, docxBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)})), func(s int64) int64 { return s + 1024 }},
+		{"doc.docx", string(testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)})), func(s int64) int64 { return s + 1024 }},
 		{"misnamed.xlsx", text, four}, // 4s over s + 1 KiB
 		{"doc.pdf", string(testkit.PDF("pdf text")), poolLimits.PDFNeed},
 		{"misnamed.pdf", text, four},
@@ -333,16 +341,16 @@ func TestWalkCancelledWhileWaiting(t *testing.T) {
 // TestExtractTextReserves: a top-level container holds its 3.2 amount until the
 // caller releases it; one that fails after its reservation holds nothing.
 func TestExtractTextReserves(t *testing.T) {
-	docx, pdf := docxBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`), testkit.PDF("pdf text")
+	docx, pdf := testkit.DOCXBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`), testkit.PDF("pdf text")
 	for _, c := range []struct {
 		name string
 		data []byte
 		need int64
 	}{
-		{"a.docx", testkit.Zip(t, testkit.Member{docxDocPart, docx}, testkit.Member{"docProps/app.xml", "<x/>"}), 3 * int64(len(docx))}, // docProps is not read
+		{"a.docx", testkit.Zip(t, testkit.Member{testkit.DOCXDocument, docx}, testkit.Member{"docProps/app.xml", "<x/>"}), 3 * int64(len(docx))}, // docProps is not read
 		{"a.pdf", pdf, poolLimits.PDFNeed(int64(len(pdf)))},
 		{"bad.pdf", []byte("%PDF-1.4\nno body\n"), 0},
-		{"dup.docx", testkit.Zip(t, testkit.Member{docxDocPart, docxBody("")}, testkit.Member{docxDocPart, docxBody("")}), 0},
+		{"dup.docx", testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXBody("")}, testkit.Member{testkit.DOCXDocument, testkit.DOCXBody("")}), 0},
 	} {
 		pool := NewMemoryPool(1 << 30)
 		file := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), c.name), c.data), Name: c.name}
@@ -354,34 +362,12 @@ func TestExtractTextReserves(t *testing.T) {
 	}
 }
 
-func TestIsTransientReadError(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"wrapped path error", fmt.Errorf("scan: %w", &fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission}), true},
-		{"missing file", &fs.PathError{Op: "stat", Path: "x", Err: syscall.ENOENT}, true},
-		{"directory read as a file", &fs.PathError{Op: "read", Path: "x", Err: syscall.EISDIR}, false},
-		{"non-directory in the path", &fs.PathError{Op: "stat", Path: "x", Err: syscall.ENOTDIR}, false},
-		{"name too long", &fs.PathError{Op: "open", Path: "x", Err: syscall.ENAMETOOLONG}, false},
-		{"symlink loop", &fs.PathError{Op: "open", Path: "x", Err: syscall.ELOOP}, false},
-		{"format error", zip.ErrFormat, false},
-		{"nil", nil, false},
-	}
-	for _, tt := range tests {
-		if got := IsTransientReadError(tt.err); got != tt.want {
-			t.Errorf("%s: IsTransientReadError = %v, want %v", tt.name, got, tt.want)
-		}
-	}
-}
-
 // TestExtractTextCauses pins the causes of a top-level container that no
 // other test reaches at file level.
 func TestExtractTextCauses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "dir.pdf")
 	require.NoError(t, os.Mkdir(dir, 0o700))
-	long := buildXLSX(t, zip.Deflate, `<sst><si><t>`+strings.Repeat("words ", 400)+`</t></si></sst>`,
+	long := testkit.XLSX(t, zip.Deflate, `<sst><si><t>`+strings.Repeat("words ", 400)+`</t></si></sst>`,
 		[]string{strings.Repeat(`<row><c t="s"><v>0</v></c></row>`, 20)}, 1)
 	onePage := smallLimits
 	onePage.MaxPDFPages, onePage.MaxPDFFileSize = 1, 1<<20
