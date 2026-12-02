@@ -137,7 +137,7 @@ type walker struct {
 	// Between members it is not reserved: holding it while the walk waits could deadlock.
 	index int64
 
-	candidates int // tar family: unpack candidates (regular, size > 0, admitted) so far
+	candidates int // unpack candidates (not junk, no folder, size > 0, admitted) so far
 
 	// unpacked counts what the walk unpacks; for a tar.gz also every byte out
 	// of the gzip stream.
@@ -445,17 +445,13 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 			return
 		}
 
-		// Ack precedence: junk, name filter (both silent) -> nameless -> size
-		// -> unpack limit. Members the check excludes by name get no
-		// acknowledgements at all.
+		// Ack precedence: junk, name filter (both silent) -> member count ->
+		// nameless -> size -> unpack limit. Members the check excludes by name
+		// get no acknowledgements at all.
 		if junk || header.Typeflag == tar.TypeDir || header.Size <= 0 || !w.admitMember(header.Name) {
 			continue
 		}
-		// Candidates count toward the member limit whether or not they end up
-		// size-skipped; members already yielded stay scanned.
-		w.candidates++
-		if w.candidates > w.lim.MaxArchiveMemberCount {
-			w.skipArchive(model.ReasonMemberCountStop, int64(w.lim.MaxArchiveMemberCount))
+		if !w.countCandidate() {
 			return
 		}
 		// Truncated members yield their truncated content (tar errors are
@@ -476,19 +472,18 @@ type indexedFile interface {
 func zipMeta(f *zip.File) (string, uint64)           { return f.Name, f.UncompressedSize64 }
 func sevenZipMeta(f *sevenzip.File) (string, uint64) { return f.Name, f.UncompressedSize }
 
+// countCandidate counts one unpack candidate, size-skipped or not. Past
+// MaxArchiveMemberCount it records the stop: members already yielded stay scanned.
+func (w *walker) countCandidate() bool {
+	if w.candidates++; w.candidates > w.lim.MaxArchiveMemberCount {
+		w.skipArchive(model.ReasonMemberCountStop, int64(w.lim.MaxArchiveMemberCount))
+		return false
+	}
+	return true
+}
+
 // walkIndexed walks a zip or 7z index; entry is the memory of one index entry.
 func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) (string, uint64), folderOf func(F) int) {
-	count := 0
-	for _, f := range files {
-		name, size := meta(f)
-		if junk, _ := w.junk.visit(name); junk || size == 0 || strings.HasSuffix(name, "/") || !w.admitMember(name) {
-			continue
-		}
-		if count++; count > w.lim.MaxArchiveMemberCount {
-			w.skipArchive(model.ReasonMemberCount, int64(w.lim.MaxArchiveMemberCount))
-			return
-		}
-	}
 	if w.index = int64(len(files)) * entry; w.index >= w.pool.Capacity() {
 		w.skipArchive(model.ReasonPool, w.pool.Capacity())
 		return
@@ -501,8 +496,8 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 		if w.stop {
 			return
 		}
-		// Ack precedence: junk, name filter (both silent) -> nameless -> size
-		// -> unpack limit.
+		// Ack precedence: junk, name filter (both silent) -> member count ->
+		// nameless -> size -> unpack limit.
 		name, size := meta(f)
 		if size == 0 {
 			continue
@@ -512,7 +507,13 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 			folder = folderOf(f)
 			passed[folder] = addSat(passed[folder], size)
 		}
-		if junk, _ := w.junk.visit(name); junk || f.FileInfo().IsDir() || !w.admitMember(name) || !w.gate(name, size) {
+		if junk, _ := w.junk.visit(name); junk || f.FileInfo().IsDir() || !w.admitMember(name) {
+			continue
+		}
+		if !w.countCandidate() {
+			return
+		}
+		if !w.gate(name, size) {
 			continue
 		}
 		if folderOf != nil {

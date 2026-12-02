@@ -31,7 +31,7 @@ const (
 	ReasonCorrupt
 	ReasonDamaged     // a tar stream failed after a header was read
 	ReasonUnpackLimit // Limit: maxUnpackedSize
-	ReasonMemberCount // Limit: maxArchiveMemberCount, counted before any read
+	ReasonMemberCount // Limit: maxArchiveMemberCount; the name list, not checked
 	ReasonMemberCountStop
 	ReasonPDFTime // Limit: the per-archive PDF time, in seconds
 	ReasonPDFEngine

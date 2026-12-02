@@ -218,7 +218,7 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 var readerAckWants = map[string]model.Cause{
 	"archive-corrupt":                  {Reason: model.ReasonCorrupt, Level: model.CauseArchive},
 	"archive-damaged":                  {Reason: model.ReasonDamaged, Level: model.CauseArchive},
-	"archive-member-count":             {Reason: model.ReasonMemberCount, Level: model.CauseArchive, Limit: 7},
+	"archive-member-count":             {Reason: model.ReasonMemberCountStop, Level: model.CauseArchive, Limit: 7},
 	"archive-pdf-time":                 {Reason: model.ReasonPDFTime, Level: model.CauseArchive, Limit: 120},
 	"archive-unpack-limit":             {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},
 	"archive-unpack-limit-tar-gz":      {Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: 3000},

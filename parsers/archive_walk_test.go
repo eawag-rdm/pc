@@ -1040,23 +1040,21 @@ func countAcks(skips []model.Cause, reason model.Reason) int {
 	return n
 }
 
-func TestMemberCountLimitZip7z(t *testing.T) {
-	// zip/7z pre-count over the index: an over-limit archive is rejected with
-	// ZERO member reads; at the limit everything scans with no ack.
-	for _, ext := range []string{".zip", ".7z"} {
-		t.Run("over limit "+ext, func(t *testing.T) {
-			nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
-				WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 5}})
-			assert.Empty(t, nfi.drain(nil))
-			assert.Equal(t, 1, countAcks(nfi.skips, model.ReasonMemberCount))
-			assert.Equal(t, int64(0), nfi.unpacked.used, "over-limit archive must have zero member reads")
-		})
-		t.Run("at limit "+ext, func(t *testing.T) {
-			nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext),
-				WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10}})
-			count := len(nfi.drain(nil))
-			assert.Equal(t, 10, count)
-			assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCount))
+func TestMemberCountLimitScansTheFirstMembers(t *testing.T) {
+	for _, ext := range []string{".zip", ".7z", ".tar"} {
+		t.Run(ext, func(t *testing.T) {
+			walk := func(limit int) ([]string, []model.Cause) {
+				lim := config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: limit}
+				members, skips := walkAll(context.Background(), archiveAt("../testdata/archives/ten_valid_files"+ext, "ten_valid_files"+ext), lim, nil)
+				return memberNames(members), skips
+			}
+			all, skips := walk(10)
+			require.Len(t, all, 10)
+			assert.Empty(t, skips)
+
+			names, skips := walk(5)
+			assert.Equal(t, all[:5], names, "the first five in archive order")
+			assert.Equal(t, []model.Cause{{Reason: model.ReasonMemberCountStop, Level: model.CauseArchive, Limit: 5}}, skips)
 		})
 	}
 }
@@ -1084,33 +1082,7 @@ func TestMemberCountLimitFilteredMembersDoNotCount(t *testing.T) {
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 5}, Admit: mustMemberFilter(t, memberSpec(nil, []string{`\.blst`}))})
 	count := len(nfi.drain(nil))
 	assert.Equal(t, 4, count)
-	assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCount))
-}
-
-func TestMemberCountLimitTarInline(t *testing.T) {
-	// tar family counts inline: members yielded before the limit stay
-	// scanned, then one archive-level ack and the iteration stops.
-	nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/ten_valid_files.tar", "ten_valid_files.tar"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 5}})
-	count := len(nfi.drain(nil))
-	assert.Equal(t, 5, count, "members before the limit stay scanned")
-	assert.Equal(t, 1, countAcks(nfi.skips, model.ReasonMemberCountStop))
-}
-
-func TestMemberCountLimitTarGz(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "many.tar.gz")
-	text := []byte(strings.Repeat("line\n", 200))
-	var members []testkit.Member
-	for i := 0; i < 8; i++ {
-		members = append(members, testkit.Member{fmt.Sprintf("m%d.txt", i), string(text)})
-	}
-	testkit.WriteTarGz(t, path, members...)
-
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "many.tar.gz"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 3}})
-	count := len(nfi.drain(nil))
-	assert.Equal(t, 3, count)
-	assert.Equal(t, 1, countAcks(nfi.skips, model.ReasonMemberCountStop))
+	assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCountStop))
 }
 
 func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
@@ -1118,7 +1090,7 @@ func TestMemberCountLimitFolderHeavyZip(t *testing.T) {
 	nfi := newWalker(context.Background(), nil, archiveAt("../testdata/archives/only_folders.zip", "only_folders.zip"),
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 1}})
 	assert.Empty(t, nfi.drain(nil))
-	assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCount), "folder-only archives must not trip the member count")
+	assert.Equal(t, 0, countAcks(nfi.skips, model.ReasonMemberCountStop), "folder-only archives must not trip the member count")
 }
 
 func TestSkipAckPrecedence(t *testing.T) {
