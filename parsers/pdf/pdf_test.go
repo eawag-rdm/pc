@@ -5,33 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/testkit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
-
-// TestMain asserts the lazy-init guarantee before any test runs, so -shuffle and -run cannot
-// hide it: a run that never sees a PDF must never start the wasm runtime.
-func TestMain(m *testing.M) {
-	// The pool starts workers by re-executing this binary, so the child must run a worker loop,
-	// not the suite. handlePDFStubWorker serves the children a test asks to misbehave.
-	handlePDFStubWorker()
-	RunWorker()
-	if Started() {
-		fmt.Fprintln(os.Stderr, "FAIL: PDF runtime initialized before any test ran - lazy-init guarantee broken (package-level init touched the pool)")
-		os.Exit(1)
-	}
-	os.Exit(m.Run())
-}
-
-var testPDFLimits = Limits{MaxFileBytes: 5 * 1024 * 1024, MaxPages: 500, MaxPageText: 1 << 20, Timeout: 30 * time.Second}
 
 func TestReadPDFExtractsPerPageText(t *testing.T) {
 	data := testkit.PDF("alpha secret on page one", "beta token on page two")
@@ -156,36 +140,6 @@ func readPDFAsync(ctx context.Context, data []byte, limits Limits) <-chan readOu
 	return done
 }
 
-// savePDFRuntime hijacks the package-level runtime the real-PDF tests share,
-// so its callers must never run parallel.
-func savePDFRuntime(t *testing.T) {
-	t.Helper()
-	savedInit, savedBase := initFn, pdfInitCooldown
-	savedReady := pdfRuntime.ready.Load()
-	pdfRuntime.mu.Lock()
-	savedPool, savedErr := pdfRuntime.pool, pdfRuntime.err
-	savedAttempt, savedCooldown := pdfRuntime.lastAttempt, pdfRuntime.cooldown
-	pdfRuntime.mu.Unlock()
-	t.Cleanup(func() {
-		initFn, pdfInitCooldown = savedInit, savedBase
-		pdfRuntime.mu.Lock()
-		pdfRuntime.pool, pdfRuntime.err = savedPool, savedErr
-		pdfRuntime.lastAttempt, pdfRuntime.cooldown = savedAttempt, savedCooldown
-		pdfRuntime.mu.Unlock()
-		pdfRuntime.ready.Store(savedReady)
-	})
-}
-
-// resetPDFRuntime starts from an uninitialized runtime whatever earlier tests
-// left behind.
-func resetPDFRuntime() {
-	pdfRuntime.ready.Store(nil)
-	pdfRuntime.mu.Lock()
-	defer pdfRuntime.mu.Unlock()
-	pdfRuntime.pool, pdfRuntime.err = nil, nil
-	pdfRuntime.lastAttempt, pdfRuntime.cooldown = time.Time{}, 0
-}
-
 func TestReadPDFInitFailure(t *testing.T) {
 	savePDFRuntime(t)
 	resetPDFRuntime()
@@ -273,4 +227,68 @@ func TestReadPDFConcurrentBatch(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		assert.NoError(t, <-done)
 	}
+}
+
+// stubWorkerPool is singleWorkerPool with the misbehaving worker of the given
+// kind. The environment is set before any worker starts, so every child of this
+// pool is the stub.
+func stubWorkerPool(t *testing.T, kind string) *pdfWorkerPool {
+	t.Helper()
+	t.Setenv(pdfStubEnv, kind)
+	return singleWorkerPool(t)
+}
+
+func TestPDFWorkerCrashIsRetriedOnAnotherWorker(t *testing.T) {
+	// One dead worker is not yet a verdict: the document goes to another one,
+	// and a worker that answers there is what the caller gets.
+	t.Setenv(pdfStubMarkerEnv, filepath.Join(t.TempDir(), "died"))
+	pool := stubWorkerPool(t, stubDieOnce)
+
+	pages, _, err := Read(context.Background(), nil, testkit.PDF("retried page"), testPDFLimits)
+	require.NoError(t, err, "the retry on another worker must answer for the crashed one")
+	require.Len(t, pages, 1)
+	assert.Equal(t, "stub page", string(pages[0]))
+	assert.Len(t, pool.idle, 1, "the worker that answered goes back to the pool")
+}
+
+func TestPDFWorkerDeathIsCrash(t *testing.T) {
+	// The retry on another worker dies too: that is the verdict.
+	stubWorkerPool(t, stubDieMidJob)
+	_, _, err := Read(context.Background(), nil, testkit.PDF("text"), testPDFLimits)
+	assert.ErrorIs(t, err, ErrCrashed)
+}
+
+func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
+	pool := singleWorkerPool(t)
+	data := testkit.PDF("wedged worker page")
+
+	pages, _, err := Read(context.Background(), nil, data, testPDFLimits)
+	require.NoError(t, err)
+	require.Len(t, pages, 1)
+
+	// SIGSTOP stands in for a worker wedged inside wasm: it answers nothing and
+	// never reaches its own deadline, so only the parent's SIGKILL gets the
+	// call back - which is what the grace past the job timeout is for.
+	w := <-pool.idle
+	require.NoError(t, w.cmd.Process.Signal(syscall.SIGSTOP))
+	pool.idle <- w
+
+	limits := testPDFLimits
+	limits.Timeout = 50 * time.Millisecond
+	done := readPDFAsync(context.Background(), data, limits)
+	select {
+	case got := <-done:
+		assert.ErrorIs(t, got.err, ErrTimeout)
+		assert.Nil(t, got.pages, "a killed extraction must return no partial content (determinism)")
+		assert.Zero(t, got.cut)
+	case <-time.After(limits.Timeout + config.PDFWorkerGrace + 5*time.Second):
+		t.Fatal("Read never returned: the wedged worker was not killed")
+	}
+
+	pages, _, err = Read(context.Background(), nil, data, testPDFLimits)
+	assert.NoError(t, err)
+	assert.Len(t, pages, 1)
 }
