@@ -501,10 +501,6 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 	memberChecks := sess.scope(ScopeArchiveMember)
 	repositoryChecks := sess.scope(ScopeRepository)
 
-	// What lies below a junk folder is left out of every check, before
-	// anything else: the folder's own finding is all that is reported of it.
-	files = dropJunk(files, plan.junkFiles)
-
 	// The archives over their type's package total, decided before any worker
 	// starts: the member pass and the secrets scan leave them out.
 	refusals, refused := archiveTotals(plan.limits, sess.stage, listChecks, memberChecks, files)
@@ -603,8 +599,9 @@ type Result struct {
 }
 
 // Run is the single entry point for the checks, shared by the CLI and the
-// server. md and progress may be nil. A cancelled ctx gives a partial result
-// without a marker: the caller reads ctx.Err().
+// server. files hold nothing below a junk folder (Plan.JunkFolder); md and
+// progress may be nil. A cancelled ctx gives a partial result without a
+// marker: the caller reads ctx.Err().
 func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *metadata.CKANMetadata, progress ProgressCallback) Result {
 	messages := metadata.Check(md)
 	fileMessages, diagnostics, pdfs := runAll(ctx, logger, plan, files, progress)

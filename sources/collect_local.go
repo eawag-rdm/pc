@@ -11,8 +11,9 @@ import (
 )
 
 // LocalCollector reads all files from a local directory; what it cannot read
-// it reports to logger.
-func LocalCollector(path string, attrs config.LocalConfig, logger *model.Logger) ([]model.File, error) {
+// it reports to logger. A folder junk reports is collected but not entered;
+// a nil junk enters every folder.
+func LocalCollector(path string, attrs config.LocalConfig, junk func(model.File) bool, logger *model.Logger) ([]model.File, error) {
 	cleanPath := filepath.Clean(path)
 
 	// Check if the path exists before attempting to walk it
@@ -64,8 +65,8 @@ func LocalCollector(path string, attrs config.LocalConfig, logger *model.Logger)
 			dir.RelPath = rel
 			dir.IsDir = true
 			foundFiles = append(foundFiles, dir)
-			if attrs.MaxFolderDepth > 0 && strings.Count(rel, "/") >= attrs.MaxFolderDepth {
-				// Boundary-depth directory: listed but not descended.
+			if (attrs.MaxFolderDepth > 0 && strings.Count(rel, "/") >= attrs.MaxFolderDepth) || (junk != nil && junk(dir)) {
+				// Boundary-depth or junk directory: listed but not descended.
 				return filepath.SkipDir
 			}
 		} else {

@@ -128,44 +128,10 @@ func junkOf(entries []PlanEntry) *junkRun {
 	return entries[0].Batch.junk
 }
 
-// dropJunk returns the collected files without the entries below a junk folder:
-// the step that runs before every other.
-func dropJunk(files []model.File, test *junkTest) []model.File {
-	if test == nil {
-		return files
-	}
-	var junk map[string]struct{} // the RelPath of each junk folder, with a trailing "/"
-	for _, f := range files {
-		if f.IsDir && test.folder(f) {
-			if junk == nil {
-				junk = make(map[string]struct{})
-			}
-			junk[f.RelPath+"/"] = struct{}{}
-		}
-	}
-	if junk == nil {
-		return files
-	}
-	kept := make([]model.File, 0, len(files))
-	for _, f := range files {
-		if !belowJunk(f.RelPath, junk) {
-			kept = append(kept, f)
-		}
-	}
-	return kept
-}
-
-// belowJunk reports whether a slash-separated path lies below one of the junk
-// folders.
-func belowJunk(rel string, junk map[string]struct{}) bool {
-	for i := 0; i < len(rel); i++ {
-		if rel[i] == '/' {
-			if _, ok := junk[rel[:i+1]]; ok {
-				return true
-			}
-		}
-	}
-	return false
+// JunkFolder reports whether the collected folder f is junk: the local
+// collector lists it but does not enter it. False without a junk rule.
+func (p *Plan) JunkFolder(f model.File) bool {
+	return p.junkFiles.folder(f)
 }
 
 // ownName is the last element of a file's or folder's name, the folder's one

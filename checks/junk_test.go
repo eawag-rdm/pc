@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -17,13 +16,13 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/sources"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// junkPackage writes the package the junk-folder tests scan and collects it
-// as the local collector does (folders listed, RelPath slash-separated, in
-// walk order).
-func junkPackage(t *testing.T) []model.File {
+// junkPackage writes the package the junk-folder tests scan and returns its
+// folder.
+func junkPackage(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	put := func(rel string, data []byte) {
@@ -52,30 +51,7 @@ func junkPackage(t *testing.T) []model.File {
 		t.Fatal(err)
 	}
 	put("pkg.7z", sevenZip)
-
-	var files []model.File
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || path == root {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		var size int64 = -1
-		if !d.IsDir() {
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			size = info.Size()
-		}
-		f := model.ToFile(path, d.Name(), size, "")
-		f.RelPath, f.IsDir = filepath.ToSlash(rel), d.IsDir()
-		files = append(files, f)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return files
+	return root
 }
 
 // junkProbes are the folders of junkPackage the junk test may drop, each with
@@ -107,15 +83,15 @@ func junkBelow(key, folder string) bool {
 	return key == folder || strings.HasPrefix(key, strings.TrimSuffix(folder, "/")+"/")
 }
 
-// runJunk runs the engine over files with rules, the keyword rule and a
-// secrets rule whose scanner is the returned fake.
-func runJunk(t *testing.T, files []model.File, rules ...config.RuleSpec) (Result, *goScanner) {
+// runJunk collects root as the CLI does and runs the engine over it with
+// rules, the keyword rule and a secrets rule whose scanner is the returned fake.
+func runJunk(t *testing.T, root string, rules ...config.RuleSpec) (Result, *goScanner) {
 	t.Helper()
-	return runJunkUnder(t, config.GeneralConfig{}, files, rules...)
+	return runJunkUnder(t, config.GeneralConfig{}, root, rules...)
 }
 
 // runJunkUnder is runJunk under the [general] limits general.
-func runJunkUnder(t *testing.T, general config.GeneralConfig, files []model.File, rules ...config.RuleSpec) (Result, *goScanner) {
+func runJunkUnder(t *testing.T, general config.GeneralConfig, root string, rules ...config.RuleSpec) (Result, *goScanner) {
 	t.Helper()
 	fake := &goScanner{}
 	if !slices.ContainsFunc(rules, func(r config.RuleSpec) bool { return r.Check == "IsFreeOfSecrets" }) {
@@ -123,6 +99,10 @@ func runJunkUnder(t *testing.T, general config.GeneralConfig, files []model.File
 	}
 	cfg := withRequiredAnchors(config.Config{General: &general, Rules: rules})
 	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := sources.LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, plan.JunkFolder, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,10 +167,10 @@ func TestJunkFolders(t *testing.T) {
 		}, []string{":venv", "pkg.zip:venv/", "pkg.tar:venv/", "pkg.tar.gz:venv/"}, "envs"},
 		{"include written for files", []config.RuleSpec{junkRule(func(r *config.RuleSpec) { r.Include = []string{`\.py$`} })}, nil, ""},
 	}
-	files := junkPackage(t)
+	root := junkPackage(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res, fake := runJunk(t, files, append(slices.Clone(tt.rules), junkKeywordRule)...)
+			res, fake := runJunk(t, root, append(slices.Clone(tt.rules), junkKeywordRule)...)
 
 			seen := map[string]bool{} // every subject some check reported on
 			var got []string          // the folders reported
@@ -247,7 +227,7 @@ func TestJunkFolders(t *testing.T) {
 	t.Run("secrets scan with its own selector", func(t *testing.T) {
 		secrets := junkSecretsRule
 		secrets.Exclude = []string{"^nothing$"}
-		_, fake := runJunk(t, files, junkRule(nil), junkKeywordRule, secrets)
+		_, fake := runJunk(t, root, junkRule(nil), junkKeywordRule, secrets)
 		if junkReadByScanner(fake) {
 			t.Error("secrets scanner read a file below a junk folder")
 		}
@@ -256,7 +236,7 @@ func TestJunkFolders(t *testing.T) {
 	// Without a keyword rule the secrets scan walks the archives itself, with
 	// the same junk test, and reads the top-level files itself.
 	t.Run("secrets scan alone", func(t *testing.T) {
-		_, fake := runJunk(t, files, junkRule(nil), config.RuleSpec{Name: "kw", Check: "IsFreeOfKeywords", Enabled: false})
+		_, fake := runJunk(t, root, junkRule(nil), config.RuleSpec{Name: "kw", Check: "IsFreeOfKeywords", Enabled: false})
 		if junkReadByScanner(fake) {
 			t.Error("secrets scanner read a file below a junk folder")
 		}
@@ -273,11 +253,11 @@ func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
 	for i := range 4 {
 		members = append(members, testkit.Member{"empty" + strconv.Itoa(i), ""})
 	}
-	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "x.zip"), testkit.Zip(t, members...))
-	files := []model.File{model.ToFile(path, "x.zip", -1, "")}
+	root := t.TempDir()
+	testkit.WriteFile(t, filepath.Join(root, "x.zip"), testkit.Zip(t, members...))
 	junk := config.RuleSpec{Name: "junk", Check: "IsValidName", Enabled: true, Params: []map[string]interface{}{{"disallowed_names": []string{"venv"}}}}
 
-	res, fake := runJunkUnder(t, config.GeneralConfig{MaxArchiveMemberCount: 5}, files, junk, junkKeywordRule)
+	res, fake := runJunkUnder(t, config.GeneralConfig{MaxArchiveMemberCount: 5}, root, junk, junkKeywordRule)
 	seen := map[string]bool{}
 	refused := false
 	for _, m := range res.Messages {

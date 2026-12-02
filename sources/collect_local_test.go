@@ -3,6 +3,7 @@ package sources
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/eawag-rdm/pc/config"
@@ -30,7 +31,7 @@ func TestLocalCollector(t *testing.T) {
 	}
 
 	// Call the LocalCollector function
-	collectedFiles, err := LocalCollector(tempDir, config.LocalConfig{}, nil)
+	collectedFiles, err := LocalCollector(tempDir, config.LocalConfig{}, nil, nil)
 	if err != nil {
 		t.Fatalf("LocalCollector returned an error: %v", err)
 	}
@@ -74,60 +75,16 @@ func collectedNames(files []model.File) []string {
 	return names
 }
 
+// TestLocalCollectorFolderDepth pins depth 0, the top level only; depth 1 and
+// unlimited are pinned by TestLocalCollectorRelPath.
 func TestLocalCollectorFolderDepth(t *testing.T) {
-	root := depthTestTree(t)
-
-	t.Run("depth 0 is top-level only", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 0}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := collectedNames(files); len(got) != 1 || got[0] != "f0.txt" {
-			t.Errorf("expected [f0.txt], got %v", got)
-		}
-	})
-
-	t.Run("depth 1 lists boundary dir but does not descend", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := collectedNames(files)
-		want := []string{"d1", "f1.txt", "d2", "f0.txt"}
-		for _, w := range want {
-			found := false
-			for _, g := range got {
-				if g == w {
-					found = true
-				}
-			}
-			if !found {
-				t.Errorf("expected %q in %v", w, got)
-			}
-		}
-		for _, g := range got {
-			if g == "f2.txt" {
-				t.Errorf("f2.txt is below the depth limit, got %v", got)
-			}
-		}
-	})
-
-	t.Run("depth -1 is unlimited", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := collectedNames(files)
-		found := false
-		for _, g := range got {
-			if g == "f2.txt" {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("depth -1 must recurse without limit, got %v", got)
-		}
-	})
+	files, err := LocalCollector(depthTestTree(t), config.LocalConfig{MaxFolderDepth: 0}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := collectedNames(files); !slices.Equal(got, []string{"f0.txt"}) {
+		t.Errorf("collected %v, want [f0.txt]", got)
+	}
 }
 
 // TestLocalCollectorRelPath asserts RelPath carries the slash-separated path
@@ -158,7 +115,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	}
 
 	t.Run("unlimited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, nil)
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +134,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 	})
 
 	t.Run("depth-limited walk", func(t *testing.T) {
-		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1}, nil)
+		files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: 1}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +154,7 @@ func TestLocalCollectorRelPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(dir)
-		files, err := LocalCollector(".", config.LocalConfig{}, nil)
+		files, err := LocalCollector(".", config.LocalConfig{}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -207,11 +164,29 @@ func TestLocalCollectorRelPath(t *testing.T) {
 
 func TestLocalCollectorMaxFileCount(t *testing.T) {
 	root := depthTestTree(t)
-	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil)
+	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(files) != 2 {
 		t.Errorf("expected exactly 2 collected entries, got %v", collectedNames(files))
+	}
+}
+
+// TestLocalCollectorJunk: a junk folder is collected but not entered, so its
+// files do not use up maxFileCount.
+func TestLocalCollectorJunk(t *testing.T) {
+	root := depthTestTree(t)
+	junk := func(f model.File) bool { return f.IsDir && f.Name == "d1" && f.RelPath == "d1" }
+	logger := &model.Logger{}
+	files, err := LocalCollector(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, junk, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := collectedNames(files); !slices.Equal(got, []string{"d1", "f0.txt"}) {
+		t.Errorf("collected %v, want [d1 f0.txt]", got)
+	}
+	if d := logger.Drain(); len(d) != 0 {
+		t.Errorf("diagnostics %v, want none", d)
 	}
 }

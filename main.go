@@ -154,7 +154,7 @@ func main() {
 		if depth != nil {
 			generalConfig.Local.MaxFolderDepth = *depth
 		}
-		files, filesErr = sources.LocalCollector(*folder_or_url, generalConfig.Local, scanLog)
+		files, filesErr = sources.LocalCollector(*folder_or_url, generalConfig.Local, plan.JunkFolder, scanLog)
 		if filesErr != nil {
 			outputError("collector_error", filesErr.Error())
 			os.Exit(1)

@@ -762,6 +762,27 @@ func TestLocationPathForms(t *testing.T) {
 	}
 }
 
+// TestJunkFolderNotCounted: what lies below a junk folder is not collected,
+// so the files scanned are only the others.
+func TestJunkFolderNotCounted(t *testing.T) {
+	tempDir := t.TempDir()
+	tree := filepath.Join(tempDir, "tree")
+	for _, p := range []string{"readme.md", "a.txt", ".DS_Store/x.txt", ".DS_Store/y.txt", ".DS_Store/z.txt"} {
+		testkit.WriteFile(t, filepath.Join(tree, p), []byte("x"))
+	}
+	out, err := exec.Command(testBinaryPath, "-config", createTestConfigFile(t, tempDir), "-location", tree, "-json").Output()
+	if err != nil {
+		t.Fatalf("scan failed: %v\n%s", err, out)
+	}
+	var doc struct{ Summary struct{ Files int } }
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("stdout is not the JSON document: %v\n%s", err, out)
+	}
+	if doc.Summary.Files != 2 {
+		t.Errorf("files scanned = %d, want 2", doc.Summary.Files)
+	}
+}
+
 func TestEmptyDirectory(t *testing.T) {
 	tempDir := t.TempDir()
 
