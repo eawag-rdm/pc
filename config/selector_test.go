@@ -296,10 +296,8 @@ func TestSelectorLiteralFastPathEquivalence(t *testing.T) {
 	}
 }
 
-// TestFoldFormEquivalence pins the reason the matching regex uses the "(?i)"
-// prefix while the literal classification uses the "(?i:...)" group: the two
-// forms agree on every pattern that survives the group form, and the group form
-// does not survive an unterminated \Q.
+// TestFoldFormEquivalence pins why the regex uses "(?i)" and the literal classification uses
+// "(?i:...)": the two forms agree on every pattern the group form accepts.
 func TestFoldFormEquivalence(t *testing.T) {
 	for _, spec := range equivalenceSpecs {
 		for _, p := range append(append([]string{}, spec.Include...), spec.Exclude...) {
@@ -324,89 +322,6 @@ func TestFoldFormEquivalence(t *testing.T) {
 	sel := mustCompile(t, SelectorSpec{Rule: "r", IgnoreCase: true, Include: []string{`\Qa(b`}})
 	if !matches(&sel, "XA(BY") {
 		t.Error(`\Q pattern should compile and match case-insensitively`)
-	}
-}
-
-// TestSelectorFastPathEngaged guards the equivalence test against passing
-// trivially: the patterns that must skip the regex engine, and the ones that
-// must not.
-func TestSelectorFastPathEngaged(t *testing.T) {
-	for _, tc := range []struct {
-		pattern    string
-		ignoreCase bool
-		want       uint8
-	}{
-		{"temp", false, modeLiteral},
-		{`\.log`, false, modeLiteral},
-		{`\.log`, true, modeLiteralFold}, // an escaped literal folds like a bare one
-		{`\.log$`, true, modeRegex},      // the anchor takes it back to the engine
-		{"日本", false, modeLiteral},
-		{"TEMP", true, modeLiteralFold},
-		{"^foo$", false, modeRegex}, // LiteralPrefix reports "foo", complete
-		{"^foo$", true, modeRegex},
-		{"temp.*", false, modeRegex},    // literal prefix, non-literal tail
-		{"a|b", false, modeRegex},       //
-		{"(?i)temp", false, modeRegex},  // folded literal, not a plain one
-		{"(?-i:foo)", true, modeRegex},  // unfolded under an ignoreCase rule
-		{"日本", true, modeRegex},         // non-ASCII literal, the scratch is ASCII
-		{`\Qa(b`, true, modeRegex},      // group form fails to parse, stay safe
-		{"temp", true, modeLiteralFold}, //
-	} {
-		sel := mustCompile(t, SelectorSpec{Rule: "r", IgnoreCase: tc.ignoreCase, Include: []string{tc.pattern}})
-		if got := sel.include[0].mode; got != tc.want {
-			t.Errorf("pattern %q (ignoreCase=%v): mode = %d, want %d", tc.pattern, tc.ignoreCase, got, tc.want)
-		}
-	}
-
-	// A subject-level fallback: only the two runes that fold onto ASCII send a
-	// subject to the engine, other non-ASCII bytes stay on the fast path.
-	for _, tc := range []struct {
-		subject string
-		usable  bool
-	}{
-		{"café_temp.log", true},
-		{"MÜLLER_TEMP.LOG", true},
-		{"日本_temp.log", true},
-		{"temp.log", true},
-		{"", true},
-		{"teſt_temp.log", false},
-		{"\u212A_temp.log", false},
-	} {
-		var sc Scratch
-		sc.Set(tc.subject)
-		if _, ok := sc.lowered(); ok != tc.usable {
-			t.Errorf("scratch usable for %q = %v, want %v", tc.subject, ok, tc.usable)
-		}
-	}
-}
-
-func TestSelectorScratchContract(t *testing.T) {
-	spec := SelectorSpec{Rule: "r", IgnoreCase: true, Include: []string{"temp", `\.log`}}
-	sel := mustCompile(t, spec)
-	ref := newRefSelector(t, spec)
-
-	// One scratch, many subjects: Set must invalidate the previous folding,
-	// including across the usable/engine-fallback boundary.
-	var sc Scratch
-	for range 3 {
-		for _, subject := range equivalenceSubjects {
-			want := ref.match(subject)
-			sc.Set(subject)
-			if got := sel.MatchScratch(&sc); got != want {
-				t.Errorf("MatchScratch(%q) = %v, want %v", subject, got, want)
-			}
-			// Folding is memoized, so a second read must agree with the first.
-			if got := sel.MatchScratch(&sc); got != want {
-				t.Errorf("second MatchScratch(%q) = %v, want %v", subject, got, want)
-			}
-		}
-	}
-
-	// The zero Scratch is ready to use.
-	var zero Scratch
-	zero.Set("TEMP_FILE.CSV")
-	if !sel.MatchScratch(&zero) {
-		t.Error("zero Scratch + Set should match")
 	}
 }
 

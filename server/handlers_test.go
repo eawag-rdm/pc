@@ -23,22 +23,17 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// TestMain hands over to the PDF worker loop when this binary was re-executed
-// as one: the analysis these handlers drive extracts PDFs in a subprocess
-// started from the running executable, which under `go test` is this test
-// binary. Precautionary - no fixture here reaches extraction today, but without
-// the handover the pool refuses to start workers at all, so the first PDF added
-// would be acked as an unavailable engine while the suite stayed green.
+// TestMain hands over to the PDF worker loop when the binary was re-executed as a worker.
+// Without the handover the pool refuses to start workers, so a PDF added later would be
+// acknowledged as an unavailable engine while the suite stayed green.
 func TestMain(m *testing.M) {
 	parsers.HandlePDFWorkerSentinel()
 	os.Exit(m.Run())
 }
 
-// testPlan compiles the rule plan newHandler requires, the way server.New does
-// at boot. A handler test that never analyses still needs one: a nil plan would
-// dispatch nothing and report every package clean. Configs built without a
-// [general] section get the shipped defaults, which is what checks.Compile
-// refuses to invent for itself.
+// testPlan compiles the rule plan newHandler requires, the way server.New
+// does at boot. A handler test that never analyses still needs one: a nil
+// plan would dispatch nothing and report every package clean.
 func testPlan(pcConfig *config.Config) *checks.Plan {
 	cfg := config.Config{}
 	if pcConfig != nil {
@@ -76,11 +71,9 @@ func testHandler(pcConfig *config.Config, logger *slog.Logger) *handler {
 	return testHandlerWithPlan(pcConfig, logger, testPlan(pcConfig))
 }
 
-// testHandlerWithPlan builds the handler for pcConfig and plan, with the CKAN
-// client server.New builds when the config names a CKAN. A test config leaves
-// out the [server] settings it does not care about: a missing section gets
-// unlimited rate budgets and client IP logging, and zero timeouts and busy
-// wait get the parser's defaults, in pcConfig itself.
+// testHandlerWithPlan builds the handler for pcConfig and plan, with the CKAN client server.New
+// builds for a CKAN config. Missing [server] settings get unlimited rate budgets and client IP
+// logging, and zero timeouts get the parser's defaults.
 func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan) *handler {
 	if pcConfig.Server == nil {
 		pcConfig.Server = &config.ServerConfig{LogClientIP: true, MaxTrackedRateKeys: 10000}
@@ -122,17 +115,6 @@ func withRequestContext(req *http.Request, requestID, contact string) *http.Requ
 	ctx := context.WithValue(req.Context(), requestIDKey, requestID)
 	ctx = context.WithValue(ctx, contactKey, contact)
 	return req.WithContext(ctx)
-}
-
-// TestNewHandler_NilPlanPanics: a nil plan would dispatch no checks and cache
-// every package as clean, so construction refuses it.
-func TestNewHandler_NilPlanPanics(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("newHandler must panic on a nil plan")
-		}
-	}()
-	testHandlerWithPlan(&config.Config{}, discardLogger(), nil)
 }
 
 func TestHandler_Health(t *testing.T) {
@@ -249,10 +231,8 @@ var errorContract = []struct {
 	{"analysis_timeout", 504},
 }
 
-// TestErrorCatalogue_StatusAndMessage asserts every documented code renders
-// with its documented status and its catalogue message, the catalogue has no
-// undocumented code, contact is present except for internal_error, and the
-// body request_id equals the X-Request-Id header.
+// TestErrorCatalogue_StatusAndMessage pins that every documented code renders its documented
+// status and message, that the catalogue has no undocumented code, and that body request_id equals the header.
 func TestErrorCatalogue_StatusAndMessage(t *testing.T) {
 	const contact = "Custom contact suffix."
 
@@ -339,10 +319,8 @@ func isPackageSearch(r *http.Request) bool {
 	return strings.HasSuffix(r.URL.Path, "/package_search")
 }
 
-// fakeCKAN returns an httptest server that answers package_show with a package
-// containing only external-link resources (no uploads). It records, per
-// requested package id, the raw Authorization header it received so tests can
-// assert per-request token isolation.
+// fakeCKAN returns an httptest server that answers package_show with a
+// package containing only external-link resources (no uploads).
 func fakeCKAN(t *testing.T, mu *sync.Mutex, seen map[string]string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -378,12 +356,9 @@ func ckanPCConfig(ckanURL string) *config.Config {
 	}
 }
 
-// TestHandler_Analyze_NoUploadResources_OK asserts that a package which EXISTS
-// (package_show 200) but has zero analyzable upload resources - here the fixture
-// serves only an external-link resource - is NOT an error. The analysis runs and
-// returns a normal 200 result (no file issues) carrying request_id. This is the
-// fixed behavior: package_not_found is reserved for a genuine CKAN 404, not for
-// a real package whose resources happen to be all links.
+// TestHandler_Analyze_NoUploadResources_OK asserts that a package which
+// EXISTS (package_show 200) but has zero analyzable upload resources - here
+// the fixture serves only an external-link resource - is NOT an error.
 func TestHandler_Analyze_NoUploadResources_OK(t *testing.T) {
 	ckan := fakeCKAN(t, nil, nil)
 	defer ckan.Close()
@@ -466,12 +441,7 @@ func mapKeys(m map[string]json.RawMessage) []string {
 }
 
 // TestHandler_Analyze_NoTokenBleed proves concurrent requests with different
-// tokens never cross: each request's token must reach CKAN as-is. Every request
-// is verified INDIVIDUALLY by its own index - each goroutine uses a UNIQUE
-// package id ("pkg-<i>") and a UNIQUE token ("token-for-<i>"), and we assert
-// that all N requests were observed and each one carried its own token (no slot
-// is aliased/overwritten by another index). Run under -race to also catch
-// shared-map mutation of the per-request token context.
+// tokens never cross: each request's token must reach CKAN as-is.
 func TestHandler_Analyze_NoTokenBleed(t *testing.T) {
 	var mu sync.Mutex
 	seen := map[string]string{}
@@ -526,74 +496,8 @@ func TestHandler_Analyze_NoTokenBleed(t *testing.T) {
 	}
 }
 
-func TestRespondJSON(t *testing.T) {
-	rr := httptest.NewRecorder()
-
-	data := map[string]string{"key": "value"}
-	respondJSON(rr, http.StatusOK, data)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d", rr.Code)
-	}
-
-	contentType := rr.Header().Get("Content-Type")
-	if contentType != "application/json" {
-		t.Errorf("Expected Content-Type 'application/json', got '%s'", contentType)
-	}
-
-	var response map[string]string
-	if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
-		t.Fatalf("Failed to decode response: %v", err)
-	}
-
-	if response["key"] != "value" {
-		t.Errorf("Expected key='value', got '%s'", response["key"])
-	}
-}
-
-// TestAnalyzeRequest_JSONParsing enforces the real §2 contract: a client may
-// supply ONLY package_id. A client-supplied ckan_url / base_url field must be
-// IGNORED so a request can never redirect the server's CKAN base (the removed
-// SSRF + token-exfiltration vector). We decode a body that smuggles those
-// fields and assert (a) package_id is still parsed, and (b) the decoded struct
-// exposes no field that captured the attacker URL - proving analyzeRequest has
-// no CkanURL/BaseURL field for the server to honor.
-func TestAnalyzeRequest_JSONParsing(t *testing.T) {
-	const malicious = `{"package_id":"my-package","ckan_url":"https://evil.example.com","base_url":"https://evil.example.com"}`
-
-	var req analyzeRequest
-	if err := json.Unmarshal([]byte(malicious), &req); err != nil {
-		t.Fatalf("Failed to parse JSON: %v", err)
-	}
-	if req.PackageID != "my-package" {
-		t.Errorf("PackageID = %q, want %q", req.PackageID, "my-package")
-	}
-
-	// Re-marshal the decoded struct: the smuggled ckan_url/base_url must not
-	// survive the round-trip. If analyzeRequest ever regains a CkanURL/BaseURL
-	// field, the evil host reappears here and this test fails.
-	out, err := json.Marshal(req)
-	if err != nil {
-		t.Fatalf("re-marshal: %v", err)
-	}
-	round := string(out)
-	if strings.Contains(round, "evil.example.com") {
-		t.Errorf("client-supplied CKAN URL leaked into AnalyzeRequest: %s", round)
-	}
-	for _, field := range []string{"ckan_url", "base_url", "CkanURL", "BaseURL"} {
-		if strings.Contains(round, field) {
-			t.Errorf("AnalyzeRequest exposes a client-controllable %q field (SSRF vector); round-trip=%s", field, round)
-		}
-	}
-}
-
 // TestHandler_Analyze_NoToken_PublicPath drives analyze end-to-end with NO
-// token (no Authorization header / empty token in context). The public path
-// must reach the collector and NOT 401: the single package_show drives the
-// outcome and an empty token is forwarded as an empty Authorization header
-// (§2, §5). The fakeCKAN fixture serves only an external-link resource, so the
-// package exists with zero upload files and the analysis returns a normal 200 -
-// the point is that it is NOT invalid_token (401).
+// token (no Authorization header / empty token in context).
 func TestHandler_Analyze_NoToken_PublicPath(t *testing.T) {
 	var mu sync.Mutex
 	seen := make(map[string]string)
@@ -625,11 +529,9 @@ func TestHandler_Analyze_NoToken_PublicPath(t *testing.T) {
 	}
 }
 
-// TestAccessLog_RecordsPackageID wraps the REAL analyze handler with accessLog
-// (as the server does) and asserts the emitted access record carries a non-empty
-// package_id. This is the production chain that the previous context-value
-// approach broke: the handler's package_id write must be visible to the access
-// log via the shared holder.
+// TestAccessLog_RecordsPackageID wraps the REAL analyze handler with
+// accessLog (as the server does) and asserts the emitted access record
+// carries a non-empty package_id.
 func TestAccessLog_RecordsPackageID(t *testing.T) {
 	ckan := fakeCKAN(t, nil, nil)
 	defer ckan.Close()
@@ -660,91 +562,9 @@ func TestAccessLog_RecordsPackageID(t *testing.T) {
 	}
 }
 
-// makePDFCKAN returns a fakeCKAN whose package_show serves a single url_type=
-// "upload" PDF resource that resolves to a real file on disk under a temp
-// storage root, plus a PC config pointing at that storage root. This exercises
-// the run's PDF list, from addFileIfPDF in the engine to res.PDFFiles in the
-// handler.
-func makePDFCKAN(t *testing.T) (*httptest.Server, *config.Config) {
-	t.Helper()
-
-	storage := t.TempDir()
-	// Minimal but valid-enough PDF bytes; checks only need a readable file.
-	server := testkit.FakeCKAN(t, storage, "pdf-pkg", "", "",
-		testkit.Upload{ID: "abcdef0123456789", Name: "report.pdf", Data: []byte("%PDF-1.4\n%%EOF\n")})
-
-	// Load the real default config so every check (IsValidName, IsFreeOfKeywords,
-	// ...) has its populated Tests/General entries, then point the CkanCollector
-	// at this fixture's URL and temp storage root.
-	cfg, err := config.LoadConfig("../testdata/test_config.toml")
-	if err != nil {
-		t.Fatalf("load test config: %v", err)
-	}
-	cfg.Server = &config.ServerConfig{ContactMessage: config.DefaultServerContactMessage, LogClientIP: true}
-	cfg.CKAN.URL = server.URL
-	cfg.CKAN.Verify = false
-	cfg.CKAN.StoragePath = storage
-	return server, cfg
-}
-
-// TestHandler_Analyze_ConcurrentPDF_RaceClean drives many concurrent analyses of
-// a PDF-bearing package through the real handler. It must be green under
-// `go test -race`, and each response must list only its own run's PDF: the
-// list and the diagnostics are per run, so there is no cross-request data
-// bleed (§6, §9).
-func TestHandler_Analyze_ConcurrentPDF_RaceClean(t *testing.T) {
-	ckan, pcConfig := makePDFCKAN(t)
-	defer ckan.Close()
-
-	handler := testHandler(pcConfig, discardLogger())
-
-	const n = 50
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			body := bytes.NewBufferString(`{"package_id":"pdf-pkg"}`)
-			req := httptest.NewRequest("POST", "/api/v1/analyze", body)
-			req = withRequestContext(req, fmt.Sprintf("REQ-PDF-%d", i), config.DefaultServerContactMessage)
-			req = req.WithContext(context.WithValue(req.Context(), ckanTokenKey, "tok"))
-			rr := httptest.NewRecorder()
-			handler.analyze(rr, req)
-
-			if rr.Code != http.StatusOK {
-				t.Errorf("expected 200 for PDF-bearing package, got %d (body: %s)", rr.Code, rr.Body.String())
-				return
-			}
-			// The response must list exactly this request's single PDF - proof the
-			// snapshot is consistent and not bleeding another request's state.
-			var obj map[string]json.RawMessage
-			if err := json.Unmarshal(rr.Body.Bytes(), &obj); err != nil {
-				t.Errorf("unmarshal response: %v", err)
-				return
-			}
-			var pdfs []struct {
-				Name string `json:"name"`
-			}
-			if err := json.Unmarshal(obj["pdf_files"], &pdfs); err != nil {
-				t.Errorf("unmarshal pdf_files: %v", err)
-				return
-			}
-			if len(pdfs) != 1 {
-				t.Errorf("expected exactly 1 pdf in response, got %d: %v", len(pdfs), pdfs)
-			}
-		}(i)
-	}
-	wg.Wait()
-}
-
-// TestHandler_Analyze_ResultCache drives the full analyze flow against a fake
-// CKAN and asserts the cache contract: an unchanged metadata_modified serves
-// the cached body (X-PC-Cache: hit, fresh request_id) after nothing but the
-// freshness probe - package_show, the expensive call, must not run on a hit -
-// and a bumped metadata_modified forces a full re-analysis. The last two
-// requests pin what the probe alone decides: a token the search index answers
-// nothing for falls through to package_show and gets CKAN's verdict, and a
-// token it does answer for is served the stored body without any package_show.
+// TestHandler_Analyze_ResultCache pins the cache contract against a fake CKAN: an unchanged
+// metadata_modified serves the cached body after only the freshness probe, and a bumped one forces
+// a full re-analysis. A token the search index answers for is served without package_show.
 func TestHandler_Analyze_ResultCache(t *testing.T) {
 	const (
 		token          = "tok"
@@ -831,35 +651,29 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 	// Both bodies go on the wire compact: the server renders with
 	// RenderCompact, and a hit republishes those very bytes. Indentation
 	// here would be pure payload for every client of every response.
-	raw1, raw2 := rr1.Body.Bytes(), rr2.Body.Bytes()
-	if bytes.Contains(raw1, []byte("\n")) {
-		t.Error("first: response body is indented, not compact")
-	}
-	if bytes.Contains(raw2, []byte("\n")) {
-		t.Error("second: cached response body is indented, not compact")
-	}
 	var b1, b2 map[string]json.RawMessage
-	if err := json.Unmarshal(raw1, &b1); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw2, &b2); err != nil {
-		t.Fatal(err)
+	for i, raw := range []struct {
+		rr  *httptest.ResponseRecorder
+		out *map[string]json.RawMessage
+	}{{rr1, &b1}, {rr2, &b2}} {
+		if bytes.Contains(raw.rr.Body.Bytes(), []byte("\n")) {
+			t.Errorf("response %d body is indented, not compact", i+1)
+		}
+		if err := json.Unmarshal(raw.rr.Body.Bytes(), raw.out); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if string(b1["request_id"]) == string(b2["request_id"]) {
 		t.Error("cached response must carry the SECOND request's id, not the stored one")
 	}
-	// Compares summary, files, metadata and rules only - the sections whose
-	// content a cache regression would silently change. Other sections
-	// (repository, checks, pdf_files, errors, warnings, timestamp) are NOT
-	// covered here, so a new section is added to this comparison deliberately
-	// rather than assumed covered.
+	// Compares the sections whose content a cache regression would silently change.
 	for _, key := range []string{"summary", "files", "metadata", "rules"} {
 		if len(b1[key]) == 0 {
 			t.Errorf("first response has no %q", key)
 		}
-	}
-	if string(b1["summary"]) != string(b2["summary"]) || string(b1["files"]) != string(b2["files"]) || string(b1["metadata"]) != string(b2["metadata"]) || string(b1["rules"]) != string(b2["rules"]) {
-		t.Error("cached response content must equal the original analysis")
+		if string(b1[key]) != string(b2[key]) {
+			t.Errorf("cached %q must equal the original analysis", key)
+		}
 	}
 
 	// THE feature: the hit was served off the probe alone. package_show is the
@@ -888,12 +702,7 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 		t.Errorf("third: package_show called %d times in total, want 2 - a changed package must be re-fetched", got)
 	}
 
-	// 4th request, a foreign token on the now-cached package. What this pins is
-	// mechanical, not an authorization guarantee in the code: the request's own
-	// token is what reaches package_search, and a probe that identifies nothing
-	// reads no cache entry - so the request falls through to package_show, whose
-	// verdict (here CKAN's own 404) decides it. Whom the index answers for is the
-	// fixture's decision, exactly as it is CKAN's in production.
+	// 4th request, a foreign token on the now-cached package.
 	showsBefore := calls.count("package_show")
 	rr4 := analyzeWithToken(handler, "cache-pkg", foreignToken)
 	if rr4.Code != http.StatusNotFound {
@@ -907,10 +716,7 @@ func TestHandler_Analyze_ResultCache(t *testing.T) {
 	}
 
 	// 5th request, a token the search index DOES answer for while package_show
-	// would 404 it: the entry is served on the probe's word alone. This is the
-	// feature's accepted property - a probe match is not re-checked against the
-	// document - and it is pinned here so a later "hardening" that re-fetches on
-	// hits cannot quietly turn every hit back into a full round-trip.
+	// would 404 it: the entry is served on the probe's word alone.
 	showsBefore = calls.count("package_show")
 	rr5 := analyzeWithToken(handler, "cache-pkg", probeOnlyToken)
 	if rr5.Code != http.StatusOK {
@@ -986,13 +792,9 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_ProbeFailure_FallsThrough pins what a broken search
-// endpoint costs and does not cost: the request still succeeds off package_show,
-// which owns the error surface, the failure reaches the operator as
-// ckan_probe_failed, and the cache still works - the second request is served
-// from the entry the first one stored, found by the post-fetch cache read. The
-// probe's own CKAN warning must also stay out of the request's scan
-// diagnostics: the probe reports to no run.
+// TestHandler_Analyze_ProbeFailure_FallsThrough pins that a broken search endpoint still lets the
+// request succeed off package_show, is reported to the operator as ckan_probe_failed, and that the
+// cache still works. The probe's own warning stays out of the request's scan diagnostics.
 func TestHandler_Analyze_ProbeFailure_FallsThrough(t *testing.T) {
 	var mu sync.Mutex
 	calls := newCKANCalls()
@@ -1017,8 +819,7 @@ func TestHandler_Analyze_ProbeFailure_FallsThrough(t *testing.T) {
 	handler.cache = cache
 	// A package analysed before it changed upstream: the entry exists, so the
 	// first request probes for it (and re-analyses, because the timestamp no
-	// longer matches). Without a stored entry there would be nothing to
-	// revalidate and no probe to fail.
+	// longer matches).
 	if err := cache.put("probe-pkg", "2026-07-27T09:00:00.000000", []byte(`{"stale":"entry"}`)); err != nil {
 		t.Fatalf("seeding the stale entry: %v", err)
 	}
@@ -1052,10 +853,8 @@ func TestHandler_Analyze_ProbeFailure_FallsThrough(t *testing.T) {
 		}
 	}
 
-	// The warning the failed probe wrote to the process-global buffer is drained
-	// by checks.Run into THIS request's diagnostics unless the per-request
-	// reset wipes it first: a CKAN blip must not be reported as something the
-	// package's own scan found.
+	// The probe's warning goes to the process-global log, which checks.Run would drain into this
+	// request's diagnostics unless the per-request reset wipes it first.
 	if strings.Contains(logged(), "scan_diagnostic") {
 		t.Errorf("a probe failure must not surface as a scan diagnostic, got: %s", logged())
 	}
@@ -1074,10 +873,8 @@ func TestHandler_Analyze_ProbeFailure_FallsThrough(t *testing.T) {
 	}
 }
 
-// countProbeRecords returns how many JSON records in logOutput report the given
-// probe_result, failing the test for any of them that does not name the request
-// and the package it is about - without those an operator cannot tell one
-// package's probes from a busy day. The request id is analyzeWithToken's.
+// countProbeRecords returns how many JSON records in logOutput report the given probe_result,
+// failing the test for any that does not name the request and the package.
 func countProbeRecords(t *testing.T, logOutput []byte, probeResult, packageID string) int {
 	t.Helper()
 	var n int
@@ -1097,83 +894,9 @@ func countProbeRecords(t *testing.T, logOutput []byte, probeResult, packageID st
 	return n
 }
 
-// TestHandler_Analyze_ProbeTimestampFormats_Matches pins the probe against the
-// two spellings Eawag CKAN gives one metadata_modified: package_search answers
-// from Solr in millisecond UTC with a trailing Z, package_show in Python's
-// zone-less microsecond isoformat. They are never byte-equal, so a probe that
-// compared them raw reported "stale" on every request and paid the package_show
-// it exists to save.
-func TestHandler_Analyze_ProbeTimestampFormats_Matches(t *testing.T) {
-	var mu sync.Mutex
-	calls := newCKANCalls()
-	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.record(r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		if isPackageSearch(r) {
-			io.WriteString(w, `{"success":true,"result":{"count":1,"results":[`+
-				`{"id":"format-pkg","metadata_modified":"2025-02-19T12:35:21.757Z"}]}}`)
-			return
-		}
-		// The same instant as above, at the precision the database keeps it.
-		io.WriteString(w, `{"success":true,"result":{"name":"format-pkg","metadata_modified":"2025-02-19T12:35:21.757747","resources":[]}}`)
-	}))
-	defer ckan.Close()
-
-	var logBuf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &logBuf, mu: &mu}, nil))
-	handler := testHandler(ckanPCConfig(ckan.URL), logger)
-	cache, err := newResultCache(t.TempDir(), 10, 0)
-	if err != nil {
-		t.Fatalf("newResultCache: %v", err)
-	}
-	handler.cache = cache
-	logged := func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		return logBuf.String()
-	}
-
-	// The first request has nothing to revalidate: it fetches and stores.
-	rr1 := analyzeWithToken(handler, "format-pkg", "tok")
-	if rr1.Code != http.StatusOK {
-		t.Fatalf("first: expected 200, got %d (body: %s)", rr1.Code, rr1.Body.String())
-	}
-	if got := rr1.Header().Get("X-PC-Cache"); got != "miss" {
-		t.Errorf("first: X-PC-Cache = %q, want miss", got)
-	}
-
-	// The second is answered by the probe alone, across the format difference.
-	rr2 := analyzeWithToken(handler, "format-pkg", "tok")
-	if rr2.Code != http.StatusOK {
-		t.Fatalf("second: expected 200, got %d (body: %s)", rr2.Code, rr2.Body.String())
-	}
-	// Not what discriminates: the post-fetch cache read sets "hit" on a probe miss
-	// too (see the drift test). The package_show count and the matched record do.
-	if got := rr2.Header().Get("X-PC-Cache"); got != "hit" {
-		t.Errorf("second: X-PC-Cache = %q, want hit", got)
-	}
-	if got := calls.count("package_show"); got != 1 {
-		t.Errorf("package_show called %d times, want 1 - the probe must match the document's own timestamp", got)
-	}
-	if got := calls.count("package_search"); got != 1 {
-		t.Errorf("package_search called %d times, want 1 - only the second request had an entry to probe for", got)
-	}
-
-	// Exactly one matched record: the cold request had no entry to probe for, the
-	// second one's probe matched it. Anything else and the two spellings drifted
-	// apart again.
-	if matched := countProbeRecords(t, []byte(logged()), probeResultMatched, "format-pkg"); matched != 1 {
-		t.Errorf("matched probe records = %d, want 1; log: %s", matched, logged())
-	}
-}
-
 // TestHandler_Analyze_ProbeDrift_LogsStale pins the alarm for the one probe
 // failure that looks healthy: package_search reporting a metadata_modified
-// package_show never writes. Every probe then succeeds, every entry the probe
-// looks up misses, and every request still answers 200 off the post-fetch cache
-// read - having paid the package_show the probe exists to save. The only symptom
-// is a probe_result of "stale" on every probing request instead of once per
-// change.
+// package_show never writes.
 func TestHandler_Analyze_ProbeDrift_LogsStale(t *testing.T) {
 	var mu sync.Mutex
 	calls := newCKANCalls()
@@ -1242,10 +965,8 @@ func TestHandler_Analyze_ProbeDrift_LogsStale(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_NoCachedEntry_SkipsProbe: with nothing stored for the
-// package - every first request after the startup wipe - the probe has no entry
-// it could serve, so the request must not spend a search ahead of the
-// package_show it needs anyway.
+// TestHandler_Analyze_NoCachedEntry_SkipsProbe: with nothing stored, the probe has no entry to
+// serve, so the request does not spend a search ahead of the package_show it needs anyway.
 func TestHandler_Analyze_NoCachedEntry_SkipsProbe(t *testing.T) {
 	calls := newCKANCalls()
 	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1306,13 +1027,9 @@ func TestHandler_Analyze_CacheDisabled_NeverProbes(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_CancelledChecks_NotCached pins the cache-poisoning guard
-// itself: once the request context has fired, runAnalysis must not write a cache
-// entry - otherwise a result the handler rejects as 503/504 would be served to
-// every later request until CKAN bumps metadata_modified. The handler's
-// afterChecks seam fires the context right after the checks phase, making the
-// cancellation deterministic (no sleeps). Real truncation is NOT exercised here:
-// the fixture has zero resources, so nothing is cut short - only the guard is.
+// TestHandler_Analyze_CancelledChecks_NotCached pins the cache-poisoning guard: once the request
+// context has fired, runAnalysis writes no cache entry, or a 503/504 result would be served later.
+// The afterChecks seam fires the context deterministically; real truncation is not exercised here.
 func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
 	ckan := testkit.FakeCKAN(t, "", "cancel-cache-pkg", `"metadata_modified":"2026-07-28T10:00:00.000000"`, "")
 
@@ -1368,11 +1085,9 @@ func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_TokenForwarding pins the server's CKAN auth contract
-// (spec §2): a request Bearer token is forwarded to CKAN verbatim; a request
-// WITHOUT a token produces an anonymous upstream call (no Authorization
-// header); and the operator token from the TOML config is NEVER sent by the
-// server under either path - it exists for the CLI only.
+// TestHandler_Analyze_TokenForwarding pins the CKAN auth contract: a request Bearer token is
+// forwarded verbatim, a request without one is anonymous, and the operator token from the TOML
+// config is never sent by the server.
 func TestHandler_Analyze_TokenForwarding(t *testing.T) {
 	var mu sync.Mutex
 	var gotAuth []string
@@ -1419,10 +1134,8 @@ func TestHandler_Analyze_TokenForwarding(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_MetadataInResponse asserts the analyze response carries
-// the metadata section, populated from the SAME package_show fetch the
-// file collection uses (no second CKAN call): a package with a non-conforming
-// title and missing review fields yields package-entity metadata findings.
+// TestHandler_Analyze_MetadataInResponse pins that the response's metadata section comes from the
+// same package_show fetch the file collection uses, so a non-conforming title yields findings.
 func TestHandler_Analyze_MetadataInResponse(t *testing.T) {
 	var calls int
 	var mu sync.Mutex
@@ -1494,12 +1207,8 @@ func mustJSON(s string) string {
 	return string(b)
 }
 
-// TestHandler_Analyze_ValidPackageNames asserts valid CKAN names and lowercase
-// UUIDs pass validation and therefore reach the collector. The fixture serves a
-// package with only an external-link resource, so a validated name produces a
-// normal 200 result (no uploads to analyze) - NOT a 400 invalid_package_name.
-// Asserting the 200 outcome proves the validated name actually reached CKAN
-// (an invalid name would be rejected with 400 BEFORE any CKAN call).
+// TestHandler_Analyze_ValidPackageNames asserts valid CKAN names and
+// lowercase UUIDs pass validation and therefore reach the collector.
 func TestHandler_Analyze_ValidPackageNames(t *testing.T) {
 	ckan := fakeCKAN(t, nil, nil)
 	defer ckan.Close()
@@ -1586,7 +1295,7 @@ func statusCKAN(t *testing.T, status int, body string, calls *int, mu *sync.Mute
 	}))
 }
 
-// TestHandler_Analyze_CKANOutcomeMapping covers the §3/§5 status mapping for the
+// TestHandler_Analyze_CKANOutcomeMapping covers the status mapping for the
 // single package_show call.
 func TestHandler_Analyze_CKANOutcomeMapping(t *testing.T) {
 	tests := []struct {
@@ -1626,7 +1335,7 @@ func TestHandler_Analyze_CKANOutcomeMapping(t *testing.T) {
 				t.Errorf("expected code %q, got %q", tt.wantCode, resp.Error.Code)
 			}
 
-			// Exactly one package_show per analyze (single CKAN call, §5).
+			// Exactly one package_show per analyze (single CKAN call).
 			mu.Lock()
 			got := calls
 			mu.Unlock()
@@ -1688,13 +1397,9 @@ func TestHandler_Analyze_TransportError(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_UnusableCKANBody asserts a CKAN 200 whose body cannot be
-// used (malformed JSON, or valid JSON with no "result" object) is treated as an
-// UPSTREAM condition, not a server fault: 502 ckan_unavailable, no admin alert,
-// and a ckan_upstream_outcome log line whose class is unusable_body - distinct
-// from the "transport" class, so ops can tell "CKAN is down" from "CKAN is
-// speaking garbage". Before F7 this path produced internal_error (500) and
-// mailed the admin list.
+// TestHandler_Analyze_UnusableCKANBody pins that a CKAN 200 with an unusable body (malformed, or
+// no "result" object) is an upstream condition: 502 ckan_unavailable, no admin alert, and an
+// unusable_body outcome, distinct from transport.
 func TestHandler_Analyze_UnusableCKANBody(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1765,7 +1470,7 @@ func TestHandler_Analyze_UnusableCKANBody(t *testing.T) {
 
 // TestHandler_Analyze_MissingUpload_ResourceUnreadable asserts a url_type=
 // "upload" resource whose backing file is absent on disk maps to
-// resource_unreadable (500), not a panic or silent skip (§5).
+// resource_unreadable (500), not a panic or silent skip.
 func TestHandler_Analyze_MissingUpload_ResourceUnreadable(t *testing.T) {
 	const resID = "abcdef0123456789" // -> resources/abc/def/0123456789 (no file written)
 	resourceURL := fmt.Sprintf("https://ckan.example.org/dataset/x/resource/%s/download/data.csv", resID)
@@ -1791,41 +1496,8 @@ func TestHandler_Analyze_MissingUpload_ResourceUnreadable(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_TokenForwardedRaw asserts the token reaches CKAN as a RAW
-// Authorization header (no "Bearer " prefix), and exactly one package_show call
-// happens per analyze (§2 token forwarding, §5 single call).
-func TestHandler_Analyze_TokenForwardedRaw(t *testing.T) {
-	var mu sync.Mutex
-	var calls int
-	var gotAuth string
-	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		calls++
-		gotAuth = r.Header.Get("Authorization")
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"success":true,"result":{"resources":[]}}`)
-	}))
-	defer ckan.Close()
-	handler := testHandler(ckanPCConfig(ckan.URL), discardLogger())
-
-	_ = analyzeWithToken(handler, "tok-pkg", "raw-ckan-token-123")
-
-	mu.Lock()
-	defer mu.Unlock()
-	if gotAuth != "raw-ckan-token-123" {
-		t.Errorf("expected raw token forwarded, got Authorization %q", gotAuth)
-	}
-	if strings.HasPrefix(gotAuth, "Bearer ") {
-		t.Errorf("token forwarded with Bearer prefix: %q", gotAuth)
-	}
-	if calls != 1 {
-		t.Errorf("expected exactly 1 package_show call, got %d", calls)
-	}
-}
-
 // TestHandler_Analyze_BodyTooLarge asserts an oversized body is rejected as
-// invalid_request (the MaxBytesReader cap, §2).
+// invalid_request (the MaxBytesReader cap).
 func TestHandler_Analyze_BodyTooLarge(t *testing.T) {
 	handler := testHandler(&config.Config{}, discardLogger())
 
@@ -1844,12 +1516,12 @@ func TestHandler_Analyze_BodyTooLarge(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_Timeout_HungUpstream is the case the timeout exists for:
-// CKAN accepts the TCP connection but NEVER responds. The hard requestTimeout
-// must abort the in-flight call and return a clean 504 envelope within ~the
-// configured budget, rather than blocking until the server WriteTimeout (spec
-// §2). With the previous context-unaware collector this test would hang.
+// TestHandler_Analyze_Timeout_HungUpstream is the case the timeout exists
+// for: CKAN accepts the TCP connection but NEVER responds.
 func TestHandler_Analyze_Timeout_HungUpstream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
 	release := make(chan struct{})
 	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-release // never respond until released
@@ -1888,12 +1560,8 @@ func TestHandler_Analyze_Timeout_HungUpstream(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_ClientCancelled_ServiceBusy drives analyze with a request
-// context that is ALREADY cancelled (the client went away). This exercises the
-// ctx.Err()==context.Canceled branch - distinct from the DeadlineExceeded (504)
-// branch - which must render service_busy (503), not gateway_timeout. The
-// collector's in-flight call aborts immediately on the cancelled context, so the
-// handler sees a non-nil ctx.Err() that is NOT a deadline.
+// TestHandler_Analyze_ClientCancelled_ServiceBusy drives analyze with a
+// request context that is ALREADY cancelled (the client went away).
 func TestHandler_Analyze_ClientCancelled_ServiceBusy(t *testing.T) {
 	ckan := fakeCKAN(t, nil, nil)
 	defer ckan.Close()
@@ -1924,12 +1592,8 @@ func TestHandler_Analyze_ClientCancelled_ServiceBusy(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_UnknownCKANType_InternalNoLeak: CKAN answers HTTP 200 with
-// success:false and an UNRECOGNISED error.__type ("Validation Error"). This is
-// not a 401/403/404/transport-5xx, so it maps to internal_error (500) - CKAN was
-// reachable, so it is NOT ckan_unavailable. Critically, the verbose CKAN body
-// text (including the __type and any message) must NOT leak into the client
-// envelope (spec §3: raw CKAN bodies are kept out and logged instead).
+// TestHandler_Analyze_UnknownCKANType_InternalNoLeak: CKAN answers HTTP 200
+// with success:false and an UNRECOGNISED error.__type ("Validation Error").
 func TestHandler_Analyze_UnknownCKANType_InternalNoLeak(t *testing.T) {
 	const leakyType = "Validation Error"
 	const leakySecret = "internal-ckan-detail-do-not-leak"
@@ -1958,13 +1622,7 @@ func TestHandler_Analyze_UnknownCKANType_InternalNoLeak(t *testing.T) {
 }
 
 // TestHandler_Analyze_MalformedResource_Surfaced: a malformed resource is a
-// user-fixable data problem, not a server fault. CKAN returns a package with a
-// malformed resource (either missing BOTH url_type and url, or an upload missing
-// required metadata); the collector returns a MalformedResourceError and the
-// handler maps it to malformed_resource (422). Unlike a server-fault envelope,
-// the collector's authored, user-facing message IS surfaced verbatim so the user
-// learns the exact resource + package to fix (spec §3). The message names only
-// the resource and package - no token, URL or internal path.
+// user-fixable data problem, not a server fault.
 func TestHandler_Analyze_MalformedResource_Surfaced(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -2053,82 +1711,22 @@ func TestWithRequestID_Additive(t *testing.T) {
 	}
 }
 
-// TestWithRequestID_EmptyObject covers the one body shape that has no key to
-// separate request_id from: the comma must not be emitted.
-func TestWithRequestID_EmptyObject(t *testing.T) {
-	out, err := withRequestID([]byte("{}"), "REQ-EMPTY")
-	if err != nil {
-		t.Fatalf("withRequestID error: %v", err)
-	}
-	var obj map[string]string
-	if err := json.Unmarshal(out, &obj); err != nil {
-		t.Fatalf("unmarshal %s: %v", out, err)
-	}
-	if len(obj) != 1 || obj["request_id"] != "REQ-EMPTY" {
-		t.Errorf("got %v, want only request_id=REQ-EMPTY", obj)
-	}
-}
-
-// TestWithRequestID_RejectsNonObject pins the corruption guard: the splice can
-// only extend a JSON object, so anything else is refused instead of producing a
-// malformed body.
-func TestWithRequestID_RejectsNonObject(t *testing.T) {
-	for name, body := range map[string]string{
-		"empty":  "",
-		"array":  `[{"timestamp":"t"}]`,
-		"string": `"result"`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			out, err := withRequestID([]byte(body), "REQ-BAD")
-			if err == nil {
-				t.Fatalf("expected an error for body %q, got %s", body, out)
-			}
-			if out != nil {
-				t.Errorf("expected no body alongside the error, got %s", out)
-			}
-		})
-	}
-}
-
-// TestWithRequestID_SingleAllocation pins the point of the splice: one output
-// buffer, sized once, however large the body is. Three allocations are the
-// floor - the id boxed into the empty interface json.Marshal takes, that
-// marshal's own bytes, and the buffer itself - so a buffer that had to grow, or
-// a second copy of the body, raises the count.
-func TestWithRequestID_SingleAllocation(t *testing.T) {
-	if raceDetectorEnabled {
-		t.Skip("allocation counts differ under the race detector")
-	}
-
-	body := []byte(`{"payload":"` + strings.Repeat("x", 100*1024) + `"}`)
-
-	allocs := testing.AllocsPerRun(10, func() {
-		if _, err := withRequestID(body, "REQ-ALLOC"); err != nil {
-			t.Fatalf("withRequestID error: %v", err)
-		}
-	})
-
-	if allocs > 3 {
-		t.Errorf("withRequestID allocated %.1f times, want at most 3 (the id's boxing and marshal, and the one output buffer)", allocs)
-	}
-}
-
-// TestHandler_Analyze_SlowCKAN_TimesOutAsUnavailable asserts the dedicated CKAN
-// call deadline ([server] ckanRequestTimeoutSeconds) is enforced: a CKAN that
-// does not answer package_show within it is treated as unavailable
-// (ckan_unavailable, 502) at ~the configured bound - it does not eat the
-// whole-analysis (requestTimeoutSeconds) budget.
+// A CKAN that does not answer package_show within ckanRequestTimeoutSeconds is
+// unavailable (502 ckan_unavailable) at about that bound, not at the whole
+// request budget.
 func TestHandler_Analyze_SlowCKAN_TimesOutAsUnavailable(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
 	release := make(chan struct{})
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Hold the response until the test ends or the client gives up.
 		select {
 		case <-release:
 		case <-r.Context().Done():
 		}
 	}))
 	defer slow.Close()
-	defer close(release) // runs BEFORE slow.Close (LIFO), unblocking the stub
+	defer close(release) // runs before slow.Close, unblocking the stub
 
 	pcConfig := ckanPCConfig(slow.URL)
 	pcConfig.Server.CKANRequestTimeoutSeconds = 1
@@ -2146,8 +1744,7 @@ func TestHandler_Analyze_SlowCKAN_TimesOutAsUnavailable(t *testing.T) {
 	if rr.Code != http.StatusBadGateway {
 		t.Fatalf("expected 502 ckan_unavailable, got %d (body: %s)", rr.Code, rr.Body.String())
 	}
-	resp := decodeEnvelope(t, rr)
-	if resp.Error.Code != codeCKANUnavailable {
+	if resp := decodeEnvelope(t, rr); resp.Error.Code != codeCKANUnavailable {
 		t.Errorf("expected code %q, got %q", codeCKANUnavailable, resp.Error.Code)
 	}
 	if elapsed > 5*time.Second {

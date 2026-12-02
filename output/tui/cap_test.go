@@ -73,12 +73,9 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 	check("a tab opened again", true)
 }
 
-// BenchmarkLargeReport shows a report of 100 000 findings, draws it, and
-// walks the list and the tabs: what the view costs in time and memory once
-// the scan is done. "files" has the findings in 50 000 files; "archives" has
-// a fifth of them in archive members, half of those in one archive that the
-// walk unfolds, leaves and comes back to; "one archive" has them all in the
-// members of one archive, whose row is drawn with every frame of the walk.
+// BenchmarkLargeReport draws a report of 100 000 findings and walks the list and the tabs, to
+// measure the view's time and memory. "files", "archives" and "one archive" differ in where the
+// findings sit: in files, in members of many archives, or in the members of one archive.
 func BenchmarkLargeReport(b *testing.B) {
 	const files = 50_000
 	plainFiles := func(n int) ([]model.Message, []model.File) {

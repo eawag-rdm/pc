@@ -6,10 +6,7 @@ import (
 	"time"
 )
 
-// checkEach is the shared core for simple per-value rules (DRY). It applies
-// pred to each value and returns a problem message naming the offending
-// values, or "" if all pass. A field with no values passes vacuously here -
-// use MetaRequired to assert presence.
+// checkEach is the shared core for simple per-value rules (DRY).
 func checkEach(values []string, problem string, pred func(string) bool) string {
 	var bad []string
 	for _, v := range values {
@@ -64,12 +61,9 @@ var (
 	authorWithoutEmail = regexp.MustCompile(`^[^,]+,\s*.+$`)
 )
 
-// metaAuthorFormat checks the Eawag position-aware author rules:
-//   - the first author must be "Lastname, Firstname <email@domain>" or an
-//     institution "Abbrev: Full Name";
-//   - subsequent authors may omit the email ("Lastname, Firstname").
-//
-// It reports the first offending author.
+// metaAuthorFormat checks the Eawag author rules: the first author is
+// "Lastname, Firstname <email>" or "Abbrev: Full Name"; later authors may omit
+// the email.
 func metaAuthorFormat() MetaRule {
 	return MetaRule{Name: "AuthorFormat", Fn: func(values []string) string {
 		for i, author := range values {
@@ -147,11 +141,8 @@ func parseDate(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// metaDateExpired checks that a date field, if set, is a valid date in the past -
-// e.g. an embargo that must already have ended. Absent fields pass: the rule
-// is conditional on the field being set. Unparseable values and dates still in
-// the future are reported as distinct problems so the user knows whether to
-// fix the value or wait out the embargo.
+// metaDateExpired checks that a date field, if set, is a valid date in the past
+// - e.g. an embargo that must already have ended.
 func metaDateExpired() MetaRule {
 	return MetaRule{Name: "DateExpired", Fn: func(values []string) string {
 		var invalid, future []string

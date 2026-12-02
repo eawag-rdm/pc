@@ -28,10 +28,8 @@ func TestReadXLSXFile(t *testing.T) {
 	assert.Equal(t, expectedContent, content)
 }
 
-// buildXLSX assembles an in-memory xlsx whose entries use method, with one
-// worksheet part per sheetData ("" writes an empty part) and nEntries
-// workbook sheet entries cycling over those parts (nEntries > len(sheetData)
-// re-reads parts); sst == "" omits sharedStrings.
+// buildXLSX assembles an in-memory xlsx whose entries use method, with one worksheet part per
+// sheetData entry and nEntries sheet entries cycling over them. sst == "" omits sharedStrings.
 func buildXLSX(t *testing.T, method uint16, sst string, sheetData []string, nEntries int) []byte {
 	t.Helper()
 	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
@@ -143,10 +141,7 @@ func TestReadXLSXRepeatedSheetBudget(t *testing.T) {
 }
 
 func TestReadXLSXBudgetAfterText(t *testing.T) {
-	// The first pass reads every part once, within budget, and keeps its
-	// text. The re-read's first Read (<= 4 KB, the decoder's buffer) ends
-	// before the text row at ~6 KB and the next Read is refused, so exactly
-	// one sheet of text comes back.
+	// The first pass reads every part once, within budget, and keeps its text.
 	part := strings.Repeat("<row/>", 1000) + `<row r="1"><c t="inlineStr"><is><t>first</t></is></c></row>`
 	data := buildXLSX(t, zip.Deflate, "", []string{part}, 3)
 	content, truncated, _, err := ooxmlText("xlsx", bytes.NewReader(data), int64(len(data)), testOOXMLLimits)

@@ -1,10 +1,5 @@
 // Package outputtest holds what the output goldens share: one fixture message
 // set, an ordered form for the report document, and the golden file helper.
-// Only _test.go files import it.
-//
-// The goldens pin TODAY's output, known flaws included; each flaw is named in
-// the golden by a Note, so the diff that fixes one shows the note going with
-// the lines it explained.
 package outputtest
 
 import (
@@ -88,15 +83,7 @@ func skip(src model.Source, check, reason string, transient bool) model.Message 
 	return m
 }
 
-// Build returns the fixture. It covers: one base name in two folders
-// (notes.txt), two same-named archives with a same-named member (data.zip >
-// readme.txt) and a top-level file of the member's name, two same-named CKAN
-// resources (results.csv), a file named "repository" beside the repository,
-// archive members, metadata, skips, rules and diagnostics; and for the secrets
-// scan: one file with both a content-scan and a secrets-scan acknowledgement,
-// the repository-level size skip, and a secrets finding on an archive member.
-// Messages are in a fixed order, so the one order-dependent value today (the
-// path a merged subject keeps) is fixed.
+// Build returns the fixture.
 func Build() Fixture {
 	md := &checks.CKANMetadata{}
 	md.Entity("package", "pkg-one").Field("author", nil, checks.MetaRequired())
@@ -168,8 +155,7 @@ type Note struct {
 const Prefix = ">>> KNOWN FLAW: "
 
 // Annotate inserts the notes into text. A note whose line is not found is an
-// error, but that catches a fix only when it removes the anchored line; after a
-// grouping fix, review the KNOWN FLAW notes by hand.
+// error, but that catches a fix only when it removes the anchored line.
 func Annotate(text string, notes []Note) (string, error) {
 	lines := strings.Split(text, "\n")
 	insert := make(map[int][]string)

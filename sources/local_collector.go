@@ -13,7 +13,6 @@ import (
 // LocalCollector reads all files from a local directory; what it cannot read
 // it reports to logger.
 func LocalCollector(path string, attrs config.LocalConfig, logger *model.Logger) ([]model.File, error) {
-	// Clean the path
 	cleanPath := filepath.Clean(path)
 
 	// Check if the path exists before attempting to walk it
@@ -28,7 +27,6 @@ func LocalCollector(path string, attrs config.LocalConfig, logger *model.Logger)
 	// Walk paths are built as root + separator + entry, so cutting this prefix
 	// yields the repo-relative path as a slice of the walk path - no allocation
 	// per entry, and never filepath.Rel (which allocates and canonicalizes).
-	// A "." root contributes no prefix at all: WalkDir cleans it away.
 	sep := string(os.PathSeparator)
 	rootPrefix := ""
 	if cleanPath != "." {
@@ -71,7 +69,6 @@ func LocalCollector(path string, attrs config.LocalConfig, logger *model.Logger)
 				return filepath.SkipDir
 			}
 		} else {
-			// Add regular files
 			info, err := d.Info()
 			if err != nil {
 				logger.Warning("Warning: could not get info for file %s: %v", currentPath, err)

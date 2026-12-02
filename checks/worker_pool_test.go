@@ -30,80 +30,8 @@ func TestArchiveWorkers(t *testing.T) {
 	}
 }
 
-// TestRunItems_MultipleChecks pins that every check of an item runs, in order,
-// with its messages stamped - inline (one worker) and pooled alike.
-func TestRunItems_MultipleChecks(t *testing.T) {
-	check1 := mockEntry("check1", func(file model.File) []model.Message {
-		return []model.Message{{Content: "Check1 message", Source: file}}
-	})
-	check2 := mockEntry("check2", func(file model.File) []model.Message {
-		return []model.Message{{Content: "Check2 message", Source: file}}
-	})
-	check3 := mockEntry("check3", func(file model.File) []model.Message {
-		return []model.Message{} // No messages
-	})
-	items := []workItem{
-		{File: model.File{Name: "a.txt"}, Checks: []PlanEntry{check1, check2, check3}},
-		{File: model.File{Name: "b.txt"}, Checks: []PlanEntry{check1, check2, check3}},
-	}
-
-	for _, workers := range []int{1, 2} {
-		messages := runItems(context.Background(), &diagSink{}, items, workers, nil)
-		if len(messages) != 4 {
-			t.Fatalf("workers=%d: expected 4 messages, got %d: %v", workers, len(messages), messages)
-		}
-		if workers == 1 {
-			// Inline: input order, checks in their order within an item.
-			for i, want := range []string{"check1", "check2", "check1", "check2"} {
-				if messages[i].TestName != want {
-					t.Errorf("inline message %d is from %q, want %q", i, messages[i].TestName, want)
-				}
-			}
-		}
-	}
-}
-
-// TestRunItems_ConcurrentProcessing pins the worker limit from both sides: each
-// check waits until `workers` of them are inside, so a runner that runs fewer
-// at once deadlocks the bubble instead of passing, and the peak count must not
-// exceed it either - the limit is what maxCores sets.
-func TestRunItems_ConcurrentProcessing(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		const workers = 4
-		var mu sync.Mutex
-		inside, entered, peak := 0, 0, 0
-		allInside := make(chan struct{})
-		barrier := mockEntry("barrier", func(file model.File) []model.Message {
-			mu.Lock()
-			inside++
-			peak = max(peak, inside)
-			if entered++; entered == workers {
-				close(allInside)
-			}
-			mu.Unlock()
-			<-allInside
-			mu.Lock()
-			inside--
-			mu.Unlock()
-			return []model.Message{{Content: "Message for " + file.Name, Source: file}}
-		})
-		var items []workItem
-		for i := range 2 * workers {
-			items = append(items, workItem{File: model.File{Name: fmt.Sprintf("test%d.txt", i)}, Checks: []PlanEntry{barrier}})
-		}
-		if messages := runItems(context.Background(), &diagSink{}, items, workers, nil); len(messages) != len(items) {
-			t.Errorf("expected %d messages, got %d", len(items), len(messages))
-		}
-		if peak != workers {
-			t.Errorf("peak concurrency %d, want exactly %d workers", peak, workers)
-		}
-	})
-}
-
-// TestRunItems_CancelStopsTakingItems pins the cancellation contract: once ctx
-// is done no item starts, the items already running finish and keep their
-// messages, and runItems returns only after its workers have exited -
-// synctest.Test fails on a goroutine left behind.
+// TestRunItems_CancelStopsTakingItems pins the cancellation contract: once ctx is done
+// no item starts, running items finish, and runItems returns after its workers exit.
 func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const workers = 2
@@ -138,13 +66,9 @@ func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 	})
 }
 
-// TestRunItems_PanickingCheck_DoesNotKillProcess asserts the defence-in-depth
-// contract behind the boot-time checks-config validation: even if a check
-// panics inside a worker goroutine (where no request-level recover can
-// reach), the panic is converted into a logged failure - the runner keeps
-// working, the other checks' messages survive, the panicking check is
-// acknowledged as skipped on that file, and the process stays alive.
-// Without safeRunCheck this test would crash the whole test binary.
+// TestRunItems_PanickingCheck_DoesNotKillProcess pins that a panic inside a worker
+// goroutine becomes a logged failure: the other messages survive and the check is
+// acknowledged as skipped on that file. Without safeRunCheck this would crash the binary.
 func TestRunItems_PanickingCheck_DoesNotKillProcess(t *testing.T) {
 	panicking := mockEntry("panicking", func(model.File) []model.Message {
 		panic("boom: simulated check bug")

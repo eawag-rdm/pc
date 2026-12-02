@@ -49,9 +49,7 @@ func ExtractsText(name string) bool {
 }
 
 // ooxmlSkip is the skip an xlsx/docx read that failed with err gets, top-level
-// file and archive member alike. Every kind but SkipOOXMLDeclared is a failure
-// the caller also reports as a diagnostic. A member is read from memory, so it
-// never fails transiently.
+// file and archive member alike.
 func ooxmlSkip(err error, limits ooxmlLimits) Skip {
 	switch {
 	case errors.Is(err, errOOXMLDeclaredSize):
@@ -71,9 +69,7 @@ func incompleteSkip(kind string) SkipKind {
 }
 
 // pdfSkip is the skip a PDF extraction that failed with err gets, top-level
-// file and archive member alike. ok is false for a cancelled scan: the scan
-// was abandoned, not the document, and the request an ack would appear in is
-// already dead.
+// file and archive member alike. ok is false for a cancelled scan.
 func pdfSkip(err error, limits pdfLimits) (s Skip, ok bool) {
 	switch {
 	case errors.Is(err, errPDFTooLarge):
@@ -180,12 +176,9 @@ func totalTextLen(pages [][]byte) int {
 	return n
 }
 
-// extractPDFFile reads a top-level PDF. ok = false means the bytes carry no
-// PDF magic (PDFium accepts "%PDF" at any offset up to 1024 - a prefix-only
-// check would be a one-byte-prepend evasion vector). The magic is sniffed from
-// the first 1028 bytes (1024 + the 4 magic bytes) BEFORE the whole-file read,
-// so a large non-PDF named .pdf costs ~1 KiB of I/O here instead of a full
-// read that gets discarded.
+// extractPDFFile reads a top-level PDF. ok = false means the bytes carry no PDF
+// magic (PDFium accepts "%PDF" at any offset up to 1024 - a prefix-only check
+// would be a one-byte-prepend evasion vector).
 func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []Skip, ok bool) {
 	// The effective PDF extraction bounds: the page knob, the text cap
 	// the pool reservation assumes, and the internal wall-time backstop.

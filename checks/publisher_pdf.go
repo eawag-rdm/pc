@@ -61,10 +61,7 @@ func bindPublisherPDF(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule
 
 // runPublisherPDF is RunFile for IsNotPublisherPDF: at file scope it reads the
 // two ends of a file named .pdf once and hands them to the entry's unit, with
-// the name. Only a file with the PDF header in its first KiB, where PDF
-// readers look for it, has its ends checked. An archive's member has only its name: its Path is the archive's.
-// Nothing is parsed or decompressed, so no PDF gate applies. A read error goes
-// to the run's diagnostics and leaves the name to check.
+// the name.
 func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
 	if !strings.EqualFold(filepath.Ext(file.Name), ".pdf") {
 		return nil
@@ -88,8 +85,7 @@ func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *B
 
 // readEnds reads into buf, 2*pdfWindow bytes long, the first and the last
 // pdfWindow bytes of a regular file, or the whole file when it is no longer
-// than the two windows. A file that is not regular yields nothing: a FIFO would
-// block the read.
+// than the two windows.
 func readEnds(path string, buf []byte) ([][]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -138,11 +134,7 @@ func scanPublisherPDF(_ context.Context, file model.File, ends, _ [][]byte) []mo
 }
 
 // publisherDOI returns the DOI of a listed publisher that a PDF's own metadata
-// names, or "". ends are raw bytes of the PDF; nothing is decompressed. The
-// evidence, strongest first: the document's XMP packet, the Info keys, the
-// Crossmark link. A document packet that marks an accepted manuscript clears
-// the file whatever else names a DOI. A DOI anywhere else - a reference, a
-// doi.org link - is not evidence: every data report cites papers.
+// names, or "". ends are raw bytes of the PDF; nothing is decompressed.
 func publisherDOI(ends [][]byte) string {
 	var doi string
 	for _, end := range ends {
@@ -254,11 +246,7 @@ func listedDOI(b []byte) string {
 	}
 }
 
-// parseDOI returns the DOI b starts with when its prefix is listed, or "": a
-// prefix of digits after "10.", a slash, and a suffix up to the first byte a
-// DOI in metadata never carries or an unopened ")", without trailing
-// punctuation. An ESSOAr preprint, filed under Wiley's prefix, is no
-// publisher's version.
+// parseDOI returns the DOI b starts with when its prefix is listed, or "".
 func parseDOI(b []byte) string {
 	if !bytes.HasPrefix(b, doiStart) {
 		return ""
@@ -299,10 +287,7 @@ func doiStop(c byte) bool {
 func isLetter(c byte) bool { return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' }
 
 // pdfString appends to out the literal string b starts with, after any white
-// space: escapes resolved, nested parentheses kept. A UTF-16 string loses its
-// zero bytes, which leaves the ASCII of a DOI readable. It returns the string,
-// nil when b starts with no literal, and the bytes of b after those decoded; at
-// most maxInfoString bytes of b are decoded.
+// space: escapes resolved, nested parentheses kept.
 func pdfString(out, b []byte) ([]byte, []byte) {
 	b = bytes.TrimLeft(b, " \t\r\n\f")
 	if len(b) == 0 || b[0] != '(' {

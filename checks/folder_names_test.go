@@ -20,11 +20,8 @@ import (
 // name, and one ending in "~".
 var longFolder = strings.Repeat("f", 80) + "~"
 
-// TestNameChecksSeeFolderNames: the name checks read a folder member's own
-// name, its one trailing "/" (or "\\") aside, in every format and whether or
-// not the archive stored the separator: a folder name too long, or with a disallowed
-// suffix, is reported on the folder, named as the archive stores it - with "/"
-// added where the archive marks a folder without one.
+// TestNameChecksSeeFolderNames pins that name checks read a folder's name without its
+// trailing separator, and that a finding names the folder as the archive stores it.
 func TestNameChecksSeeFolderNames(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) model.File {

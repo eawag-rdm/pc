@@ -11,8 +11,7 @@ const ulidAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 // newRequestID returns a ULID-style identifier: a 48-bit big-endian millisecond
 // timestamp followed by 80 bits of cryptographic randomness, encoded as 26
-// Crockford base32 characters. This is lexicographically sortable by creation
-// time and globally unique without any external dependency.
+// Crockford base32 characters.
 func newRequestID() string {
 	var buf [16]byte
 

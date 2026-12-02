@@ -14,13 +14,9 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// buildParityFixture writes a PDF-free file set covering the check groups the
-// engine dispatches: plain-file name/content checks, an archive's member-name
-// walk, its content scan, and the repository-wide checks. NOT covered:
-// BY_REPOSITORY_SECRETS - IsFreeOfSecrets is disabled in test_config.toml, so
-// both runs skip that branch identically and parity there is untested.
-// PDF-free on purpose - the wasm reader's cold compile would dominate the
-// runtime without testing anything here.
+// buildParityFixture writes a PDF-free file set covering the check groups
+// the engine dispatches: plain-file name/content checks, an archive's
+// member-name walk, its content scan, and the repository-wide checks.
 func buildParityFixture(t *testing.T) []model.File {
 	t.Helper()
 	dir := t.TempDir()
@@ -42,10 +38,8 @@ func buildParityFixture(t *testing.T) []model.File {
 	}
 }
 
-// writeZipFixture writes dir/bundle.zip and returns its path: one member with
-// whitespace in its name, one with a keyword in its content, so the archive
-// name walk and the content scan both have something to find. testing.TB, so
-// the tests and the benchmark share the one fixture.
+// writeZipFixture writes dir/bundle.zip: one member with whitespace in its name and
+// one with a keyword in its content, so both archive walks have something to find.
 func writeZipFixture(tb testing.TB, dir string) string {
 	tb.Helper()
 	return testkit.WriteZip(tb, filepath.Join(dir, "bundle.zip"),
@@ -54,11 +48,9 @@ func writeZipFixture(tb testing.TB, dir string) string {
 	)
 }
 
-// messageKey canonicalises a Message for multiset comparison. Message itself is
-// not a map key: Source is an interface that may hold a Repository, whose Files
-// slice makes it non-comparable. Repository identity is deliberately out of
-// scope - both runs build the Repository from the same file slice, so the
-// file count is all this comparison needs from it.
+// messageKey canonicalises a Message for multiset comparison. Message itself
+// is not a map key: Source is an interface that may hold a Repository, whose
+// Files slice makes it non-comparable.
 func messageKey(m model.Message) string {
 	var source string
 	switch s := m.Source.(type) {
@@ -159,10 +151,8 @@ func assertProgressAccounting(t *testing.T, calls []progressCall) {
 	}
 }
 
-// TestApplyAllChecks_ProgressParity pins that progress reporting does not
-// change results: a nil and a non-nil callback take different branches
-// (counting, the file phase's tick, the phase reports), so assert both runs
-// produce the same message multiset over the same file set.
+// TestApplyAllChecks_ProgressParity pins that progress reporting does not change
+// results: a nil and a non-nil callback must produce the same messages.
 func TestApplyAllChecks_ProgressParity(t *testing.T) {
 	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
@@ -177,20 +167,17 @@ func TestApplyAllChecks_ProgressParity(t *testing.T) {
 	// the run above never reaches.
 	assertEngineParity(t, *cfg, files[:1])
 
-	// A .tar.gz over the content-scan cap, which dispatch takes away from both
-	// archive passes before either runs: its acknowledgement is the one message
-	// neither of them produces, so this is where that classification is pinned
-	// on the progress path.
+	// A .tar.gz over the content-scan cap: dispatch takes it away from both archive
+	// passes, so only the skip acknowledgement is produced - pinned on the progress path.
 	capped := *cfg
 	general := *cfg.General
 	general.MaxFileSize = 1
 	capped.General = &general
 	assertEngineParity(t, capped, append(files, tarGzFixture(t)))
 
-	// The same .tar.gz UNDER the cap, with a member-scope keyword rule admitting
-	// it: dispatch fuses its content scan and its member-name walk into one
-	// decompression and runs both from the member phase, so this is where the
-	// fused path is pinned on the progress path.
+	// The same .tar.gz under the cap, with a member-scope keyword rule admitting it:
+	// dispatch fuses the content scan and the name walk into one decompression, pinned
+	// here on the progress path.
 	fused := planConfig([]config.RuleSpec{{
 		Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true,
 		Params: []map[string]interface{}{
@@ -200,10 +187,9 @@ func TestApplyAllChecks_ProgressParity(t *testing.T) {
 	assertEngineParity(t, fused, []model.File{tarGzFixture(t)})
 }
 
-// TestApplyAllChecks_ProgressTotalCountsDispatchedItems pins the announced
-// total to the DISPATCHED work items: a file every file-scope check filters out
-// is never dispatched and must not be counted, or the announced total overshoots
-// and the bar sticks below 100% for the whole run.
+// TestApplyAllChecks_ProgressTotalCountsDispatchedItems pins the announced total to
+// the dispatched work items: a file filtered out by every file-scope check is not
+// counted, or the bar sticks below 100%.
 func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	const excluded = "naïve_data.csv"
 	exclude := []string{"^" + regexp.QuoteMeta(excluded) + "$"}
@@ -220,10 +206,9 @@ func TestApplyAllChecks_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	}))
 	plan := compilePlan(t, cfg)
 
-	// Anti-vacuity: EVERY file-scope rule must refuse the file - a check entering
-	// as an unfiltered default rule, or one more rule beside a filtering one,
-	// would dispatch it again. Asked of the compiled gates, not of the config:
-	// one check may carry several rules, and only the gates say what each admits.
+	// Anti-vacuity: EVERY file-scope rule must refuse the file - a check
+	// entering as an unfiltered default rule, or one more rule beside a
+	// filtering one, would dispatch it again.
 	naive := model.File{Name: excluded, RelPath: excluded}
 	var subjects gateSubjects
 	subjects.set(naive)

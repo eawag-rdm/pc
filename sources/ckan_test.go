@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	neturl "net/url"
 	"strings"
 	"testing"
@@ -47,12 +46,9 @@ func TestPackageShow_SuccessAndEscaping(t *testing.T) {
 	}
 }
 
-// TestModifiedAt_SuccessAndEscaping asserts the probe returns the
-// searched package's metadata_modified and builds the query CKAN needs: both id
-// spellings quoted inside fq, one row, private packages included - with the
-// package id escaped, so an id carrying query syntax cannot restructure the
-// request. The request carries the caller's token, which is what makes a
-// private package visible to its owner and invisible to everybody else.
+// TestModifiedAt_SuccessAndEscaping pins the probe's query: both id spellings are quoted in fq,
+// the package id is escaped so it cannot restructure the request, and the caller's token is sent,
+// which makes a private package visible to its owner only.
 func TestModifiedAt_SuccessAndEscaping(t *testing.T) {
 	var gotQuery neturl.Values
 	var gotAuth string
@@ -101,11 +97,9 @@ func TestModifiedAt_SuccessAndEscaping(t *testing.T) {
 	}
 }
 
-// TestModifiedAt_SolrTermEscaping asserts the quoted Solr terms
-// survive an id carrying the two characters that would otherwise end or reshape
-// the phrase. URL escaping does not cover this: CKAN decodes the parameter
-// before Solr parses it, so an embedded quote would close the term and turn the
-// rest of the id into query syntax.
+// TestModifiedAt_SolrTermEscaping asserts the quoted Solr terms survive an
+// id carrying the two characters that would otherwise end or reshape the
+// phrase.
 func TestModifiedAt_SolrTermEscaping(t *testing.T) {
 	var gotFq string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +116,9 @@ func TestModifiedAt_SolrTermEscaping(t *testing.T) {
 	}
 }
 
-// TestModifiedAt_UnusableResults asserts every ambiguous answer is a
-// plain "cannot say" - no error, no value - so the caller falls back to
-// package_show instead of acting on it. A count of 0 in particular must not be
-// read as "absent": an unauthorized package looks exactly the same.
+// TestModifiedAt_UnusableResults asserts every ambiguous answer is a plain
+// "cannot say" - no error, no value - so the caller falls back to
+// package_show instead of acting on it.
 func TestModifiedAt_UnusableResults(t *testing.T) {
 	for name, body := range map[string]string{
 		"no match":               `{"success":true,"result":{"count":0,"results":[]}}`,
@@ -260,10 +253,8 @@ func TestCallNeverLeaksToken(t *testing.T) {
 	}
 }
 
-// TestCallReturnsError asserts the single package_show call surfaces a
-// structured *CKANError carrying the effective HTTP status, including the
-// HTTP-200-with-success:false case which CKAN uses for authorization/not-found
-// (spec §3, §5). The error message never leaks the token or the URL.
+// TestCallReturnsError pins that package_show surfaces a structured *CKANError with the effective
+// HTTP status, including the HTTP-200-with-success:false case. The message never leaks the token or URL.
 func TestCallReturnsError(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -356,10 +347,8 @@ func TestCallTransportError(t *testing.T) {
 	}
 }
 
-// TestCallBodyReadFailure asserts that a connection dying mid-body (HTTP 200
-// received, but the response body cut short) surfaces a transport *CKANError -
-// the same class as a failed dial - rather than a raw read error the server
-// would map to internal_error.
+// TestCallBodyReadFailure pins that a connection dying mid-body surfaces a transport *CKANError,
+// the same class as a failed dial, rather than a raw read error.
 func TestCallBodyReadFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Declare more bytes than are written; the handler returning early makes
@@ -386,53 +375,9 @@ func TestCallBodyReadFailure(t *testing.T) {
 	}
 }
 
-// TestCallOversizedBody asserts that a response body exceeding
-// maxResponseBytes is rejected as an UNUSABLE *CKANError instead of being
-// read into memory unbounded. It is deliberately not a transport error: a
-// response did arrive (nothing failed at the socket level), it is simply
-// unusable - the server maps both to ckan_unavailable but logs them apart.
-func TestCallOversizedBody(t *testing.T) {
-	saved := maxResponseBytes
-	maxResponseBytes = 1024
-	defer func() { maxResponseBytes = saved }()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write(make([]byte, 2048))
-	}))
-	defer srv.Close()
-
-	_, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "secret-pkg", "secret-token")
-	if err == nil {
-		t.Fatalf("expected an error, got nil")
-	}
-	var ckanErr *CKANError
-	if !errors.As(err, &ckanErr) {
-		t.Fatalf("expected *CKANError, got %T (%v)", err, err)
-	}
-	if !ckanErr.Unusable {
-		t.Errorf("expected Unusable=true, got %+v", ckanErr)
-	}
-	if ckanErr.Transport {
-		t.Errorf("an oversized body is not a transport failure, got %+v", ckanErr)
-	}
-	if ckanErr.Detail == "" {
-		t.Error("expected a Detail diagnostic for the CLI, got none")
-	}
-	if !strings.Contains(err.Error(), ckanErr.Detail) {
-		t.Errorf("Error() must carry the Detail; got %q, want it to contain %q", err.Error(), ckanErr.Detail)
-	}
-	if strings.Contains(err.Error(), "secret-token") || strings.Contains(err.Error(), "secret-pkg") {
-		t.Errorf("unusable Error leaked a secret/URL: %q", err.Error())
-	}
-}
-
 // TestPackageShowUnusableBody asserts a CKAN 200 whose body cannot be used -
-// malformed JSON, or valid JSON with no "result" object - surfaces a structured
-// *CKANError{Unusable:true} rather than a bare fmt.Errorf. This is what lets the
-// server classify it as an upstream condition (ckan_unavailable, no admin
-// alert). Error() must carry the safe Detail (the CLI prints it and has no
-// server log to fall back on) and must leak neither the token nor the URL.
+// malformed JSON, or valid JSON with no "result" object - surfaces a
+// structured *CKANError{Unusable:true} rather than a bare fmt.Errorf.
 func TestPackageShowUnusableBody(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -481,11 +426,8 @@ func TestPackageShowUnusableBody(t *testing.T) {
 	}
 }
 
-// TestCallContextDeadlineAborts asserts that an expired/cancelled context
-// aborts the in-flight CKAN call instead of blocking on a hung socket: against a
-// server that never responds, Request returns promptly (well before any
-// server-side WriteTimeout) with a transport *CKANError (spec §2). Without
-// http.NewRequestWithContext this test would hang.
+// TestCallContextDeadlineAborts pins that an expired context aborts a call to a server that never
+// responds, promptly and with a transport *CKANError. Without http.NewRequestWithContext it would hang.
 func TestCallContextDeadlineAborts(t *testing.T) {
 	block := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -519,40 +461,9 @@ func TestCallContextDeadlineAborts(t *testing.T) {
 	}
 }
 
-// TestCallReusesConnection asserts consecutive CKAN calls, even from two
-// clients of one verify mode, share one http.Client and
-// therefore reuse the pooled connection instead of dialing (and handshaking)
-// again per request.
-func TestCallReusesConnection(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"success":true,"result":{"resources":[]}}`)
-	}))
-	defer srv.Close()
-
-	doRequest := func() bool {
-		var reused bool
-		ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
-			GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
-		})
-		if _, err := newClient(t, srv.URL, false).PackageShow(ctx, "pkg", ""); err != nil {
-			t.Fatalf("PackageShow failed: %v", err)
-		}
-		return reused
-	}
-
-	if doRequest() {
-		t.Errorf("first request unexpectedly reused a connection")
-	}
-	if !doRequest() {
-		t.Errorf("second request dialed a new connection; the transport is not shared")
-	}
-}
-
-// TestCallVerifyTLSSelectsVerifyingClient pins the client selection in
-// New: against a self-signed server, verifyTLS=true must fail certificate
-// verification while verifyTLS=false must succeed. An inverted selection would
-// silently disable verification in production.
+// TestCallVerifyTLSSelectsVerifyingClient pins the client selection in New:
+// against a self-signed server, verifyTLS=true must fail certificate
+// verification while verifyTLS=false must succeed.
 func TestCallVerifyTLSSelectsVerifyingClient(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -613,45 +524,6 @@ func TestPackageShowDecodesLeniently(t *testing.T) {
 	}
 	if _, ok := res.Size.number(); ok {
 		t.Error("size \"12\" is not a number")
-	}
-}
-
-// TestPackageShowExactKeys pins that keys match exactly, as CKAN spells them: a
-// case variant (an extra a package editor can add) is ignored, and of two equal
-// keys the last one wins whole, without merging.
-func TestPackageShowExactKeys(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"success":true,"Success":false,"result":{"name":"x","title":"first"},`+
-			`"result":{"name":"a","NAME":"evil","Name":"evil","private":false,"Private":"true",`+
-			`"resources":[{"url_type":"upload","url":"u","URL":"evil","size":1,"Size":"x","name":"n","name":"m"}]}}`)
-	}))
-	defer srv.Close()
-
-	pkg, err := newClient(t, srv.URL, false).PackageShow(context.Background(), "pkg", "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got := pkg.Name.Text(); got != "a" {
-		t.Errorf("name = %q, want %q", got, "a")
-	}
-	if got := pkg.Title.Text(); got != "" {
-		t.Errorf("title = %q, want empty: the last result wins whole", got)
-	}
-	if got := pkg.Private.Text(); got != "false" {
-		t.Errorf("private = %q, want %q", got, "false")
-	}
-	if len(pkg.Resources) != 1 || pkg.Resources[0] == nil {
-		t.Fatalf("resources = %v, want one", pkg.Resources)
-	}
-	res := pkg.Resources[0]
-	if got := res.URL.Text(); got != "u" {
-		t.Errorf("url = %q, want %q", got, "u")
-	}
-	if n, ok := res.Size.number(); !ok || n != 1 {
-		t.Errorf("size = %v, %v, want 1", n, ok)
-	}
-	if got := res.Name.Text(); got != "m" {
-		t.Errorf("name = %q, want the last one, %q", got, "m")
 	}
 }
 

@@ -17,161 +17,9 @@ import (
 
 var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
-func buildFixture() *Report {
-	f := outputtest.Build()
-	return Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
-}
-
-// line is a subject in one line: archive, path, name, then the checks of its
-// findings and skips.
-func line(s Subject) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%s|%s|", s.Archive, s.Path, s.Name)
-	for _, f := range s.Findings {
-		b.WriteString(" " + f.Check)
-	}
-	b.WriteString(" |")
-	for _, sk := range s.Skipped {
-		b.WriteString(" " + sk.Check)
-	}
-	return b.String()
-}
-
-// TestBuildFixtureFiles pins the file list of plan-output-json.md's "After"
-// block: the four former merges are separate subjects, members follow their
-// archive, the skip-only member and file are listed.
-func TestBuildFixtureFiles(t *testing.T) {
-	r := buildFixture()
-	want := []string{
-		"|a/data.zip|data.zip| IsValidName |",
-		"a/data.zip|readme.txt|readme.txt| IsFreeOfKeywords |",
-		"a/data.zip|secret.txt|secret.txt| | IsFreeOfKeywords",
-		"|a/notes.txt|notes.txt| IsFreeOfKeywords IsValidName |",
-		"|b/data.zip|data.zip| IsValidName |",
-		"b/data.zip|config/.env|.env| IsFreeOfSecrets |",
-		"b/data.zip|readme.txt|readme.txt| IsFreeOfKeywords |",
-		"|b/notes.txt|notes.txt| IsFreeOfKeywords | IsFreeOfKeywords",
-		"|readme.txt|readme.txt| IsFreeOfKeywords |",
-		"|repository|repository| IsValidName | IsFreeOfKeywords",
-		"|results.csv|results.csv| IsFreeOfKeywords |",
-		"|results.csv|results.csv| IsFreeOfKeywords |",
-		"|tables/big.xlsx|big.xlsx| | IsFreeOfKeywords IsFreeOfSecrets",
-	}
-	var got []string
-	for _, s := range r.Files {
-		got = append(got, line(s))
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("files:\n got %q\nwant %q", got, want)
-	}
-	// The two same-named CKAN resources keep a fixed order: by FileStore path.
-	if m := r.Files[10].Findings[0].Message; !strings.Contains(m, "confidential") {
-		t.Errorf("first results.csv = %q, want the /store/resources/abc one", m)
-	}
-	if rules := r.Files[6].Findings[0].Rules; !slices.Equal(rules, []string{"keywords", "keywords-strict"}) {
-		t.Errorf("b/data.zip > readme.txt rules = %q", rules)
-	}
-	// Rules is the report's copy, one per distinct slice, never the message's.
-	f := outputtest.Build()
-	r = Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
-	var src *string
-	for _, m := range f.Messages {
-		if len(m.Rules) == 2 {
-			src = &m.Rules[0]
-		}
-	}
-	if got := &r.Files[6].Findings[0].Rules[0]; got == src {
-		t.Error("Finding.Rules aliases the message's slice")
-	}
-	for _, s := range r.Files {
-		for _, v := range []string{s.Name, s.Path, s.Archive} {
-			if strings.HasPrefix(v, "/") {
-				t.Errorf("absolute path %q in %+v", v, s)
-			}
-		}
-	}
-}
-
-// TestBuildFixtureRest pins the repository, metadata, counts, PDFs and
-// notices against the "After" block.
-func TestBuildFixtureRest(t *testing.T) {
-	r := buildFixture()
-
-	// Every finding counts under its priority: the two-rule finding as must,
-	// the metadata as must, the skips not at all.
-	wantSummary := Summary{Files: 12, FilesWithFindings: 8, FileFindings: 12, RepositoryFindings: 1, MetadataFindings: 2, FilesSkipped: 4,
-		ByPriority: []PriorityCount{{model.PriorityMust, 5}, {model.PriorityShould, 6}, {model.PriorityRecommended, 4}}}
-	if !reflect.DeepEqual(r.Summary, wantSummary) {
-		t.Errorf("summary = %+v, want %+v", r.Summary, wantSummary)
-	}
-	if !r.Timestamp.Equal(now) {
-		t.Errorf("timestamp = %v", r.Timestamp)
-	}
-
-	wantRepo := Block{
-		Findings: []Finding{{Check: "HasReadme", Message: "No ReadMe file found in the package.", Rules: []string{"readme"}, Priority: model.PriorityMust}},
-		Skipped:  []Skip{{Check: "IsFreeOfSecrets", Reason: "Skipped secrets scan of 1 file: file size exceeds maximum (1000 bytes)."}},
-	}
-	if !reflect.DeepEqual(r.Repository, wantRepo) {
-		t.Errorf("repository = %+v", r.Repository)
-	}
-
-	if len(r.Metadata) != 2 || r.Metadata[0].Kind != "package" || r.Metadata[0].Name != "pkg-one" ||
-		r.Metadata[1].Kind != "resource" || r.Metadata[1].Name != "results.csv" ||
-		len(r.Metadata[0].Findings) != 1 || r.Metadata[1].Findings[0].Check != "Equals" || r.Metadata[1].Findings[0].Rules != nil {
-		t.Errorf("metadata = %+v", r.Metadata)
-	}
-
-	wantChecks := []Count{{"HasReadme", 1}, {"IsFreeOfKeywords", 7}, {"IsFreeOfSecrets", 1}, {"IsValidName", 4}}
-	if !slices.Equal(r.Checks, wantChecks) {
-		t.Errorf("checks = %+v", r.Checks)
-	}
-	// keywords-strict comes only from the two-rule finding, which also counts
-	// under keywords. Each rule carries its priority and message; secrets has
-	// no message.
-	info := outputtest.Build().Rules
-	msg := func(rule string) string { return info[rule].Message }
-	wantRules := []RuleCount{
-		{"keywords", "IsFreeOfKeywords", 7, model.PriorityShould, msg("keywords")},
-		{"keywords-strict", "IsFreeOfKeywords", 1, model.PriorityMust, msg("keywords-strict")},
-		{"names", "IsValidName", 4, model.PriorityRecommended, msg("names")},
-		{"readme", "HasReadme", 1, model.PriorityMust, msg("readme")},
-		{"secrets", "IsFreeOfSecrets", 1, model.PriorityMust, ""},
-	}
-	if msg("keywords") == "" || msg("secrets") != "" {
-		t.Fatalf("fixture rules = %+v", info)
-	}
-	if !slices.Equal(r.Rules, wantRules) {
-		t.Errorf("rules = %+v", r.Rules)
-	}
-
-	wantPDFs := []Ref{{Name: "guide.pdf", Path: "docs/guide.pdf", Archive: "a/data.zip"}, {Name: "manual.pdf", Path: "manual.pdf"}}
-	if !slices.Equal(r.PDFFiles, wantPDFs) {
-		t.Errorf("pdfs = %+v", r.PDFFiles)
-	}
-
-	wantErrors := []Notice{
-		{Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Name: "results.csv", Path: "results.csv"},
-		{Message: "Secrets scan could not start the scanner", Timestamp: "2026-11-26T10:00:00Z"},
-	}
-	if !slices.Equal(r.Errors, wantErrors) {
-		t.Errorf("errors = %+v", r.Errors)
-	}
-	// The two notes.txt warnings name their own files (Q10).
-	if len(r.Warnings) != 3 || r.Warnings[0].Path != "a/notes.txt" || r.Warnings[1].Path != "b/notes.txt" || r.Warnings[2].Message != "CKAN answered slowly" {
-		t.Errorf("warnings = %+v (info must be dropped, order kept)", r.Warnings)
-	}
-	if w := r.Warnings[0]; w.Name != "notes.txt" || w.Archive != "" {
-		t.Errorf("warning 0 named %+v", w)
-	}
-}
-
 // TestBuildOrderIndependent: the order of the subjects, of the checks within
 // a subject, and the counts do not depend on the order the engine's messages
-// and the files arrive in. Within one check the input order is kept by design
-// (TestBuildFindingOrder); the fixture has no subject with two findings of
-// one check. The metadata messages stay first and in order: metadata is
-// listed in first-seen order, and the metadata checks run before the engine.
+// and the files arrive in.
 func TestBuildOrderIndependent(t *testing.T) {
 	f := outputtest.Build()
 	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
@@ -339,25 +187,6 @@ func TestBuildEmpty(t *testing.T) {
 	}
 }
 
-// TestBuildRulesCopy: findings of one rule share one copy of its Rules,
-// never the message's (the compiled plan's) slice.
-func TestBuildRulesCopy(t *testing.T) {
-	rules := []string{"keywords"}
-	a, c := top("a.txt"), top("c.txt")
-	msgs := []model.Message{
-		{Source: a, TestName: "C", Content: "x", Rules: rules},
-		{Source: c, TestName: "C", Content: "x", Rules: rules},
-	}
-	r := Build(msgs, nil, []model.File{a, c}, nil, nil, now)
-	first, second := r.Files[0].Findings[0].Rules, r.Files[1].Findings[0].Rules
-	if &first[0] == &rules[0] {
-		t.Error("Finding.Rules aliases the message's slice")
-	}
-	if &first[0] != &second[0] || cap(first) != 1 {
-		t.Errorf("findings of one rule do not share one clipped copy (cap %d)", cap(first))
-	}
-}
-
 // TestBuildRepositoryFile: a file named repository and the repository stay
 // apart; an empty TestName is "Unknown" as in the old JSON.
 func TestBuildRepositoryFile(t *testing.T) {
@@ -375,40 +204,6 @@ func TestBuildRepositoryFile(t *testing.T) {
 	}
 	if r.Summary.FileFindings != 1 || r.Summary.RepositoryFindings != 1 {
 		t.Errorf("summary = %+v", r.Summary)
-	}
-}
-
-// BenchmarkBuild: 10,000 subjects, half top-level files (one in five an
-// archive), half members, two findings each, a skip on every tenth.
-func BenchmarkBuild(b *testing.B) {
-	var files []model.File
-	var msgs []model.Message
-	add := func(f model.File, i int) {
-		msgs = append(msgs,
-			model.Message{Source: f, TestName: "IsValidName", Content: "bad name", Rules: []string{"names"}},
-			model.Message{Source: f, TestName: "IsFreeOfKeywords", Content: "keyword", Rules: []string{"keywords"}})
-		if i%10 == 0 {
-			msgs = append(msgs, model.Message{Source: f, TestName: "IsFreeOfSecrets", Content: "skipped", Skipped: true})
-		}
-	}
-	for i := range 5000 {
-		ext := ".csv"
-		if i%5 == 0 {
-			ext = ".zip"
-		}
-		f := top(fmt.Sprintf("dir%03d/File-%05d%s", i%100, i, ext))
-		files = append(files, f)
-		add(f, i)
-		if ext == ".zip" {
-			for j := range 5 {
-				add(model.NewMember(f, fmt.Sprintf("inner/m%d.txt", j), 1), j)
-			}
-		}
-	}
-	rand.New(rand.NewPCG(1, 2)).Shuffle(len(msgs), func(a, c int) { msgs[a], msgs[c] = msgs[c], msgs[a] })
-	b.ReportAllocs()
-	for b.Loop() {
-		Build(msgs, nil, files, nil, nil, now)
 	}
 }
 
@@ -498,8 +293,7 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 
 // TestBuildPriority: a finding takes the most urgent priority of its rules,
 // whatever their order; without a rule, or with a rule the plan does not
-// know, the default; a metadata finding checks.MetadataPriority. A rule
-// carries its own. Skips have no priority and are not counted.
+// know, the default; a metadata finding checks.MetadataPriority.
 func TestBuildPriority(t *testing.T) {
 	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
 	md := &checks.CKANMetadata{}

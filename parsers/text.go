@@ -17,12 +17,7 @@ var textExtensions = map[string]bool{
 	".bat": true, ".ps1": true, ".rb": true, ".php": true, ".pl": true,
 }
 
-// IsText reports whether a top-level file named name is text. A text
-// extension decides alone; otherwise sample is called for the file's first
-// bytes, so a caller reads them only when the name does not decide. The
-// archive walk classifies members with the same two helpers
-// (hasTextExtension, isTextSample) on its sniff, with one exception: a member
-// whose sample holds the PDF marker outside text is a PDF, not text.
+// IsText reports whether a top-level file named name is text.
 func IsText(name string, sample func() ([]byte, error)) (bool, error) {
 	if hasTextExtension(name) {
 		return true, nil
@@ -34,7 +29,6 @@ func IsText(name string, sample func() ([]byte, error)) (bool, error) {
 	return isTextSample(b), nil
 }
 
-// hasTextExtension reports whether name's extension, in any case, is a text one.
 func hasTextExtension(name string) bool {
 	return textExtensions[strings.ToLower(filepath.Ext(name))]
 }

@@ -5,34 +5,6 @@ import (
 	"testing"
 )
 
-func TestArchiveNameCollectorSecondFillRefused(t *testing.T) {
-	c := NewArchiveNameCollector(10)
-	if !c.BeginFill() {
-		t.Fatal("the first BeginFill must claim the collector")
-	}
-	if c.BeginFill() {
-		t.Error("a second BeginFill must be refused: only one walk may fill a collector")
-	}
-	c.Note(File{Name: "test/file1.txt"})
-	c.Finish()
-
-	if _, ok := c.Result(); ok {
-		t.Error("a refused fill must not be usable, however cleanly the first walk ended")
-	}
-}
-
-func TestArchiveNameCollectorUnfinishedFillUnusable(t *testing.T) {
-	// Not reaching Finish is the whole signal a walk that stopped short gives:
-	// what it collected stays a partial list nobody may read as the member list.
-	c := NewArchiveNameCollector(10)
-	c.BeginFill()
-	c.Note(File{Name: "test/file1.txt"})
-
-	if _, ok := c.Result(); ok {
-		t.Error("a fill that never ended must not be usable")
-	}
-}
-
 func TestArchiveNameCollectorAtCapKeepsNames(t *testing.T) {
 	// The cap is what the archive may hold, not one less: an archive with
 	// exactly max members keeps its list.

@@ -71,10 +71,9 @@ func TestFrameAfterTheScanChangesNothing(t *testing.T) {
 	}
 }
 
-// TestAnimationDrawsPerFrame runs the event loop on a simulation screen under
-// a flood of progress reports and counts the draws: one per frame at most (and
-// the first draw), never one per report. It also pins that a failed scan ends
-// the animation with its error.
+// TestAnimationDrawsPerFrame runs the event loop on a simulation screen
+// under a flood of progress reports and counts the draws: one per frame at
+// most (and the first draw), never one per report.
 func TestAnimationDrawsPerFrame(t *testing.T) {
 	a := NewScanningApp()
 	screen := tcell.NewSimulationScreen("UTF-8")
@@ -113,15 +112,9 @@ func TestAnimationDrawsPerFrame(t *testing.T) {
 	}
 }
 
-// TestProgressLabelWordsEveryPhase pins the progress line's wording BYTE FOR
-// BYTE. The engine reports a phase and counters and nothing else; this mapping
-// is the only place they become words, so it alone decides what a user reads
-// while a scan runs, and these are the strings the line has always shown. The
-// count of tests stands apart, for every phase (progressLine).
-//
-// The last two cases cover what the switch does with a phase it has no arm for:
-// a zero-valued report from a wiring slip and a phase added later must both
-// leave the line labelled rather than blank.
+// TestProgressLabelWordsEveryPhase pins the progress line's wording byte for byte: this mapping is
+// the only place the engine's phases and counters become words. A zero-valued or unknown phase
+// must still leave the line labelled rather than blank.
 func TestProgressLabelWordsEveryPhase(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -145,13 +138,7 @@ func TestProgressLabelWordsEveryPhase(t *testing.T) {
 		})
 	}
 
-	// Coverage of the phase set itself. ProgressPhase.String() names exactly the
-	// declared phases and falls back to "phase(N)" past them, so this walks the
-	// set without hard-coding its size: a phase added to the engine's boundary
-	// type and forgotten here would fall through to the neutral label. The walk
-	// is bounded because ProgressPhase is a uint8 and the fallback's wording is
-	// another package's to change: unbounded, a reworded fallback would wrap the
-	// counter and hang CI instead of failing here.
+	// Coverage of the phase set itself.
 	for p := model.ProgressPhase(1); p < 64; p++ {
 		if strings.HasPrefix(p.String(), "phase(") {
 			break

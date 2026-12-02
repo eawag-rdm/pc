@@ -78,10 +78,8 @@ func waitListening(t *testing.T, addr string) {
 	}
 }
 
-// TestNew_RejectsInvalidFilterPattern asserts the boot gate for the rules' file
-// filters: an include/exclude pattern that does not compile refuses the startup
-// (the operator's config is wrong), instead of failing - and alerting on -
-// every /analyze request while /ready reports the server usable.
+// TestNew_RejectsInvalidFilterPattern pins the boot gate: a rule's include or exclude pattern
+// that does not compile refuses startup, instead of failing every /analyze request.
 func TestNew_RejectsInvalidFilterPattern(t *testing.T) {
 	srv, err := New(serverConfig(t, "", testChecksTOML+"[[rule]]\nname    = \"HasOnlyASCII\"\ncheck   = \"HasOnlyASCII\"\ninclude = [\"(\"]\n", deadCKAN))
 	if err == nil {
@@ -95,10 +93,8 @@ func TestNew_RejectsInvalidFilterPattern(t *testing.T) {
 	}
 }
 
-// TestNew_ScrubsConfigToken asserts the server blanks the CLI-only TOML
-// collector token at boot, so no server code path can ever authenticate an
-// upstream CKAN call with the operator's token (per-request Bearer tokens or
-// anonymous access are the only auth paths).
+// TestNew_ScrubsConfigToken pins that the server blanks the CLI-only TOML collector token at boot,
+// so no path can authenticate a CKAN call with the operator's token.
 func TestNew_ScrubsConfigToken(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/pc.toml"
@@ -116,10 +112,8 @@ func TestNew_ScrubsConfigToken(t *testing.T) {
 	}
 }
 
-// TestNew_MissingCKANAttr_FailsAtBoot asserts that an incomplete
-// [collector.CkanCollector] section makes server.New fail at startup with a clear
-// error, rather than booting and surfacing the problem as a per-request
-// internal_error 500 (spec §5 fail-fast).
+// TestNew_MissingCKANAttr_FailsAtBoot pins that an incomplete [collector.CkanCollector] section
+// makes server.New fail at startup, not as a per-request internal_error.
 func TestNew_MissingCKANAttr_FailsAtBoot(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/pc.toml"
@@ -175,10 +169,8 @@ func TestNew_ResultCacheEnabled_ClearsEntriesAtBoot(t *testing.T) {
 	}
 }
 
-// TestNew_ResultCacheWipeFailure_FailsAtBoot asserts the cache's hard-fail
-// contract reaches the operator: when the entries subdir cannot be cleared,
-// New refuses to build the server (cmd/pc-server turns that into a log.Fatalf
-// on stderr) instead of booting on entries of unknown provenance.
+// TestNew_ResultCacheWipeFailure_FailsAtBoot pins that a cache whose entries subdir cannot be
+// cleared makes New refuse to build the server, not boot on entries of unknown provenance.
 func TestNew_ResultCacheWipeFailure_FailsAtBoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
@@ -203,10 +195,8 @@ func TestNew_ResultCacheWipeFailure_FailsAtBoot(t *testing.T) {
 	}
 }
 
-// TestNew_BadAllowedClientsCIDR_FailsAtBoot asserts the allow-list's CIDR-only
-// grammar reaches the operator as a startup failure naming the entry, instead of
-// the entry being dropped - a dropped entry silently changes who can reach
-// /analyze.
+// TestNew_BadAllowedClientsCIDR_FailsAtBoot pins that a bad allowedClients entry is a startup
+// failure naming the entry, not silently dropped, since a dropped entry changes who reaches /analyze.
 func TestNew_BadAllowedClientsCIDR_FailsAtBoot(t *testing.T) {
 	srv, err := New(serverConfig(t, `allowedClients = ["192.0.2.0/24", "10.0.0.1"]`, testChecksTOML, deadCKAN))
 	if err == nil {
@@ -220,10 +210,9 @@ func TestNew_BadAllowedClientsCIDR_FailsAtBoot(t *testing.T) {
 	}
 }
 
-// TestNew_BadTrustedProxiesCIDR_FailsAtBoot asserts trustedProxies runs the same
-// strict boot parse as allowedClients: an entry with host bits set stops the
-// start naming both readings. It used to be accepted and masked to 192.0.2.0/24,
-// silently widening proxy trust to the whole /24.
+// TestNew_BadTrustedProxiesCIDR_FailsAtBoot asserts trustedProxies runs the
+// same strict boot parse as allowedClients: an entry with host bits set
+// stops the start naming both readings.
 func TestNew_BadTrustedProxiesCIDR_FailsAtBoot(t *testing.T) {
 	srv, err := New(serverConfig(t, `trustedProxies = ["127.0.0.1/32", "192.0.2.7/24"]`, testChecksTOML, deadCKAN))
 	if err == nil {
@@ -238,10 +227,8 @@ func TestNew_BadTrustedProxiesCIDR_FailsAtBoot(t *testing.T) {
 	}
 }
 
-// TestNew_TrustedProxies_ReachTheLimiter asserts the parsed prefixes are wired
-// into the limiter New builds. Without that wiring trustedProxies is inert -
-// X-Real-IP is ignored and every client behind the proxy shares the proxy's
-// rate-limit bucket - and the boot succeeds silently either way.
+// TestNew_TrustedProxies_ReachTheLimiter asserts the parsed prefixes are
+// wired into the limiter New builds.
 func TestNew_TrustedProxies_ReachTheLimiter(t *testing.T) {
 	srv, err := New(serverConfig(t, `trustedProxies = ["127.0.0.1/32"]`, testChecksTOML, deadCKAN))
 	if err != nil {
@@ -256,11 +243,8 @@ func TestNew_TrustedProxies_ReachTheLimiter(t *testing.T) {
 	}
 }
 
-// TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter drives the fully wired
-// chain: an unlisted client gets 403 client_not_allowed and, because the gate is
-// the OUTERMOST analyze middleware, never reaches the rate limiter - so a flood
-// of denied requests can neither fill the limiter map nor push honest clients
-// into the overflow counter. /health and /ready are not wrapped by the gate.
+// TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter pins that the client gate is the outermost
+// analyze middleware: a denied client gets 403 and never reaches the limiter. /health and /ready are not gated.
 func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
 	srv, err := New(serverConfig(t, `allowedClients = ["192.0.2.0/24"]`, testChecksTOML, deadCKAN))
 	if err != nil {
@@ -322,12 +306,9 @@ func TestNew_NoAllowedClients_GateNotInstalled(t *testing.T) {
 	}
 }
 
-// TestNew_WriteTimeout_ExceedsRequestTimeout asserts that the constructed
-// http.Server's WriteTimeout is derived from the configured
-// requestTimeoutSeconds and is strictly LONGER than it (by writeTimeoutMargin).
-// This guards the D3 invariant: if the socket WriteTimeout fired at or before
-// the analysis hard timeout, the handler could not finish writing its clean
-// analysis_timeout (504) envelope and the client would see a dropped connection.
+// TestNew_WriteTimeout_ExceedsRequestTimeout pins that the socket WriteTimeout is strictly longer
+// than requestTimeoutSeconds (by writeTimeoutMargin), so the handler can still write its 504
+// analysis_timeout envelope.
 func TestNew_WriteTimeout_ExceedsRequestTimeout(t *testing.T) {
 	const requestTimeoutSeconds = 600 // raised above the old hardcoded 300s
 	srv, err := New(serverConfig(t, fmt.Sprintf("requestTimeoutSeconds = %d", requestTimeoutSeconds), testChecksTOML, deadCKAN))
@@ -359,10 +340,8 @@ func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
 	}
 }
 
-// TestServer_DrainTimeout asserts that the shutdown drain bound tracks the
-// configured request timeout (plus writeTimeoutMargin) instead of a hardcoded
-// constant: with the default it is 330s, and raising requestTimeoutSeconds
-// raises the drain with it. A fixed drain would cut a long analysis short.
+// TestServer_DrainTimeout pins that the shutdown drain follows the configured request timeout
+// plus writeTimeoutMargin, not a constant: a fixed drain would cut a long analysis short.
 func TestServer_DrainTimeout(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
 		cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
@@ -388,10 +367,8 @@ func TestServer_DrainTimeout(t *testing.T) {
 	})
 }
 
-// TestServer_BindFailure_ReturnsError asserts that ListenAndServe returns a
-// non-ErrServerClosed error when the listen address cannot be bound (e.g. the
-// port is already in use), so main can exit non-zero instead of hanging on the
-// shutdown channel (the §10 bind-failure bug / §9 hardening).
+// TestServer_BindFailure_ReturnsError pins that a bind failure (e.g. port in use) returns an error
+// other than ErrServerClosed, so main exits non-zero instead of hanging.
 func TestServer_BindFailure_ReturnsError(t *testing.T) {
 	// Occupy a port so the server's bind fails.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

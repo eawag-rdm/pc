@@ -12,16 +12,13 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// DefaultRulePrefix marks the names of the default rules checks
-// synthesizes for the checks a config names no rule for. parseRuleSpec refuses
-// it on declared rules, so synthesis can never collide with an operator's rule
-// name.
+// DefaultRulePrefix marks the names of the default rules checks synthesizes for
+// the checks a config names no rule for. parseRuleSpec refuses it on declared
+// rules, so synthesis can never collide with an operator's rule name.
 const DefaultRulePrefix = "default:"
 
 // RuleSpec is the declarative form of one rule: a named instance of a check
-// with its own parameters and its own file selector. It holds strings and raw
-// TOML values only and knows nothing about the check it names - checks
-// compiles it against the check registry. [[rule]] sections decode into these.
+// with its own parameters and its own file selector.
 type RuleSpec struct {
 	Name       string   // unique, operator-chosen
 	Check      string   // registered check name
@@ -51,9 +48,7 @@ type CKANConfig struct {
 }
 
 // Validate refuses a [collector.CkanCollector] section the CKAN calls cannot
-// run on; a nil section is a missing one. The server calls it at boot, the CLI
-// before its CKAN call, and CollectCKAN before it resolves a path under the
-// storage root. The attr types are checked by the parser.
+// run on; a nil section is a missing one.
 func (cc *CKANConfig) Validate() error {
 	if cc == nil {
 		return fmt.Errorf("CkanCollector configuration is missing: add a [collector.CkanCollector] section with url, token, verify and ckan_storage_path attrs")
@@ -123,10 +118,8 @@ type GeneralConfig struct {
 	MaxSizeZip, MaxSize7z, MaxSizeTar, MaxSizeTarGz int64 // Package totals per archive type (bytes)
 }
 
-// EffectiveMaxCores applies the documented default to non-positive values
-// (same convention as Limits; 0 never means "every core"). It is a
-// CEILING, not a request: the caller clamps it to what the process may actually
-// run, so a config shared across machines never oversubscribes the small ones.
+// EffectiveMaxCores applies the documented default to non-positive values (same
+// convention as Limits; 0 never means "every core").
 func (g *GeneralConfig) EffectiveMaxCores() int {
 	if g.MaxCores <= 0 {
 		return defaultMaxCores
@@ -156,9 +149,7 @@ const (
 
 // SMTPConfig holds the [server.smtp] sub-section: a plain SMTP relay (no auth)
 // used to email admins when the server returns a server-fault response
-// (internal_error, recovered panic, or resource_unreadable). Every such fault is
-// reported, except that resource_unreadable alerts at most once per package per
-// hour. Alerts are DISABLED unless Host is set and To is non-empty.
+// (internal_error, recovered panic, or resource_unreadable).
 type SMTPConfig struct {
 	Host string   // SMTP relay host; empty disables admin alerts
 	Port int      // SMTP relay port (default 25)
@@ -256,11 +247,7 @@ func parseConfig(filename string) (*Config, error) {
 	}
 
 	// Every key outside [[rule]] is read through a typed getter that overrides
-	// the default only when the key is PRESENT. A present key of the wrong type,
-	// or a negative size or count, is a load error naming the section and key
-	// rather than a silently kept default. A missing key leaves the
-	// struct-literal default untouched. All faults are joined, so a config
-	// author is told every one of them in one load.
+	// the default only when the key is PRESENT.
 	var errs []error
 	add := func(err error) {
 		if err != nil {
@@ -321,10 +308,7 @@ func parseConfig(filename string) (*Config, error) {
 		}
 	}
 
-	// [[rule]] sections: the primary check-configuration surface. Decoding is
-	// fail-fast throughout - a wrong-typed or unknown key is a load error, never
-	// a silently inert setting. Faulty rules are aggregated, so a config author
-	// is told all of them at once rather than one per load.
+	// [[rule]] sections: the primary check-configuration surface.
 	if rulesRaw, present := raw["rule"]; present {
 		ruleTables, ok := rulesRaw.([]map[string]interface{})
 		if !ok {
@@ -420,7 +404,6 @@ func parseConfig(filename string) (*Config, error) {
 
 // The keys each section accepts. Any other key fails the load: TOML accepts
 // every key, so a typo like maxCore = 1 would otherwise be silently inert.
-// [[rule]] tables are checked by parseRuleSpec.
 var (
 	generalKeys = []string{
 		"maxFileSize", "maxUnpackedSize", "maxMemory", "maxArchiveMemberCount",
@@ -442,10 +425,9 @@ var (
 		"maxContentScanFileSize": "maxFileSize (largest file whose content is read, at top level and in archives)",
 		"maxArchiveFileSize":     "maxFileSize (largest file whose content is read, at top level and in archives); memory is bounded by maxMemory",
 	}
-	smtpKeys      = []string{"host", "port", "from", "to"}
-	operationKeys = []string{"collector"}
-	collectorKeys = []string{"attrs"}
-	// collectorAttrs names the known collectors and the attrs each one reads.
+	smtpKeys       = []string{"host", "port", "from", "to"}
+	operationKeys  = []string{"collector"}
+	collectorKeys  = []string{"attrs"}
 	collectorAttrs = map[string][]string{
 		"LocalCollector": {"includeFolders", "maxFolderDepth", "maxFileCount"},
 		"CkanCollector":  {"url", "token", "verify", "ckan_storage_path"},
@@ -544,8 +526,6 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	spec := RuleSpec{Enabled: true}
 	// Every decode step runs; their faults are joined, so a rule with several
 	// wrong-typed keys reports all of them in one load.
-	// The shared getters join label and key with a space; rule faults read
-	// "rule \"x\": key ...".
 	l := label + ":"
 	if err := errors.Join(
 		tomlString(l, table, "name", &spec.Name), tomlString(l, table, "check", &spec.Check),
@@ -572,10 +552,8 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 		return RuleSpec{}, fmt.Errorf("%s: priority must not be empty", label)
 	}
 
-	// [rule.params] declares ONE parameter set; the repeated [[rule.params]]
-	// form declares N, which the check's runner batches. Values keep the shapes
-	// the checks' Bind type-checks: string, bool, integer, list of strings.
-	// Anything else fails the load here.
+	// [rule.params] declares one parameter set; the repeated [[rule.params]]
+	// form declares N, which the check's runner batches.
 	if paramsRaw, present := table["params"]; present {
 		var paramsTables []map[string]interface{}
 		switch pv := paramsRaw.(type) {
@@ -638,11 +616,7 @@ func stringSlice(v interface{}) ([]string, error) {
 	return result, nil
 }
 
-// The tomlXxx helpers read one key of a decoded TOML table. Each OVERRIDES
-// *dst only when the key is PRESENT and of the expected type; a missing key is
-// a no-op (the default stands). A present key of another type returns an error
-// naming the section label and the key, so a wrong-typed setting fails the
-// load instead of silently keeping the default.
+// The tomlXxx helpers read one key of a decoded TOML table.
 
 // section returns the table under key, nil when the key is missing, and an
 // error when it holds something other than a table.
@@ -658,7 +632,6 @@ func section(m map[string]interface{}, key, label string) (map[string]interface{
 	return t, nil
 }
 
-// tomlString sets *dst when key holds a string.
 func tomlString(label string, m map[string]interface{}, key string, dst *string) error {
 	v, ok := m[key]
 	if !ok {
@@ -672,7 +645,6 @@ func tomlString(label string, m map[string]interface{}, key string, dst *string)
 	return nil
 }
 
-// tomlInt sets *dst when key holds a TOML integer.
 func tomlInt(label string, m map[string]interface{}, key string, dst *int) error {
 	v, ok := m[key]
 	if !ok {
@@ -714,7 +686,6 @@ func tomlSize(label string, m map[string]interface{}, key string, dst *int64) er
 	return nil
 }
 
-// tomlBool sets *dst when key holds a bool.
 func tomlBool(label string, m map[string]interface{}, key string, dst *bool) error {
 	v, ok := m[key]
 	if !ok {
@@ -754,9 +725,7 @@ func LoadConfig(file string) (*Config, error) {
 	return config, nil
 }
 
-// FindConfigFile returns ./pc.toml if it exists, otherwise "". (Tilde-prefixed
-// home paths were listed here historically but never worked: os.Stat sees a
-// literal "~", so only the working-directory file could ever match.)
+// FindConfigFile returns ./pc.toml if it exists, otherwise "".
 func FindConfigFile() string {
 	if _, err := os.Stat("./pc.toml"); err == nil {
 		return "./pc.toml"

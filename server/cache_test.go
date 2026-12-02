@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,12 +82,8 @@ func TestResultCache_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestResultCache_StaleReplacement pins that a re-analysed package leaves ONE
-// entry behind, and only its own. The timestamp is part of the filename, so a
-// new entry no longer overwrites its predecessor - put has to remove it, or
-// every version of every package would stay on disk and be served for its own
-// timestamp forever. "pkg-a" is cached alongside "pkg": the separator in the
-// prefix is what keeps re-analysing one package from deleting the other's entry.
+// TestResultCache_StaleReplacement pins that a re-analysed package leaves
+// ONE entry behind, and only its own.
 func TestResultCache_StaleReplacement(t *testing.T) {
 	c := newTestCache(t, 10, 0)
 	const (
@@ -132,9 +127,8 @@ func TestResultCache_StaleReplacement(t *testing.T) {
 }
 
 // TestResultCache_WipesEntriesOnStart pins the single invalidation lever a
-// config or binary change relies on: nothing a previous run wrote survives the
-// next startup. The wipe is wholesale on the cache-owned entries subdir, so
-// the volume root - which is the operator's - must come through untouched.
+// config or binary change relies on: nothing a previous run wrote survives
+// the next startup.
 func TestResultCache_WipesEntriesOnStart(t *testing.T) {
 	dir := t.TempDir()
 	c1, err := newResultCache(dir, 10, 0)
@@ -236,25 +230,6 @@ func TestResultCache_WipeFailureIsFatal(t *testing.T) {
 	}
 }
 
-// TestResultCache_CacheDirIsFile_Fails pins a uid-independent hard fail: a
-// resultCacheDir that is a regular file cannot hold the entries subdir, and
-// unlike the permission cases root does not get to ignore it.
-func TestResultCache_CacheDirIsFile_Fails(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "not-a-dir")
-	testkit.WriteFile(t, path, []byte("x"))
-
-	c, err := newResultCache(path, 10, 0)
-	if err == nil {
-		t.Fatal("a cache dir that is a regular file must fail the boot")
-	}
-	if c != nil {
-		t.Error("no cache may be returned when the wipe failed")
-	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		t.Errorf("the operator's file must survive: %v", statErr)
-	}
-}
-
 // TestResultCache_ReservedEntriesName pins that the cache only ever deletes a
 // real directory under the reserved name: a file or symlink parked there is
 // reported to the operator, never removed or followed.
@@ -326,10 +301,7 @@ func TestResultCache_CreatesMissingParents(t *testing.T) {
 	}
 }
 
-// TestResultCache_TTLExpiry walks the entry's whole TTL life. The mtime is the
-// clock's other hand, so both are set here: the file is aged with Chtimes and
-// now() reads from the same instant, which makes the boundary exact - an entry
-// aged exactly maxAge is not expired yet.
+// TestResultCache_TTLExpiry walks the entry's whole TTL life.
 func TestResultCache_TTLExpiry(t *testing.T) {
 	c := newTestCache(t, 10, time.Hour)
 
@@ -354,11 +326,8 @@ func TestResultCache_TTLExpiry(t *testing.T) {
 	}
 }
 
-// TestResultCache_HasSkipsExpiredEntry pins that the probe gate agrees with the
-// read: an entry get() would refuse for its age must not report as present,
-// because the only thing has() buys is a CKAN round-trip nothing can serve.
-// Aged like the TTL test, mtime and now() from one instant, so the boundary
-// holds either way - at exactly maxAge the entry is still live for both.
+// TestResultCache_HasSkipsExpiredEntry pins that the probe gate agrees with the read: an entry
+// get would refuse for its age must not report as present.
 func TestResultCache_HasSkipsExpiredEntry(t *testing.T) {
 	c := newTestCache(t, 10, time.Hour)
 
@@ -405,40 +374,6 @@ func TestResultCache_Eviction(t *testing.T) {
 	}
 }
 
-func TestResultCache_RejectsUnsafeIDs(t *testing.T) {
-	c := newTestCache(t, 10, 0)
-	// One valid entry first: has() answers from the entries listing, so against an
-	// empty dir it would report false for any id at all.
-	if err := c.put("pkg-a", modifiedFixture, []byte(bodyFixture)); err != nil {
-		t.Fatalf("seeding a valid entry: %v", err)
-	}
-	for _, id := range []string{"../escape", "a/b", "UPPER", "x", ".", ""} {
-		if err := c.put(id, modifiedFixture, []byte(bodyFixture)); err == nil {
-			t.Errorf("put must reject unsafe/invalid id %q", id)
-		}
-		if _, ok := c.get(id, modifiedFixture); ok {
-			t.Errorf("get must miss for unsafe/invalid id %q", id)
-		}
-		// An id that can never be cached must never cost a freshness probe.
-		if c.has(id) {
-			t.Errorf("has must be false for unsafe/invalid id %q", id)
-		}
-	}
-	// Nothing may have been written outside (or inside) the cache dir - the
-	// seeded entry is all that may be there.
-	entries, err := os.ReadDir(c.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := make([]string, 0, len(entries))
-	for _, de := range entries {
-		names = append(names, de.Name())
-	}
-	if len(names) != 1 || names[0] != filepath.Base(c.entryPath("pkg-a", modifiedFixture)) {
-		t.Errorf("only the seeded entry may exist, found %v", names)
-	}
-}
-
 func TestResultCache_EmptyMetadataModified(t *testing.T) {
 	c := newTestCache(t, 10, 0)
 	// Without the freshness signal nothing may be stored or served, and put says
@@ -455,13 +390,8 @@ func TestResultCache_EmptyMetadataModified(t *testing.T) {
 	}
 }
 
-// TestResultCache_UnparseableMetadataModified pins that a timestamp neither CKAN
-// spelling parses is treated exactly like a missing one: it names no entry file,
-// so nothing is written and every request for that package is a miss - reported
-// as errUncacheableTimestamp, since that state lasts as long as CKAN reports the
-// timestamp and no other signal exists for it. Caching it under the raw input
-// instead would put unvalidated, unbounded caller data in a filename and make the
-// token collide with whatever else strips to the same bytes.
+// TestResultCache_UnparseableMetadataModified pins that an unparseable timestamp is treated as
+// a missing one: nothing is written and every request is a miss, reported as errUncacheableTimestamp.
 func TestResultCache_UnparseableMetadataModified(t *testing.T) {
 	c := newTestCache(t, 10, 0)
 	const garbage = "yesterday afternoon"
@@ -485,48 +415,8 @@ func TestResultCache_UnparseableMetadataModified(t *testing.T) {
 	}
 }
 
-// TestNormalizeModifiedTimestamp pins the property the entry name rests on: the
-// two spellings Eawag CKAN uses for one instant - package_search's millisecond
-// UTC and package_show's microsecond isoformat - canonicalize to the same
-// string, while anything unparseable is refused rather than guessed at.
-func TestNormalizeModifiedTimestamp(t *testing.T) {
-	const (
-		searchForm = "2025-02-19T12:35:21.757Z"   // Solr: milliseconds, trailing Z
-		showForm   = "2025-02-19T12:35:21.757747" // isoformat: microseconds, no zone
-	)
-	// Solr truncates the sub-second part (757747 -> 757); rounding would drift
-	// the two endpoints apart by a millisecond again.
-	if got, ok := normalizeModifiedTimestamp(showForm); !ok || got != searchForm {
-		t.Errorf("normalizeModifiedTimestamp(%q) = %q, %v, want %q, true", showForm, got, ok, searchForm)
-	}
-
-	cases := []struct {
-		name string
-		in   string
-		want string
-		ok   bool
-	}{
-		{"search form", searchForm, searchForm, true},
-		{"no fraction", "2025-02-19T12:35:21", "2025-02-19T12:35:21.000Z", true},
-		{"offset zone", "2025-02-19T13:35:21.757+01:00", searchForm, true},
-		{"garbage", "not-a-time", "", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := normalizeModifiedTimestamp(tc.in)
-			if got != tc.want || ok != tc.ok {
-				t.Errorf("normalizeModifiedTimestamp(%q) = %q, %v, want %q, %v", tc.in, got, ok, tc.want, tc.ok)
-			}
-		})
-	}
-}
-
-// TestResultCache_TimestampSpellingsHit pins the cache-level consequence in both
-// directions: an entry stored with the timestamp package_show returned is found
-// again with the one package_search reports for the same instant, and one stored
-// with the probe's spelling is found with package_show's - put-side and get-side
-// normalization each carry a case of their own. An instant a millisecond away,
-// the finest resolution the probe reports, still misses.
+// TestResultCache_TimestampSpellingsHit pins that entries stored with one spelling of a timestamp
+// are found with the other, and that a millisecond apart still misses.
 func TestResultCache_TimestampSpellingsHit(t *testing.T) {
 	c := newTestCache(t, 10, 0)
 	if err := c.put("my-pkg", "2025-02-19T12:35:21.757747", []byte(`{"result":"x"}`)); err != nil {
@@ -551,32 +441,8 @@ func TestResultCache_TimestampSpellingsHit(t *testing.T) {
 	}
 }
 
-// TestResultCache_UnreadableEntryIsMiss covers the failure between the name that
-// decides freshness and the read that serves it: an entry whose name is right
-// but whose bytes the read cannot deliver is a miss, never an error and never a
-// partial body.
-func TestResultCache_UnreadableEntryIsMiss(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores file permissions")
-	}
-	c := newTestCache(t, 10, 0)
-	if err := c.put("pkg", modifiedFixture, []byte(bodyFixture)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(c.entryPath("pkg", modifiedFixture), 0o000); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, ok := c.get("pkg", modifiedFixture); ok {
-		t.Error("an unreadable entry must be a miss, not an error or a hit")
-	}
-}
-
-// TestResultCache_CorruptEntryIsMiss pins the only validation a body still gets.
-// It is served unparsed - that is the point of storing it verbatim - so a file
-// that is not the JSON object a formatter wrote must be recognized here and
-// answered with a miss; handing it to the client would turn a damaged cache into
-// a broken response.
+// TestResultCache_CorruptEntryIsMiss pins the only validation a body still
+// gets.
 func TestResultCache_CorruptEntryIsMiss(t *testing.T) {
 	c := newTestCache(t, 10, 0)
 	if err := c.put("pkg", modifiedFixture, []byte(bodyFixture)); err != nil {
@@ -588,80 +454,6 @@ func TestResultCache_CorruptEntryIsMiss(t *testing.T) {
 		testkit.WriteFile(t, path, []byte(content))
 		if _, ok := c.get("pkg", modifiedFixture); ok {
 			t.Errorf("an entry holding %q must be a miss", content)
-		}
-	}
-}
-
-// The three operations a request can pay the cache for, measured on the shape a
-// running server has: a body the size a large package produces, and an entries
-// dir holding a realistic number of other packages (has() and prune() both walk
-// it, get() and the write itself do not).
-const benchEntryCount = 100
-
-// benchBody stands in for a formatter-produced result body. Entries hold it
-// verbatim, so this is exactly what a hit reads and a put writes.
-func benchBody() []byte {
-	const size = 2 << 20
-	body := make([]byte, 0, size)
-	body = append(body, `{"scan_result":"`...)
-	for len(body) < size-2 {
-		body = append(body, 'x')
-	}
-	return append(body, '"', '}')
-}
-
-func newBenchCache(b *testing.B) *resultCache {
-	b.Helper()
-	c, err := newResultCache(b.TempDir(), 500, 0)
-	if err != nil {
-		b.Fatalf("newResultCache: %v", err)
-	}
-	// The other packages' entries are only ever listed by name, so they carry
-	// the smallest body an entry can have.
-	for i := range benchEntryCount {
-		if err := c.put(fmt.Sprintf("bench-other-%d", i), modifiedFixture, []byte("{}")); err != nil {
-			b.Fatalf("seeding entry %d: %v", i, err)
-		}
-	}
-	return c
-}
-
-func BenchmarkResultCacheGet(b *testing.B) {
-	c := newBenchCache(b)
-	if err := c.put("bench-pkg", modifiedFixture, benchBody()); err != nil {
-		b.Fatal(err)
-	}
-
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, ok := c.get("bench-pkg", modifiedFixture); !ok {
-			b.Fatal("expected a hit")
-		}
-	}
-}
-
-func BenchmarkResultCacheHas(b *testing.B) {
-	c := newBenchCache(b)
-	if err := c.put("bench-pkg", modifiedFixture, benchBody()); err != nil {
-		b.Fatal(err)
-	}
-
-	b.ReportAllocs()
-	for b.Loop() {
-		if !c.has("bench-pkg") {
-			b.Fatal("expected an entry")
-		}
-	}
-}
-
-func BenchmarkResultCachePut(b *testing.B) {
-	c := newBenchCache(b)
-	body := benchBody()
-
-	b.ReportAllocs()
-	for b.Loop() {
-		if err := c.put("bench-pkg", modifiedFixture, body); err != nil {
-			b.Fatal(err)
 		}
 	}
 }

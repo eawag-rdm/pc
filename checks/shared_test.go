@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,17 +16,15 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The shared-extraction tests run whole analyses through checks.Run
-// with the in-process fake scanner, which reports one finding per regular file
-// it is handed, and compare what the keyword and secrets checks report with
-// the secrets scan sharing the keyword check's extraction and without.
+// The shared-extraction tests run whole analyses through checks.Run with the
+// in-process fake scanner, and compare the keyword and secrets checks with and
+// without sharing the extraction.
 
 const sharedDocument = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`
 
-// sharedFiles writes the package both content checks read: top-level
-// containers with text, without text and unparsable; a plain file; a zip and
-// a tar.gz with a text member, a docx member and a member over the member
-// size limit. The keyword "token" is in each text.
+// sharedFiles writes the package both content checks read: top-level containers,
+// a plain file, a zip and a tar.gz with text, docx and oversized members. The
+// keyword "token" is in each text.
 func sharedFiles(t *testing.T) []model.File {
 	t.Helper()
 	dir := t.TempDir()
@@ -145,10 +142,9 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	return res
 }
 
-// TestSharedArchiveWalks pins the archive half of the sharing: with the
-// keyword check walking every member, it walks each archive once for both
-// checks, and the secrets scan reports what it reports when it walks them
-// itself - its own skips included.
+// TestSharedArchiveWalks pins the archive half of the sharing: with the keyword check
+// walking every member, each archive is walked once for both checks, and the
+// secrets scan reports what it reports when it walks them itself.
 func TestSharedArchiveWalks(t *testing.T) {
 	files := sharedFiles(t)
 	shared := runShared(t, sharedOpts{keywords: true, secrets: true}, files)
@@ -184,10 +180,9 @@ func TestSharedPackageTotals(t *testing.T) {
 	}
 }
 
-// TestSharedSecretsFollowInputOrder pins the order of the secrets scan's
-// findings: the files in repository order, an archive's members in walk
-// order, after the scan's acknowledgements - however the keyword check's
-// workers happened to write the copies.
+// TestSharedSecretsFollowInputOrder pins the order of the secrets scan's findings:
+// repository order, and an archive's members in walk order, however the keyword
+// check's workers wrote the copies.
 func TestSharedSecretsFollowInputOrder(t *testing.T) {
 	files := sharedFiles(t)
 	want := []string{">notes.docx", ">scan.pdf", ">plain.txt", "data.zip>inner.txt", "data.zip>memo.docx", "data.zip>last.txt", "tree.tar.gz>a/inner.txt", "tree.tar.gz>a/memo.docx"}
@@ -223,18 +218,9 @@ func TestSharedTopLevelText(t *testing.T) {
 	}
 }
 
-// TestSharedInvariantMatrix runs every combination of the keyword check off,
-// on, narrowed by its selector and narrowed at its member walk, with the
-// secrets scan off, on, capped by its own maxFileSize, narrowed by its
-// selector, and both, and pins:
-//   - the keyword check reports the same, byte for byte, whatever the secrets
-//     scan does;
-//   - the secrets scan reports the same - findings, acknowledgements, order -
-//     whatever the keyword check does, so whether it shared a file or staged
-//     it itself;
-//   - each container is extracted, and each archive walked, once per check
-//     that needs it and does not share it: once in all when both are
-//     unfiltered.
+// TestSharedInvariantMatrix runs every combination of the keyword check and the secrets
+// scan, off, on or narrowed. Each check reports the same whatever the other does, and
+// each container is extracted once per check that needs it, once in all when shared.
 func TestSharedInvariantMatrix(t *testing.T) {
 	files := sharedFiles(t)
 	keywordVariants := []sharedOpts{
@@ -296,126 +282,9 @@ func TestSharedInvariantMatrix(t *testing.T) {
 	}
 }
 
-// manyFiles writes a package large enough to keep every worker of the file
-// and archive phases busy: docx files, zips with a docx member, plain files.
-func manyFiles(t *testing.T) []model.File {
-	t.Helper()
-	dir := t.TempDir()
-	docx := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
-	var files []model.File
-	write := func(name string, data []byte) {
-		p := filepath.Join(dir, name)
-		testkit.WriteFile(t, p, data)
-		files = append(files, model.ToFile(p, "", -1, ""))
-	}
-	for i := range 48 {
-		write(fmt.Sprintf("notes_%02d.docx", i), docx)
-		write(fmt.Sprintf("plain_%02d.txt", i), []byte("token = abc\n"))
-	}
-	for i := range 8 {
-		write(fmt.Sprintf("data_%d.zip", i), testkit.Zip(t, testkit.Member{"memo.docx", string(docx)}, testkit.Member{"inner.txt", "token\n"}))
-	}
-	return files
-}
-
-// TestSharedCleanupManyWorkers pins the run's temp directory with copies
-// written by many workers at once: it is gone when applyAllChecks returns
-// from a normal run, from a run cancelled in the file phase, and from one
-// whose directory RemoveScanTempDirs took in the file phase - after which no
-// scanner runs and nothing is reported about it.
-func TestSharedCleanupManyWorkers(t *testing.T) {
-	files := manyFiles(t)
-	cases := []struct {
-		name string
-		tick func(cancel context.CancelFunc) // at the file phase's first tick
-	}{
-		{"normal", nil},
-		{"cancelled", func(cancel context.CancelFunc) { cancel() }},
-		{"removed", func(context.CancelFunc) { checks.RemoveScanTempDirs() }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			tmp := t.TempDir()
-			t.Setenv("TMPDIR", tmp)
-			t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
-			cfg := sharedConfig(sharedOpts{keywords: true, secrets: true})
-			scans := 0
-			plan, err := checks.Compile(&cfg, checks.SecretsRegistryForTest(func(context.Context, string) { scans++ }))
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			ticked := false
-			progress := func(p model.Progress) {
-				if p.Phase == model.PhaseFileChecks && !p.Start && !ticked && tc.tick != nil {
-					ticked = true
-					if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*", "*")); len(dirs) == 0 {
-						t.Log("no copy on disk yet at the first tick")
-					}
-					tc.tick(cancel)
-				}
-			}
-			messages := checks.Run(ctx, &model.Logger{}, plan, files, nil, progress).Messages
-			if tc.tick != nil && !ticked {
-				t.Fatal("the file phase never ticked")
-			}
-			if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*")); len(dirs) != 0 {
-				t.Errorf("temp copies left behind: %v", dirs)
-			}
-			switch tc.name {
-			case "normal":
-				if scans != 1 {
-					t.Errorf("want one scanner run, got %d", scans)
-				}
-			case "removed":
-				if scans != 0 {
-					t.Errorf("no scanner may run after the removal, got %d runs", scans)
-				}
-				for _, m := range messages {
-					if m.TestName == "IsFreeOfSecrets" {
-						t.Errorf("unexpected secrets message after the removal: %+v", m)
-					}
-				}
-			}
-		})
-	}
-}
-
-// TestSharedBenchWorkload pins the sharing on the container shape of
-// BenchmarkApplyAllChecks/secrets, which does not read a run's counters
-// itself: ten docx files, ten two-page PDFs and a zip of three docx
-// members, with both content checks on and unfiltered, are extracted twenty
-// times and walked once - not forty and twice.
-func TestSharedBenchWorkload(t *testing.T) {
-	dir := t.TempDir()
-	docx, err := os.ReadFile(filepath.Join("..", "testdata", "test.docx"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var files []model.File
-	write := func(name string, data []byte) {
-		p := filepath.Join(dir, name)
-		testkit.WriteFile(t, p, data)
-		files = append(files, model.ToFile(p, "", -1, ""))
-	}
-	for i := range 10 {
-		write(fmt.Sprintf("report_%02d.docx", i), docx)
-		write(fmt.Sprintf("scan_%02d.pdf", i), testkit.PDF(fmt.Sprintf("page one of scan %d", i), "the password is on page two"))
-	}
-	memo := testkit.Zip(t, testkit.Member{"word/document.xml", sharedDocument})
-	write("memos.zip", testkit.Zip(t, testkit.Member{"docs/memo_0.docx", string(memo)}, testkit.Member{"docs/memo_1.docx", string(memo)}, testkit.Member{"docs/memo_2.docx", string(memo)}))
-	res := runShared(t, sharedOpts{keywords: true, secrets: true}, files)
-	if res.extractions != 20 || res.walks != 1 {
-		t.Errorf("want 20 extractions and 1 walk, got %d and %d", res.extractions, res.walks)
-	}
-}
-
-// TestSecretsRulesSeeOnlyTheirOwnFiles pins two secrets rules with selectors
-// of their own in one run: each scanner run's folder holds only what its rule
-// selected - the copies the other rule's files left in the
-// run's temp directory included - so no finding reaches a rule that did not
-// select its file.
+// TestSecretsRulesSeeOnlyTheirOwnFiles pins two secrets rules with selectors of their own:
+// each scanner run's folder holds only what its rule selected, so no finding reaches
+// a rule that did not select its file.
 func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()

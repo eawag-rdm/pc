@@ -165,10 +165,8 @@ func findingsOf(t *testing.T, name string, data []byte) []string {
 	return out
 }
 
-// TestTopLevelOOXMLReportsLikeTextFile: a top-level docx or xlsx is reported
-// like a text file with the same text - one finding per rule, each keyword
-// quoted once, no block cited - however many paragraphs or sheets the keywords
-// are spread over.
+// TestTopLevelOOXMLReportsLikeTextFile pins that a top-level docx or xlsx is reported like
+// a text file with the same text: one finding per rule, each keyword quoted once.
 func TestTopLevelOOXMLReportsLikeTextFile(t *testing.T) {
 	text := findingsOf(t, "notes.txt", []byte("a Password here\nnothing\nPASSWORD again\nroot and password\n"))
 	if len(text) != 1 {

@@ -25,11 +25,8 @@ import (
 // surface, and the underscores keep it clear of any real argument.
 const pdfWorkerArg = "__pc-pdf-worker"
 
-// pdfProtocolVersion is the wire contract between parent and worker. A worker
-// that answers with another version is refused, which is what keeps a binary
-// replaced under a running process from being spoken to in a dialect it does
-// not have. Bump it for any change to the job header layout, the pdfResult
-// fields, or what an error code means.
+// pdfProtocolVersion is the wire contract between parent and worker. Bump it on
+// any change to the job header, pdfResult or an error code's meaning.
 const pdfProtocolVersion uint8 = 2
 
 // pdfJobHeaderBytes is the fixed little-endian job header: data length, page
@@ -38,31 +35,19 @@ const pdfJobHeaderBytes = 32
 
 // pdfWorkerSentinelInstalled records that this binary hands over to the worker
 // loop before doing anything else, and pdfWorkerSelf that this process IS one.
-// The pool re-executes the running binary: one that never installed the
-// sentinel would re-run its own program (a test suite, a scan) instead of
-// extracting, and a worker starting workers would fork a tree of them. Both are
-// recorded at the handover rather than re-read from argv, which is not the
-// process's own answer to either question.
 var (
 	pdfWorkerSentinelInstalled atomic.Bool
 	pdfWorkerSelf              atomic.Bool
 )
 
 // pdfHello is the worker's first message: it has a runtime and can take jobs,
-// or it has none and says why, and dies. Nothing is dispatched before it. Note
-// carries what a worker settled for without failing - a runtime it can extract
-// with, built on worse terms than it asked for.
+// or it has none and says why, and dies. Nothing is dispatched before it.
 type pdfHello struct {
 	ProtocolVersion uint8
 	Err             string
 	Note            string
 }
 
-// pdfJob is one extraction request. It is framed by hand rather than gob-
-// encoded: the document is the bulk of every job, and gob would copy all of it
-// into an encoder buffer on the way out and another on the way in. The answer
-// IS gob and does pay that buffer for the extracted text: the decision here is
-// about the input document only.
 type pdfJob struct {
 	Data         []byte
 	MaxPages     int
@@ -70,10 +55,6 @@ type pdfJob struct {
 	TimeoutNanos int64
 }
 
-// pdfResult is one answer. ExtractNanos is the extraction alone - the parent
-// charges an archive's PDF budget with it, and neither the queue wait nor the
-// trip over the pipe belongs there. Detail carries what the code cannot: the
-// page count that was too high, the engine failure's own words.
 type pdfResult struct {
 	Pages        [][]byte
 	Truncated    bool
@@ -84,9 +65,7 @@ type pdfResult struct {
 
 // Wire codes for the outcome: an error value does not survive a gob round trip
 // as itself, so every sentinel the worker can report gets a code and keeps its
-// identity on the far side. Everything else travels as text under pdfErrOther.
-// errPDFTooLarge has no code: the parent gates on size before shipping bytes,
-// so a worker never sees an oversized document.
+// identity on the far side.
 const (
 	pdfErrNone uint8 = iota
 	pdfErrTimeout
@@ -121,10 +100,8 @@ func pdfErrFromWire(code uint8, detail string) error {
 }
 
 // HandlePDFWorkerSentinel hands this process over to the worker loop when it
-// was started as one, and exits when the loop ends - a caller cannot forget to.
-// Every pc entry point calls it before anything else, including the TestMain of
-// every package whose tests drive the check pipeline: the pool re-executes the
-// running binary, so whichever main the child lands in has to hand over.
+// was started as one. Every pc main and every TestMain driving the checks must
+// call it first: the PDF pool re-executes the running binary.
 func HandlePDFWorkerSentinel() {
 	pdfWorkerSentinelInstalled.Store(true)
 	if len(os.Args) > 1 && os.Args[1] == pdfWorkerArg {
@@ -135,10 +112,7 @@ func HandlePDFWorkerSentinel() {
 }
 
 // runPDFWorker greets the parent, then answers framed extraction jobs on stdin
-// with gob-encoded results on stdout until the parent closes the pipe. A
-// runtime that failed to build is reported in the greeting and ends the
-// process: a worker that cannot extract must die rather than answer every job
-// of a scan with the same failure.
+// with gob-encoded results on stdout until the parent closes the pipe.
 func runPDFWorker() {
 	// Results own fd 1 from here on: any stray write to os.Stdout - a logger, a
 	// library banner - would corrupt the stream mid-message. Stderr is where
@@ -165,9 +139,7 @@ func runPDFWorker() {
 			return // the parent closed the pipe or died: nothing left to answer
 		case err != nil:
 			// A stream this worker cannot make sense of - only a protocol fault
-			// gets here. With the job already in the pipe the parent reads the
-			// exit as a crash on the document, so stderr is the one place that
-			// says what was actually refused.
+			// gets here.
 			fmt.Fprintf(os.Stderr, "pdf worker: %v\n", err)
 			os.Exit(2)
 		}
@@ -207,13 +179,9 @@ func readPDFJob(r io.Reader, buf *[]byte) (pdfJob, error) {
 	return job, nil
 }
 
-// initPDFWorkerRuntime builds the worker's wasm pool: one instance, reused for
-// the life of the process. Both settings are what the subprocess buys.
-// CloseOnContextDone is OFF - its termination checkpoints cost ~2.3x measured
-// on pdfium's hot loops (92 ms vs 39 ms for a 50-page document), and the
-// interruption they enable is the parent's SIGKILL now. ReuseWorkers is ON, so
-// pdfium's ~18 MB of linear memory is zeroed once per process instead of once
-// per document.
+// initPDFWorkerRuntime builds the worker's one wasm instance. CloseOnContextDone
+// is off (checkpoints cost ~2.3x; the parent's SIGKILL interrupts); ReuseWorkers
+// is on (pdfium's ~18 MB is zeroed once per process).
 func initPDFWorkerRuntime() (pdfium.Pool, string, error) {
 	runtimeConfig := wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(pdfWasmMemoryLimitPages)
@@ -246,9 +214,7 @@ func initPDFWorkerRuntime() (pdfium.Pool, string, error) {
 
 // pdfCompilationCache is the disk-backed wazero cache: without it every worker
 // process recompiles the module (~2.4 s); with it, startup is <100 ms. wazero
-// namespaces the directory by its own version and CPU features. A directory
-// that cannot be used is not fatal - compiling in memory is slow, but correct -
-// so the cause travels back with the nil cache instead of being swallowed.
+// namespaces the directory by its own version and CPU features.
 func pdfCompilationCache() (wazero.CompilationCache, error) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
@@ -265,8 +231,7 @@ func pdfCompilationCache() (wazero.CompilationCache, error) {
 
 // sweepStaleCacheTemps removes cache entries left half-written. wazero writes
 // each compiled module to a temp file and renames it into place, so a worker
-// SIGKILLed mid-compile strands one, and nothing else ever cleans them up. The
-// hour of grace keeps a live compile in another process safe.
+// SIGKILLed mid-compile strands one, and nothing else ever cleans them up.
 func sweepStaleCacheTemps(root string) {
 	versions, err := os.ReadDir(root)
 	if err != nil {
@@ -319,17 +284,7 @@ func runPDFJob(pool pdfium.Pool, job pdfJob) pdfResult {
 }
 
 // extractPDF is the extraction itself: the page-count gate, the page loop and
-// the text cap, on one pdfium instance. Pages beyond the text budget truncate
-// (partial content is still returned for scanning); the deadline aborts with
-// pdfErrTimeout and no content, because partial-on-timeout would make findings
-// depend on machine speed. Unreadable single pages are skipped, the rest of the
-// document still scans. The outcome is reported as a wire code and its detail
-// rather than an error: those are what cross the pipe, and rebuilding one from
-// the other's text is how detail gets lost.
-//
-// The deadline is polled where the in-process engine polled it. A document that
-// behaves ends through these points and leaves the process fit for the next
-// job; only one wedged inside wasm reaches the parent's SIGKILL.
+// the text cap, on one pdfium instance.
 func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [][]byte, truncated bool, code uint8, detail string) {
 	expired := func() bool { return !time.Now().Before(deadline) }
 	if expired() {
@@ -381,9 +336,7 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 		}
 
 		// Raw single-call extraction: the convenience GetPageText crosses the
-		// wasm boundary once PER CHARACTER. Chars are clamped to the remaining
-		// byte budget (>= 1 byte per char), so a dense page cannot overshoot
-		// the cap by more than its UTF-8 expansion.
+		// wasm boundary once PER CHARACTER.
 		remaining := job.MaxTextBytes - total
 		var pageText string
 		if cc, err := instance.FPDFText_CountChars(&requests.FPDFText_CountChars{TextPage: tp.TextPage}); err == nil && cc.Count > 0 {

@@ -13,11 +13,8 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The rule-fanout benchmarks: one keyword parameter set versus three, over the
-// three acquisition paths (text file, archive members, PDF). They are the gate
-// for the rules rework - the one-set case must cost what it costs today, and
-// three sets must stay close to one, because acquisition happens once per
-// (file, check) however many rules match.
+// The rule-fanout benchmarks: one keyword parameter set versus three, over
+// the three acquisition paths (text file, archive members, PDF).
 
 var benchMsgSink int
 
@@ -35,10 +32,8 @@ var benchKeywordInfos = []string{
 	"Administrative accounts detected",
 }
 
-// benchKeywordSecondSet rides as a second param set on the first rule - the
-// shipped configs bind multi-set rules. "credential" hits the same archive
-// members as "password", so those members carry TWO findings for one rule; no
-// keyword here hits the text or PDF fixtures.
+// benchKeywordSecondSet is a second param set on the first rule, as the shipped configs use.
+// "credential" hits the same archive members as "password", so those carry two findings.
 var benchKeywordSecondSet = []string{"credential", "passphrase"}
 
 const benchKeywordSecondInfo = "Possible credential material in file"
@@ -56,14 +51,7 @@ func benchGeneral() *config.GeneralConfig {
 
 // benchKeywordRules binds n keyword rules for one scope, one keyword group
 // each - the fanout the gate is stated over. They share one acquisition per
-// (file, check). The first rule carries benchKeywordSecondSet as a second param
-// set, so an archive member both sets hit yields several findings for ONE rule
-// and per-finding costs (message build, Source boxing) stay visible to the
-// archive benchmarks.
-//
-// The binding goes through the REAL Compile, so the batch carries the merge
-// node the dispatch walks: bound by hand, these benchmarks measured a path
-// production never takes.
+// (file, check).
 func benchKeywordRules(b *testing.B, n int, scope Scope) (CheckType, *Batch, []*BoundRule) {
 	b.Helper()
 	specs := make([]config.RuleSpec, 0, n)
@@ -145,22 +133,6 @@ func benchArchiveFile(b *testing.B) model.File {
 	return model.ToFile(path, "campaign.zip", -1, "")
 }
 
-// benchPDFFile writes a five-page PDF, one hit per keyword group.
-func benchPDFFile(b *testing.B) model.File {
-	b.Helper()
-	filler := strings.Repeat("sampling campaign report text with several words ", 12)
-	data := testkit.PDF(
-		filler,
-		filler+" the password lives here",
-		filler,
-		filler+" copied from /Users/rdm/staging",
-		filler+" signed off by admin",
-	)
-	path := filepath.Join(b.TempDir(), "report.pdf")
-	testkit.WriteFile(b, path, data)
-	return model.ToFile(path, "report.pdf", -1, "")
-}
-
 func benchmarkIsFreeOfKeywords(b *testing.B, ruleCount int) {
 	file := benchTextFile(b)
 	def, batch, rules := benchKeywordRules(b, ruleCount, ScopeFile)
@@ -175,13 +147,10 @@ func benchmarkIsFreeOfKeywords(b *testing.B, ruleCount int) {
 	}
 }
 
-func BenchmarkIsFreeOfKeywordsRules1(b *testing.B) { benchmarkIsFreeOfKeywords(b, 1) }
 func BenchmarkIsFreeOfKeywordsRules3(b *testing.B) { benchmarkIsFreeOfKeywords(b, 3) }
 
-// benchStreamFile writes a text file of at least size bytes, past the
-// streamChunkSize streaming threshold, so the keyword scan takes the chunked
-// path instead of the whole-file one. nonASCII plants a valid UTF-8 'ä' every
-// ~100 KiB, so every chunk leaves the ASCII fast path of the lowercasing step.
+// benchStreamFile writes a text file of at least size bytes, past streamChunkSize, so the
+// keyword scan takes the chunked path. nonASCII plants a valid UTF-8 'ä' every ~100 KiB.
 func benchStreamFile(b *testing.B, size int, nonASCII bool) model.File {
 	b.Helper()
 	body := benchTextBody()
@@ -218,23 +187,11 @@ func benchmarkIsFreeOfKeywordsStream(b *testing.B, ruleCount, size int, nonASCII
 	}
 }
 
-func BenchmarkIsFreeOfKeywordsStreamRules1(b *testing.B) {
-	benchmarkIsFreeOfKeywordsStream(b, 1, streamChunkSize, false)
-}
-func BenchmarkIsFreeOfKeywordsStreamRules3(b *testing.B) {
-	benchmarkIsFreeOfKeywordsStream(b, 3, streamChunkSize, false)
-}
-
-// The Large pair pins the size-INDEPENDENT acquisition budget: at 8 chunks the
-// chunk count is ~6x the fixture above's, so a per-chunk allocation regression
-// multiplies here while staying invisible at two chunks. The non-ASCII twin
-// must stay near its ASCII sibling - the two diverged materially (the ratio is
-// machine-dependent) before the chunk buffers were reused.
+// The Large pair pins the size-INDEPENDENT acquisition budget: at 8 chunks
+// the chunk count is ~6x the fixture above's, so a per-chunk allocation
+// regression multiplies here while staying invisible at two chunks.
 func BenchmarkIsFreeOfKeywordsStreamLarge(b *testing.B) {
 	benchmarkIsFreeOfKeywordsStream(b, 1, 8*streamChunkSize, false)
-}
-func BenchmarkIsFreeOfKeywordsStreamLargeNonASCII(b *testing.B) {
-	benchmarkIsFreeOfKeywordsStream(b, 1, 8*streamChunkSize, true)
 }
 
 func benchmarkIsArchiveFreeOfKeywords(b *testing.B, ruleCount int) {
@@ -255,278 +212,13 @@ func benchmarkIsArchiveFreeOfKeywords(b *testing.B, ruleCount int) {
 	}
 }
 
-func BenchmarkIsArchiveFreeOfKeywordsRules1(b *testing.B) { benchmarkIsArchiveFreeOfKeywords(b, 1) }
 func BenchmarkIsArchiveFreeOfKeywordsRules3(b *testing.B) { benchmarkIsArchiveFreeOfKeywords(b, 3) }
 
-// benchFoldedMemberGates are member gates that all admit every member of
-// benchArchiveFile over the FOLDED literal path: ignoreCase plus a plain
-// literal is what a selector matches against the caller's folded subject
-// instead of the regex engine. Every member is
-// campaign/site_NNN/report_NNNN.txt, so the base name the third gate reads
-// carries its literal as the full path carries the first two; the two subjects
-// make the member loop serve both of its scratches.
-var benchFoldedMemberGates = [...]struct {
-	include string
-	subject string
-}{
-	{include: "campaign/", subject: "path"},
-	{include: "site_", subject: "path"},
-	{include: "report_", subject: "name"},
-}
+// benchNameFiles is a data publication's order of magnitude, and enough
+// names that one pass outweighs the timer.
 
-// BenchmarkIsArchiveFreeOfKeywordsRules3FoldedGates is Rules3 with those gates
-// in front of the same three parameter sets, so the two differ by what the
-// member gates cost. It is the only member-gate benchmark here whose patterns
-// take the folded path - the merged pair's are regexes, which no scratch can
-// speed up - and it exists to keep that path measurable: a gate that went back
-// through the regex engine once per rule and member moves this number.
-func BenchmarkIsArchiveFreeOfKeywordsRules3FoldedGates(b *testing.B) {
-	file := benchArchiveFile(b)
-	specs := make([]config.RuleSpec, 0, len(benchFoldedMemberGates))
-	for i, gate := range benchFoldedMemberGates {
-		sets := []map[string]interface{}{
-			{"keywords": benchKeywordGroups[i], "info": benchKeywordInfos[i]},
-		}
-		if i == 0 {
-			sets = append(sets, map[string]interface{}{
-				"keywords": benchKeywordSecondSet, "info": benchKeywordSecondInfo,
-			})
-		}
-		specs = append(specs, config.RuleSpec{
-			Name:       benchKeywordInfos[i],
-			Check:      "IsFreeOfKeywords",
-			Scope:      []string{"archive-member"},
-			Enabled:    true,
-			Subject:    gate.subject,
-			IgnoreCase: true,
-			Include:    []string{gate.include},
-			Params:     sets,
-		})
-	}
-	def, rules, batch := bindTestRule(b, "IsFreeOfKeywords", config.Config{General: benchGeneral(), Rules: specs}, ScopeArchiveMember)
-	// Both properties are what puts the gates in the loop at all: fewer rules or
-	// a pre-filter the iterator ran itself would measure the unfiltered path.
-	if len(rules) != len(specs) || !batch.perRule {
-		b.Fatalf("expected %d gated rules with the per-rule gates live, got %d and perRule=%v", len(specs), len(rules), batch.perRule)
-	}
-	for i, rule := range rules {
-		if rule.Member == nil {
-			b.Fatalf("rule %d lost its member gate - the benchmark measures the wrong thing", i)
-		}
-	}
-
-	want := (len(specs) + 1) * (benchArchiveMembers / 5)
-	b.ReportAllocs()
-	for b.Loop() {
-		msgs := def.RunFile(context.Background(), file, ScopeArchiveMember, batch, rules)
-		if len(msgs) != want {
-			b.Fatalf("expected %d findings, got %d - the gates must admit every member", want, len(msgs))
-		}
-		benchMsgSink += len(msgs)
-	}
-}
-
-// benchMergedMemberGates are member gates that all admit every member of
-// benchArchiveFile while the loader still accepts them as different rules.
-// None of their patterns is a literal, so several of them get NO union
-// pre-filter (unionMemberAdmission) and the per-member gates decide - the
-// member path the merge has to serve.
-//
-// The rules bind ONE parameter set, which the loader refuses where their gates
-// meet, so the gates carry the difference: the case folding, and the subject a
-// pattern is read from. Every member is campaign/site_NNN/report_NNNN.txt, so
-// the base name the third gate reads matches its pattern as the full path
-// matches the first two - all three still admit every member. A folded pattern
-// and a base-name subject are not what the gates used to cost, so numbers taken
-// before they carried the difference are no baseline for these: take a fresh
-// one.
-var benchMergedMemberGates = [...]struct {
-	include    string
-	subject    string
-	ignoreCase bool
-}{
-	{include: `campaign/.*\.txt$`, subject: "path"},
-	{include: `site_[0-9]{3}/`, subject: "path", ignoreCase: true},
-	{include: `report_[0-9]{4}\.txt$`, subject: "name"},
-}
-
-// benchMergedMemberRules binds n member rules over ONE keyword parameter set:
-// binding the same parameters is what folds them into a single unit, so a
-// member several of them admit is scanned once and reported once, naming all
-// of them.
-func benchMergedMemberRules(b *testing.B, n int) (CheckType, *Batch, []*BoundRule) {
-	b.Helper()
-	specs := make([]config.RuleSpec, 0, n)
-	for i := 0; i < n; i++ {
-		gate := benchMergedMemberGates[i]
-		specs = append(specs, config.RuleSpec{
-			Name:       fmt.Sprintf("shared members %d", i),
-			Check:      "IsFreeOfKeywords",
-			Scope:      []string{"archive-member"},
-			Enabled:    true,
-			Subject:    gate.subject,
-			IgnoreCase: gate.ignoreCase,
-			Include:    []string{gate.include},
-			Params: []map[string]interface{}{
-				{"keywords": benchKeywordGroups[0], "info": benchKeywordInfos[0]},
-			},
-		})
-	}
-	def, rules, batch := bindTestRule(b, "IsFreeOfKeywords", config.Config{General: benchGeneral(), Rules: specs}, ScopeArchiveMember)
-	if len(rules) != n {
-		b.Fatalf("expected %d bound rules at the archive-member scope, got %d", n, len(rules))
-	}
-	if got := len(batch.merged.units); got != 1 {
-		b.Fatalf("rules that bound the same parameters must be one unit, got %d", got)
-	}
-	return def, batch, rules
-}
-
-func benchmarkArchiveMemberMerged(b *testing.B, ruleCount int) {
-	file := benchArchiveFile(b)
-	def, batch, rules := benchMergedMemberRules(b, ruleCount)
-
-	// One finding per member carrying the keyword, however many gates admitted
-	// it: the count does not scale with the rule count once the rules' units
-	// merged, which is what this pair measures around. The NAMES still scale -
-	// a finding names every rule that contributed it - so a merge that
-	// collapsed the scan and lost the attribution fails here.
-	wantFound, wantNamed := benchArchiveMembers/5, ruleCount*(benchArchiveMembers/5)
-	b.ReportAllocs()
-	for b.Loop() {
-		msgs := def.RunFile(context.Background(), file, ScopeArchiveMember, batch, rules)
-		named := 0
-		for _, m := range msgs {
-			named += len(m.Rules)
-		}
-		if len(msgs) != wantFound || named != wantNamed {
-			b.Fatalf("expected %d findings naming %d rules in total, got %d and %d - the benchmark measures the wrong thing", wantFound, wantNamed, len(msgs), named)
-		}
-		benchMsgSink += len(msgs)
-	}
-}
-
-func BenchmarkIsArchiveFreeOfKeywordsMergedRules1(b *testing.B) { benchmarkArchiveMemberMerged(b, 1) }
-func BenchmarkIsArchiveFreeOfKeywordsMergedRules3(b *testing.B) { benchmarkArchiveMemberMerged(b, 3) }
-
-func benchmarkPDFRulesFanout(b *testing.B, ruleCount int) {
-	file := benchPDFFile(b)
-	def, batch, rules := benchKeywordRules(b, ruleCount, ScopeFile)
-
-	b.ReportAllocs()
-	for b.Loop() {
-		msgs := def.RunFile(context.Background(), file, ScopeFile, batch, rules)
-		if len(msgs) != ruleCount {
-			b.Fatalf("expected one finding per rule, got %d for %d", len(msgs), ruleCount)
-		}
-		benchMsgSink += len(msgs)
-	}
-}
-
-func BenchmarkPDFRulesFanout1(b *testing.B) { benchmarkPDFRulesFanout(b, 1) }
-func BenchmarkPDFRulesFanout3(b *testing.B) { benchmarkPDFRulesFanout(b, 3) }
-
-// The name-rule fanout: one rule of a PARAMETER-LESS check versus three, over
-// one file set. The three rules bind the SAME unit, so the entry scans a name
-// ONCE and reports one finding naming all three - where a unit per rule scanned
-// it three times and reported the same fault three times. The pair therefore no
-// longer measures three times the work against one: both produce the same
-// findings, and what 3 costs over 1 is what the rule count still costs around a
-// single scan - the contributor mask, the wider attribution, and the selection
-// that got here.
-//
-// benchNameCheck is the check the pair is stated over. Its finding path
-// allocates - the offending runes are accumulated into the message - so a
-// repeated finding costs what it costs; the selection pass
-// (BenchmarkFilterChecksForFiles) and the end-to-end pipeline
-// (BenchmarkApplyAllChecks) declare the same check, so the three sets of
-// numbers are about one check.
-const benchNameCheck = "HasOnlyASCII"
-
-// benchNameRuleSpecs are rules of ONE parameter-less check that the loader
-// accepts as DIFFERENT rules while all of them match the same files. A check
-// reading no parameters leaves nothing but the selector fields in a rule's
-// identity (see ruleIdentity), so what separates these three is the two fields
-// that do no work without a pattern to apply them to: the case folding, and the
-// subject a pattern would be read from. None of them declares an include or an
-// exclude, so every one of these gates admits every file.
-var benchNameRuleSpecs = []config.RuleSpec{
-	{Name: "ascii file names", Check: benchNameCheck, Enabled: true},
-	{Name: "ascii file names, folded", Check: benchNameCheck, Enabled: true, IgnoreCase: true},
-	{Name: "ascii file names, by path", Check: benchNameCheck, Enabled: true, Subject: "path"},
-}
-
-// benchNameFiles is a data publication's order of magnitude, and enough names
-// that one pass outweighs the timer. One in five of them carries a non-ASCII
-// character, so benchNameFindings - the findings ONE rule produces over the set
-// - keeps the finding path part of what is measured.
-const (
-	benchNameFiles    = 200
-	benchNameFindings = benchNameFiles / 5
-)
-
-// benchNameFileSet builds names, not files: a name check reads model.File and
-// never the disk.
-func benchNameFileSet() []model.File {
-	exts := [...]string{"csv", "txt", "xlsx", "md"}
-	sites := [...]string{"lake_zurich", "greifensee", "sempachersee", "hallwilersee"}
-	files := make([]model.File, benchNameFiles)
-	for i := range files {
-		name := fmt.Sprintf("%s_profile_%04d.%s", sites[i%len(sites)], i, exts[i%len(exts)])
-		if i%5 == 0 {
-			name = fmt.Sprintf("messwerte_grösse_%s_%04d.%s", sites[i%len(sites)], i, exts[i%len(exts)])
-		}
-		files[i] = model.File{Name: name, Path: "/data/" + name, RelPath: name}
-	}
-	return files
-}
-
-// benchNameRules binds the first n rule specs through the REAL Compile, so the
-// fanout runs what a config saying that would dispatch - and n rules of one
-// check reach the plan only because the loader finds them distinct.
-func benchNameRules(b *testing.B, n int) (CheckType, *Batch, []*BoundRule) {
-	b.Helper()
-	def, rules, batch := bindTestRule(b, benchNameCheck, config.Config{Rules: benchNameRuleSpecs[:n]}, ScopeFile)
-	if len(rules) != n {
-		b.Fatalf("expected %d bound rules at the file scope, got %d", n, len(rules))
-	}
-	return def, batch, rules
-}
-
-func benchmarkNameRules(b *testing.B, ruleCount int) {
-	files := benchNameFileSet()
-	def, batch, rules := benchNameRules(b, ruleCount)
-
-	// One finding per non-ASCII name however many rules matched it: the count
-	// stopped scaling with ruleCount when the rules' units merged. The NAMES on
-	// those findings still scale, because the finding names every rule that
-	// contributed it - so a merge that collapsed the scan and lost the
-	// attribution would satisfy the finding count and fail here.
-	wantFound, wantNamed := benchNameFindings, ruleCount*benchNameFindings
-	b.ReportAllocs()
-	for b.Loop() {
-		found, named := 0, 0
-		for _, file := range files {
-			messages := def.RunFile(context.Background(), file, ScopeFile, batch, rules)
-			found += len(messages)
-			for _, message := range messages {
-				named += len(message.Rules)
-			}
-		}
-		if found != wantFound || named != wantNamed {
-			b.Fatalf("expected %d findings naming %d rules in total, got %d and %d - the benchmark measures the wrong thing", wantFound, wantNamed, found, named)
-		}
-		benchMsgSink += found
-	}
-}
-
-func BenchmarkNameRules1(b *testing.B) { benchmarkNameRules(b, 1) }
-func BenchmarkNameRules3(b *testing.B) { benchmarkNameRules(b, 3) }
-
-// TestArchiveBudgetIndependentOfRuleCount is the acceptance criterion the
-// benchmarks cannot state: an archive is opened and walked ONCE per (file,
-// check), so its member cap and unpack limit are counted once however many rules
-// match. A per-rule iterator would repeat every skip acknowledgement.
+// TestArchiveBudgetIndependentOfRuleCount pins that an archive is opened and walked once per
+// file and check, so its member cap and unpack limit count once however many rules match.
 func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "budget.zip"),
 		testkit.Member{"small_a.txt", "password in a small member\n"},

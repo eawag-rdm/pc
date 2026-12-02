@@ -21,12 +21,12 @@ import (
 )
 
 // maxAnalyzeBodyBytes caps the request body. The body is a tiny JSON object
-// ({"package_id":"..."}); 4 KiB is generous and bounds memory/abuse (spec §2).
+// ({"package_id":"..."}); 4 KiB is generous and bounds memory/abuse.
 const maxAnalyzeBodyBytes = 4 << 10 // 4 KiB
 
-// packageIDPattern is CKAN's name grammar; it also matches lowercase UUIDs
-// (spec §2). A package_id that does not match is rejected as
-// invalid_package_name BEFORE any CKAN call.
+// packageIDPattern is CKAN's name grammar; it also matches lowercase UUIDs.
+// A package_id that does not match is rejected as
+// invalid_package_name before any CKAN call.
 var packageIDPattern = regexp.MustCompile(`^[a-z0-9_-]{2,100}$`)
 
 // handler processes HTTP requests for the PC server
@@ -40,37 +40,29 @@ type handler struct {
 	logger *slog.Logger
 	// contactMsg is the contact suffix shown in error envelopes, sourced once
 	// from the PC config's [server] section.
-	contactMsg string
-	// logClientIP gates whether the client IP is recorded in access logs.
+	contactMsg  string
 	logClientIP bool
 	// plan holds the bound rules of every check, compiled once at boot by New
-	// (a bad pattern or parameter refuses the boot). It is a REQUIRED
-	// constructor argument: a nil plan dispatches nothing, so every package
-	// would be reported - and cached as - clean.
+	// (a bad pattern or parameter refuses the boot).
 	plan *checks.Plan
 	// rules is the plan's rule data for the report, built once with the
 	// handler; Build only reads it.
 	rules map[string]checks.RuleInfo
 
 	// limiter is the proxy-aware fixed-window rate limiter applied to /analyze
-	// only (§4). Only a test sets it to nil, to bypass the rate-limit middleware.
+	// only. Only a test sets it to nil, to bypass the rate-limit middleware.
 	limiter *rateLimiter
-	// sem is the single analysis gate (concurrency = 1, §4/§9): a buffered
-	// channel of capacity 1. Analyze takes it (enterAnalysisSlot: waiting up to
-	// analysisBusyWait, then rejecting with service_busy) for every request the
-	// cache does not answer, and holds it until the response is written. Only a
-	// handler built by hand in a test has none, which disables the gate.
-	sem chan struct{}
+	sem     chan struct{}
 	// analysisBusyWait is how long enterAnalysisSlot waits for the gate
 	// slot before rejecting with service_busy (503). Sourced from
 	// [server] analysisBusyWaitSeconds (default 2s).
 	analysisBusyWait time.Duration
 
 	// readiness computes and caches the /ready verdict (CKAN reachable AND
-	// storage mount readable), refreshed at most every readinessTTL (§1).
+	// storage mount readable), refreshed at most every readinessTTL.
 	readiness *readinessChecker
 
-	// allowedOrigins is the CORS allow-list of origin URLs (§9). Empty means CORS
+	// allowedOrigins is the CORS allow-list of origin URLs. Empty means CORS
 	// is effectively disabled (no Access-Control-Allow-Origin is emitted).
 	allowedOrigins []string
 
@@ -81,7 +73,7 @@ type handler struct {
 
 	// draining is set (atomically) when graceful shutdown begins. While set, new
 	// requests are rejected with server_restarting (503) so in-flight analyses
-	// can drain (§9).
+	// can drain.
 	draining atomic.Bool
 
 	// cache is the per-package on-disk result cache (nil = caching disabled).
@@ -90,9 +82,7 @@ type handler struct {
 	cache *resultCache
 
 	// alerter emails the admin list when the server returns a server-fault
-	// response (internal_error, a recovered panic, or resource_unreadable). It is
-	// nil when [server.smtp] is disabled (no host or no recipients); Notify/Close
-	// are nil-safe, so a nil alerter is simply a no-op.
+	// response (internal_error, a recovered panic, or resource_unreadable).
 	alerter *alerter
 
 	// afterChecks is a test-only seam (nil in production) run immediately after
@@ -101,13 +91,7 @@ type handler struct {
 	afterChecks func()
 }
 
-// newHandler builds the handler from a PC config whose [server] section
-// validateServerSettings accepted. logger writes the JSON access records. plan
-// is the compiled rule set (checks.Compile) and is REQUIRED: without it the
-// dispatch runs no check at all, and the result would be a clean report -
-// cached as such, so a nil plan panics. ckan is the client for the configured
-// CKAN. It parses the two [server] CIDR lists; a bad entry refuses the boot.
-// The optional result cache is New's to install, after its startup logs.
+// newHandler builds the handler from a validated PC config. plan is required.
 func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) (*handler, error) {
 	if plan == nil {
 		panic("server: newHandler requires a compiled *checks.Plan")
@@ -139,8 +123,8 @@ func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan,
 		contactMsg:  contact,
 		logClientIP: s.LogClientIP,
 		limiter:     limiter,
-		// The analysis gate is ALWAYS concurrency = 1: one analysis at a time
-		// (§4/§9). The busy-wait duration is configurable; the capacity is not.
+		// The analysis gate is always concurrency = 1: one analysis at a time.
+		// The busy-wait duration is configurable; the capacity is not.
 		sem:              make(chan struct{}, 1),
 		analysisBusyWait: time.Duration(s.AnalysisBusyWaitSeconds) * time.Second,
 		allowedOrigins:   s.AllowedOrigins,
@@ -154,19 +138,18 @@ func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan,
 
 // analyzeRequest represents the request body for the analyze endpoint. The CKAN
 // base URL is intentionally server-side only and is not accepted from the client
-// (it was an SSRF + token-exfiltration vector; see §2).
+// (it was an SSRF + token-exfiltration vector).
 type analyzeRequest struct {
 	PackageID string `json:"package_id"`
 }
 
-// healthResponse represents the health check response
 type healthResponse struct {
 	Status    string `json:"status"`
 	Timestamp string `json:"timestamp"`
 }
 
 // health handles GET /health. It is a liveness probe: a cheap, static 200 with
-// no upstream I/O (§1). It is exempt from the rate limiter and concurrency
+// no upstream I/O. It is exempt from the rate limiter and concurrency
 // semaphore so load balancers / Docker healthchecks can poll it freely.
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, healthResponse{
@@ -176,9 +159,7 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 }
 
 // ready handles GET /ready. It is a readiness probe: it verifies the CKAN API
-// is reachable (cached ~5s) AND the storage mount is readable (§1). Healthy ->
-// 200; not ready -> 503 with the service_not_ready envelope. Like /health it is
-// exempt from the rate limiter and concurrency semaphore.
+// is reachable (cached ~5s) AND the storage mount is readable.
 func (h *handler) ready(w http.ResponseWriter, r *http.Request) {
 	if h.readiness == nil || !h.readiness.isReady() {
 		writeError(w, r, codeServiceNotReady)
@@ -192,7 +173,7 @@ func (h *handler) ready(w http.ResponseWriter, r *http.Request) {
 
 // analyze handles POST /api/v1/analyze
 func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
-	// 1. Cap the request body (spec §2): the body is a tiny JSON object, so an
+	// 1. Cap the request body: the body is a tiny JSON object, so an
 	// oversized body is rejected as invalid_request rather than read into memory.
 	r.Body = http.MaxBytesReader(w, r.Body, maxAnalyzeBodyBytes)
 
@@ -206,9 +187,9 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	// access-log middleware installed, so the emitted record carries it.
 	setPackageID(r, req.PackageID)
 
-	// 2. Validate request (spec §2). Missing/empty -> missing_package; otherwise
+	// 2. Validate request. Missing/empty -> missing_package; otherwise
 	// it must match CKAN's name grammar (which also matches lowercase UUIDs) or
-	// it is rejected as invalid_package_name BEFORE any CKAN call.
+	// it is rejected as invalid_package_name before any CKAN call.
 	if req.PackageID == "" {
 		writeError(w, r, codeMissingPackage)
 		return
@@ -229,14 +210,14 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 5. Apply the hard request timeout (spec §2) via a context deadline so a
-	// runaway analysis returns a clean envelope BEFORE the server WriteTimeout
+	// 5. Apply the hard request timeout via a context deadline so a
+	// runaway analysis returns a clean envelope before the server WriteTimeout
 	// fires. Client disconnects propagate through the same context.
 	ctx, cancel := context.WithTimeout(r.Context(), configuredRequestTimeout(h.pcConfig))
 	defer cancel()
 
 	// 6-9. Answer from the cache, or run the CKAN package_show + analysis in
-	// the single analysis slot (§9). The double fetch is collapsed (spec §5):
+	// the single analysis slot. The double fetch is collapsed:
 	// package_show is the only call that yields package data.
 	requestID := requestIDOf(r)
 	start := time.Now()
@@ -269,7 +250,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 
 	// A cancelled/expired context means the client went away or the hard
 	// timeout fired. Distinguish a deadline (the whole-analysis timeout) from a
-	// cancellation and emit the analysis_cancelled lifecycle event (spec §2, §8).
+	// cancellation and emit the analysis_cancelled lifecycle event.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		h.logger.LogAttrs(context.Background(), slog.LevelWarn, "analysis_cancelled",
 			slog.String("request_id", requestID),
@@ -278,10 +259,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 			slog.String("cause", ctxErr.Error()),
 		)
 		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			// Past the hard upper bound. The deadline bounds the WHOLE analysis
-			// (CKAN call + local file reads + checks), so this is an
-			// analysis_timeout (504) - NOT ckan_unavailable, which is reserved
-			// for CKAN genuinely being unreachable.
+			// Past the hard upper bound.
 			writeError(w, r, codeAnalysisTimeout)
 		} else {
 			// Client cancelled / server draining: busy.
@@ -328,7 +306,6 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
-	// 10. Add request_id to the response body (additive) and return.
 	body, err := withRequestID(jsonResult, requestID)
 	if err != nil {
 		h.logger.LogAttrs(ctx, slog.LevelError, "response_body_failed",
@@ -353,54 +330,32 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	w.Write(body)
 }
 
-// configuredRequestTimeout derives the hard request upper bound (spec §2) from
-// the [server] requestTimeoutSeconds setting. It is the single source of the
-// request-timeout duration so the handler's context deadline and the server's
-// socket WriteTimeout stay in sync.
+// configuredRequestTimeout derives the hard request upper bound from
+// the [server] requestTimeoutSeconds setting.
 func configuredRequestTimeout(pcConfig *config.Config) time.Duration {
 	return time.Duration(pcConfig.Server.RequestTimeoutSeconds) * time.Second
 }
 
 // configuredCKANRequestTimeout derives the upper bound for the CKAN
-// package_show call from [server] ckanRequestTimeoutSeconds. It is always at
-// most the whole-analysis timeout (enforced by validateServerSettings). The
-// freshness probe is bounded separately (ckanProbeTimeoutCap).
+// package_show call from [server] ckanRequestTimeoutSeconds.
 func configuredCKANRequestTimeout(pcConfig *config.Config) time.Duration {
 	return time.Duration(pcConfig.Server.CKANRequestTimeoutSeconds) * time.Second
 }
 
 // ckanProbeTimeoutCap is the freshness probe's own upper bound, applied on top
 // of the (never longer) package_show budget: a probe slower than this cannot
-// pay for itself. What it would eat is not the package_show that answers the
-// request - that call opens a deadline of its own - but the request's own
-// latency.
+// pay for itself.
 const ckanProbeTimeoutCap = 5 * time.Second
 
-// runAnalysis performs an analysis and returns the formatted JSON body plus
-// the analyzed-file and skipped counts. On failure it returns an
-// empty body and a non-empty error catalogue code for the caller to render. The
-// run's diagnostics are its own (scanLog), so nothing of one request reaches
-// another's response (§6, §9). package_show is the single CKAN
-// call that yields package data (spec §5) and the only one whose outcome drives
-// the error mapping here; the caller has run the freshness probe
-// (cachedIfFresh) first.
+// runAnalysis performs an analysis and returns the formatted JSON body plus the
+// analyzed-file and skipped counts.
 func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount int, cached bool, errCode, errMsg string) {
 	// The run's diagnostics. The CKAN calls report to none: logCKANOutcome
 	// logs package_show's outcome, and the freshness probe logs its own
 	// probe_result.
 	scanLog := &model.Logger{}
 
-	// The package data comes from ONE call: package_show. Its outcome (a
-	// MalformedResourceError, a structured sources.CKANError, the
-	// ErrResourceUnreadable sentinel, or a transport error) maps to the
-	// catalogue (spec §5) - the probe above maps nothing. A genuinely absent /
-	// private-unauthorized package is a CKAN 404 surfaced here as
-	// package_not_found. The call gets its own, much shorter deadline
-	// (ckanRequestTimeoutSeconds, default 10s) nested inside the whole-analysis
-	// deadline: a CKAN instance that cannot answer a metadata GET within that
-	// window is unavailable (mapped to ckan_unavailable), and must not eat the
-	// checks phase's time budget. The deadline starts fresh here: whatever the
-	// probe above spent delayed the request, it did not shorten this call.
+	// The package data comes from one call: package_show.
 	ckanStart := time.Now()
 	ckanCtx, ckanCancel := context.WithTimeout(ctx, configuredCKANRequestTimeout(h.pcConfig))
 	pkg, err := h.ckan.PackageShow(ckanCtx, packageID, token)
@@ -408,10 +363,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 
 	// The fetched document's metadata_modified is what the entry is keyed on:
 	// the probe only decides whether the cache is worth reading, never what is
-	// written. The cache is read here too, because the probe may have been
-	// skipped, unavailable or ambiguous while the entry is in fact fresh.
-	// Authorization is unaffected on this path either: a caller whose token
-	// cannot read the package failed the fetch above and never reaches this read.
+	// written.
 	var metadataModified string
 	if err == nil {
 		metadataModified, _ = pkg.MetadataModified.Str()
@@ -424,9 +376,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	var files []model.File
 	if err == nil {
 		// File mapping + local path resolution work from the fetched document
-		// (no further CKAN calls), as does the metadata mapping below; the
-		// Malformed/Unreadable failures share the same catalogue mapping as
-		// fetch failures.
+		// (no further CKAN calls), as does the metadata mapping below.
 		files, err = sources.CollectCKAN(pkg, h.pcConfig.CKAN)
 	}
 	h.logCKANOutcome(ctx, packageID, "package_show", err, time.Since(ckanStart))
@@ -435,16 +385,10 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		return nil, 0, 0, false, code, msg
 	}
 
-	// A package that exists (package_show returned 200) but has zero analyzable
-	// upload resources - e.g. one whose resources are all external links - is NOT
-	// an error: run the checks (which yield no file issues) and return a normal
-	// result. package_not_found is reserved for the CKAN 404 above.
+	// A package with no analyzable upload resources is not an error.
 
-	// Run checks: metadata first, then the file checks (the diagnostics and
-	// the PDF list come back in res). ctx carries the
-	// whole-analysis deadline: the checks loop stops between files once it
-	// fires, so the spec's hard upper bound holds over the checks phase too -
-	// the handler then maps the expired context to analysis_timeout (504).
+	// Metadata checks first, then the file checks. ctx carries the
+	// whole-analysis deadline.
 	res := checks.Run(ctx, scanLog, h.plan, files, checks.NewCKANMetadata(pkg), nil)
 	messages := res.Messages
 
@@ -452,20 +396,8 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		h.afterChecks()
 	}
 
-	// Server-mode response discipline (spec §3/§8: no internal paths, no raw
-	// diagnostics). checks.Run returns the run's whole diagnostic set - what
-	// the collectors reported plus what the scan did - and it is split here by
-	// audience: the full raw detail (paths, causes) goes
-	// to the server log keyed by request_id, and the response instead gets ONE
-	// soft skip acknowledgement per affected file. The report is then built with
-	// NO diagnostics, so its warnings[]/errors[] arrays are always empty in
-	// server responses - a property of what it is given, not of the buffer
-	// having been cleared in time. No absolute FileStore path reaches the body:
-	// the report names a file by its resource name or its path inside an
-	// archive, never by its Path. The CLI shares none of this: its JSON, HTML
-	// and TUI outputs render the same diagnostics with full paths (--plain
-	// renders errors and warnings; info-level diagnostics reach no CLI surface
-	// at all).
+	// Server responses carry no internal paths and no raw diagnostics: convert
+	// them first.
 	soft := h.convertScanDiagnostics(ctx, packageID, res.Diagnostics)
 	messages = append(messages, soft...)
 	// res.Transient covers the run's messages. The acknowledgements above are
@@ -479,12 +411,6 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		return nil, 0, 0, false, codeInternalError, ""
 	}
 
-	// Store the successful result for future identical-freshness requests.
-	// Only when the context still lives: a fired one may mean applyAllChecks
-	// stopped between files and messages are partial; the handler renders 504/503
-	// instead of this body either way, so it must never become the cached one.
-	// Nor when a message is transient: the scan could not read what it should have.
-	// Best-effort: a cache write failure is logged but never fails the request.
 	if ctx.Err() == nil && !transient {
 		if cacheErr := h.cache.put(packageID, metadataModified, jsonResult); cacheErr != nil {
 			if errors.Is(cacheErr, errUncacheableTimestamp) {
@@ -507,28 +433,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 }
 
 // cachedIfFresh returns the stored analysis of packageID when a package_search
-// probe says the cached entry still matches the package's live
-// metadata_modified (CKAN bumps it on every dataset/resource change), so the
-// document fetch and the checks phase can both be skipped. Nothing compares two
-// timestamps: the live one names the only entry file that could answer this
-// request (canonicalized, since the search index and the document spell one
-// instant differently), so that file's existence is the whole freshness test.
-//
-// A probe is made only when it could save something. Without a cache, or with
-// no live entry stored for this package, package_show is unavoidable and a search
-// ahead of it would just add latency to the request - so the first request for
-// a package after the startup wipe makes no probe at all.
-//
-// Two invariants live here. The probe is capped at 5s of the whole-analysis
-// budget (ckanProbeTimeoutCap), so a slow search index can delay a request by
-// no more than that. And it maps nothing: an ambiguous or failed probe simply
-// returns ok=false, leaving the whole error surface to package_show.
-// Authorization is unaffected either way - the probe carries the request's
-// token, and a package this caller may not read does not match, which falls
-// through to package_show and its usual 404/403.
-//
-// Every probe is logged with the probe_result it ended in, because the outcome
-// that costs the most is the one that looks healthiest (probeResultStale).
+// probe says the entry still matches the package's live metadata_modified.
 func (h *handler) cachedIfFresh(ctx context.Context, packageID, token string) ([]byte, bool) {
 	if h.cache == nil {
 		return nil, false
@@ -543,10 +448,9 @@ func (h *handler) cachedIfFresh(ctx context.Context, packageID, token string) ([
 
 	switch {
 	case err != nil:
-		// Not a request failure - the analysis continues with package_show - but a
-		// search endpoint that is broken or unreachable makes every hit pay for a
-		// full fetch again, so it must reach the operator. A client that went away
-		// mid-probe aborted this call itself and says nothing about the endpoint.
+		// Not a request failure - the analysis continues with package_show -
+		// but a search endpoint that is broken or unreachable makes every hit
+		// pay for a full fetch again, so it must reach the operator.
 		if ctx.Err() == nil {
 			h.logCKANProbeFailure(ctx, packageID, err, time.Since(start))
 		}
@@ -562,18 +466,7 @@ func (h *handler) cachedIfFresh(ctx context.Context, packageID, token string) ([
 	return nil, false
 }
 
-// probe_result values, one per probe record: the entry was served off the probe
-// (matched), the probe answered but the entry did not match it (stale), the
-// search could not identify the package - no match, several, no timestamp -
-// (unusable), or the probe could not be made at all (failed).
-//
-// A stale probe is normal once per package change. Stale on every request for a
-// package means the search index reports a genuinely different instant (a
-// lagging Solr) or a metadata_modified spelling neither normalization layout
-// parses: the probe stays healthy, the cache can never hit again, and requests
-// keep succeeding - only always at full price. A resultCacheMaxAgeHours shorter
-// than the gap between requests leaves no record at all - the expired entry
-// gates no probe, so those requests look like a package that was never cached.
+// probe_result values, one per probe record.
 const (
 	probeResultMatched  = "matched"
 	probeResultStale    = "stale"
@@ -581,17 +474,7 @@ const (
 	probeResultFailed   = "failed"
 )
 
-// convertScanDiagnostics splits this analysis's diagnostics by audience: every
-// raw message (which may carry absolute paths and OS error text) is logged via
-// slog keyed by request_id, and each distinct affected file yields ONE soft
-// skip acknowledgement for the response, sourced at that file. A file is
-// identified by its File (path, and member path inside an archive), so two
-// files of one name get one acknowledgement each; a diagnostic that carries
-// only a display name is identified by that name. Subject-less diagnostics
-// (CKAN/transport/config notes) are log-only - see model.Diagnostic for that
-// protocol.
-//
-// diags comes from checks.Run: the run's whole diagnostic set.
+// convertScanDiagnostics splits this analysis's diagnostics by audience.
 func (h *handler) convertScanDiagnostics(ctx context.Context, packageID string, diags []model.Diagnostic) []model.Message {
 	if len(diags) == 0 {
 		return nil
@@ -635,36 +518,7 @@ func (h *handler) convertScanDiagnostics(ctx context.Context, packageID string, 
 }
 
 // mapCKANError maps the package_show outcome to a catalogue code and an
-// optional dynamic, user-facing message (§3, §5). It is fed by that call alone:
-// a freshness-probe error must never enter this mapping, because a search that
-// answers nothing is ambiguous (absent and unauthorized look identical) and
-// would map an available package to a client error. The message is non-empty
-// only for malformed_resource, where it is the collector's authored,
-// safe-to-surface text naming the exact resource + package; every other code
-// uses its fixed catalogue message (msg == ""). Mapping:
-//   - MalformedResourceError (resource missing url_type+url, or an upload
-//     missing name/url/size) -> malformed_resource (422) + its message;
-//   - ErrResourceUnreadable (a url_type=="upload" file missing/escaping storage)
-//     -> resource_unreadable;
-//   - a transport/connection failure or a transport-level HTTP 5xx ->
-//     ckan_unavailable (CKAN really is unreachable/erroring);
-//   - an unusable response body (malformed JSON, no "result" object, past the
-//     size cap) -> ckan_unavailable too: CKAN answered with something we cannot
-//     use, which is an upstream condition, not a server fault (no admin alert).
-//     The log keeps the two apart via the unusable_body class;
-//   - explicit 401 -> invalid_token, 403 -> access_denied;
-//   - 429 (CKAN throttling the server) -> ckan_unavailable: an upstream
-//     availability condition, not a server fault - no internal_error, no
-//     admin alert;
-//   - 404 (nonexistent OR private-unauthorized under CKAN's default
-//     reveal_private_datasets=false), including a 200+success:false body that
-//     resolves to 404 -> package_not_found;
-//   - a 200+success:false body with an UNRECOGNISED error.__type (which
-//     ckanActionErrorStatus resolves to 500 with StatusFromBody set): CKAN was
-//     reachable and answered 200, so this is not "we can't reach CKAN" - it is an
-//     unexpected upstream condition mapped to internal_error so the verbose CKAN
-//     __type never leaks into the client envelope;
-//   - anything else -> internal_error.
+// optional user-facing message.
 func mapCKANError(err error) (code, msg string) {
 	var malformed *sources.MalformedResourceError
 	if errors.As(err, &malformed) {
@@ -698,9 +552,8 @@ func mapCKANError(err error) (code, msg string) {
 		}
 		if ckanErr.StatusCode >= 500 {
 			// A status derived from a 200+success:false body (unrecognised
-			// __type) is an internal mapping gap, NOT a real upstream outage:
-			// CKAN was reachable. Only a genuine transport-level HTTP 5xx is
-			// ckan_unavailable.
+			// __type) is an internal mapping gap, not a real upstream outage:
+			// CKAN was reachable.
 			if ckanErr.StatusFromBody {
 				return codeInternalError, ""
 			}
@@ -712,28 +565,19 @@ func mapCKANError(err error) (code, msg string) {
 	return codeInternalError, ""
 }
 
-// logCKANOutcome emits the CKAN-upstream-outcome slog event (spec §8): the
-// action it is about, the HTTP status (or the error class - "transport" for no
-// response, "unusable_body" for a response that arrived but cannot be used,
-// "resource_unreadable", "collector") and the call latency, keyed by
-// request_id. It never logs the token or the package-id-carrying URL.
+// logCKANOutcome logs the outcome of a CKAN call as a slog event.
 func (h *handler) logCKANOutcome(ctx context.Context, packageID, action string, err error, latency time.Duration) {
 	h.logger.LogAttrs(ctx, slog.LevelInfo, "ckan_upstream_outcome", ckanOutcomeAttrs(ctx, packageID, action, err, latency)...)
 }
 
-// logCKANProbeFailure reports a freshness probe that could not be made. The
-// request itself continues with package_show, so this is not a failure event -
-// it is the dedicated event for a broken package_search, whose cost is paid as
-// slower requests rather than as errors.
+// logCKANProbeFailure reports a freshness probe that could not be made.
 func (h *handler) logCKANProbeFailure(ctx context.Context, packageID string, err error, latency time.Duration) {
 	attrs := append(ckanOutcomeAttrs(ctx, packageID, "package_search", err, latency), slog.String("probe_result", probeResultFailed))
 	h.logger.LogAttrs(ctx, slog.LevelInfo, "ckan_probe_failed", attrs...)
 }
 
 // logCKANProbeOutcome emits the ckan_upstream_outcome record of a probe that
-// reached CKAN, classified by probe_result. All three classes are logged, not
-// just the served one: a probe that answers cleanly and still never matches the
-// cache costs an extra round-trip on every request and surfaces nowhere else.
+// reached CKAN, classified by probe_result.
 func (h *handler) logCKANProbeOutcome(ctx context.Context, packageID, result string, latency time.Duration) {
 	attrs := append(ckanOutcomeAttrs(ctx, packageID, "package_search", nil, latency), slog.String("probe_result", result))
 	h.logger.LogAttrs(ctx, slog.LevelInfo, "ckan_upstream_outcome", attrs...)
@@ -741,8 +585,7 @@ func (h *handler) logCKANProbeOutcome(ctx context.Context, packageID, result str
 
 // ckanOutcomeAttrs builds the attrs shared by both CKAN slog events: the
 // request_id, the package id, the CKAN action, the latency, and the outcome
-// discriminators. Without the action a probe-served cache hit and a
-// package_show outcome are indistinguishable in the log.
+// discriminators.
 func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, latency time.Duration) []slog.Attr {
 	attrs := []slog.Attr{
 		slog.String("request_id", requestIDFromContext(ctx)),
@@ -780,12 +623,7 @@ func ckanOutcomeAttrs(ctx context.Context, packageID, action string, err error, 
 }
 
 // withRequestID injects request_id into an already-formatted JSON object,
-// preserving the existing shape (additive only). The body is spliced, not
-// parsed: results run to several megabytes, and unmarshaling one just to add a
-// single key costs more than everything else a cached response does. The
-// response key order therefore changes from alphabetical - what re-marshaling
-// the body through a map produced - to the struct's field order, with
-// request_id first.
+// preserving the existing shape (additive only).
 func withRequestID(jsonResult []byte, requestID string) ([]byte, error) {
 	// Every body reaching here is a formatter-produced object; anything else is
 	// corruption, not a shape to support.

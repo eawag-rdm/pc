@@ -9,15 +9,8 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// ruleMarks records, for ONE scope, which rules the selection pass admitted and
-// which rules of one check co-occurred on a file. A rule is identified by its
-// (entry, rule) position in that scope of the Plan - the pair the selection
-// loops already hold - so nothing has to be added to BoundRule.
-//
-// One of these is worker-local: the archive-file-list walk runs in a bare
-// worker goroutine, where a shared slice would be a data race and an atomic per
-// (member, rule) would put a contended write in the selection inner loop. The
-// totals are reached by OR-folding at the join instead.
+// ruleMarks records, for one scope, which rules the selection pass admitted and
+// which rules of one check co-occurred on a file.
 type ruleMarks struct {
 	hit      [][]bool // [entry][rule]
 	pairSeen [][]bool // [entry][triangular index], nil row when the entry has <2 rules
@@ -69,15 +62,8 @@ func newRuleMarks(entries []PlanEntry) *ruleMarks {
 // through it, so the two never disagree about the layout.
 func pairBase(a, k int) int { return a*k - a*(a+1)/2 - a - 1 }
 
-// recordOverlaps marks every pair among the rules that matched the CURRENT
-// file of this entry (m.idx). Callers only enter it with at least two matches.
-// Each pair is recorded once for the whole run, and two things stop the
-// quadratic scan afterwards. pairLeft reaching zero ends it for good, but only
-// an entry whose every pair CAN meet ever gets there - one dead rule among
-// twenty leaves the O(rules^2) scan running for the whole walk. So the previous
-// file's match set is kept too: an identical set adds no pair, and the compare
-// that says so is O(rules) - which is the case a directory of similar files
-// spends nearly all of its time in.
+// recordOverlaps marks every pair among the rules that matched the CURRENT file
+// of this entry (m.idx). Callers only enter it with at least two matches.
 func (m *ruleMarks) recordOverlaps(entry int) {
 	if m.pairLeft[entry] == 0 {
 		return
@@ -102,9 +88,7 @@ func (m *ruleMarks) recordOverlaps(entry int) {
 }
 
 // markAllAlive records a scope whose every rule admits every file: each rule is
-// alive, and any two rules of one entry co-occur on every file there is - so one
-// file is the whole answer, and it costs one pass over the marks instead of one
-// per file.
+// alive, and any two rules of one entry co-occur on every file there is.
 func (m *ruleMarks) markAllAlive() {
 	for i, hit := range m.hit {
 		for j := range hit {
@@ -119,9 +103,7 @@ func (m *ruleMarks) markAllAlive() {
 }
 
 // ruleReport is the run-scoped fold of every phase's marks: what the rule
-// CONFIGURATION did over this scan, as opposed to what the checks found. It
-// hangs off the run's diagSink and turns into diagnostics once every phase has
-// joined.
+// CONFIGURATION did over this scan, as opposed to what the checks found.
 type ruleReport struct {
 	mu     sync.Mutex
 	plan   *Plan
@@ -130,61 +112,22 @@ type ruleReport struct {
 }
 
 // newRuleReport derives the per-scope shapes from the plan the run dispatches.
-// A nil report - a nil plan here, or a sink built without one, which is what
-// the tests and benchmarks use - switches reporting off through the nil
-// receiver of every method below.
 func newRuleReport(plan *Plan) *ruleReport {
 	if plan == nil {
 		return nil
 	}
 	r := &ruleReport{plan: plan}
-	// An ALLOW-LIST of the scopes whose selection pass observes the rule's own
-	// gate, not a skip-list of the rest: a scope added later must be silent until
-	// someone decides it is reportable, because the default direction of a
-	// skip-list is the one that accuses a correct configuration.
-	//
-	// ScopeArchiveMember is out: at that scope a [[rule]]'s patterns compile into
-	// the MEMBER selector and the dispatch gate is left empty, so the container
-	// gate the selection pass observes admits every archive. A mark taken there
-	// would call every member rule alive as soon as the package holds one
-	// archive, and would pair two
-	// rules with disjoint member patterns that never meet on a single member. The
-	// report that would be honest here belongs where the member gate is actually
-	// consulted - inside the checks' archive acquisition - which has no
-	// diagnostic sink yet.
-	//
-	// ScopeRepository is out for the opposite reason: nothing there is a dispatch
-	// decision at all. A repository rule always runs, and its selector only
-	// NARROWS the file set it is handed (BoundRule narrow), so a rule that
-	// admits no file still reports - HasReadme over an empty set tells the user
-	// the repository has no ReadMe. "Matched no file" would then warn about a rule
-	// that did exactly its job.
+	// An allow-list: only scopes whose selection pass observes the rule's own
+	// gate are reported. Archive-member rules gate members, not containers;
+	// repository rules always run.
 	r.scopes[ScopeFile] = newRuleMarks(plan.scope(ScopeFile))
 	r.scopes[ScopeArchiveFileList] = newRuleMarks(plan.scope(ScopeArchiveFileList))
 	return r
 }
 
-// local hands out a fresh buffer of one scope's shape for a single phase, or a
-// single archive on the worker path: everything inside the selection loops
-// writes into it. That buffer is what the reporting costs a pass - the struct
-// plus six slices, plus up to two allocations per entry - taken once per phase
-// at file scope but once per ARCHIVE on the file-list path, and nothing per file
-// thereafter.
-//
-// entries must be the plan's entries of the scope, in the plan's order - the
-// slice the caller then hands to matchRules: a mark is identified by its
-// position in it, so a shortened or reordered subset would attribute one rule's
-// marks to another rule's name, which a length test alone does not catch. The
-// slice itself need not be the plan's: with a secrets rule on, Session.Begin
-// serves a copy of every entry (its batch points at the run), so local checks
-// entry by entry that each carries the same check and the very same bound
-// rules, in the same order. That is once per phase, never per file.
-//
-// A mismatch is a wiring bug, and the answer to it is to switch reporting off
-// for that phase, not to panic: one caller (archiveFileListMemberChecks) runs
-// under safeRun, which would turn the panic into a subject-tagged diagnostic
-// and thus into a depositor-facing "this archive could not be fully scanned" -
-// a bug in here must never become a message to the end user.
+// local hands out a fresh buffer of one scope's shape for one phase or one
+// archive. entries must be the plan's, in plan order: a mark is identified by
+// its position. On a mismatch reporting is off for that phase.
 func (r *ruleReport) local(scope Scope, entries []PlanEntry) *ruleMarks {
 	if r == nil || r.scopes[scope] == nil {
 		return nil
@@ -210,21 +153,8 @@ func samePlanEntries(entries, planned []PlanEntry) bool {
 	return true
 }
 
-// fold ORs one buffer into the scope's totals and records whether the phase that
-// filled it reached its candidates at all - which is what makes a dead-rule
-// warning honest: a package with no archives leaves the archive scopes
-// unexercised, and their rules unreported. The two travel together because they
-// are one fact about one phase: setting exercised without delivering the marks
-// would report EVERY rule of that scope dead, the unsafe direction of a partial
-// wiring. It also spares the archive path a second turn of the lock.
-//
-// Both buffers were built from the same plan scope, so the shapes match by
-// construction. The totals' pairLeft, idx and prev stay untouched: the total
-// never records, it is only read by diagnostics.
-//
-// The missing total is guarded with the buffer: local never hands one out for an
-// unreported scope, but fold takes any ruleMarks a caller built by hand - the
-// benchmarks do - and a nil-deref is the wrong way to say "not reported".
+// fold ORs one buffer into the scope's totals and records whether the phase
+// reached its candidates at all.
 func (r *ruleReport) fold(scope Scope, m *ruleMarks, exercised bool) {
 	if r == nil || m == nil || r.scopes[scope] == nil {
 		return
@@ -249,31 +179,15 @@ func (r *ruleReport) fold(scope Scope, m *ruleMarks, exercised bool) {
 	r.mu.Unlock()
 }
 
-// deadRuleReason is the verdict half of the dead-rule warning. It is a const
-// because the tests assert the ABSENCE of that verdict: a second spelling over
-// there would stop matching the day this one is reworded, and the assertion
-// would pass for the wrong reason ever after.
+// deadRuleReason is the verdict half of the dead-rule warning.
 const deadRuleReason = "matched no file this run"
 
 // differentScans is the verdict half of the overlap notice - what
-// pairScansDiffer decided about the pair - kept beside deadRuleReason so the
-// two verdicts this report can reach are worded in one place rather than inside
-// the format strings that carry them.
+// pairScansDiffer decided about the pair.
 const differentScans = "scan for different things"
 
-// diagnostics returns the run's rule diagnostics. They are RETURNED rather
-// than pushed into the run's logger: the report hangs off the sink, and a child
-// writing back into its parent hides where the run's diagnostics come from -
-// applyAllChecks appends these to what it drained from the logger. A nil
-// report has none.
-//
-// Both kinds carry an EMPTY subject: they describe the configuration, not a
-// file, so they belong on the operator channel (see model.Diagnostic).
-//
-// Order is deterministic - scopes, then plan order of entries and rules, then
-// pairs by (a, b) - so a rendered run is comparable to the next one. It reads
-// the marks without the lock: every phase has returned by the time the entry
-// points call this, so every worker that folded is joined.
+// diagnostics returns the run's rule diagnostics in a deterministic order. Call
+// it only after every phase has returned.
 func (r *ruleReport) diagnostics() []model.Diagnostic {
 	if r == nil {
 		return nil
@@ -308,21 +222,9 @@ func (r *ruleReport) diagnostics() []model.Diagnostic {
 				base := pairBase(a, k)
 				for b := a + 1; b < k; b++ {
 					if seen[base+b] && entry.pairScansDiffer(a, b) {
-						// A legitimate configuration (two keyword rules with
-						// different keyword lists overlap by design), so the
-						// wording informs rather than accuses. What doubles is
-						// the FINDINGS, and only for rules that scan for
-						// different things: the file is read once per (file,
-						// check), and rules that bound the same parameters share
-						// one scan and report one finding naming all of them -
-						// pairScansDiffer keeps those pairs out.
-						//
-						// A WARNING because it is a verdict on the
-						// configuration and the operator is the one who can act
-						// on it: DiagWarning is the level the CLI renders - its
-						// JSON formatter keeps error and warning and drops the
-						// rest (output/json/formatter.go), and every other
-						// CLI renderer is built from that JSON.
+						// A legitimate configuration, so the wording informs
+						// rather than accuses. A warning: the operator is the
+						// one who can act on it.
 						items = append(items, model.Diagnostic{Level: model.DiagWarning, Timestamp: stamp,
 							Message: fmt.Sprintf("rules %q and %q of check %s (scope %s) select overlapping files and %s, so a file both admit can be reported twice", entry.Rules[a].Rule, entry.Rules[b].Rule, entry.Def.Name, scope, differentScans)})
 					}

@@ -18,42 +18,14 @@ type workItem struct {
 	Scope  Scope
 	Checks []PlanEntry
 
-	// Run, when non-nil, is the item's whole processing and the fields above
-	// only name its subject: the runner calls it with File instead of running
-	// Checks over File. An archive of the file-list phase, and a stream-list
-	// archive of the member phase (one routine owning both of its scopes), enter
-	// the runner this way, so its worker cap governs every extraction a phase
-	// runs. One Run serves every item of a phase, so an item costs no closure.
-	// It carries its own panic guard, like every other body that runs on a
-	// worker goroutine.
+	// Run, when non-nil, is the item's whole processing; the fields above only
+	// name its subject. It carries its own panic guard.
 	Run func(context.Context, model.File) []model.Message
 }
 
-// runItems is the one runner of every phase: it runs items and collects their
-// messages. With fewer than two workers (or items) it runs them in order on the
-// caller's goroutine; otherwise up to workers goroutines take the next item from
-// a shared counter and the caller collects their messages in completion order,
-// so the order varies between runs.
-//
-// Cancellation is checked before each item: once ctx is done no item starts,
-// the items already running finish, and their messages are kept - a partial set
-// by design. runItems returns only after every worker has exited, so nothing it
-// started outlives it.
-//
-// tick, when non-nil, reports how many items have completed. It runs on the
-// caller's goroutine, so it needs no synchronisation. Inline, it reports every
-// item. Pooled, two gates keep it off the result path: a counter that admits
-// every len/100th item (the cheap pre-filter, under 200 admissions per pass
-// however large it is) and, behind it, a 50 ms wall clock - so it fires at most
-// ~20 times a second however short the pass is. On a pass that runs to
-// completion the last item ticks with both gates bypassed, so the caller's final
-// report is exact; a cancelled pass completes fewer items, so that tick never
-// fires and the last report undercounts - partial by design, like the messages.
-// tick must not panic: a panic would leave the workers blocked on the result
-// channel, so callers guard their callback - applyAllChecks does.
-//
-// sink must not be nil: a recovered panic reports to it from a deferred
-// recover, where a nil dereference is a second panic that no recover catches.
+// runItems runs one phase's items inline or pooled; none starts once ctx is
+// done, and it returns after every worker exited. tick must not panic; sink
+// must not be nil (a second panic in recover is uncaught).
 func runItems(ctx context.Context, sink *diagSink, items []workItem, workers int, tick func(int)) []model.Message {
 	if sink == nil {
 		panic("checks: runItems requires a diagnostics sink")
@@ -138,21 +110,13 @@ func runItem(ctx context.Context, sink *diagSink, item workItem) []model.Message
 	return allMessages
 }
 
-// logPanic reports a recovered check panic. The panic value and stack go to
-// stderr for the operator; the run's logger gets only a short, path-free notice -
-// tagged with file (nil for none) when the failure concerns one file, so the
-// server can acknowledge that file as unscanned.
 func logPanic(sink *diagSink, what string, file *model.File, recovered interface{}) {
 	log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
 	sink.logger.Log(model.DiagError, file, "%s failed: internal error", what)
 }
 
 // safeRun is the canonical panic guard around check execution: it runs fn and
-// converts a panic into a logged failure instead of letting it propagate. A
-// panic in a pool goroutine is not covered by any request-level recover, so
-// without this a single buggy check (or unreadable/crafted archive) kills the
-// whole process. On a panic fn's messages are discarded and panicked is set;
-// the caller acknowledges the checks that could not finish.
+// converts a panic into a logged failure instead of letting it propagate.
 func safeRun(sink *diagSink, what string, file *model.File, fn func() []model.Message) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -173,13 +137,9 @@ func stampTestName(messages []model.Message, name string) []model.Message {
 	return messages
 }
 
-// safeRunCheck is safeRun specialized for one check over one file. It returns
-// the check's messages stamped with its name; a panic yields one skip of the
-// check for file as passed - at the archive-member scope, worded as a failure
-// on the archive's members, as the file-list scope words it. Its panic label
-// and skip are built inside the recover branch, not handed in: building them
-// up front costs a string and an allocation for every check that did NOT
-// panic - which is every check, on every file.
+// safeRunCheck runs one check over one file and stamps its name on the
+// messages; a panic yields one skip of the check for the file. Label and skip
+// are built only on panic: up front they would allocate on every check.
 func safeRunCheck(ctx context.Context, sink *diagSink, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {

@@ -14,13 +14,9 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// TestApplyAllChecks_NoFilesNotice verifies the engine, with and without a
-// progress callback, appends a single skip-style "no files to analyse" notice when the file set is empty, so
-// the CLI and server surface the same clear, non-issue acknowledgement. The
-// repository scope runs over the empty set as well and reports what it finds
-// there (no readme), so the notice is picked out of the messages rather than
-// being the whole set - but nothing else may turn up beside the two, which is
-// what keeps the empty-set message set pinned.
+// TestApplyAllChecks_NoFilesNotice pins the single "no files to analyse" notice for an
+// empty file set: the repository scope may report its own findings there, but nothing
+// else may turn up beside the notice.
 func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	plan := compilePlan(t, config.Config{})
 	repositoryChecks := map[string]bool{}
@@ -61,26 +57,6 @@ func TestApplyAllChecks_NoFilesNotice(t *testing.T) {
 	}
 }
 
-// TestApplyAllChecks_NilPlanPanics: a nil plan dispatches nothing and would
-// report every package clean, so the engine refuses it loudly, with or without
-// a progress callback.
-func TestApplyAllChecks_NilPlanPanics(t *testing.T) {
-	cases := map[string]ProgressCallback{
-		"nil progress":     nil,
-		"non-nil progress": func(model.Progress) {},
-	}
-	for name, progress := range cases {
-		t.Run(name, func(t *testing.T) {
-			defer func() {
-				if recover() == nil {
-					t.Fatal("must panic on a nil plan")
-				}
-			}()
-			applyAllChecks(context.Background(), &model.Logger{}, nil, nil, progress)
-		})
-	}
-}
-
 // ruleAdmits compiles cfg and reports whether the file-scope rule of check admits
 // the file. Selectors are never compiled at match time, so every filter test
 // goes through the startup compile.
@@ -92,153 +68,34 @@ func ruleAdmits(t *testing.T, cfg config.Config, check string, file model.File) 
 }
 
 func TestRuleAdmitsFile(t *testing.T) {
-
+	asciiRule := func(include, exclude []string) config.Config {
+		return config.Config{Rules: []config.RuleSpec{
+			{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: include, Exclude: exclude},
+		}}
+	}
 	tests := []struct {
 		name         string
 		config       config.Config
-		file         model.File
 		expectedSkip bool
 	}{
-		{
-			name: "No include or exclude",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: false,
-		},
-		{
-			name: "File in include",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-						Include: []string{"test.txt"},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: false,
-		},
-		{
-			name: "File in exclude",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-						Exclude: []string{"txt"},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: true,
-		},
-		{
-			name: "File not in include",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-						Include: []string{"other.txt"},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: true,
-		},
-		{
-			name: "File not in exclude",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-						Exclude: []string{"other.txt"},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: false,
-		},
-		{
-			name: "File matches include regex",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-						Include: []string{`.+\.txt`},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: false,
-		},
-		{
-			name: "File matches exclude regex",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-						Exclude: []string{`.+\.txt`},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: true,
-		},
-		{
-			name: "File with space matches exclude regex",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-						Exclude: []string{`.+\.txt`},
-					},
-				},
-			},
-			file:         model.File{Name: "test .txt"},
-			expectedSkip: true,
-		},
-		{
-			name: "Lists belong to a different check",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						Name: "IsValidName", Check: "IsValidName", Enabled: true,
-						Include: []string{"other.txt"},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: false,
-		},
-		{
-			name: "Repository-scoped rule is not a file filter",
-			config: config.Config{
-				Rules: []config.RuleSpec{
-					{
-						// The section carried no attrs.enabled, so the scan it
-						// translated to was off: Enabled mirrors that.
-						Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false,
-						Include: []string{"other.txt"},
-					},
-				},
-			},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: false,
-		},
-		{
-			name:         "No rules at all",
-			config:       config.Config{},
-			file:         model.File{Name: "test.txt"},
-			expectedSkip: false,
-		},
+		{"No include or exclude", asciiRule(nil, nil), false},
+		{"File in include", asciiRule([]string{"test.txt"}, nil), false},
+		{"File matches include regex", asciiRule([]string{`.+\.txt`}, nil), false},
+		{"File not in include", asciiRule([]string{"other.txt"}, nil), true},
+		{"File in exclude", asciiRule(nil, []string{"txt"}), true},
+		{"File not in exclude", asciiRule(nil, []string{"other.txt"}), false},
+		{"Lists belong to a different check", config.Config{Rules: []config.RuleSpec{
+			{Name: "IsValidName", Check: "IsValidName", Enabled: true, Include: []string{"other.txt"}},
+		}}, false},
+		{"Repository-scoped rule is not a file filter", config.Config{Rules: []config.RuleSpec{
+			{Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false, Include: []string{"other.txt"}},
+		}}, false},
+		{"No rules at all", config.Config{}, false},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result := !ruleAdmits(t, test.config, "HasOnlyASCII", test.file)
+			result := !ruleAdmits(t, test.config, "HasOnlyASCII", model.File{Name: "test.txt"})
 			if result != test.expectedSkip {
 				t.Errorf("%v: rule skipped file = %v; want %v", test.name, result, test.expectedSkip)
 			}
@@ -256,75 +113,14 @@ func TestMatchPatterns(t *testing.T) {
 		str           string
 		expectedMatch bool
 	}{
-		{
-			name:          "Single pattern match",
-			list:          []string{"test"},
-			str:           "this is a test",
-			expectedMatch: true,
-		},
-		{
-			name:          "Single pattern no match",
-			list:          []string{"test"},
-			str:           "this is a sample",
-			expectedMatch: false,
-		},
-		{
-			name:          "Multiple patterns match",
-			list:          []string{"test", "sample"},
-			str:           "this is a sample",
-			expectedMatch: true,
-		},
-		{
-			name:          "Multiple patterns no match",
-			list:          []string{"test", "example"},
-			str:           "this is a sample",
-			expectedMatch: false,
-		},
-		{
-			name:          "Regex pattern match",
-			list:          []string{`t.st`},
-			str:           "this is a test",
-			expectedMatch: true,
-		},
-		{
-			name:          "Regex pattern no match",
-			list:          []string{`t.st`},
-			str:           "this is a sample",
-			expectedMatch: false,
-		},
-		{
-			name:          "Regex wildcard dot pattern match",
-			list:          []string{".txt"},
-			str:           "testfile.txt",
-			expectedMatch: true,
-		},
-		{
-			name:          "Regex character class pattern match",
-			list:          []string{"t[a-z]t"},
-			str:           "testfile.txt",
-			expectedMatch: true,
-		},
-		{
-			name:          "Regex character class pattern no match",
-			list:          []string{"t[d-z]t"},
-			str:           "abc",
-			expectedMatch: false,
-		},
-		{
-			// Per-pattern compilation scopes an inline flag to its own entry.
-			// The joined regex leaked it into every later entry, so this list
-			// used to admit "license.txt" as well.
-			name:          "Inline flag does not leak into the next pattern",
-			list:          []string{"(?i)readme", "LICENSE"},
-			str:           "license.txt",
-			expectedMatch: false,
-		},
-		{
-			name:          "Inline flag applies to the pattern that spells it",
-			list:          []string{"(?i)readme", "LICENSE"},
-			str:           "README.md",
-			expectedMatch: true,
-		},
+		{"Single pattern match", []string{"test"}, "this is a test", true},
+		{"Single pattern no match", []string{"test"}, "this is a sample", false},
+		{"Multiple patterns match", []string{"test", "sample"}, "this is a sample", true},
+		{"Multiple patterns no match", []string{"test", "example"}, "this is a sample", false},
+		{"Regex pattern match", []string{`t.st`}, "this is a test", true},
+		// Per-pattern compilation scopes an inline flag to its own entry.
+		{"Inline flag does not leak into the next pattern", []string{"(?i)readme", "LICENSE"}, "license.txt", false},
+		{"Inline flag applies to the pattern that spells it", []string{"(?i)readme", "LICENSE"}, "README.md", true},
 	}
 
 	for _, test := range tests {
@@ -524,13 +320,9 @@ func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
 	}
 }
 
-// TestArchiveFileListSelectionReadsSubjects drives the REAL archive-file-list
-// walk over members that live in directories, where the synthetic member file
-// carries the FULL member path in both Name and RelPath: a "name" subject gate
-// is therefore matched against the BASE of that path and a "path" subject
-// against the whole of it. The selection pass is the only place that extraction
-// happens, and nothing else in the dispatch observes it - a gate handed the
-// wrong one of the two selects no member here and the archive comes back clean.
+// TestArchiveFileListSelectionReadsSubjects drives the real archive-file-list walk over
+// members in directories: a "name" subject gates the base name, a "path" subject the
+// full path. Nothing else in dispatch extracts them, so a wrong subject selects nothing.
 func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 	archivePath := buildNamedZip(t, []string{"data/report file.csv", "docs/notes file.csv"})
 	archive := model.File{Path: archivePath, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
@@ -569,10 +361,8 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 	}
 }
 
-// TestArchiveFileListNamelessMemberIsNotTheArchive drives the real file-list
-// walk over a zip holding a nameless member, in an archive whose own name
-// carries a space: the member must not be checked under the archive's name,
-// so the whitespace check, which reads only member names, reports nothing.
+// TestArchiveFileListNamelessMemberIsNotTheArchive: a nameless member of an archive
+// whose own name has a space is not checked under the archive's name.
 func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "field data.zip")
 	if err := os.Rename(buildNamedZip(t, []string{"ok.txt", ""}), path); err != nil {

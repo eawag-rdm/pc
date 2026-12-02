@@ -18,10 +18,8 @@ func (l SkipLevel) String() string {
 	return "SkipLevel(" + strconv.Itoa(int(l)) + ")"
 }
 
-// SkipKind is one reason a reader could not read something in full. The
-// parsers record kinds; the checks word them. Beside each kind: the levels it
-// occurs at and the Skip fields it uses (none named: none). The zero SkipKind
-// is no skip: ReadArchiveFileList returns it for a complete member list.
+// SkipKind is one reason a reader could not read something in full. The parsers
+// record kinds; the checks word them.
 type SkipKind uint8
 
 const (

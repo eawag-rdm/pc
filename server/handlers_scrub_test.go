@@ -13,11 +13,8 @@ import (
 // names (checks.UnscannedSkip), as docs/content/docs/server.md promises it.
 const unscannedReason = "The file could not be fully scanned."
 
-// TestConvertScanDiagnostics asserts the server-mode split of raw scan
-// diagnostics: one soft skip acknowledgement per distinct affected file
-// (Subject, for diagnostics that carry no File), and subject-less diagnostics log-only. It covers both
-// shapes checks.Run hands the handler in one set: diagnostics that carry their
-// File, and name-only ones.
+// TestConvertScanDiagnostics asserts the server split of raw scan diagnostics: one soft skip
+// acknowledgement per distinct affected file, and subject-less diagnostics stay log-only.
 func TestConvertScanDiagnostics(t *testing.T) {
 	var logger model.Logger
 
@@ -77,10 +74,8 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	}
 }
 
-// TestConvertScanDiagnostics_SameNameTwoFiles: two files of one display name
-// are two files, and each gets its own acknowledgement sourced at it (Q10);
-// two diagnostics about one file still give one, and a member is not its
-// archive.
+// TestConvertScanDiagnostics_SameNameTwoFiles: two files of one display name are two files,
+// each acknowledged at its own source; two diagnostics about one file give one acknowledgement.
 func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 	notesA := model.File{Path: "/store/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
 	notesB := model.File{Path: "/store/b/notes.txt", Name: "notes.txt", RelPath: "b/notes.txt", DisplayName: "notes.txt"}

@@ -15,11 +15,8 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// TestMain hands over to the PDF worker loop when this binary was re-executed
-// as one: extraction runs in a subprocess started from the running executable,
-// which under `go test` is this test binary, and it must not run the suite
-// again. Without the handover the pool refuses to start workers at all, so
-// every PDF here would report an unavailable engine.
+// TestMain hands over to the PDF worker loop when the binary was re-executed as a worker:
+// extraction runs in a subprocess started from this test binary, which must not run the suite again.
 func TestMain(m *testing.M) {
 	parsers.HandlePDFWorkerSentinel()
 	os.Exit(m.Run())
@@ -295,14 +292,9 @@ func TestArchivedMalformedPDFEmitsMemberAck(t *testing.T) {
 }
 
 func TestPDFMagicWindowBoundary(t *testing.T) {
-	// PDFium accepts the magic at offsets up to 1024 and rejects 1025, so
-	// the routing window must be exactly 1028 bytes: narrower would be a
-	// prepend-evasion hole, wider would send the engine files it cannot
-	// read. The PDF path scans the extracted text; the generic fallthrough
-	// scans the raw bytes and so finds the PDF syntax ("endstream"), which is
-	// how the routing decision is observable. (A text keyword is found either
-	// way here - the fixture's content streams are uncompressed. A real PDF
-	// with Flate streams would hide it, which is why the window matters.)
+	// PDFium accepts the magic at offsets up to 1024 and rejects 1025, so the
+	// routing window must be exactly 1028 bytes: narrower would be a prepend-
+	// evasion hole, wider would send the engine files it cannot read.
 	for _, tc := range []struct {
 		offset     int
 		viaPDFPath bool
@@ -389,12 +381,8 @@ func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
 	}
 
 	// The same file for a request that dies mid-scan: the first Err() call is
-	// the gate before the whole-document read, the second readPDF's own
-	// pre-pool gate, the third the one it makes holding a worker. A cut
-	// after the second leaves the document read, admitted and past every skip
-	// gate, so only the extraction can still report - and it must report
-	// nothing: no finding, and no acknowledgement either, since a perfectly
-	// readable document must not be blamed for the caller's cancellation.
+	// the gate before the whole-document read, the second readPDF's own pre-
+	// pool gate, the third the one it makes holding a worker.
 	ctx := &errAfter{Context: context.Background(), limit: 2}
 	for _, m := range def.RunFile(ctx, file, ScopeFile, batch, rules) {
 		t.Errorf("a cancelled scan must report nothing, got %+v", m)
@@ -404,9 +392,7 @@ func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
 func TestCancelledScanOfPDFStopsBeforeTheSizeAck(t *testing.T) {
 	// The gate before the whole-document read is silent, so it shows only where
 	// a LATER gate would have spoken: under a size limit below the fixture, a
-	// scan that gets past it acknowledges "maximum PDF size". Cut at the very
-	// first Err() call - that gate itself - and the run stays silent, because
-	// the request the ack would appear in is already dead.
+	// scan that gets past it acknowledges "maximum PDF size".
 	data := testkit.PDF("the password lives here")
 	file := writePDFFixture(t, data)
 	cfg := keywordConfig([]string{"password"})

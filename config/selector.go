@@ -1,39 +1,6 @@
-// selector.go holds the one file-filter semantics shared by every filter
-// site (file checks, archive members, leak check). A Selector matches a subject
-// string against per-pattern compiled RE2 regexes, unanchored:
-//
-//   - case-sensitive, unless the rule sets ignoreCase;
-//   - exclude wins over include; an empty include list admits everything;
-//   - an empty or uncompilable pattern is a load error, and all of a rule's bad
-//     patterns are reported at once, named with the rule;
-//   - patterns are never joined with "|": one bad entry would corrupt the whole
-//     expression and an empty entry would match everything.
-//
-// A Selector is immutable and stateless after Compile - one Selector is shared
-// by every worker goroutine, so it owns no buffer. Patterns that are complete
-// literals skip the regex engine and are matched by substring scan. Under
-// ignoreCase that scan needs a case-folded subject, which the CALLER owns: it
-// puts each subject into a Scratch once and matches every selector against that
-// Scratch. The folding is lazy, so a caller pays nothing until a fold pattern
-// actually needs the folded bytes.
-//
-// The config package is a leaf: it imports nothing else in this repo, so
-// parsers and checks may both import it.
-//
-// # Union pre-filtering
-//
-// A caller that runs many selectors over the same subjects may want one
-// multi-pattern literal pass in front of them, so that a subject no selector
-// can match is skipped without consulting any of them. UnionLiterals is the
-// only entry point for that: it reports the literals a selector contributes,
-// and whether the selector may take part at all. A selector opts out when it
-// has no include pattern (it admits everything), when an include pattern needs
-// the regex engine, or when it matches case-insensitively - a pre-filter that
-// folds case by lowercasing is strictly narrower than RE2's Unicode simple
-// folding (U+017F folds onto "s", U+212A onto "k"), so a skip decided there
-// would silently drop subjects the selector admits. Selectors that opt out
-// contribute no skippable literals: a subject may be skipped only when every
-// selector in the pass opted in and none of their literals matched.
+// A Selector matches a subject against unanchored RE2 patterns: exclude wins
+// over include, an empty include list admits everything. It is immutable and
+// shared by all workers.
 
 package config
 
@@ -47,10 +14,8 @@ import (
 	"unicode/utf8"
 )
 
-// errEmptyPattern rejects the one pattern form the old filter sites disagreed
-// about: an empty string matched everything as a regex and nothing as a
-// literal. Patterns that only spell the empty string differently ("(?:)", "()",
-// "x{0}") are the same error.
+// errEmptyPattern rejects an empty pattern: as a regex it would match everything,
+// as a literal nothing.
 var errEmptyPattern = errors.New("empty pattern")
 
 // errUnknownSubject rejects a subject other than "name" or "path".
@@ -175,10 +140,6 @@ func (p *pattern) match(sc *Scratch) bool {
 
 // Selector decides whether one subject is admitted. The zero value is the empty
 // selector: it admits everything and filters nothing.
-//
-// Its methods take a pointer receiver, so keep Selectors in addressable places
-// (a struct field, a slice element, a local); a Selector stored as a map value
-// cannot be matched without copying it out first.
 type Selector struct {
 	include    []pattern
 	exclude    []pattern
@@ -188,13 +149,8 @@ type Selector struct {
 	unionOK    bool
 }
 
-// CompileSelector validates and compiles a SelectorSpec once, at load. Every pattern is
-// compiled on its own; all faults of the rule are aggregated into one
-// *SelectorError.
-//
-// CompileSelector is the only legitimate constructor. On error the returned Selector is
-// the zero value, which admits EVERYTHING: a caller that ignores the error
-// filters nothing, so the error must reach the operator and stop the load.
+// CompileSelector validates and compiles a SelectorSpec once, at load. On error
+// it returns the zero value, which admits everything: the error must stop the load.
 func CompileSelector(spec SelectorSpec) (Selector, error) {
 	var sel Selector
 	var faults []SelectorFault
@@ -291,12 +247,9 @@ func compilePattern(src string, ignoreCase bool) (pattern, error) {
 	return p, nil
 }
 
-// isPlainLiteral reports whether the expression the ENGINE matches is nothing
-// but a literal string. It must parse that same expression: under ignoreCase an
-// inline "(?-i:...)" makes a literal-looking pattern case-sensitive again, and
-// classifying the raw source would put it on the folded fast path. LiteralPrefix
-// alone does not answer the question either - it reports ("foo", true) for
-// "^foo$", whose anchors a substring scan would silently drop.
+// isPlainLiteral reports whether the expression the engine matches is a plain
+// literal. It parses the folded form: under ignoreCase "(?-i:...)" makes a
+// literal-looking source case-sensitive again, so the raw source would mislead.
 func isPlainLiteral(src string, ignoreCase bool) bool {
 	if ignoreCase {
 		src = "(?i:" + src + ")"
@@ -344,8 +297,7 @@ func lowerASCII(s string) []byte {
 
 // MatchScratch reports whether the Scratch's subject (see Scratch.Set) is
 // admitted: rejected by any exclude pattern, otherwise admitted by any include
-// pattern, and admitted outright when there is no include pattern. The Scratch
-// folds the subject at most once however many selectors read it.
+// pattern, and admitted outright when there is no include pattern.
 func (s *Selector) MatchScratch(sc *Scratch) bool {
 	for i := range s.exclude {
 		if s.exclude[i].match(sc) {
@@ -373,9 +325,7 @@ func (s *Selector) Unfiltered() bool { return len(s.include) == 0 && len(s.exclu
 
 // UnionLiterals returns the literals this selector contributes to a union
 // pre-filter (as literal text: `\.log` is reported as `.log`), and whether it
-// may take part at all - see the package doc. When ok is false the caller must
-// not skip any subject on this selector's behalf. lits is a fresh copy, safe to
-// append to and to hand on.
+// may take part at all - see the package doc.
 func (s *Selector) UnionLiterals() (lits []string, ok bool) {
 	if !s.unionOK {
 		return nil, false
@@ -405,11 +355,7 @@ func (sc *Scratch) Set(subject string) {
 
 // lowered folds the subject once per Set. ok is false when the subject holds a
 // rune that RE2's Unicode simple folding maps onto ASCII but an ASCII fold does
-// not - U+017F ("ſ", onto "s") and U+212A ("K", onto "k") are the only two in
-// the whole rune space - in which case the caller must use the regex engine
-// instead. Every other non-ASCII byte is left alone: UTF-8 is self
-// synchronising, so its bytes can never be mistaken for the ASCII bytes of a
-// literal.
+// not.
 func (sc *Scratch) lowered() ([]byte, bool) {
 	if sc.valid {
 		return sc.lower, sc.usable

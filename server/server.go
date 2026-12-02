@@ -15,12 +15,8 @@ import (
 )
 
 // writeTimeoutMargin is added to the configured request timeout to derive the
-// http.Server WriteTimeout. It gives the handler enough slack to render and
-// fully flush its own analysis_timeout (504) envelope AFTER the analysis context
-// deadline fires but BEFORE the socket's write deadline tears the connection
-// down - so the client receives the clean 504 instead of a dropped connection.
-// The shutdown drain bound (DrainTimeout) deliberately uses the same margin via
-// paddedRequestTimeout: retune it here and both move together.
+// http.Server WriteTimeout: it lets the 504 envelope flush before the socket
+// deadline. DrainTimeout uses the same margin.
 const writeTimeoutMargin = 30 * time.Second
 
 // paddedRequestTimeout is the single source of the "request timeout + flush
@@ -38,16 +34,11 @@ type Server struct {
 	handler    *handler
 }
 
-// New creates a new server instance from the PC config loaded from
-// configPath. Side effect when the result cache is enabled ([server]
-// resultCacheDir): the cache's entries subdirectory is deleted and recreated
-// here, and a failure to do so fails the construction.
+// New creates a new server instance from the PC config loaded from configPath.
 func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	// Fail fast at boot if the required CkanCollector attrs are missing or
-	// wrong-typed (spec §5): otherwise a bad/absent TOML key only surfaces as an
-	// opaque internal_error 500 on the FIRST /analyze request. Catching it here
-	// gives the operator a clear, actionable error before the server starts.
-	// The client constructor refuses what CKANConfig.Validate refuses.
+	// wrong-typed: otherwise a bad/absent TOML key only surfaces as
+	// an opaque internal_error 500 on the FIRST /analyze request.
 	ckan, err := sources.NewCKANClient(pcConfig.CKAN)
 	if err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
@@ -55,8 +46,7 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 
 	// Compile the rules once, here: an include/exclude pattern that does not
 	// compile, an unknown section or a wrong-typed parameter is an operator
-	// error, so it refuses the boot instead of failing (and alerting on) every
-	// /analyze request.
+	// error.
 	plan, err := checks.Compile(pcConfig, checks.NewRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
@@ -69,7 +59,7 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
-	// slog JSON handler to stdout for request/access logging (§8). A run's
+	// slog JSON handler to stdout for request/access logging. A run's
 	// diagnostics are buffered per request and reach it as scan_diagnostic
 	// records (convertScanDiagnostics).
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -88,13 +78,8 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 		logger.Info("client allow-list enabled", slog.Int("entries", len(handler.allowedClients)))
 	}
 
-	// Optional per-package result cache (§ result caching): keyed on CKAN's
-	// metadata_modified, and cleared here at startup. A changed config or
-	// binary reaches the server only through a restart, so the wipe is the one
-	// invalidation both need - no entry can outlive the process that wrote it.
-	// A wipe that fails is a hard startup failure (the error is already
-	// operator-actionable): booting on entries of unknown provenance would
-	// serve stale results for as long as metadata_modified stays put.
+	// Optional per-package result cache, keyed on CKAN's
+	// metadata_modified, and cleared here at startup.
 	if s := pcConfig.Server; s.ResultCacheDir != "" {
 		cache, err := newResultCache(
 			s.ResultCacheDir,
@@ -114,26 +99,16 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 		)
 	}
 
-	// Set up routes
 	mux := http.NewServeMux()
 
 	// Liveness: cheap static 200, no auth, exempt from rate limiting and the
-	// concurrency semaphore (§1/§4).
+	// concurrency semaphore.
 	mux.HandleFunc("GET /health", handler.health)
 
-	// Readiness: CKAN reachable (cached ~5s) AND storage mount readable (§1).
+	// Readiness: CKAN reachable (cached ~5s) AND storage mount readable.
 	// Also exempt from the limiter and semaphore so health-check polling is free.
 	mux.HandleFunc("GET /ready", handler.ready)
 
-	// Analyze endpoint. The allow-list, draining and rate-limit gates wrap
-	// THIS route only (§4/§9): outer -> inner the analyze chain is client
-	// allow-list (only when configured) -> draining -> rate limit -> token
-	// extraction (optional) -> handler, which answers a cache hit at once and
-	// takes the single analysis slot (2s busy-wait) for anything else. /health
-	// and /ready bypass it entirely (a draining server must still answer
-	// healthchecks). The two client-address gates
-	// resolve DIFFERENT addresses: the allow-list matches the connection peer,
-	// the limiter keys on its header-aware derived IP.
 	analyze := http.Handler(extractToken(handler.analyze))
 	analyze = handler.rateLimit(analyze)
 	analyze = handler.rejectWhileDraining(analyze)
@@ -142,21 +117,14 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	}
 	mux.Handle("POST /api/v1/analyze", analyze)
 
-	// Full middleware chain (outer -> inner, §9):
-	//   recover -> request_id -> access-log -> CORS -> route-guard -> routes
-	// The route guard turns the mux's plain-text 404/405 defaults into
-	// catalogue envelopes (§3). The per-analyze gates (draining/limiters/
-	// semaphore) are applied to the analyze route above, inside the mux.
+	// Full middleware chain (outer -> inner): recover -> request_id ->
+	// access-log -> CORS -> route-guard -> routes. The route guard turns the
+	// mux's plain-text 404/405 defaults into catalogue envelopes.
 	chain := handler.requestContext(handler.accessLog(handler.cors(enforceKnownRoutes(mux))))
 	chain = handler.recoverPanics(chain)
 
-	// Derive the socket WriteTimeout from the SAME request-timeout source the
-	// handler uses for its analysis context deadline, plus a margin. The handler
-	// caps the whole analysis at requestTimeout and writes a clean
-	// analysis_timeout (504) envelope when that fires; the WriteTimeout must be
-	// strictly longer so that 504 can be fully written before the socket deadline
-	// tears the connection down. A hardcoded value would break this invariant once
-	// an operator raises requestTimeoutSeconds above it.
+	// Derive the socket WriteTimeout from the same request-timeout source the
+	// handler uses for its analysis context deadline, plus a margin.
 	writeTimeout := paddedRequestTimeout(pcConfig)
 
 	return &Server{
@@ -164,10 +132,10 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 			Addr:              pcConfig.Server.ListenAddress,
 			Handler:           chain,
 			ReadTimeout:       30 * time.Second,
-			ReadHeaderTimeout: 10 * time.Second, // slowloris guard (§9)
+			ReadHeaderTimeout: 10 * time.Second, // slowloris guard
 			WriteTimeout:      writeTimeout,     // requestTimeout + margin: handler's 504 must flush before this fires
 			IdleTimeout:       120 * time.Second,
-			MaxHeaderBytes:    1 << 20, // 1 MiB header cap (§9)
+			MaxHeaderBytes:    1 << 20, // 1 MiB header cap
 		},
 		pcConfig:   pcConfig,
 		configPath: configPath,
@@ -175,11 +143,7 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	}, nil
 }
 
-// DrainTimeout returns the bound the Shutdown context should use: the SAME
-// configured request timeout the handler and the socket WriteTimeout are built
-// from, plus the flush margin, so an analysis that observes its deadline can
-// still flush its 504 envelope before the drain gives up. A hardcoded value
-// would silently under-drain once an operator raises requestTimeoutSeconds.
+// DrainTimeout returns the bound the Shutdown context should use.
 func (s *Server) DrainTimeout() time.Duration {
 	return paddedRequestTimeout(s.pcConfig)
 }
@@ -193,15 +157,11 @@ func (s *Server) ListenAndServe() error {
 	return s.httpServer.ListenAndServe()
 }
 
-// Shutdown gracefully shuts down the server (§9). It first flips the draining
-// flag so newly arriving /analyze requests are rejected with server_restarting
-// (503), then calls http.Server.Shutdown, which stops accepting new connections
-// and waits for in-flight requests to finish (bounded by the caller's ctx,
-// which should allow at least the analysis timeout to drain).
+// Shutdown gracefully shuts down the server.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.handler.beginDraining()
 	err := s.httpServer.Shutdown(ctx)
-	// Close the admin alerter only AFTER Shutdown returns, so in-flight requests
+	// Close the admin alerter only after Shutdown returns, so in-flight requests
 	// that fault during the drain can still enqueue their alerts. Close is
 	// nil-safe (alerts disabled). The Shutdown error is what we return.
 	s.handler.alerter.Close()

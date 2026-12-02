@@ -15,10 +15,6 @@ import (
 
 // The server's response body: the report document, compact. Rewrite the
 // golden with `go test ./server -run TestServerBodyGolden -update`.
-//
-// The fixture's files are not the package's (its file list is report.pdf
-// alone), so its archive members name their archive by display name: the
-// report's fallback for an archive it was not handed. No real run has that.
 
 // serverNotes name the known flaws where the server golden shows them.
 var serverNotes = []outputtest.Note{
@@ -30,9 +26,7 @@ var serverNotes = []outputtest.Note{
 const contractResourceID = "abcdef0123456789"
 
 // contractCKAN serves one package whose only upload resource is a file named
-// report.pdf in a temp FileStore, and a search index that vouches for it. The
-// package has no metadata fields set, so its metadata findings are the
-// server's own.
+// report.pdf in a temp FileStore, and a search index that vouches for it.
 func contractCKAN(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	storage := t.TempDir()
@@ -43,11 +37,8 @@ func contractCKAN(t *testing.T) (*httptest.Server, string) {
 	return srv, storage
 }
 
-// fixturePlan hands the fixture's file and repository messages to the engine:
-// one repository entry per check name, since the engine stamps each message
-// with its entry's name. The first entry also emits the fixture's diagnostics
-// through the run's logger, the way parsers and checks do.
-// Metadata messages are left out: the server makes its own from the package.
+// fixturePlan hands the fixture's file and repository messages to the engine, one repository
+// entry per check name, since the engine stamps each message with its entry's name.
 func fixturePlan(f outputtest.Fixture) *checks.Plan {
 	var order []string
 	byCheck := map[string][]model.Message{}

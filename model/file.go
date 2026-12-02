@@ -14,10 +14,8 @@ type Repository struct {
 type File struct {
 	Path string
 	Name string
-	// RelPath is the slash-separated path within the containing collection: the
-	// scan root for local files, the archive root for members, the flat resource
-	// name for CKAN (untrusted text - match on it, never join it onto a root).
-	// Defaults to Name where no root is known.
+	// RelPath is the slash-separated path within the containing collection:
+	// scan root, archive root, or the flat CKAN resource name (untrusted).
 	RelPath     string
 	DisplayName string // User-friendly name (CKAN resource name or filename)
 	Size        int64
@@ -27,9 +25,7 @@ type File struct {
 	ArchiveName string // Name of parent archive if this file is inside an archive
 	// MemberNames is dispatch's hand-off for the single-walk fusion: dispatch
 	// sets it only on the File it passes to the archive-member check and it is
-	// nil everywhere else. It is stripped from the member-check messages
-	// dispatch collects - the scrub loop in checks.streamListArchiveChecks - so a
-	// finding never carries a whole archive's member list into the result set.
+	// nil everywhere else.
 	MemberNames *ArchiveNameCollector
 }
 
@@ -77,11 +73,7 @@ func ToFileWithDisplay(fpath string, name string, displayName string, size int64
 }
 
 // NewMember builds the File for the archive member at path name inside
-// container. Path stays the container's path (a member has no standalone
-// path); Name, DisplayName and RelPath are the member path verbatim - empty
-// for the nameless member a crafted archive can hold, which must not pass for
-// the container itself; ArchiveName is the container's display name. It never
-// touches the filesystem: size is taken as given.
+// container.
 func NewMember(container File, name string, size int64) File {
 	return File{
 		Path:        container.Path,

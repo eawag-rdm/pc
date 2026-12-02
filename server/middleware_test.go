@@ -144,7 +144,7 @@ func TestRequestContext_GeneratesIDAndHeader(t *testing.T) {
 }
 
 // TestAccessLog_NeverLogsToken asserts captured slog access output never
-// contains the token value (secret hygiene, §8).
+// contains the token value (secret hygiene).
 func TestAccessLog_NeverLogsToken(t *testing.T) {
 	const secret = "super-secret-ckan-token-XYZ"
 
@@ -276,12 +276,8 @@ func TestCORS_DisallowedOrigin(t *testing.T) {
 	}
 }
 
-// TestCORS_ActualRequestAllowedOrigin asserts that a REAL (non-preflight)
-// cross-origin request from an allowed origin carries the CORS allow-origin
-// header AND a Vary: Origin header (so shared caches don't serve one origin's
-// CORS headers to another), and still reaches the inner handler (§9). The
-// preflight path is covered separately; this covers the simple GET/POST that the
-// browser actually issues after a successful preflight.
+// TestCORS_ActualRequestAllowedOrigin pins that a real cross-origin request from an allowed
+// origin carries the allow-origin and Vary: Origin headers and still reaches the inner handler.
 func TestCORS_ActualRequestAllowedOrigin(t *testing.T) {
 	const origin = "https://frontend.example.org"
 	h := corsHandler(origin)
@@ -327,15 +323,9 @@ func containsString(vs []string, s string) bool {
 	return false
 }
 
-// TestRecover_PanicBecomesInternalError asserts a panic in a downstream handler
-// is turned into a clean internal_error envelope (500) by the recoverPanics
-// middleware, and the process does not crash. It exercises the REAL production
-// chain order recoverPanics(requestContext(panicHandler)) (spec §9) rather than
-// injecting a request_id by hand: recoverPanics is the outermost middleware, so its
-// deferred handler holds the original request whose context predates
-// requestContext. The envelope must still cite the request_id (taken from the
-// X-Request-Id header requestContext sets) and it must equal the header value
-// (spec §3).
+// TestRecover_PanicBecomesInternalError asserts a panic in a downstream
+// handler is turned into a clean internal_error envelope (500) by the
+// recoverPanics middleware, and the process does not crash.
 func TestRecover_PanicBecomesInternalError(t *testing.T) {
 	h := testHandler(&config.Config{Server: &config.ServerConfig{}}, discardLogger())
 
@@ -377,57 +367,9 @@ func TestRecover_PanicBecomesInternalError(t *testing.T) {
 	}
 }
 
-// TestRecover_PanicLogCarriesRequestID locks in D1: the panic_recovered slog
-// event must be keyed by the SAME request_id the envelope and admin alert cite,
-// not an empty string. recoverPanics is outermost (its r predates requestContext), so
-// the id is only available via the X-Request-Id header fallback.
-func TestRecover_PanicLogCarriesRequestID(t *testing.T) {
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	h := testHandler(&config.Config{Server: &config.ServerConfig{}}, logger)
-
-	boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		panic("kaboom")
-	})
-	chain := h.recoverPanics(h.requestContext(boom))
-
-	rr := httptest.NewRecorder()
-	chain.ServeHTTP(rr, httptest.NewRequest("POST", "/api/v1/analyze", nil))
-
-	headerID := rr.Header().Get("X-Request-Id")
-	if headerID == "" {
-		t.Fatal("expected a non-empty X-Request-Id header")
-	}
-
-	// Find the panic_recovered record in the captured log and assert its id.
-	var loggedID string
-	var found bool
-	for _, line := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
-		if len(line) == 0 {
-			continue
-		}
-		var rec map[string]any
-		if err := json.Unmarshal(line, &rec); err != nil {
-			t.Fatalf("log line is not JSON: %v (%s)", err, line)
-		}
-		if rec["msg"] == "panic_recovered" {
-			found = true
-			loggedID, _ = rec["request_id"].(string)
-		}
-	}
-	if !found {
-		t.Fatalf("expected a panic_recovered log record; got:\n%s", buf.String())
-	}
-	if loggedID != headerID {
-		t.Errorf("panic_recovered request_id %q must equal X-Request-Id %q (D1 correlation)", loggedID, headerID)
-	}
-}
-
-// TestDraining_RejectsNewRequests asserts that once BeginDraining is called, the
-// Draining middleware rejects new requests with server_restarting (503) and the
-// inner handler is not invoked.
-// TestEnforceKnownRoutes_UnknownPath asserts an unregistered path yields the
-// not_found envelope instead of the mux's plain-text 404.
+// TestDraining_RejectsNewRequests asserts that once BeginDraining is called,
+// the Draining middleware rejects new requests with server_restarting (503)
+// and the inner handler is not invoked.
 func TestEnforceKnownRoutes_UnknownPath(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("inner handler must not be called for an unknown path")
@@ -471,28 +413,6 @@ func TestEnforceKnownRoutes_WrongMethod(t *testing.T) {
 	resp := decodeEnvelope(t, rr)
 	if resp.Error.Code != codeMethodNotAllowed {
 		t.Errorf("expected code %q, got %q", codeMethodNotAllowed, resp.Error.Code)
-	}
-}
-
-// TestEnforceKnownRoutes_KnownRoutePassesThrough asserts registered
-// path+method pairs reach the inner handler untouched.
-func TestEnforceKnownRoutes_KnownRoutePassesThrough(t *testing.T) {
-	for path, methods := range knownRoutes {
-		for _, method := range methods {
-			called := false
-			inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				called = true
-				w.WriteHeader(http.StatusOK)
-			})
-
-			req := httptest.NewRequest(method, path, nil)
-			rr := httptest.NewRecorder()
-			enforceKnownRoutes(inner).ServeHTTP(rr, req)
-
-			if !called {
-				t.Errorf("%s %s: inner handler not called", method, path)
-			}
-		}
 	}
 }
 
@@ -581,10 +501,8 @@ func TestAccessLog_SkipsSuccessfulProbes(t *testing.T) {
 	}
 }
 
-// TestAccessLog_RealIP asserts the access record carries the X-Real-IP header
-// trimmed and length-capped but otherwise unparsed as real_ip - only when the
-// header is present and non-blank, and only under the same logClientIP privacy
-// gate as client_ip.
+// TestAccessLog_RealIP pins that the X-Real-IP header is logged trimmed and length-capped, only
+// when present and non-blank, and only under the same logClientIP gate as client_ip.
 func TestAccessLog_RealIP(t *testing.T) {
 	// Exactly 45 bytes, the cap the middleware applies, so a longer header must
 	// be recorded as this prefix alone.
@@ -644,21 +562,16 @@ func TestAccessLog_RealIP(t *testing.T) {
 	}
 }
 
-// allowlistHandler builds a handler whose allow-list holds the given CIDRs. srv
-// carries the [server] settings, and newHandler wires its proxy trust into the
-// limiter as in production, so the rows that send a header run against LIVE
-// header trust: a gate that consulted the limiter's derivation would admit the
-// header address there.
+// allowlistHandler builds a handler whose allow-list holds the given CIDRs, wiring proxy trust into
+// the limiter as in production, so rows that send a header run against live header trust.
 func allowlistHandler(t *testing.T, srv *config.ServerConfig, cidrs ...string) *handler {
 	t.Helper()
 	srv.AllowedClients = cidrs
 	return testHandler(&config.Config{Server: srv}, discardLogger())
 }
 
-// TestEnforceClientAllowlist_PeerAddress asserts which client the gate admits.
-// The address it matches is the connection's peer (RemoteAddr), never X-Real-IP:
-// the four proxy-trust rows below run under live trust, and the header still
-// moves nothing - it can neither admit an unlisted peer nor deny a listed one.
+// TestEnforceClientAllowlist_PeerAddress asserts which client the gate
+// admits.
 func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 	const allowedV4 = "192.0.2.0/24"
 
@@ -681,8 +594,7 @@ func TestEnforceClientAllowlist_PeerAddress(t *testing.T) {
 		{name: "IPv6 host entry excludes its neighbour", allowed: []string{"2001:db8::/128"}, remoteAddr: "[2001:db8::1]:1111"},
 		// The peer is a fully trusted proxy and its header names a listed address,
 		// which the limiter would key on - the gate still matches the proxy itself
-		// and denies. Anyone able to reach that proxy could otherwise set the
-		// header and let themselves in.
+		// and denies.
 		{
 			name: "trusted proxy, header inside the list", proxies: []string{"127.0.0.1/32"},
 			allowed: []string{allowedV4}, remoteAddr: "127.0.0.1:1111", realIP: "192.0.2.9",

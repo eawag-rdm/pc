@@ -21,15 +21,6 @@ import (
 
 // pdfLimits bounds PDF text extraction. Like config.Limits it fails closed:
 // non-positive limits mean nothing is extracted.
-//
-// MaxFileBytes and MaxPages are ADMISSION gates, not truncation points: a
-// document over either is skipped whole, with an acknowledgement, so a
-// report never mixes "fully scanned" with "scanned as far as we got". Both
-// are checked before any page is touched (the page count costs ~1% of an
-// extraction), which is what keeps a long document cheap to reject.
-// MaxTextBytes does truncate - it guards dense-text amplification within an
-// already-admitted document - and Timeout is the backstop against
-// pathological files (kept internal so results stay deterministic).
 type pdfLimits struct {
 	MaxFileBytes int64
 	MaxPages     int
@@ -42,17 +33,11 @@ type pdfLimits struct {
 const defaultPDFTimeout = 30 * time.Second
 
 // MaxArchivePDFTime bounds cumulative PDF extraction wall-time per archive
-// iterator: without it a crafted archive of many pathological members
-// amplifies the per-member timeout to hours inside one check item. Constant,
-// not config, same determinism stance as defaultPDFTimeout. Covers ~6000
-// median-cost or ~50 heavy legitimate PDFs per archive (benchmarked).
+// iterator: without it a crafted archive of many pathological members amplifies
+// the per-member timeout to hours inside one check item.
 const MaxArchivePDFTime = 4 * defaultPDFTimeout
 
-// pdfWorkerGrace is the slack the parent gives a worker on both ends of a job:
-// past the job's own timeout before it is killed (the worker ends an
-// overrunning document itself, so this is the backstop for one wedged inside
-// wasm), and past a cancellation before an answer already on its way is given
-// up on. Routine cancellation is common, and its cost must not be a process.
+// pdfWorkerGrace is the slack the parent gives a worker on both ends of a job.
 const pdfWorkerGrace = time.Second
 
 // pdfHelloTimeout bounds the wait for a new worker's greeting. Generous
@@ -62,8 +47,7 @@ const pdfHelloTimeout = 30 * time.Second
 
 // pdfWorkerIdleTimeout retires a worker unused for this long, and
 // pdfIdleSweepEvery is how often that is checked - so a worker outlives its
-// last job by between one and two of these. A scan that is over must not leave
-// four wasm runtimes resident for the life of a server.
+// last job by between one and two of these.
 const (
 	pdfWorkerIdleTimeout = 60 * time.Second
 	pdfIdleSweepEvery    = 60 * time.Second
@@ -71,8 +55,7 @@ const (
 
 // pdfSpawnBackoff is the first window in which a pool that could not start a
 // worker refuses to try again, doubling per consecutive failure up to
-// pdfSpawnBackoffMax. It suppresses STARTING processes, never extraction: the
-// workers a pool already has keep serving throughout.
+// pdfSpawnBackoffMax.
 const (
 	pdfSpawnBackoff    = 60 * time.Second
 	pdfSpawnBackoffMax = time.Hour
@@ -90,18 +73,14 @@ const (
 // worker, so a chatty child cannot grow the parent's heap.
 const pdfWorkerLogBytes = 8 << 10
 
-// pdfMagic / pdfMagicWindow: PDFium accepts the "%PDF" magic at any offset
-// up to 1024, so 1028 bytes is the exact window - verified against the
-// engine at both boundaries (offset 1024 parses, 1025 does not). Shared so
-// the file-level and member-level sniffs cannot drift apart.
+// pdfMagic / pdfMagicWindow: PDFium accepts the "%PDF" magic at any offset up
+// to 1024, so 1028 bytes is the exact window - verified against the engine at
+// both boundaries (offset 1024 parses, 1025 does not).
 var pdfMagic = []byte("%PDF")
 
 const pdfMagicWindow = 1028
 
 // pdfWasmMemoryLimitPages caps each sandbox instance at 1 GiB (64 KiB pages).
-// Document bytes are copied into wasm memory, so the input gate below keeps
-// admissible documents at half this ceiling, leaving the other half for
-// pdfium's working set.
 const pdfWasmMemoryLimitPages = 16384
 
 // maxPDFInputBytes rejects documents that cannot fit the wasm sandbox
@@ -121,17 +100,11 @@ var (
 	// extracted: a page cap that truncated would report a long document as
 	// scanned when most of it never was.
 	errPDFTooManyPages = errors.New("pdf has too many pages")
-	// errPDFRuntime marks an engine that could not serve the document: a pool
-	// that failed to initialize, a worker that could not be started, greeted or
-	// sent the whole job, or that answered with something unreadable, or a pool
-	// already shut down. Without a distinct sentinel each of those would report
-	// a bogus parse error instead of the one real cause, which repeated failures
-	// make every file's cause.
+	// errPDFRuntime marks an engine that could not serve the document.
 	errPDFRuntime = errors.New("pdf engine unavailable")
 	// errPDFWorkerCrashed marks a worker that died after the whole job was
 	// written to it - a small job landing in the pipe buffer counts - and, time
-	// permitting, another worker that did the same on the retry. The document
-	// most likely caused it, so, like a timeout, it is a verdict on the document.
+	// permitting, another worker that did the same on the retry.
 	errPDFWorkerCrashed = errors.New("pdf worker crashed")
 )
 
@@ -144,14 +117,7 @@ var errPDFCancelled = fmt.Errorf("%w: pdf extraction abandoned", context.Cancele
 var errPDFPoolClosed = errors.New("pdf worker pool is closed")
 
 // pdfInitCooldown is the delay before a failed runtime init is retried; it
-// doubles per consecutive failure up to pdfInitCooldownMax. A failure is
-// memoized for that window so every later PDF gets the same error (skip ack)
-// instead of a per-file init retry storm, while a transient cause (resource
-// pressure) no longer disables PDF scanning until the process restarts.
-// The one init failure this layer still sees is os.Executable failing - the
-// processes start lazily, under the pool's own spawn backoff, which is the live
-// retry policy - so it is kept as cheap insurance, not as the busy path.
-// A var so tests can shrink it.
+// doubles per consecutive failure up to pdfInitCooldownMax.
 var pdfInitCooldown = 60 * time.Second
 
 const pdfInitCooldownMax = time.Hour
@@ -192,7 +158,7 @@ func pdfPoolSlow() (*pdfWorkerPool, error) {
 	}
 
 	pool, err := initFn()
-	// Stamped AFTER the attempt: a slow init must not burn its own cooldown
+	// Stamped after the attempt: a slow init must not burn its own cooldown
 	// (a failure taking longer than the window would be retried immediately).
 	pdfRuntime.lastAttempt = time.Now()
 	if err == nil && pool == nil {
@@ -220,12 +186,8 @@ func defaultInit() (*pdfWorkerPool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pdf worker binary: %w", err)
 	}
-	// Small fixed pool, NOT one worker per check worker: check workers block on
+	// Small fixed pool, not one worker per check worker: check workers block on
 	// acquisition as backpressure, and each live worker costs a wasm runtime.
-	// This size is a ONE-SHOT SNAPSHOT taken at the first PDF and kept for the
-	// process lifetime, where the check pools re-read the budget per pass -
-	// sound only because the budget is set once at startup and never moves
-	// afterwards.
 	return newPDFWorkerPool(exe, min(4, runtime.GOMAXPROCS(0)), defaultPDFPoolTimings()), nil
 }
 
@@ -250,12 +212,7 @@ func defaultPDFPoolTimings() pdfPoolTimings {
 	}
 }
 
-// pdfWorkerPool hands out extraction subprocesses. Two channels, not one: idle
-// holds started workers, spawn holds the permits for those not started yet, and
-// a job needs one or the other - which caps live workers, and concurrent
-// extractions, at the pool size. Workers start lazily, so a run without PDFs
-// starts none, and an idle worker is always preferred over a permit, so a
-// sequential scan reuses one process instead of starting the whole pool.
+// pdfWorkerPool hands out extraction subprocesses.
 type pdfWorkerPool struct {
 	exe     string
 	size    int
@@ -293,9 +250,7 @@ func newPDFWorkerPool(exe string, size int, timings pdfPoolTimings) *pdfWorkerPo
 }
 
 // acquire blocks until a worker is free, the pool may start one, or the caller
-// gives up. The wait is backpressure, not extraction time - a queue must not
-// surface as a spurious "timed out" ack - but a caller that has given up, and
-// one whose pool has shut down, must stop queueing.
+// gives up.
 func (p *pdfWorkerPool) acquire(ctx context.Context, logger *model.Logger) (*pdfWorker, error) {
 	for {
 		if p.isClosed() {
@@ -339,9 +294,7 @@ func (p *pdfWorkerPool) acquire(ctx context.Context, logger *model.Logger) (*pdf
 
 // startWorker starts one worker under the pool's spawn policy: no attempt
 // inside the backoff window, none at all after Close, and a failure recorded
-// before the permit goes back, so the next holder is refused with it. The
-// caller's context bounds the start itself, so a scan that ends does not wait
-// out a handshake.
+// before the permit goes back, so the next holder is refused with it.
 func (p *pdfWorkerPool) startWorker(ctx context.Context, logger *model.Logger) (*pdfWorker, error) {
 	p.mu.Lock()
 	switch {
@@ -364,8 +317,7 @@ func (p *pdfWorkerPool) startWorker(ctx context.Context, logger *model.Logger) (
 	case ctx.Err() == nil:
 		// Doubling per consecutive failure: a machine that cannot start a
 		// worker at all must not be asked once per PDF, and one that recovers
-		// must not stay locked out for an hour. A start the CALLER ended says
-		// nothing about the machine, so it is counted against neither.
+		// must not stay locked out for an hour.
 		p.spawnErr = err
 		p.spawnCooldown = min(max(2*p.spawnCooldown, p.timings.spawnBackoff), pdfSpawnBackoffMax)
 		p.noSpawnBefore = time.Now().Add(p.spawnCooldown)
@@ -395,9 +347,8 @@ func (p *pdfWorkerPool) warm() {
 }
 
 // release hands a worker back for the next job and starts its idle clock. The
-// lock is held across the handover so a worker cannot land in a pool that
-// Close has already drained; the send itself never blocks, because live workers
-// and outstanding permits together never exceed the pool size.
+// lock is held across the handover so a worker cannot land in a pool Close
+// already drained.
 func (p *pdfWorkerPool) release(w *pdfWorker) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -419,8 +370,7 @@ func (p *pdfWorkerPool) retire(w *pdfWorker) {
 
 // discard retires a worker that FAILED and says so once, with its exit status
 // and the tail of its stderr: otherwise a wasm compile failure, an OOM kill or
-// a race report inside the child would leave no trace anywhere. It says so to
-// logger, the diagnostics of the run whose job the worker was on.
+// a race report inside the child would leave no trace anywhere.
 func (p *pdfWorkerPool) discard(w *pdfWorker, cause string, logger *model.Logger) {
 	w.kill()
 	logger.Warning("PDF worker %s%s", cause, w.epitaph())
@@ -473,11 +423,7 @@ func (p *pdfWorkerPool) janitor() {
 }
 
 // sweepIdle retires every idle worker that is stale and puts the rest back.
-// Workers out on a job are not here to be touched. Sorting them is all the lock
-// covers: a SIGKILL and the wait for the corpse must not stand between the jobs
-// contending for this pool, and the permits the retirements hand back fit
-// whatever the pool does meanwhile - live workers and outstanding permits
-// together never exceed its size.
+// Workers out on a job are not here to be touched.
 func (p *pdfWorkerPool) sweepIdle(now time.Time) {
 	p.mu.Lock()
 	if p.closed {
@@ -509,11 +455,7 @@ drain:
 	}
 }
 
-// Close stops the janitor and kills every idle worker. It is the graceful
-// shutdown path, to be called once the last analysis has drained: a worker
-// still on a job is left alone and dies with the parent. The pool is never
-// reopened - later jobs are refused with an engine error rather than quietly
-// starting processes the shutdown just ended.
+// Close stops the janitor and kills every idle worker.
 func (p *pdfWorkerPool) Close() {
 	p.closeOnce.Do(func() { close(p.done) })
 	p.mu.Lock()
@@ -530,9 +472,7 @@ func (p *pdfWorkerPool) Close() {
 }
 
 // ClosePDFWorkers shuts the PDF worker pool down if one was ever started, for a
-// server draining before exit. It is one-way: the pool is not rebuilt, so any
-// PDF reaching the checks afterwards is acknowledged as an unavailable engine.
-// A one-shot CLI needs none of this - its workers die with it.
+// server draining before exit.
 func ClosePDFWorkers() {
 	pdfRuntime.mu.Lock()
 	pool := pdfRuntime.pool
@@ -561,8 +501,7 @@ type pdfWorker struct {
 func spawnPDFWorker(ctx context.Context, logger *model.Logger, exe string, helloTimeout time.Duration) (*pdfWorker, error) {
 	// A binary that never installed the sentinel would re-run its own program
 	// instead of extracting, and one already running as a worker would fork a
-	// tree of them. Both are the same mistake seen from two sides, and both are
-	// read from what the handover recorded rather than re-derived from argv.
+	// tree of them.
 	if !pdfWorkerSentinelInstalled.Load() {
 		return nil, errors.New("this binary does not dispatch the pdf worker sentinel")
 	}
@@ -638,10 +577,7 @@ func spawnPDFWorker(ctx context.Context, logger *model.Logger, exe string, hello
 // bury the scan's own output.
 var pdfCacheNoteOnce sync.Once
 
-// waitHello blocks until the worker reports a runtime it can extract with. A
-// worker is not usable before it: dispatching to a process still compiling
-// would spend the job's own timeout on the compile. A startup note goes to
-// logger.
+// waitHello blocks until the worker reports a runtime it can extract with.
 func (w *pdfWorker) waitHello(timeout time.Duration, logger *model.Logger) error {
 	if err := w.res.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		return fmt.Errorf("pdf worker handshake: %v", err)
@@ -749,17 +685,8 @@ func totalPageBytes(pages [][]byte) int64 {
 	return n
 }
 
-// readPDF extracts the text of each page, one entry per page in document
-// order; callers scan the pages joined into one body. Pages beyond limits.MaxPages and text beyond
-// limits.MaxTextBytes truncate (partial content is still returned for
-// scanning); the timeout aborts with errPDFTimeout and no content. Unreadable
-// single pages are skipped, the rest of the document still scans.
-//
-// ctx is the second bound: a caller that cancelled or ran out of deadline
-// aborts the scan at the next checkpoint, with no content and ctx.Err(). With
-// both bounds tripped the cancellation is what is reported - a scan nobody
-// waits for must not be filed as a document that timed out. ctx must be
-// non-nil. A worker that fails on the way is reported to logger.
+// readPDF extracts the text of each page, one entry per page in document order;
+// callers scan the pages joined into one body.
 func readPDF(ctx context.Context, logger *model.Logger, data []byte, limits pdfLimits) (pages [][]byte, truncated bool, err error) {
 	pages, truncated, _, err = readPDFTimed(ctx, logger, data, limits)
 	return pages, truncated, err
@@ -773,19 +700,7 @@ type pdfExchange struct {
 }
 
 // readPDFTimed additionally reports how long extraction itself took, EXCLUDING
-// the pool wait. Callers that meter cumulative PDF time (the archive iterator)
-// must charge only this: queue time belongs to whichever archive held the
-// worker, and charging it would let one package's PDFs consume another's
-// budget - on a shared server, another tenant's. The exception is a retry after
-// a crash, charged whole, getting a worker included: at most what was left of
-// the document's timeout plus the grace, so a crashing document costs its
-// archive at most what a timing-out one does.
-//
-// It is two measurements, deliberately: the worker's own extraction time when
-// the worker answered (whatever it answered), and the parent's wall-clock
-// whenever it did not (timeout, crash) and for a retry - a killed or abandoned
-// job has no self-reported time, and reporting zero would make a wedged
-// document look free to the budget that exists to bound it.
+// the pool wait.
 func readPDFTimed(ctx context.Context, logger *model.Logger, data []byte, limits pdfLimits) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
 	if limits.MaxPages <= 0 || limits.MaxTextBytes <= 0 || limits.MaxFileBytes <= 0 {
 		return nil, false, 0, fmt.Errorf("pdf limits must be positive")
@@ -814,8 +729,7 @@ func readPDFTimed(ctx context.Context, logger *model.Logger, data []byte, limits
 	pages, truncated, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, timeout, time.Time{})
 	// One dead worker proves less than two: the document gets one more on
 	// another worker, within what is left of its timeout after the first
-	// attempt. A retry with less than the grace left is not worth another
-	// worker: it would most likely time out.
+	// attempt.
 	if errors.Is(err, errPDFWorkerCrashed) {
 		if remaining := timeout - extractTime; remaining > pool.timings.grace {
 			retryStart := time.Now()
@@ -835,10 +749,7 @@ func readPDFTimed(ctx context.Context, logger *model.Logger, data []byte, limits
 }
 
 // readPDFOnce is one attempt on one worker, with timeout the document's
-// timeout, or for a retry what is left of it. It runs from since when that is
-// set, so the wait for the worker is paid out of it, and an attempt that cannot
-// get one with the grace still left ends in context.DeadlineExceeded while ctx
-// is live.
+// timeout, or for a retry what is left of it.
 func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, data []byte, limits pdfLimits, timeout time.Duration, since time.Time) (pages [][]byte, truncated bool, extractTime time.Duration, err error) {
 	acquireCtx, cancel := ctx, func() {}
 	if !since.IsZero() {
@@ -883,10 +794,7 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 	}
 	// The exchange runs on its own goroutine so a wedged worker cannot pin the
 	// caller: a job too big for the pipe buffer blocks until the worker reads
-	// it, and the answer blocks until it replies. Killing the worker ends both.
-	// A worker that could not take the whole job was broken before the document
-	// reached it; one that took it and hung up most likely died of it. Any
-	// other unreadable answer came from a live worker, so the engine is broken.
+	// it, and the answer blocks until it replies.
 	done := make(chan pdfExchange, 1)
 	go func() {
 		if werr := w.writeJob(job); werr != nil {
@@ -905,10 +813,8 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 		done <- pdfExchange{res: res}
 	}()
 	// From the job write, not from acquisition: the worker greeted the parent
-	// before it was handed out, so nothing but the extraction and the document's
-	// own trip through the pipe is inside this. The grace covers that trip - a
-	// second per 64 MiB, which no configured gate comes near - so a large
-	// document cannot be read as a worker that stopped answering.
+	// before it was handed out, so nothing but the extraction and the
+	// document's own trip through the pipe is inside this.
 	timer := time.NewTimer(timeout + pool.timings.grace + time.Duration(len(data))*time.Second/(64<<20))
 	defer timer.Stop()
 

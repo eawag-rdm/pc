@@ -13,12 +13,8 @@ import (
 )
 
 // validateServerSettings fails fast at boot if a [server] value is invalid, so
-// a bad TOML setting is caught before the server starts rather than surfacing as
-// a runtime failure (or a silent mis-binding). It validates the listen
-// address plus every other [server] setting except the two CIDR lists:
-// allowedClients and trustedProxies are validated by the parsePrefixList calls
-// of newHandler, which turn them into the prefixes the gate and the
-// limiter match against.
+// a bad TOML setting is caught before the server starts rather than surfacing
+// as a runtime failure (or a silent mis-binding).
 func validateServerSettings(pcConfig *config.Config) error {
 	if pcConfig.Server == nil {
 		return fmt.Errorf("server configuration is missing")
@@ -85,9 +81,7 @@ func validateServerSettings(pcConfig *config.Config) error {
 	}
 
 	// SMTP admin alerts: validate only when ENABLED (host set). An empty host
-	// disables alerts, so from/to are not required and are not checked. When the
-	// host IS set, the relay must be fully usable so a fault always reaches the
-	// admins rather than silently failing at send time.
+	// disables alerts, so from/to are not required and are not checked.
 	if s.SMTP != nil && strings.TrimSpace(s.SMTP.Host) != "" {
 		if s.SMTP.Port < 1 || s.SMTP.Port > 65535 {
 			return fmt.Errorf("server smtp port must be between 1 and 65535, got %d", s.SMTP.Port)
@@ -108,18 +102,8 @@ func validateServerSettings(pcConfig *config.Config) error {
 	return nil
 }
 
-// parsePrefixList turns one [server] CIDR list into prefixes: allowedClients for
-// the allow-list gate, trustedProxies for the limiter's proxy trust. Both are
-// matched against the connection's peer address; only the limiter's own
-// rate-limit key derivation is header-aware. key names the offending list in
-// every error. The grammar is CIDR-only and every entry must parse: a bad entry is an
-// error (and so a boot failure), never a dropped entry. Dropping one would
-// silently change who can reach /analyze - locking out the client it was meant
-// to admit, or, if it was the only entry, everyone - or silently withdraw a
-// proxy's trust, collapsing every client behind it into one rate-limit bucket.
-// An empty list yields no prefixes, and the two read that state oppositely: no
-// allowedClients admits every client (the gate is off), no trustedProxies trusts
-// no peer (every X-Real-IP is ignored).
+// parsePrefixList turns one [server] CIDR list into prefixes: allowedClients
+// for the allow-list gate, trustedProxies for the limiter's proxy trust.
 func parsePrefixList(key string, cidrs []string) ([]netip.Prefix, error) {
 	prefixes := make([]netip.Prefix, 0, len(cidrs))
 	for _, cidr := range cidrs {
@@ -153,15 +137,7 @@ func parsePrefixList(key string, cidrs []string) ([]netip.Prefix, error) {
 }
 
 // scrubConfigToken blanks the CkanCollector token in the server's loaded PC
-// config. The TOML token exists for the CLI only: the server authenticates
-// every upstream CKAN call with the request's Bearer token (or anonymously
-// when none is sent) and must NEVER fall back to the operator token. The
-// analyze path passes the request's token to every CKAN call and the
-// readiness probe is deliberately tokenless; blanking the value at boot makes
-// the guarantee structural - no present or future server code path can send
-// a token that is no longer in memory. Called by New after the
-// boot's CKANConfig.Validate (which only requires the key to be present; ""
-// stays valid).
+// config.
 func scrubConfigToken(pcConfig *config.Config) {
 	if pcConfig.CKAN != nil {
 		pcConfig.CKAN.Token = ""

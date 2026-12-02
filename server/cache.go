@@ -10,44 +10,9 @@ import (
 	"time"
 )
 
-// resultCache is the per-package on-disk cache of successful analyze response
-// bodies (spec: buffer repeat requests for unchanged packages). Freshness is
-// decided against the CKAN package's metadata_modified timestamp as either
-// endpoint reports it (package_show at put, the package_search probe or
-// package_show at get) - CKAN bumps it on every dataset or resource change, so
-// no extra CKAN (activity log) call is needed.
-//
-// Layout: the cache owns the "entries" subdirectory of the configured dir and
-// nothing else - one file per package,
-// <dir>/entries/<package_id>.<timestamp-token>.json, holding the response body
-// verbatim. The freshness key is the FILENAME: a request names the only file
-// that may answer it, so a hit is one read and a miss a failed open, with no
-// parsing of a body that runs to megabytes. has() holds only the package id and
-// can name no file, so it lists the entries directory instead - bounded by
-// maxEntries. The file's mtime is the TTL clock, stat'ed only where a TTL is
-// set.
-// The configured dir itself stays the operator's (it is a mounted volume): the
-// server reserves the name "entries" inside it, everything else is never
-// touched. The package id is validated against the same grammar the analyze
-// endpoint enforces before it is ever used as a filename, so no traversal is
-// possible.
-//
-// Invalidation has exactly two levers: the entries subdirectory is removed and
-// recreated at startup (clearEntriesDir - a failure there aborts the boot),
-// and within a run an entry is fresh only while the live metadata_modified
-// still matches. A changed config or binary always means a restart, so the
-// wipe covers both - nothing cached can predate the running process.
-//
-// Invariant: one server process per resultCacheDir. A second instance would
-// wipe the first one's entries at its boot; this is a single-instance service.
-//
-// Writes happen only after a completed analysis and go through a same-dir
-// temp file + rename, so a crash can never leave a torn entry. Writes and the
-// reads around them are made in the handler's analysis gate, one at a time;
-// the freshness probe's reads (has, get) run outside it, beside each other and
-// beside that writer: an entry is replaced by a rename and removed by an
-// unlink, so a read finds a whole file or none - a miss, never a torn body.
-// The methods are nil-safe so a nil *resultCache simply disables caching.
+// resultCache is the on-disk cache of successful analyze bodies per package,
+// wiped at every start. It owns only <dir>/entries (one server per dir); writes
+// use temp file + rename, so reads see a whole file or none. Methods are nil-safe.
 type resultCache struct {
 	dir        string        // <resultCacheDir>/entries, owned wholesale by the cache
 	maxEntries int           // evict oldest (mtime) beyond this; <= 0 disables the bound
@@ -58,16 +23,10 @@ type resultCache struct {
 }
 
 // entriesDirName is the cache-owned subdirectory of the configured cache dir.
-// Keeping entries out of the dir root lets the startup wipe remove the whole
-// subtree instead of guessing from filenames which files are ours - operator
-// files in the mounted volume root are never at risk.
 const entriesDirName = "entries"
 
 // clearEntriesDir removes and recreates entriesDir, so a restart is a full
-// cache invalidation (config and binary changes both require one). A failure
-// must abort the boot: the server may not serve entries it cannot prove the
-// running process wrote. The name is reserved for the cache, but only a real
-// directory is ever deleted - anything else there is reported, not removed.
+// cache invalidation (config and binary changes both require one).
 func clearEntriesDir(entriesDir string) error {
 	// Lstat, not Stat: a symlink parked under the reserved name must neither be
 	// followed nor unlinked. A failing Lstat (not-exist, unreadable parent) falls
@@ -85,10 +44,8 @@ func clearEntriesDir(entriesDir string) error {
 	return nil
 }
 
-// newResultCache builds a cache under dir, clearing the entries of the
-// previous run first. An empty dir disables caching (returns nil, no error).
-// A clearing failure is returned rather than logged: the caller turns it into
-// a hard startup failure.
+// newResultCache builds a cache under dir, clearing the entries of the previous
+// run first. An empty dir disables caching (returns nil, no error).
 func newResultCache(dir string, maxEntries int, maxAge time.Duration) (*resultCache, error) {
 	if dir == "" {
 		return nil, nil
@@ -105,17 +62,8 @@ func newResultCache(dir string, maxEntries int, maxAge time.Duration) (*resultCa
 	}, nil
 }
 
-// entryPath maps a package id and the metadata_modified an analysis was made
-// at to their file in the entries subdir, or "" when the pair can name no file:
-// an id that is not safe as a filename, or a timestamp that parses as neither
-// CKAN spelling. The timestamp is canonicalized first (the probe and the
-// document spell one instant differently), so the name a request builds is the
-// name put wrote: comparing freshness is comparing filenames. A timestamp that
-// canonicalizes to nothing is therefore not cached at all - such a package
-// misses on every request, which costs a full analysis and nothing else. The
-// analyze endpoint validates the id against packageIDPattern before the cache is
-// touched; re-checking here is defence-in-depth (the grammar admits no '/', '.'
-// or path metacharacters).
+// entryPath maps a package id and metadata_modified to their file in the
+// entries subdir, or "" when the pair can name no file.
 func (c *resultCache) entryPath(packageID, metadataModified string) string {
 	if !packageIDPattern.MatchString(packageID) {
 		return ""
@@ -128,14 +76,8 @@ func (c *resultCache) entryPath(packageID, metadataModified string) string {
 }
 
 // normalizeModifiedTimestamp canonicalizes a CKAN metadata_modified string to
-// millisecond-precision UTC, so that the package_search (Solr: milliseconds and
-// a trailing Z) and package_show (Python isoformat: microseconds, no zone)
-// spellings of the same instant compare equal. Solr truncates the sub-second
-// part rather than rounding it, which is what the .000 verb below does too.
-// Input that parses as neither form reports ok=false and is refused: it names no
-// entry, so nothing is cached under it. Accepted: two changes to one package
-// within the same millisecond canonicalize equal and the first one's cached body
-// is served - the probe side carries no finer resolution to tell them apart.
+// millisecond-precision UTC, so package_search and package_show values compare
+// equal.
 func normalizeModifiedTimestamp(s string) (string, bool) {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
@@ -151,9 +93,7 @@ func normalizeModifiedTimestamp(s string) (string, bool) {
 
 // modifiedTimestampToken reduces a canonical timestamp to the token an entry
 // filename carries, keeping its alphanumeric bytes and dropping every other one
-// - that is what keeps the name path-safe, whatever it is handed. Only canonical
-// input reaches here, and that layout is fixed-width, so the mapping is
-// injective: two timestamps share a token only if they are the same instant.
+// - that is what keeps the name path-safe, whatever it is handed.
 func modifiedTimestampToken(canonical string) string {
 	token := make([]byte, 0, len(canonical))
 	for i := 0; i < len(canonical); i++ {
@@ -166,20 +106,12 @@ func modifiedTimestampToken(canonical string) string {
 }
 
 // isEntryFile reports whether a name in the entries dir is an entry of the
-// package whose filename prefix ("<id>.") is given. The prefix carries the
-// separator, so one package id is never the start of another's. Callers hoist
-// the prefix out of their loop and skip directories themselves.
+// package whose filename prefix ("<id>.") is given.
 func isEntryFile(name, prefix string) bool {
 	return strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".json")
 }
 
-// has reports whether a live entry exists for packageID, without reading one. It
-// gates the freshness probe, and a false positive - an entry the probe then
-// finds stale - costs nothing but that probe. The listing is unsorted: any match
-// answers, so ordering the names buys nothing. A read error on the entries dir -
-// permissions, say - deliberately reads as "no entry" and writes no log line:
-// probes are then skipped silently, while the same breakage still surfaces on
-// the write path as result_cache_write_failed.
+// has reports whether a live entry exists for packageID, without reading one.
 func (c *resultCache) has(packageID string) bool {
 	if c == nil {
 		return false
@@ -211,15 +143,7 @@ func (c *resultCache) has(packageID string) bool {
 }
 
 // get returns the cached body for packageID if the entry stored for exactly
-// this metadataModified exists and is within the TTL. The live value arrives in
-// whichever spelling its CKAN endpoint uses - the freshness probe's and the
-// fetched document's differ - and entryPath canonicalizes it, so freshness is
-// decided by the filename alone: a hit reads the body and parses none of it, a
-// miss finds no file to read. A metadataModified that is empty or that parses
-// as neither spelling names no entry and never hits: without the freshness
-// signal a stale result could be served indefinitely. The TTL is the one thing
-// a stat can decide, so it is the only thing that pays for one; without a TTL
-// the read alone tells a present entry from an absent one.
+// this metadataModified exists and is within the TTL.
 func (c *resultCache) get(packageID, metadataModified string) ([]byte, bool) {
 	if c == nil {
 		return nil, false
@@ -247,9 +171,7 @@ func (c *resultCache) get(packageID, metadataModified string) ([]byte, bool) {
 }
 
 // errUncacheableTimestamp reports a metadata_modified that names no entry file
-// - missing, or parsing as neither CKAN spelling. The analysis itself
-// succeeded, so callers match it to log the fact rather than to report a
-// failure.
+// - missing, or parsing as neither CKAN spelling.
 var errUncacheableTimestamp = errors.New("metadata_modified is not cacheable")
 
 // put stores body verbatim as the cached analysis for packageID and enforces
@@ -260,11 +182,7 @@ func (c *resultCache) put(packageID, metadataModified string, body []byte) error
 		return nil
 	}
 	// The id is checked here rather than left to entryPath so that the two
-	// reasons a path can come back empty stay apart: an id that cannot be a
-	// filename is a caller error worth reporting, while a metadata_modified that
-	// is missing or parses as neither spelling names no entry and comes back as
-	// errUncacheableTimestamp - the analysis succeeded, and the next request for
-	// that package runs again.
+	// reasons a path can come back empty stay apart.
 	if !packageIDPattern.MatchString(packageID) {
 		return fmt.Errorf("package id %q is not cacheable", packageID)
 	}
@@ -297,10 +215,7 @@ func (c *resultCache) put(packageID, metadataModified string, body []byte) error
 }
 
 // removeSupersededEntries deletes the package's other entry files - what it was
-// cached as before this metadata_modified. Since the timestamp is part of the
-// name, a new entry no longer overwrites the old one; without this the
-// directory would keep a file per version of every package. Best-effort: a
-// leftover only wastes space, and prune() still bounds the directory.
+// cached as before this metadata_modified.
 func (c *resultCache) removeSupersededEntries(packageID, keep string) {
 	dirEntries, err := os.ReadDir(c.dir)
 	if err != nil {

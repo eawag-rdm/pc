@@ -1,13 +1,4 @@
 // Package report is the one model of a run's result that every output reads.
-// Build turns the engine's messages into it: each file, archive member, the
-// repository and each metadata entity once, with its own findings and skips,
-// in a fixed order, with the counts defined once.
-//
-// The model is data only: no JSON tags, no terminal escaping. No naming field
-// (Name, Path, Archive) holds an absolute path: a file is named by its path
-// relative to the scanned folder (local), its resource name (CKAN) or its path
-// inside the archive (members). Message, reason and notice texts are carried
-// as the checks wrote them.
 package report
 
 import (
@@ -51,10 +42,7 @@ type Block struct {
 	Skipped  []Skip
 }
 
-// Finding is one failed check. Rules names the rules it matched; it is the
-// report's own copy, shared by all findings of the same rules, and must not
-// be written to. Priority is the most urgent of those rules' priorities;
-// model.DefaultPriority without a rule, checks.MetadataPriority for metadata.
+// Finding is one failed check.
 type Finding struct {
 	Check, Message string
 	Rules          []string
@@ -116,12 +104,7 @@ type Notice struct {
 	Name, Path, Archive string
 }
 
-// Summary holds the counts every output shows. Files counts the collected
-// files without directories; FilesWithFindings and FilesSkipped count
-// top-level files, a member counting for its archive, never a directory.
-// FileFindings counts the findings of every subject, directories included.
-// ByPriority counts all findings per priority, every level most urgent first;
-// it adds up to FileFindings + RepositoryFindings + MetadataFindings.
+// Summary holds the counts every output shows.
 type Summary struct {
 	Files, FilesWithFindings, FileFindings, RepositoryFindings, MetadataFindings, FilesSkipped int
 
@@ -137,10 +120,7 @@ type key struct {
 }
 
 // place is where a file sorts: by its top-level path (the archive's for a
-// member), case-insensitive first, then exact; then by the absolute path, so
-// two CKAN resources of one name keep a fixed order and each archive's members
-// stay with it; then the archive itself before its members, the members by
-// their path the same way.
+// member), case-insensitive first, then exact.
 type place struct {
 	topFold, top, abs string
 	inArchive         bool
@@ -221,8 +201,8 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 		default:
 			ent, ok := m.Source.(*checks.MetaEntity)
 			if !ok {
-				// model.Repository, or a source no check produces today: as
-				// in the old JSON, it is the repository's.
+				// model.Repository, or a source no check produces today: it is
+				// the repository's.
 				r.Repository.Findings = append(r.Repository.Findings, b.finding(m))
 				continue
 			}
@@ -336,7 +316,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 	return r
 }
 
-// checkName is m's check, "Unknown" when it has none (as the old JSON names it).
+// checkName is m's check, "Unknown" when it has none.
 func checkName(m *model.Message) string {
 	if m.TestName == "" {
 		return "Unknown"
@@ -345,9 +325,7 @@ func checkName(m *model.Message) string {
 }
 
 // finding is m as a Finding. Its Rules is a copy: the message's slice belongs
-// to the compiled plan, which the server reuses across analyses. Each
-// distinct slice is copied, and its priority worked out, once, so the
-// findings of one rule share the copy.
+// to the compiled plan, which the server reuses across analyses.
 func (b *builder) finding(m *model.Message) Finding {
 	f := Finding{Check: checkName(m), Message: m.Content, Priority: model.DefaultPriority}
 	if len(m.Rules) > 0 {
@@ -421,10 +399,7 @@ func (b *builder) locate(f model.File) (p place, name, rel, arch string) {
 	return p, relative(path.Base(f.RelPath)), relative(f.RelPath), a.rel
 }
 
-// relative is name as a naming field holds it. A relative path or name is
-// untrusted text (a CKAN resource name, an archive member path) and can be
-// absolute; that would expose where a file lives, so it is cut to its base
-// name.
+// relative is name as a naming field holds it.
 func relative(name string) string {
 	if !path.IsAbs(name) {
 		return name

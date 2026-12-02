@@ -51,13 +51,7 @@ func hasFileNameSpecialChars(file model.File) []model.Message {
 }
 
 // isFileNameTooLong measures the last path component of file.Name, cut at the
-// last separator of either kind: at archive-file-list scope the name is the
-// whole member path, and a member buried deep in an archive does not have a
-// long name. A local file's name is that component already; a CKAN resource
-// name is whatever the depositor typed and is measured the same way. The
-// character checks deliberately read every component instead - an invalid
-// character is invalid wherever in the path it sits. A folder member's own
-// name is measured (folderName).
+// last separator of either kind.
 func isFileNameTooLong(file model.File, maxLength int) []model.Message {
 	name := folderName(file.Name)
 	if len(name[strings.LastIndexAny(name, "/\\")+1:]) > maxLength {
@@ -82,7 +76,7 @@ const defaultMaxFileNameLength = 64
 
 // bindFileNameTooLong binds the name-length rule: its limit, type-checked here
 // and closed over, so a scan compares and does nothing else. A rule carries the
-// limit as its ONE parameter set; a rule without one takes the default.
+// limit as its one parameter set; a rule without one takes the default.
 func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, error) {
 	sets, err := ruleSets(spec, "maxLength")
 	if err != nil {
@@ -108,10 +102,7 @@ func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundR
 			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
 				return isFileNameTooLong(file, maxLength)
 			},
-			// Two rules with the same limit are one scan. The loader's
-			// sibling-params refusal compares params as written, so a rule
-			// without params and one with an explicit maxLength = 64 at the
-			// same scope both load and merge here.
+			// Two rules with the same limit are one scan.
 			key: unitKeyOf(maxLength),
 		}},
 	}, nil
@@ -123,12 +114,7 @@ func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundR
 const streamChunkSize = 1024 * 1024
 
 // streamChunks reads a file too large to hold in one piece and hands each chunk
-// to scan together with its lowercase copy. Chunks overlap by 2KB so a keyword
-// spanning a boundary is still found. The file is read ONCE however many rules
-// scan it, and no further than size, the size the content-scan gate passed: a
-// file that grows while it is read is scanned as it was. ctx is observed
-// between chunks: a fired ctx stops the read and the chunks scanned so far
-// stand.
+// to scan together with its lowercase copy.
 func streamChunks(ctx context.Context, filePath string, size int64, scan func(chunk, lowered []byte)) error {
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -157,7 +143,6 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 			break
 		}
 
-		// Combine overlap with new data
 		combined = append(append(combined[:0], overlap...), buffer[:n]...)
 		lowerScratch = lowerInto(lowerScratch, combined)
 		scan(combined, lowerScratch)
@@ -183,11 +168,7 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 
 // lowerInto lowercases src into dst's backing array (reused across chunks,
 // grown by append only when the output outgrows it) and returns the result,
-// byte-identical to bytes.ToLower: ASCII runs are bulk-copied and lowered
-// byte-wise; non-ASCII runes are mapped through unicode.ToLower, and each
-// invalid UTF-8 byte becomes one U+FFFD (so the output can be longer than the
-// input). The caller must not retain the result past the next call, and dst
-// and src must not share a backing array.
+// byte-identical to bytes.ToLower.
 func lowerInto(dst, src []byte) []byte {
 	dst = dst[:0]
 	for i := 0; i < len(src); {
@@ -241,9 +222,7 @@ func hasNoWhiteSpace(file model.File) []model.Message {
 }
 
 // isTextFile reports whether a file is text, by the one rule top-level files
-// and archive members share (parsers.IsText): its name (a CKAN FileStore path
-// has no extension, only the name does), else its first 8 KB, read from
-// filePath only when the name does not decide.
+// and archive members share (parsers.IsText).
 func isTextFile(filePath, name string) (bool, error) {
 	return parsers.IsText(name, func() ([]byte, error) {
 		file, err := os.Open(filePath)
@@ -261,9 +240,7 @@ func isTextFile(filePath, name string) (bool, error) {
 }
 
 // keywordSet is one bound keyword parameter set: the matcher built at load and
-// the info string every finding of the set is reported with. Keyword lists are
-// never merged into one automaton - each match must stay attributable to its
-// own info string - so there is one matcher per set, not per rule.
+// the info string every finding of the set is reported with.
 type keywordSet struct {
 	matcher *fastMatcher
 	info    string
@@ -312,13 +289,8 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 }
 
 // scanKeywords matches one bound set against every body entry and reports one
-// finding per entry, naming every keyword found in it. ctx is observed per
-// body entry - never inside the byte scan - and a fired ctx returns the
-// findings collected so far.
-//
-// The findings carry NO Source: boxing a File into one costs an allocation, so
-// the caller stamps it through sourceAll and the acquisition pays for one box
-// however many units report on it.
+// finding per entry, naming every keyword found in it. ctx is observed per body
+// entry - never inside the byte scan.
 func scanKeywords(ctx context.Context, set keywordSet, body, lowered [][]byte) []model.Message {
 	var messages []model.Message
 	for idx, entry := range body {
@@ -342,9 +314,7 @@ func (set keywordSet) finding(matches []string) model.Message {
 }
 
 // sourceAll stamps the file one acquisition scanned onto its findings, boxing
-// it at most once per acquisition however many rules reported: src carries the
-// box across the calls of one acquisition, and is boxed on the first finding
-// rather than eagerly, so a clean file allocates nothing.
+// it at most once per acquisition however many rules reported.
 func sourceAll(src *model.Source, file model.File, found []model.Message) []model.Message {
 	if len(found) == 0 {
 		return found
@@ -385,11 +355,7 @@ func runKeywords(ctx context.Context, file model.File, scope Scope, batch *Batch
 	return keywordsInFile(ctx, file, batch, rules)
 }
 
-// fileReadSkip is unreadableSkip at file scope. An archive of a format the
-// archive pass handles is silent, as at the oversize gate: that pass reads the
-// same file and owns the acknowledgement. A keyword rule scoped to file only
-// therefore leaves an unreadable archive unacknowledged - accepted. One of a
-// format that pass does not handle (a bare .gz) is acknowledged here.
+// fileReadSkip is unreadableSkip at file scope.
 func fileReadSkip(file model.File, err error) []model.Message {
 	if file.IsArchive && parsers.IsSupportedArchive(file.Name) {
 		return nil
@@ -412,18 +378,15 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 
 	// The run's secrets scan, when it shares this walk, stages every member the
 	// walk yields; nil otherwise.
-	staging := batch.run.beginArchive(batch, file)
+	staging := batch.run.stageArchive(batch, file)
 
 	// Whether the per-rule member gates still have to run is a property of what
 	// the walk was given (batch.admit), which Compile decided over the whole
 	// plan - never of how many rules this archive happened to match.
 	perRule := batch.perRule
-	// The entry's rules folded into ONE pass over deduplicated units: a member
+	// The entry's rules folded into one pass over deduplicated units: a member
 	// two rules of one check both admit is scanned once and reported once,
-	// naming both. The gates are skipped only where the entry's single rule
-	// handed the walk its own filter (memberAdmission), and that rule
-	// contributes to every member, so its mask is resolved here for the whole
-	// archive.
+	// naming both.
 	merged := batch.merged
 	var active uint64
 	if !perRule {
@@ -445,13 +408,12 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		if ctx.Err() != nil {
 			return false
 		}
-		batch.run.addMember(ctx, staging, m) // before any rule's gate: the scan wants every member
+		staging.add(ctx, m) // before any rule's gate: the scan wants every member
 		fileName, fileContent := m.Name, m.Content
 
 		// The rules whose own gate admits THIS member: a unit runs when one of
 		// them contributed it, and its finding names exactly those of them that
-		// did. It decides ahead of the lowercasing below, so a member no gate
-		// admits costs nothing per byte.
+		// did.
 		if perRule {
 			pathScratch.Set(fileName)
 			nameScratch.Set(path.Base(fileName))
@@ -471,11 +433,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		memberLower = lowerInto(memberLower, fileContent)
 		body[0], lowered[0] = fileContent, memberLower
 
-		// The member's File is built only when a unit actually reports: it costs
-		// more than scanning a small member, and no unit here reads the file it
-		// is handed (the member gate matched the member path directly), so the
-		// scans are given the zero File. The scan leaves Source unset, so this
-		// stamp is what attributes the finding to the member it was found in.
+		// The member's File is built only when a unit actually reports.
 		var archivedFile model.File
 		var src model.Source // boxed once per member, shared by all findings
 		built := false
@@ -511,7 +469,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 
 	// Thread out the skip acknowledgements the walk collected, a walk that
 	// found no scannable member included.
-	batch.run.endArchive(ctx, staging, skips)
+	staging.end(ctx, skips)
 	if perRule && len(skips) > 0 {
 		// The walk admitted the union of the rules' filters: a member's skip
 		// stands, as its finding would, only where one rule's own filter
@@ -541,9 +499,6 @@ const maxKeptLower = 1 << 20
 func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
 	var messages []model.Message
 
-	// Large file warning removed - processing continues without notification
-
-	// Check file size limit for content scanning
 	fileInfo, err := os.Stat(file.Path)
 	if err != nil {
 		batch.logger.FileWarningOf(file, "Error getting file info '%s': %v", file.Path, err)
@@ -566,9 +521,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	}
 
 	// Top-level OOXML and PDF containers are scanned through their extracted
-	// text, BEFORE the text sniff. One that is not really a zip or a PDF falls
-	// through (ok = false), so a text file misnamed .xlsx keeps being scanned as
-	// text below. The run's secrets scan, if any, is handed the same text.
+	// text, before the text sniff.
 	text, held, skips, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits, batch.pool)
 	defer held.Release()
 	batch.run.offerText(ctx, batch, file, text, skips, ok)
@@ -593,17 +546,15 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	}
 
 	if isText {
-		// Whole or streamed, a text file holds at most textFileReserve (design-limits 3.2).
+		// Whole or streamed, a text file holds at most textFileReserve.
 		held, skips, ok := parsers.ReserveFile(ctx, batch.pool, textFileReserve)
 		if !ok { // a pool under 5 MiB (tests only), or cancelled
 			return append(messages, acks(contentScan, file, skips)...)
 		}
 		defer held.Release()
-		// Stream files larger than one chunk (reduced threshold for better performance)
 		if fileInfo.Size() > streamChunkSize {
 			return append(messages, streamKeywords(ctx, file, fileInfo.Size(), batch, rules)...)
 		}
-		// Use regular reading for smaller files
 		content, err := os.ReadFile(file.Path)
 		if err != nil {
 			batch.logger.FileWarningOf(file, "Error reading file '%s': %v", file.Path, err)
@@ -620,12 +571,9 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	return messages
 }
 
-// streamUnit is one keyword unit of a streamed file's walk, resolved before
-// the first chunk: which units run, and the names their findings carry, are
-// properties of the FILE - and a partially matched unit's names are BUILT, so
-// resolving them per chunk would rebuild them for every chunk of a
-// multi-gigabyte file. found collects the keywords the chunks matched, each in
-// the spelling of its first match, and seen their lowered forms.
+// streamUnit is one keyword unit of a streamed file's walk, resolved before the
+// first chunk: which units run, and the names their findings carry, are
+// properties of the FILE.
 type streamUnit struct {
 	set   keywordSet
 	names []string
@@ -634,9 +582,7 @@ type streamUnit struct {
 }
 
 // streamKeywords scans a text file too large to hold: it is read ONCE, chunk by
-// chunk, and every unit sees every chunk. A unit reports once for the file,
-// naming every keyword any chunk matched, exactly as the whole-file scan does:
-// a file reports the same way whatever its size.
+// chunk, and every unit sees every chunk.
 func streamKeywords(ctx context.Context, file model.File, size int64, batch *Batch, rules []*BoundRule) []model.Message {
 	merged := batch.merged
 	active := merged.active(rules)
@@ -735,12 +681,7 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 }
 
 // isValidNameCore judges a file or a folder by its own name, the last element
-// of its path; the folders above it are the junk test's (junk.go). A folder -
-// a collected directory, or an archive member named with its trailing
-// separator - gets one finding when its name equals or ends with a disallowed
-// name, and that finding says what the junk test did: the folder's contents
-// were left out. A file gets one finding per disallowed name it equals or
-// ends with.
+// of its path; the folders above it are the junk test's (junk.go).
 func isValidNameCore(file model.File, invalidFileNames []string) []model.Message {
 	name := ownName(file.Name)
 	if file.IsDir || len(folderName(file.Name)) < len(file.Name) {

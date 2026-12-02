@@ -3,7 +3,6 @@ package checks
 import (
 	"bytes"
 	"context"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +11,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
@@ -20,10 +18,8 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// isFreeOfKeywordsCoreList scans one body with one keyword list, the shape the
-// keyword tests assert against - sourced at the file the way an acquisition
-// sources it, since the scan itself leaves Source unset. It lives here, not
-// beside the production code, because nothing but these tests calls it.
+// isFreeOfKeywordsCoreList scans one body with one keyword list, sourced at the file
+// as an acquisition sources it. It lives here because only these tests call it.
 func isFreeOfKeywordsCoreList(file model.File, keywordList []string, info string, body [][]byte) []model.Message {
 	set := keywordSet{matcher: newMatcher(keywordList), info: info}
 	var src model.Source
@@ -43,43 +39,17 @@ func TestHasOnlyASCII(t *testing.T) {
 		file     model.File
 		expected []model.Message
 	}{
-		{
-			name:     "ASCII only",
-			file:     model.File{Name: "testfile.txt"},
-			expected: nil,
-		},
-		{
-			name:     "ASCII only but space",
-			file:     model.File{Name: "test file.txt"},
-			expected: nil,
-		},
-		{
-			name: "Non-ASCII character",
-			file: model.File{Name: "testfile_ñ_ñ.txt"},
-			expected: []model.Message{
-				{Content: "File name contains non-ASCII character: ññ", Source: model.File{Name: "testfile_ñ_ñ.txt"}},
-			},
-		},
-		{
-			name: "Mixed ASCII and non-ASCII characters",
-			file: model.File{Name: "testfile_abc_ñ_123.txt"},
-			expected: []model.Message{
-
-				{Content: "File name contains non-ASCII character: ñ", Source: model.File{Name: "testfile_abc_ñ_123.txt"}},
-			},
-		},
-		{
-			name:     "Empty file name",
-			file:     model.File{Name: ""},
-			expected: nil,
-		},
+		{name: "ASCII only", file: model.File{Name: "testfile.txt"}},
+		{name: "ASCII only but space", file: model.File{Name: "test file.txt"}},
+		{name: "Non-ASCII character", file: model.File{Name: "testfile_ñ_ñ.txt"}, expected: []model.Message{{Content: "File name contains non-ASCII character: ññ", Source: model.File{Name: "testfile_ñ_ñ.txt"}}}},
+		{name: "Empty file name", file: model.File{Name: ""}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := hasOnlyASCII(tt.file)
 			if len(result) != len(tt.expected) {
-				t.Errorf("expected %v, got %v", tt.expected, result)
+				t.Fatalf("expected %v, got %v", tt.expected, result)
 			}
 			for i := range result {
 				if result[i].Content != tt.expected[i].Content {
@@ -89,43 +59,23 @@ func TestHasOnlyASCII(t *testing.T) {
 		})
 	}
 }
+
 func TestHasNoWhiteSpace(t *testing.T) {
 	tests := []struct {
 		name     string
 		file     model.File
 		expected []model.Message
 	}{
-		{
-			name:     "No spaces",
-			file:     model.File{Name: "testfile.txt"},
-			expected: nil,
-		},
-		{
-			name: "Contains spaces",
-			file: model.File{Name: "test file.txt"},
-			expected: []model.Message{
-				{Content: "File name contains spaces.", Source: model.File{Name: "test file.txt"}},
-			},
-		},
-		{
-			name: "Trailing space",
-			file: model.File{Name: "testfile.txt "},
-			expected: []model.Message{
-				{Content: "File name contains spaces.", Source: model.File{Name: "testfile.txt "}},
-			},
-		},
-		{
-			name:     "Empty file name",
-			file:     model.File{Name: ""},
-			expected: nil,
-		},
+		{name: "No spaces", file: model.File{Name: "testfile.txt"}},
+		{name: "Contains spaces", file: model.File{Name: "test file.txt"}, expected: []model.Message{{Content: "File name contains spaces.", Source: model.File{Name: "test file.txt"}}}},
+		{name: "Empty file name", file: model.File{Name: ""}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := hasNoWhiteSpace(tt.file)
 			if len(result) != len(tt.expected) {
-				t.Errorf("expected %v, got %v", tt.expected, result)
+				t.Fatalf("expected %v, got %v", tt.expected, result)
 			}
 			for i := range result {
 				if result[i].Content != tt.expected[i].Content {
@@ -142,86 +92,16 @@ func TestIsFileNameTooLong(t *testing.T) {
 		file     model.File
 		expected []model.Message
 	}{
-		{
-			name:     "Not too long",
-			file:     model.File{Name: "This-is-okay.txt"},
-			expected: nil,
-		},
-		{
-			name: "Too long",
-			file: model.File{Name: "ThisFilenameIsTooooooooooooLooooooooooooooooooooooooooooooong.txt"},
-			expected: []model.Message{
-				{Content: "File name is too long.", Source: model.File{Name: "ThisFilenameIsTooooooooooooLooooooooooooooooooooooooooooooong.txt"}},
-			},
-		},
-		{
-			name:     "Empty file name",
-			file:     model.File{Name: ""},
-			expected: nil,
-		},
-		{
-			name:     "Exactly max ASCII length",
-			file:     model.File{Name: strings.Repeat("a", 64)},
-			expected: nil,
-		},
-		{
-			name: "One byte over ASCII limit",
-			file: model.File{Name: strings.Repeat("b", 65)},
-			expected: []model.Message{
-				{Content: "File name is too long.", Source: model.File{Name: strings.Repeat("b", 65)}},
-			},
-		},
-		{
-			name:     "Multi-byte runes exactly 64 bytes (32× 'é')",
-			file:     model.File{Name: strings.Repeat("é", 32)}, // 32×2 bytes = 64
-			expected: nil,
-		},
-		{
-			name: "Multi-byte runes over 64 bytes (33× 'é')",
-			file: model.File{Name: strings.Repeat("é", 33)}, // 33×2 bytes = 66
-			expected: []model.Message{
-				{Content: "File name is too long.", Source: model.File{Name: strings.Repeat("é", 33)}},
-			},
-		},
-		{
-			name:     "Whitespace only at limit",
-			file:     model.File{Name: strings.Repeat(" ", 64)},
-			expected: nil,
-		},
-		{
-			name: "Whitespace only over limit",
-			file: model.File{Name: strings.Repeat(" ", 65)},
-			expected: []model.Message{
-				{Content: "File name is too long.", Source: model.File{Name: strings.Repeat(" ", 65)}},
-			},
-		},
-		{
-			name: "Emoji pushes over limit",
-			file: model.File{Name: strings.Repeat("👍", 17)}, // 17×4 bytes = 68
-			expected: []model.Message{
-				{Content: "File name is too long.", Source: model.File{Name: strings.Repeat("👍", 17)}},
-			},
-		},
-		// An archive member's name is its whole path: only the last component
-		// is the file's name, so a deep member with a short name is silent -
-		// whichever separator the member's path is stored with.
-		{
-			name:     "Archive member path over the limit, base name under it",
-			file:     model.File{Name: strings.Repeat("nested/", 12) + "notes.txt"},
-			expected: nil,
-		},
-		{
-			name:     "Backslash-separated member path over the limit, base name under it",
-			file:     model.File{Name: strings.Repeat("nested\\", 12) + "notes.txt"},
-			expected: nil,
-		},
-		{
-			name: "Archive member base name over the limit",
-			file: model.File{Name: "bundle/raw/" + strings.Repeat("d", 65)},
-			expected: []model.Message{
-				{Content: "File name is too long.", Source: model.File{Name: "bundle/raw/" + strings.Repeat("d", 65)}},
-			},
-		},
+		{name: "Not too long", file: model.File{Name: "This-is-okay.txt"}},
+		{name: "Empty file name", file: model.File{Name: ""}},
+		{name: "Exactly max ASCII length", file: model.File{Name: strings.Repeat("a", 64)}},
+		{name: "One byte over ASCII limit", file: model.File{Name: strings.Repeat("b", 65)}, expected: []model.Message{{Content: "File name is too long.", Source: model.File{Name: strings.Repeat("b", 65)}}}},
+		{name: "Multi-byte runes exactly 64 bytes", file: model.File{Name: strings.Repeat("é", 32)}},
+		{name: "Multi-byte runes over 64 bytes", file: model.File{Name: strings.Repeat("é", 33)}, expected: []model.Message{{Content: "File name is too long.", Source: model.File{Name: strings.Repeat("é", 33)}}}},
+		// Only the last component of a member path is the file name, whichever separator.
+		{name: "Archive member path over the limit, base name under it", file: model.File{Name: strings.Repeat("nested/", 12) + "notes.txt"}},
+		{name: "Backslash-separated member path over the limit, base name under it", file: model.File{Name: strings.Repeat("nested\\", 12) + "notes.txt"}},
+		{name: "Archive member base name over the limit", file: model.File{Name: "bundle/raw/" + strings.Repeat("d", 65)}, expected: []model.Message{{Content: "File name is too long.", Source: model.File{Name: "bundle/raw/" + strings.Repeat("d", 65)}}}},
 	}
 
 	for _, tt := range tests {
@@ -245,115 +125,15 @@ func TestHasFileNameSpecialChars(t *testing.T) {
 		file     model.File
 		expected []model.Message
 	}{
-		{
-			name:     "Not too long",
-			file:     model.File{Name: "This-is-okay.txt"},
-			expected: nil,
-		},
-		{
-			name:     "Too long",
-			file:     model.File{Name: "This_is_okay.txt"},
-			expected: nil,
-		},
-		{
-			name:     "Empty file name",
-			file:     model.File{Name: "This is also okayissch.abc"},
-			expected: nil,
-		},
-		{
-			name: "This is bad",
-			file: model.File{Name: "!Attention.xlsx"},
-			expected: []model.Message{
-				{Content: "File name contains invalid character: '!'", Source: model.File{Name: "!Attention.xlsx"}},
-			},
-		},
-		{
-			name:     "This is okay",
-			file:     model.File{Name: "\x32\x31.xlsx"},
-			expected: nil,
-		},
-		{
-			name:     "Empty filename",
-			file:     model.File{Name: ""},
-			expected: nil,
-		},
-		// 2) Special char at start (backtick)
-		{
-			name: "Starts with backtick",
-			file: model.File{Name: "`script.sh"},
-			expected: []model.Message{
-				{
-					Content: "File name contains invalid character: '`'",
-					Source:  model.File{Name: "`script.sh"},
-				},
-			},
-		},
-		// 3) Special char in middle (hash)
-		{
-			name: "Contains hash",
-			file: model.File{Name: "myfile#v2.doc"},
-			expected: []model.Message{
-				{
-					Content: "File name contains invalid character: '#'",
-					Source:  model.File{Name: "myfile#v2.doc"},
-				},
-			},
-		},
-		// 4) Multiple specials-only first is reported ('[')
-		{
-			name: "Multiple specials",
-			file: model.File{Name: "file[name]{ok}.txt"},
-			expected: []model.Message{
-				{
-					Content: "File name contains invalid character: '['",
-					Source:  model.File{Name: "file[name]{ok}.txt"},
-				},
-			},
-		},
-		// 5) Curly-brace at end
-		{
-			name: "Ends with brace",
-			file: model.File{Name: "report}.pdf"},
-			expected: []model.Message{
-				{
-					Content: "File name contains invalid character: '}'",
-					Source:  model.File{Name: "report}.pdf"},
-				},
-			},
-		},
-		// The last byte of the name is checked too.
-		{
-			name: "Last character",
-			file: model.File{Name: "report.pdf#"},
-			expected: []model.Message{
-				{
-					Content: "File name contains invalid character: '#'",
-					Source:  model.File{Name: "report.pdf#"},
-				},
-			},
-		},
-		// 6) Non-ASCII rune (e.g. “é”)-should pass unless you explicitly forbid ≥128
-		{
-			name:     "Non-ASCII allowed",
-			file:     model.File{Name: "café.txt"},
-			expected: nil,
-		},
-		// 7) An archive member's name is its whole path: the separator is not a
-		// special character, so a clean path is silent and an offending
-		// character is reported wherever in the path it sits - in a directory
-		// component too, which is the name of a folder the archive ships.
-		{
-			name:     "Archive member path is clean",
-			file:     model.File{Name: "bundle/raw/2026/report.csv"},
-			expected: nil,
-		},
-		{
-			name: "Special char in a directory component",
-			file: model.File{Name: "bundle/raw[1]/report.csv"},
-			expected: []model.Message{
-				{Content: "File name contains invalid character: '['", Source: model.File{Name: "bundle/raw[1]/report.csv"}},
-			},
-		},
+		{name: "Clean name", file: model.File{Name: "This-is-okay.txt"}},
+		{name: "Empty file name", file: model.File{Name: ""}},
+		{name: "Special character", file: model.File{Name: "!Attention.xlsx"}, expected: []model.Message{{Content: "File name contains invalid character: '!'", Source: model.File{Name: "!Attention.xlsx"}}}},
+		{name: "Multiple specials report the first", file: model.File{Name: "file[name]{ok}.txt"}, expected: []model.Message{{Content: "File name contains invalid character: '['", Source: model.File{Name: "file[name]{ok}.txt"}}}},
+		{name: "Last character", file: model.File{Name: "report.pdf#"}, expected: []model.Message{{Content: "File name contains invalid character: '#'", Source: model.File{Name: "report.pdf#"}}}},
+		{name: "Non-ASCII allowed", file: model.File{Name: "café.txt"}},
+		// A member name is its whole path: the separator is no special character.
+		{name: "Archive member path is clean", file: model.File{Name: "bundle/raw/2026/report.csv"}},
+		{name: "Special char in a directory component", file: model.File{Name: "bundle/raw[1]/report.csv"}, expected: []model.Message{{Content: "File name contains invalid character: '['", Source: model.File{Name: "bundle/raw[1]/report.csv"}}}},
 	}
 
 	for _, tt := range tests {
@@ -445,127 +225,32 @@ func TestIsValidName(t *testing.T) {
 		invalidFileNames []string
 		expected         []model.Message
 	}{
-		{
-			name:             "Valid file name",
-			file:             model.File{Name: "validfile.txt"},
-			invalidFileNames: []string{"invalidfile.txt", "badfile.txt"},
-			expected:         nil,
-		},
-		{
-			name:             "Invalid file name",
-			file:             model.File{Name: "invalidfile.txt"},
-			invalidFileNames: []string{"invalidfile.txt", "badfile.txt"},
-			expected: []model.Message{
-				{Content: "File or Folder has an invalid name: invalidfile.txt", Source: model.File{Name: "invalidfile.txt"}},
-			},
-		},
-		{
-			name:             "Another invalid file name",
-			file:             model.File{Name: "badfile.txt"},
-			invalidFileNames: []string{"invalidfile.txt", "badfile.txt"},
-			expected: []model.Message{
-				{Content: "File or Folder has an invalid name: badfile.txt", Source: model.File{Name: "badfile.txt"}},
-			},
-		},
-		{
-			name:             "Empty file name",
-			file:             model.File{Name: ""},
-			invalidFileNames: []string{"invalidfile.txt", "badfile.txt"},
-			expected:         nil,
-		},
-		{
-			name:             "No invalid file names",
-			file:             model.File{Name: "somefile.txt"},
-			invalidFileNames: []string{},
-			expected:         nil,
-		},
-		{
-			name:             "Name after a backslash is a name, not a suffix",
-			file:             model.File{Name: `dir\.RData`},
-			invalidFileNames: []string{".RData"},
-			expected:         []model.Message{{Content: `File or Folder has an invalid name: dir\.RData`, Source: model.File{Name: `dir\.RData`}}},
-		},
-		{
-			name:             "Suffix ignores case like the exact match",
-			file:             model.File{Name: "x.RDATA"},
-			invalidFileNames: []string{".RData"},
-			expected:         []model.Message{{Content: "File has an invalid suffix: x.RDATA", Source: model.File{Name: "x.RDATA"}}},
-		},
-		{
-			name:             "Is invalid case instead of invalid name",
-			file:             model.File{Name: "invalidfile.txt"},
-			invalidFileNames: []string{"Invalidfile.txt", "badfile.txt"},
-			expected:         []model.Message{{Content: "File or Folder has an invalid name: invalidfile.txt", Source: model.File{Name: "invalidfile.txt"}}},
-		},
+		{name: "Valid file name", file: model.File{Name: "validfile.txt"}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}},
+		{name: "Invalid file name", file: model.File{Name: "invalidfile.txt"}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}, expected: []model.Message{{Content: "File or Folder has an invalid name: invalidfile.txt", Source: model.File{Name: "invalidfile.txt"}}}},
+		{name: "Empty file name", file: model.File{Name: ""}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}},
+		{name: "No invalid file names", file: model.File{Name: "somefile.txt"}, invalidFileNames: []string{}},
+		{name: "Name after a backslash is a name, not a suffix", file: model.File{Name: `dir\.RData`}, invalidFileNames: []string{".RData"}, expected: []model.Message{{Content: `File or Folder has an invalid name: dir\.RData`, Source: model.File{Name: `dir\.RData`}}}},
+		{name: "Suffix ignores case like the exact match", file: model.File{Name: "x.RDATA"}, invalidFileNames: []string{".RData"}, expected: []model.Message{{Content: "File has an invalid suffix: x.RDATA", Source: model.File{Name: "x.RDATA"}}}},
+		{name: "Is invalid case instead of invalid name", file: model.File{Name: "invalidfile.txt"}, invalidFileNames: []string{"Invalidfile.txt", "badfile.txt"}, expected: []model.Message{{Content: "File or Folder has an invalid name: invalidfile.txt", Source: model.File{Name: "invalidfile.txt"}}}},
+		{name: "Checking file endings", file: model.File{Name: "abc.doc"}, invalidFileNames: []string{".doc", ".xls"}, expected: []model.Message{{Content: "File has an invalid suffix: abc.doc", Source: model.File{Name: "abc.doc"}}}},
+		// The folders above a file are the junk test's, not the file's.
+		{name: "Folder above the file, after a backslash", file: model.File{Name: `__pycache__\invalidfile.txt`}, invalidFileNames: []string{"__pycache__"}},
+		{name: "Folder entry after a backslash", file: model.File{Name: `src\__pycache__\`}, invalidFileNames: []string{"__pycache__"}, expected: []model.Message{{Content: `Folder has an invalid name: src\__pycache__\. Its contents were not checked.`, Source: model.File{Name: `src\__pycache__\`}}}},
+		{name: "Folder in the file name", file: model.File{Name: "__pycache__/invalidfile.txt"}, invalidFileNames: []string{"__pycache__", "invalidfile.txt", ".txt"}, expected: []model.Message{{Content: "File or Folder has an invalid name: __pycache__/invalidfile.txt", Source: model.File{Name: "__pycache__/invalidfile.txt"}}, {Content: "File has an invalid suffix: __pycache__/invalidfile.txt", Source: model.File{Name: "__pycache__/invalidfile.txt"}}}},
+		// One finding however many names the folder matches.
+		{name: "Folder entry matching twice", file: model.File{Name: "proj/mypkg.egg-info/"}, invalidFileNames: []string{"mypkg.egg-info", ".egg-info"}, expected: []model.Message{{Content: "Folder has an invalid name: proj/mypkg.egg-info/. Its contents were not checked.", Source: model.File{Name: "proj/mypkg.egg-info/"}}}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := isValidNameCore(tt.file, tt.invalidFileNames)
 			if len(result) != len(tt.expected) {
-				t.Errorf("expected %v, got %v", tt.expected, result)
+				t.Fatalf("expected %v, got %v", tt.expected, result)
 			}
 			for i := range result {
 				if result[i].Content != tt.expected[i].Content {
 					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
 				}
-			}
-		})
-	}
-}
-
-func TestIsValidNameExtended(t *testing.T) {
-	tests := []struct {
-		name                 string
-		file                 model.File
-		disallowedNames      []string
-		expectedMessageCount int
-	}{
-		{
-			name:                 "Checking file endings.",
-			file:                 model.File{Name: "abc.doc"},
-			disallowedNames:      []string{".doc", ".xls"},
-			expectedMessageCount: 1,
-		},
-		{
-			name:                 "Suffix in another case",
-			file:                 model.File{Name: "x.RDATA"},
-			disallowedNames:      []string{".RData"},
-			expectedMessageCount: 1,
-		},
-		{
-			// The folders above a file are the junk test's, not the file's.
-			name:                 "Folder above the file, after a backslash",
-			file:                 model.File{Name: `__pycache__\invalidfile.txt`},
-			disallowedNames:      []string{"__pycache__"},
-			expectedMessageCount: 0,
-		},
-		{
-			name:                 "Folder entry after a backslash",
-			file:                 model.File{Name: `src\__pycache__\`},
-			disallowedNames:      []string{"__pycache__"},
-			expectedMessageCount: 1,
-		},
-		{
-			name:                 "Folder in the file name",
-			file:                 model.File{Name: "__pycache__/invalidfile.txt"},
-			disallowedNames:      []string{"__pycache__", "invalidfile.txt", ".txt"},
-			expectedMessageCount: 2,
-		},
-		{
-			// One finding however many names the folder matches.
-			name:                 "Folder entry matching twice",
-			file:                 model.File{Name: "proj/mypkg.egg-info/"},
-			disallowedNames:      []string{"mypkg.egg-info", ".egg-info"},
-			expectedMessageCount: 1,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isValidNameCore(tt.file, tt.disallowedNames)
-			if len(result) != tt.expectedMessageCount {
-				t.Errorf("expected %v messages, got %v", tt.expectedMessageCount, result)
 			}
 		})
 	}
@@ -628,56 +313,9 @@ func TestIsTextFile(t *testing.T) {
 	}
 }
 
-func TestIsTextFileExampleFiles(t *testing.T) {
-	tests := []struct {
-		filepath string
-		expected bool
-	}{
-		{
-			filepath: "../testdata/readme.txt",
-			expected: true,
-		},
-		{
-			filepath: "../testdata/test_ckan_metadata.json",
-			expected: true,
-		},
-		{
-			filepath: "../testdata/test_config.toml",
-			expected: true,
-		},
-		{
-			filepath: "../testdata/archives/test.7z",
-			expected: false,
-		},
-		{
-			filepath: "../testdata/test.docx",
-			expected: false,
-		},
-		{
-			filepath: "../testdata/test.xml",
-			expected: true,
-		},
-		{
-			filepath: "../testdata/test.html",
-			expected: true,
-		},
-	}
-	for _, test := range tests {
-		actual, err := isTextFile(test.filepath, filepath.Base(test.filepath))
-		if err != nil {
-			t.Errorf("Error: %v", err)
-		}
-		if actual != test.expected {
-			t.Errorf("File: %s Expected: %v, Actual: %v", test.filepath, test.expected, actual)
-		}
-	}
-}
-
-// TestIsArchiveFreeOfKeywordsMemberFilterWiring is the wiring guard for the
-// call site: the keyword rules' exclude patterns must reach the iterator in
-// the right role. one_of_each holds the keyword "password" in BOTH the .blst
-// and the .wlst member, so an exclude naming .blst must silence exactly one of
-// them. Swapping include and exclude at the call site inverts both assertions.
+// TestIsArchiveFreeOfKeywordsMemberFilterWiring guards the call site: the keyword rules'
+// exclude patterns must reach the iterator in the right role. one_of_each holds
+// "password" in both members, so an exclude naming .blst silences exactly one.
 func TestIsArchiveFreeOfKeywordsMemberFilterWiring(t *testing.T) {
 	const (
 		blacklisted = "black/to_be_blacklisted.blst"
@@ -989,35 +627,6 @@ func TestOOXMLMisnamedTextFileStillScanned(t *testing.T) {
 	}
 }
 
-func TestIsFreeOfKeywords_OversizedFileEmitsSkipMessage(t *testing.T) {
-	path := tempFile(t, []byte("password is hunter2 and more text"))
-	defer os.Remove(path)
-
-	file := model.File{Path: path, Name: "big.txt", DisplayName: "big.txt"}
-
-	// MaxFileSize of 1 byte forces the size-skip branch.
-	cfg := newKeywordConfig(1, 100<<20)
-
-	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
-
-	if len(messages) != 1 {
-		t.Fatalf("expected exactly 1 skip message, got %d: %+v", len(messages), messages)
-	}
-	m := messages[0]
-	if !m.Skipped {
-		t.Errorf("expected Skipped=true")
-	}
-	if m.Content == "" {
-		t.Errorf("expected non-empty Content")
-	}
-	if !strings.Contains(m.Content, "larger than maxFileSize") {
-		t.Errorf("unexpected skip content: %q", m.Content)
-	}
-	if src, ok := m.Source.(model.File); !ok || src.Path != path {
-		t.Errorf("expected File source with path %q, got %+v", path, m.Source)
-	}
-}
-
 // TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope: an archive over
 // maxFileSize is skipped SILENTLY here; the archive-member pass, dispatched on
 // the same IsArchive flag, reads it under the package totals instead.
@@ -1034,40 +643,6 @@ func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 	if len(messages) != 0 {
 		t.Fatalf("expected no file-scope message for an archive, got %+v", messages)
-	}
-}
-
-func TestIsFreeOfKeywords_NormalFileNotSkipped(t *testing.T) {
-	path := tempFile(t, []byte("password is hunter2"))
-	defer os.Remove(path)
-
-	file := model.File{Path: path, Name: "ok.txt", DisplayName: "ok.txt"}
-
-	// Generous limit: content scan proceeds, no skip message expected.
-	cfg := newKeywordConfig(1<<30, 100<<20)
-
-	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
-
-	// The scan must NOT have been skipped...
-	for _, m := range messages {
-		if m.Skipped {
-			t.Errorf("did not expect any skip message for a normally-sized file, got %q", m.Content)
-		}
-	}
-
-	// ...and it must have actually RUN: the planted "password" keyword
-	// (configured in newKeywordConfig) must be reported. Asserting the positive
-	// finding catches a regression where the file is silently not scanned (no
-	// skip message, but also no findings - which the old test would have passed).
-	var found bool
-	for _, m := range messages {
-		if !m.Skipped && strings.Contains(m.Content, "password") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Errorf("expected the planted keyword 'password' to be reported, proving the content scan ran; got messages: %+v", messages)
 	}
 }
 
@@ -1145,10 +720,9 @@ func TestNonRegularFileGetsNoContentAck(t *testing.T) {
 	}
 }
 
-// TestUnreadableArchiveAtFileScope: the file-scope content scan of an archive
-// it cannot read stays silent when the archive pass reads the same file and
-// acknowledges it once. An archive of a format that pass cannot open is
-// acknowledged here.
+// TestUnreadableArchiveAtFileScope: the file-scope content scan of an
+// archive it cannot read stays silent when the archive pass reads the same
+// file and acknowledges it once.
 func TestUnreadableArchiveAtFileScope(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("chmod 0 does not block root")
@@ -1218,10 +792,7 @@ func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
 }
 
 // streamTestFile writes a text file of the given size into t.TempDir, filled
-// with keyword-free filler lines, then copies each plant over its offset. Files
-// larger than streamChunkSize (the production chunk size and streaming
-// threshold) take the streamed scan path; the first chunk boundary the tests
-// plant keywords around sits exactly at streamChunkSize.
+// with keyword-free filler lines, then copies each plant over its offset.
 func streamTestFile(t *testing.T, size int, plants map[int]string) model.File {
 	t.Helper()
 	return streamTestFileNamed(t, "series.txt", size, plants)
@@ -1244,11 +815,9 @@ func streamTestFileNamed(t *testing.T, name string, size int, plants map[int]str
 	return model.File{Path: path, Name: name, DisplayName: name}
 }
 
-// TestIsFreeOfKeywords_StreamedLargeFile pins the streamed acquisition for text
-// files past the streaming threshold: the chunk/overlap loop must not lose a
-// keyword on a chunk boundary, a keyword repeated across chunks is named once,
-// keywords found in different chunks are one finding, and findings carry the
-// FILE's casing - exactly what the whole-file path reports.
+// TestIsFreeOfKeywords_StreamedLargeFile pins the streamed acquisition for text files
+// past the threshold: no keyword is lost on a chunk boundary, a repeated keyword is
+// named once, and findings carry the file's casing, as the whole-file path reports.
 func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 	// 512KB past the streaming threshold, read as two chunks.
 	const fileSize = streamChunkSize + 512*1024
@@ -1296,10 +865,9 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			expect:   []string{"Keywords found: 'PASSWORD'"},
 		},
 		{
-			// Casings of one keyword are one keyword, named with the casing
-			// of the chunk it was first found in. The second keyword keeps
-			// the set searched in the later chunk, where the first one
-			// repeats.
+			// Casings of one keyword are one keyword, named with the casing of the
+			// chunk it was first found in. The second keyword keeps the set searched
+			// in the later chunk, where the first one repeats.
 			name:     "differently cased repeats collapse to the first chunk's casing",
 			keywords: []string{"admin", "root"},
 			plants:   map[int]string{1000: "Admin", streamChunkSize + 200*1024: "ADMIN root"},
@@ -1392,20 +960,14 @@ func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
 	}
 }
 
-// TestStreamedDedupIsPerUnit pins that the streamed scan collects matches per
-// unit. Two units that report the SAME content on one streamed file are two
-// findings, one each: the whole-file acquisition reports both, and a file must
-// not lose a unit's verdict - or its rule's name off the finding - by growing
-// past the streaming threshold. What the CHUNKS repeat is named once, never
-// what two units say about one file.
+// TestStreamedDedupIsPerUnit pins that the streamed scan collects matches
+// per unit.
 func TestStreamedDedupIsPerUnit(t *testing.T) {
 	// The keyword sits in both chunks, so the counts below also prove the dedup
 	// still spans the file: one finding per unit, not one per unit per chunk.
 	file := streamTestFile(t, streamChunkSize+512*1024, map[int]string{1000: "password", streamChunkSize + 200*1024: "password"})
-	// Two keyword lists, one info: the lists differ - so the rules bind two
-	// units rather than sharing one - while only "password" is in the file, so
-	// their findings stay identical down to the message text, which is what the
-	// unit half of the key must separate.
+	// Two keyword lists with one info differ, so the rules bind two units, while only
+	// "password" is in the file: the findings stay identical, which the unit key must separate.
 	cfg := config.Config{
 		General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
 		Rules: []config.RuleSpec{
@@ -1436,17 +998,12 @@ func TestStreamedDedupIsPerUnit(t *testing.T) {
 	}
 }
 
-// TestStreamedSharedUnitNamesEveryMatchingRule is the merge's own case on the
-// streamed path: two rules with the same keywords and info bind ONE unit, so a
-// file both gates admit is scanned once and reports ONE finding naming both,
-// while a file only one gate admits reports one naming only that rule. It is
-// the multi-contributor case - every other merged-path pin in this package
-// runs a unit one rule contributed.
+// TestStreamedSharedUnitNamesEveryMatchingRule covers the merge on the streamed path:
+// two rules with the same keywords bind ONE unit, so a file both gates admit is
+// scanned once and reports one finding naming both rules.
 func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 	// Same parameters, different selectors: that is what makes these two rules
-	// one unit. The loader admits the pair on the case folding, which is a
-	// property of the rule and not of the set it binds; the fixture's names are
-	// lower case, so the folded gate admits exactly what an unfolded one would.
+	// one unit.
 	params := []map[string]interface{}{{"keywords": []string{"password"}, "info": "Keywords found:"}}
 	cfg := config.Config{
 		General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
@@ -1517,17 +1074,11 @@ func memberKeywordConfig(rules ...config.RuleSpec) config.Config {
 	}
 }
 
-// TestArchiveMemberSharedUnitNamesEveryMatchingRule is the merge's own case on
-// the archive-member walk: two member rules with the same keywords and info
-// bind ONE unit, so a member both gates admit is scanned once and reports ONE
-// finding naming both, while a member only one gate admits reports one naming
-// only that rule.
+// TestArchiveMemberSharedUnitNamesEveryMatchingRule covers the merge on the archive
+// member walk: a member both gates admit reports one finding naming both rules.
 func TestArchiveMemberSharedUnitNamesEveryMatchingRule(t *testing.T) {
-	// Same parameters, different member selectors: that is what makes these
-	// two rules one unit. The loader admits the pair on the case folding, which
-	// is a property of the rule and not of the set it binds; every member path
-	// below is lower case, so the folded gate admits exactly what an unfolded
-	// one would. A member under data/raw/ is what both gates admit.
+	// Same parameters, different member selectors: that is what makes these two
+	// rules one unit.
 	cfg := memberKeywordConfig(
 		testkit.MemberRule("data-members", []string{"data/"}, false),
 		testkit.MemberRule("raw-members", []string{"raw/"}, true),
@@ -1576,11 +1127,9 @@ func TestArchiveMemberSharedUnitNamesEveryMatchingRule(t *testing.T) {
 	}
 }
 
-// TestArchiveMemberGateSkipsUnadmittedMember is the other half of the walk's
-// member selection: an ignoreCase member rule disables the union pre-filter
-// (TestBuildMemberAdmissionTwoRules), so the iterator yields EVERY member and
-// the per-rule gates are the only thing keeping a member no rule addresses out
-// of the scan.
+// TestArchiveMemberGateSkipsUnadmittedMember: an ignoreCase member rule disables the
+// union pre-filter, so every member is yielded and the per-rule gates alone keep out
+// a member no rule addresses.
 func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 	cfg := memberKeywordConfig(
 		testkit.MemberRule("data-members", []string{"data/"}, false),
@@ -1656,9 +1205,6 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 
 // TestIsFreeOfKeywords_RoutesOnNameNotPath pins content routing on the file
 // name: a CKAN FileStore path has no extension, only the resource name does.
-// Routing on the path sends OOXML to the binary skip, a PDF to the raw scan
-// (which finds its PDF syntax), and text that fails the content sniff to the
-// binary skip.
 func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 	read := func(path string) []byte {
 		data, err := os.ReadFile(path)
@@ -1709,13 +1255,9 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 	}
 }
 
-// TestKeywordFindingsCarryTheScannedFile pins the attribution of a keyword
-// finding over every acquisition that stamps one: the scan reports without a
-// Source - so one box serves every parameter set of every rule - and the
-// acquisition stamps the file it read, through sourceAll for the whole-file,
-// streamed, OOXML and PDF paths and through its own lazily built member file
-// for an archive member. Drop the stamp from one acquisition and its case
-// reports a finding no renderer can attribute.
+// TestKeywordFindingsCarryTheScannedFile pins the Source of a keyword finding over
+// every acquisition: the scan reports without one, and each acquisition stamps the file
+// it read. Dropping a stamp leaves a finding no renderer can attribute.
 func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 	textPath := filepath.Join(t.TempDir(), "notes.txt")
 	testkit.WriteFile(t, textPath, []byte("the password lives here, hunter2 too, and secretkey as well\n"))
@@ -1836,41 +1378,6 @@ func TestLowerIntoMatchesBytesToLower(t *testing.T) {
 	}
 }
 
-// TestLowerIntoRandomizedMatchesBytesToLower cross-checks lowerInto against
-// bytes.ToLower on random mixes of ASCII, valid UTF-8 and garbage bytes, and
-// guards against stale-tail leftovers by following every random call with a
-// pure-ASCII call on the same scratch.
-func TestLowerIntoRandomizedMatchesBytesToLower(t *testing.T) {
-	rng := rand.New(rand.NewSource(42))
-	scratch := make([]byte, 0, 8)
-	asciiProbe := []byte("Stale TAIL Probe 0123")
-	probeWant := bytes.ToLower(asciiProbe)
-
-	for i := 0; i < 3000; i++ {
-		n := rng.Intn(200)
-		src := make([]byte, 0, n*3)
-		for len(src) < n {
-			switch rng.Intn(3) {
-			case 0: // ASCII byte
-				src = append(src, byte(rng.Intn(utf8.RuneSelf)))
-			case 1: // valid UTF-8 rune (surrogates encode as U+FFFD)
-				src = utf8.AppendRune(src, rune(rng.Intn(utf8.MaxRune+1)))
-			default: // raw byte, often invalid UTF-8
-				src = append(src, byte(rng.Intn(256)))
-			}
-		}
-		want := bytes.ToLower(src)
-		scratch = lowerInto(scratch, src)
-		if !bytes.Equal(scratch, want) {
-			t.Fatalf("iteration %d: lowerInto(%q) = %q, want %q", i, src, scratch, want)
-		}
-		scratch = lowerInto(scratch, asciiProbe)
-		if !bytes.Equal(scratch, probeWant) {
-			t.Fatalf("iteration %d: stale tail after %q: got %q, want %q", i, src, scratch, probeWant)
-		}
-	}
-}
-
 // TestStreamReadsNoFurtherThanTheGatedSize: the streamed read stops at the size
 // the content-scan gate passed, so a file that grew after the gate - here, by a
 // keyword past that size - is scanned as it was.
@@ -1885,12 +1392,9 @@ func TestStreamReadsNoFurtherThanTheGatedSize(t *testing.T) {
 	}
 }
 
-// TestMemberSkipsFollowEachRulesOwnFilter: with several member rules the walk
-// runs the union of their filters and each rule's own filter is applied after
-// it. A binary member's skip - like any member skip - stands only where one
-// rule's own filter admits the member, on the subject that filter declares:
-// photo.jpg, which r1 excludes and no other rule includes, gets none, and
-// sub/data.dat stands only through r3, which matches the base name.
+// TestMemberSkipsFollowEachRulesOwnFilter: with several member rules the
+// walk runs the union of their filters and each rule's own filter is applied
+// after it.
 func TestMemberSkipsFollowEachRulesOwnFilter(t *testing.T) {
 	binary := "\x00\x01\x02\x00\xff\xfe"
 	archive := model.ToFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t,

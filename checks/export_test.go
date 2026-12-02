@@ -8,11 +8,9 @@ import (
 
 // The lifetime tests live in checks: only its test files reach the fake scanner.
 
-// SecretsRegistryForTest is the real registry with the secrets check's scanner
-// replaced by the in-process fake, for the tests outside this package that
-// drive a whole run. onScan, when non-nil, runs at the start of every scanner
-// run with the folder it was handed; the fake then reports one finding per
-// file in it.
+// SecretsRegistryForTest is the real registry with the secrets scanner replaced by the
+// in-process fake, for tests outside this package. onScan, when non-nil, runs at the start
+// of every scanner run with the folder handed to it.
 func SecretsRegistryForTest(onScan func(ctx context.Context, dir string)) Registry {
 	fake := &hookScanner{goScanner: goScanner{report: echoFinding}, onScan: onScan}
 	registry := NewRegistry()
@@ -37,14 +35,6 @@ func (s *hookScanner) Scan(ctx context.Context, dir string) ([]secretFinding, er
 		s.onScan(ctx, dir)
 	}
 	return s.goScanner.Scan(ctx, dir)
-}
-
-// UndoRemoveScanTempDirsForTest lets newSpool create directories again after a
-// test called RemoveScanTempDirs, so the tests after it can still run scans.
-func UndoRemoveScanTempDirsForTest() {
-	liveSpools.mu.Lock()
-	liveSpools.removed = false
-	liveSpools.mu.Unlock()
 }
 
 // OnBeginForTest hands every Session p.Begin starts to f, so a test that runs

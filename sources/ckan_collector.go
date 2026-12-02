@@ -12,20 +12,13 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// ErrResourceUnreadable is a sentinel carried (via errors.Is) when a
-// url_type=="upload" resource's file cannot be located/read under the
-// configured ckan_storage_path: either it escaped the storage root, or it is
-// missing on disk. The server maps this to the "resource_unreadable" error
-// code (spec §3); the CLI surfaces it as a plain collector error.
+// ErrResourceUnreadable marks an upload resource whose file cannot be located
+// or read under ckan_storage_path.
 var ErrResourceUnreadable = errors.New("resource file is unreadable")
 
 // MalformedResourceError carries a user-facing message describing a CKAN
-// resource that cannot be processed: either it is missing BOTH url_type and url,
-// or it is an upload missing required metadata (name/url/size). The message is
-// authored for the end user and is safe to surface verbatim - it names only the
-// resource and the package, never a token, URL or internal path. The server
-// maps it to the "malformed_resource" error code (422) and shows Msg directly;
-// the CLI surfaces it as a plain collector error.
+// resource that cannot be processed: either it is missing BOTH url_type and
+// url, or it is an upload missing required metadata (name/url/size).
 type MalformedResourceError struct {
 	Msg string
 }
@@ -115,15 +108,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, error) {
 }
 
 // getLocalResourcePath translates a CKAN resource download URL into the local
-// FileStore path under ckanStoragePath, following CKAN's id-sharding layout
-// (resources/<id[:3]>/<id[3:6]>/<id[6:]>).
-//
-// It returns "" with a nil error when the URL names no stored upload (the
-// caller refuses it as unreadable).
-// It returns a non-nil error wrapping ErrResourceUnreadable when the resolved
-// path escapes the configured storage root (path containment, spec §5) so the
-// caller cannot read a file outside the mounted share, and when
-// ckanStoragePath is relative or the filesystem root and so confines nothing.
+// FileStore path (resources/<id[:3]>/<id[3:6]>/<id[6:]>).
 func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	parsedURL, err := neturl.Parse(resourceURL)
@@ -141,7 +126,6 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, e
 		return "", nil
 	}
 
-	// Slice out parts: rsc_1, rsc_2, rsc_3
 	rsc1 := resourceID[:3]
 	rsc2 := resourceID[3:6]
 	rsc3 := resourceID[6:]
@@ -163,10 +147,8 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, e
 	}
 	resolved := root + "/" + localResourcePath
 
-	// Path containment (spec §5): clean the resolved path and verify it stays
-	// under the storage root. The resource id is attacker-influenceable (it
-	// comes from the CKAN response), so a crafted id containing "../" or an
-	// absolute injection must never let us read outside the mounted share.
+	// Path containment: clean the resolved path and verify it stays
+	// under the storage root.
 	clean, ok := containWithinRoot(root, resolved)
 	if !ok {
 		return "", fmt.Errorf(
@@ -178,9 +160,7 @@ func getLocalResourcePath(resourceURL string, ckanStoragePath string) (string, e
 }
 
 // containWithinRoot cleans resolved and reports whether it stays inside root
-// (root itself, or a path under root). It returns the cleaned path so callers
-// use the normalized form. The root is resolved/cleaned once here so a resolved
-// path that escapes via "../" or absolute injection is rejected.
+// (root itself, or a path under root).
 func containWithinRoot(root, resolved string) (string, bool) {
 	cleanRoot := filepath.Clean(root)
 	clean := filepath.Clean(resolved)
@@ -193,10 +173,8 @@ func containWithinRoot(root, resolved string) (string, bool) {
 	return clean, false
 }
 
-// resolveLocalResource resolves an upload resource's local path and confirms the
-// file exists on disk. A URL that names no stored file and a missing file (spec
-// §5) both yield an error wrapping ErrResourceUnreadable so the caller can map
-// it to "resource_unreadable" instead of silently skipping or panicking.
+// resolveLocalResource resolves an upload resource's local path and confirms
+// the file exists on disk.
 func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath string) (string, error) {
 	path, err := getLocalResourcePath(resourceURL, ckanStoragePath)
 	if err != nil {
@@ -228,12 +206,7 @@ func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath
 }
 
 // CollectCKAN maps an already-fetched package to its upload files, resolved to
-// their local FileStore paths. It performs no network IO. The caller builds
-// the package's metadata checks itself (checks.NewCKANMetadata).
-// Path containment and the missing-on-disk check (spec §5) live in
-// resolveLocalResource; a failure there, a resource URL it cannot map
-// included, carries ErrResourceUnreadable. cc is validated up front, even for
-// a package without uploads: the containment check needs a root that confines.
+// their local FileStore paths. It performs no network IO.
 func CollectCKAN(pkg *Package, cc *config.CKANConfig) ([]model.File, error) {
 	if err := cc.Validate(); err != nil {
 		return nil, err

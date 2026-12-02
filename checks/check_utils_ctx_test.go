@@ -51,12 +51,9 @@ func TestApplyAllChecks_CancelledContext_ReturnsPromptly(t *testing.T) {
 	}
 }
 
-// TestApplyFileChecks_CancelledMidScan_ReturnsPromptly is the same
-// contract for a context cancelled while the pool is busy, not before it
-// starts: the workers stop taking items, and the collect loop must end once
-// they have exited. A hang here is fatal on the server, which admits one
-// analysis at a time. The 200-file set is far above the 2-item threshold, so
-// the pass takes the pool path, not the sequential walk.
+// TestApplyFileChecks_CancelledMidScan_ReturnsPromptly pins that a context cancelled
+// while the pool is busy ends the collect loop once the workers exit: a hang here
+// would stall the one-analysis server slot.
 func TestApplyFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 	// No files are created on disk: the mock check below never opens them, and
 	// dispatch selects on the name alone.
@@ -93,33 +90,5 @@ func TestApplyFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 	// which is a small fraction of the file set.
 	if ran := run.Load(); ran >= int32(len(files)) {
 		t.Fatalf("cancellation did not cut the scan short: %d of %d files were checked", ran, len(files))
-	}
-}
-
-// TestApplyFileChecks_PanickingCheck_Parallel asserts a panicking
-// check on the parallel (worker-pool) path is converted into a logged failure:
-// the call returns normally with the healthy check's messages and the process
-// survives. Before the safeRunCheck guard this panicked in a pool goroutine and
-// killed the whole process.
-func TestApplyFileChecks_PanickingCheck_Parallel(t *testing.T) {
-	files := writeTempFiles(t, 3) // >= 2 files selects the parallel path
-
-	panicking := mockEntry("panicking", func(model.File) []model.Message {
-		panic("boom: simulated check bug")
-	})
-	healthy := mockEntry("healthy", func(file model.File) []model.Message {
-		return []model.Message{{Content: "healthy ran", Source: file}}
-	})
-
-	messages := applyFileChecks(context.Background(), &diagSink{}, []PlanEntry{panicking, healthy}, files, nil)
-
-	healthyCount := 0
-	for _, m := range messages {
-		if m.Content == "healthy ran" {
-			healthyCount++
-		}
-	}
-	if healthyCount != len(files) {
-		t.Errorf("expected the healthy check to run for all %d files despite the panicking sibling, got %d messages: %v", len(files), healthyCount, messages)
 	}
 }

@@ -11,14 +11,9 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// The secrets scan's copies are scanned in batches: the spool keeps at most
-// its budget of them, and a write that would pass it first has every rule's
-// scanner run over the copies kept so far, which are then deleted (spool).
-// What those batches find, and what they leave unscanned, waits in the
-// rule's ruleScan for its repository phase, which scans the rest - the copies
-// still kept, and the files scanned where they are - as its last batch and
-// reports it all at once. The scanner judges each file on its own, so where
-// the batches split changes no finding.
+// The secrets scan's copies are scanned in batches: a write that would pass the
+// spool's budget first has every rule's scanner run over the copies kept so
+// far, which are then deleted.
 
 // batchLoss is why a batch left a copy unscanned.
 type batchLoss uint8
@@ -33,10 +28,7 @@ const (
 var errTimeSpent = errors.New("scanner time limit spent by the earlier batches")
 
 // ruleScan is one secrets rule's share of the run's batches: how its scanner
-// runs, and what the batches before its last one left it. Flushes run one at
-// a time (spool.flushBatch), the secrets rules' repository phases one after
-// another, and only once the phases before them have joined - a repository
-// phase flushes too, on its own goroutine - so its fields need no lock.
+// runs, and what the batches before its last one left it.
 type ruleScan struct {
 	attrs *secretAttrs  // the rule's, by identity
 	index int           // its place in the Session's scans and in a copy's wants
@@ -52,7 +44,6 @@ type ruleScan struct {
 	linkErr  error                // the first error linking a copy into an earlier batch's folder
 }
 
-// addScan adds the scan of the rule with attrs.
 func (s *Session) addScan(attrs *secretAttrs) *ruleScan {
 	i := len(s.scans)
 	own := make([]bool, i+1)
@@ -62,7 +53,6 @@ func (s *Session) addScan(attrs *secretAttrs) *ruleScan {
 	return rs
 }
 
-// scanFor returns the scan of the rule with attrs, or nil.
 func (s *Session) scanFor(attrs *secretAttrs) *ruleScan {
 	for _, rs := range s.scans {
 		if rs.attrs == attrs {
@@ -72,17 +62,12 @@ func (s *Session) scanFor(attrs *secretAttrs) *ruleScan {
 	return nil
 }
 
-// reads reports whether the rule rs reads a copy with wants.
 func (rs *ruleScan) reads(wants []bool) bool {
 	return rs.index < len(wants) && wants[rs.index]
 }
 
 // flushBatch is the spool's flush: every rule whose last batch has not run
-// scans the copies of the batch it reads, in a folder of its own. A panic in
-// a scan leaves the copies of that rule and of the rules after it unscanned,
-// as a failure: the spool deletes them, and no scan of them must read as
-// clean. It is logged and goes no further: the writer that filled the
-// budget, busy with a file of its own, goes on.
+// scans the copies of the batch it reads, in a folder of its own.
 func (s *Session) flushBatch(ctx context.Context, copies []spoolCopy) {
 	next := 0 // the scans before it are through
 	defer func() {
@@ -121,10 +106,8 @@ func (rs *ruleScan) batchPaths(copies []spoolCopy) []string {
 	return paths
 }
 
-// scanBatch runs rs's scanner over the copies at paths, linked into a folder
-// of their own, and keeps what it finds for rs's repository phase. A copy the
-// scan leaves unscanned is kept in rs.lost; a cancelled scan keeps nothing,
-// like every cancel path.
+// scanBatch runs rs's scanner over the copies at paths, linked into a folder of
+// their own, and keeps what it finds for rs's repository phase.
 func (s *Session) scanBatch(ctx context.Context, rs *ruleScan, paths []string) {
 	links := make(map[string]string, len(paths)) // the link -> the copy
 	dir, err := s.spool.scanDir(func(dir string) {
@@ -209,9 +192,8 @@ func (rs *ruleScan) lose(path string, why batchLoss, err error) {
 }
 
 // takeEarlier takes over what the rule's earlier batches left of the inputs:
-// the findings on the copies of in.inputs, and the files whose copies they
-// left unscanned. A finding on a copy the rule does not read - one staged by a
-// walk that broke off, which the rule staged again - is left out.
+// the findings on the copies of in.inputs, and the files whose copies they left
+// unscanned.
 func (in *scanInput) takeEarlier() {
 	rs := in.rs
 	if !rs.flushed {
@@ -247,10 +229,8 @@ func (in *scanInput) leftUnscanned(why batchLoss, i int32) {
 	(*set)[i] = struct{}{}
 }
 
-// unscannedMessages acknowledges the files a batch left unscanned: one
-// message for each why. A file counts once, for one cause: a failure before
-// a loss (lostMessage) before a spent time limit. Transient: a retry may scan
-// them.
+// unscannedMessages acknowledges the files a batch left unscanned: one message
+// for each why.
 func (in *scanInput) unscannedMessages() []model.Message {
 	var msgs []model.Message
 	if n := len(in.failed); n > 0 {

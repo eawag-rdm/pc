@@ -24,17 +24,12 @@ var benchPipelineMessages []model.Message
 // exercises the diagnostics path the way a caller does.
 var benchPipelineDiagnostics []model.Diagnostic
 
-// benchContentScanCap is the workload's content-scan gate. It sits far above
-// every fixture body and below the one .tar.gz the tree writes over it, so the
-// measurement covers the archive dispatch refuses beside the ones it admits;
-// the default gate (20 MiB) would need a far larger fixture.
+// benchContentScanCap is the workload's content-scan gate.
 const benchContentScanCap = 64 * 1024
 
-// benchPipelineConfig is the end-to-end workload: the parameterised checks are
-// declared here, the registry's remaining ones enter as synthesized default
-// rules (6 file checks in the compiled plan). No path filters, so every file
-// meets every check. Anchored rules are filled in, as a complete config
-// carries them.
+// benchPipelineConfig is the end-to-end workload: the parameterised checks
+// are declared here, the registry's remaining ones enter as synthesized
+// default rules (6 file checks in the compiled plan).
 func benchPipelineConfig() config.Config {
 	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{
 		{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true},
@@ -49,10 +44,9 @@ func benchPipelineConfig() config.Config {
 	return cfg
 }
 
-// benchPipelineNoListConfig is benchPipelineConfig with the checks that read an
-// archive's member names switched off, which is what leaves the
-// archive-file-list scope empty. Everything else - tree, gates, keyword scan -
-// is unchanged.
+// benchPipelineNoListConfig is benchPipelineConfig with the checks that read
+// an archive's member names switched off, which is what leaves the archive-
+// file-list scope empty.
 func benchPipelineNoListConfig() config.Config {
 	cfg := benchPipelineConfig()
 	rules := append([]config.RuleSpec(nil), cfg.Rules...)
@@ -82,12 +76,8 @@ func benchPipelinePlan(b *testing.B, cfg config.Config) *Plan {
 	return plan
 }
 
-// benchPipelineTree writes n real files: the content checks read from disk, so
-// the fixture cannot be synthetic. Bodies stay a few hundred bytes so the
-// measurement is dispatch and checking, not I/O. The first files carry the
-// finding paths (keyword content + whitespace name, non-ASCII name, disallowed
-// name), the zip pulls in the archive phases, and the two .tar.gz files cover
-// both sides of the stream-list refusal.
+// benchPipelineTree writes n real files: the content checks read from disk,
+// so the fixture cannot be synthetic.
 func benchPipelineTree(b *testing.B, n int) []model.File {
 	b.Helper()
 	dir := b.TempDir()
@@ -124,25 +114,9 @@ func benchPipelineTree(b *testing.B, n int) []model.File {
 	return files
 }
 
-// BenchmarkApplyAllChecks gates the check-pipeline rework: all four phases (file,
-// archive file list, archive member, repository) over a 1000-file tree without
-// and with a progress callback, so a benchstat A/B compares them and pins the
-// allocation budget. The tree is written once outside the timed loop - fixture
-// I/O is setup, not workload.
-//
-//   - plain: applyAllChecks with a nil progress (no progress display).
-//   - plain-nolist: plain over the same tree with an empty archive-file-list
-//     scope, where dispatch skips the cheap-list archive's listing outright.
-//   - progress: applyAllChecks with a no-op callback, same pool plus the
-//     rate-limited progress path - the sub-benchmark exists for the A/B against
-//     plain.
-//   - secrets: plain with the secrets check on, through a stand-in scanner,
-//     over the tree plus the containers both content checks extract (top-level
-//     docx and pdf files, a zip of docx members). Both checks are unfiltered,
-//     so the secrets scan takes every container from the keyword check's
-//     extraction and walks (TestSharedBenchWorkload pins the counts on
-//     this shape: 20 extractions and 1 walk, half what the two checks made
-//     apart).
+// BenchmarkApplyAllChecks runs the four phases over a 1000-file tree, without and with a progress
+// callback, for benchstat A/B runs. The tree is written outside the timed loop.
+// The secrets sub-benchmark walks the containers once; see TestSharedBenchWorkload for the counts.
 func BenchmarkApplyAllChecks(b *testing.B) {
 	const fileCount = 1000
 	files := benchPipelineTree(b, fileCount)
@@ -207,11 +181,8 @@ func BenchmarkApplyAllChecks(b *testing.B) {
 	})
 }
 
-// benchPipelineSecretsConfig is benchPipelineConfig with the secrets check on.
-// Its scanner is a stand-in script that reports no finding: CI has no
-// betterleaks binary, and what the sub-benchmark measures is pc's side - the
-// extraction and staging for the scan - plus one child process per run, as
-// with the real scanner.
+// benchPipelineSecretsConfig is benchPipelineConfig with the secrets check
+// on.
 func benchPipelineSecretsConfig(b *testing.B) config.Config {
 	b.Helper()
 	cfg := benchPipelineConfig()

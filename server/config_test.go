@@ -111,11 +111,8 @@ func TestValidateServerSettings(t *testing.T) {
 	})
 }
 
-// TestParsePrefixList asserts the grammar both [server] CIDR lists share: CIDRs
-// only, no host bits, no IPv4-mapped prefixes, every entry mandatory. A rejected
-// entry is an error naming its key and the entry (which server.New turns into a
-// boot failure) - never a dropped entry, which would silently change who can
-// reach /analyze or which proxies are trusted.
+// TestParsePrefixList asserts the grammar both [server] CIDR lists share:
+// CIDRs only, no host bits, no IPv4-mapped prefixes, every entry mandatory.
 func TestParsePrefixList(t *testing.T) {
 	tests := []struct {
 		name    string

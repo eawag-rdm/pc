@@ -19,12 +19,9 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// ackGoldenPath is the one table of expected acknowledgement sentences, shared
-// with the parsers tests (parsers/acks_golden_test.go, which documents the
-// format). Ids starting "archive-" or "member-" are the archive iterator's:
-// the parsers tests check the skip it records for each against ackSkipsPath,
-// and this test words every skip there and checks the sentence here. Some are
-// also produced end to end, through the checks that hand them on.
+// ackGoldenPath is the one table of expected acknowledgement sentences,
+// shared with the parsers tests (parsers/acks_golden_test.go, which
+// documents the format).
 const (
 	ackGoldenPath = "../testdata/acks.golden"
 	ackSkipsPath  = "../testdata/acks_skips.golden"
@@ -518,11 +515,8 @@ func TestAckTextWordsEveryKind(t *testing.T) {
 	}
 }
 
-// TestAcksNameTheArchiveAsFindingsDo pins, end to end through the keyword
-// check, that an archive's acknowledgements name it as its findings do: the
-// archive-level one on the archive File itself - display name and size as the
-// collector gave them - and a member's under the archive's display name, the
-// one its finding's member carries.
+// TestAcksNameTheArchiveAsFindingsDo pins that an archive's acknowledgements name it as its
+// findings do: the archive-level one on the archive File, a member's under the archive's display name.
 func TestAcksNameTheArchiveAsFindingsDo(t *testing.T) {
 	path := writeAckFile(t, "a.zip", testkit.Zip(t,
 		testkit.Member{"found.txt", "password = x\n"},

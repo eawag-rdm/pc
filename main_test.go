@@ -30,21 +30,15 @@ import (
 // shared across all binary/integration tests in this package.
 var testBinaryPath string
 
-// TestMain builds the `pc` binary a single time before running the test suite,
-// rather than rebuilding it in every individual test. The binary is written to
-// a temporary directory that is removed after the run.
-//
-// These tests build only with the Go toolchain (which any CI running `go test`
-// already has), so they run everywhere -- local and CI -- with no external
-// resources required.
+// TestMain builds the `pc` binary a single time before running the test
+// suite, rather than rebuilding it in every individual test. The binary is
+// written to a temporary directory that is removed after the run.
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
 }
 
-// runTests holds the body of TestMain and returns the exit code so that
-// deferred cleanup runs before the process exits. os.Exit (used by TestMain)
-// does not run deferred functions, so the temp dir holding the compiled test
-// binary must be removed here, where no os.Exit is called.
+// runTests holds the body of TestMain and returns the exit code, so deferred cleanup runs
+// before the process exits. os.Exit does not run deferred functions.
 func runTests(m *testing.M) int {
 	if os.Getenv(testkit.ChildEnv) != "" {
 		return m.Run() // a child of testkit.RunInChild needs no binary
@@ -153,14 +147,9 @@ func main() {
 }
 
 func TestPDFWorkerSentinel(t *testing.T) {
-	// The PDF pool extracts by re-executing this very binary with an argv
-	// sentinel, so the shipped binary must take that argv over before it parses
-	// a flag or scans anything: it greets its parent on stdout and ends on the
-	// first EOF, which with no stdin is immediately.
-	//
-	// The bound is generous because the first run compiles the wasm module; it
-	// is there so a wedged worker fails here, with what it said on stderr,
-	// rather than as the suite's own timeout.
+	// The PDF pool extracts by re-executing this binary with an argv sentinel, so the shipped
+	// binary must take that argv over before it parses flags. The bound is generous because the
+	// first run compiles the wasm module; it makes a wedged worker fail here, not as a timeout.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -239,10 +228,9 @@ func TestVersionFlag(t *testing.T) {
 	}
 }
 
-// TestScanFindsResults pins that a scan's results reach every non-TUI output:
-// the keyword in test.go and the missing readme, each where that output puts
-// it. It checks the findings, not only the shape, which an empty result has
-// too.
+// TestScanFindsResults pins that a scan's results reach every non-TUI
+// output: the keyword in test.go and the missing readme, each where that
+// output puts it.
 func TestScanFindsResults(t *testing.T) {
 	const keywordHit = "Test security check 'password', 'secret'"
 	const noReadme = "No ReadMe file at the top level of the repository."
@@ -340,10 +328,8 @@ func TestScanFindsResults(t *testing.T) {
 	}
 }
 
-// TestFileOutputs pins that the file outputs combine with each other and
-// with either stdout format: the stdout format equals its file byte for byte,
-// the plain summary counts the JSON's findings, and the HTML page embeds the
-// JSON file's document. File outputs alone print nothing to stdout.
+// TestFileOutputs pins that the file outputs combine with each other and with either stdout
+// format: the stdout format equals its file byte for byte, and file outputs alone print nothing.
 func TestFileOutputs(t *testing.T) {
 	tempDir := t.TempDir()
 	configPath := createTestConfigFile(t, tempDir)
@@ -543,6 +529,9 @@ func TestScanCKANPackage(t *testing.T) {
 // ends the CLI after [server] ckanRequestTimeoutSeconds with a collector error,
 // instead of keeping it waiting.
 func TestScanCKANPackageTimesOut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
 	tempDir := t.TempDir()
 	release := make(chan struct{})
 	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -592,8 +581,7 @@ func TestScanCKANPackageRefusesZeroTimeout(t *testing.T) {
 
 // TestScanContextSignals pins the CLI's signal handling: the first SIGINT
 // cancels the scan's context and leaves the run's temp directory to the run;
-// the second removes it and calls exit with 1. It runs in a child process,
-// because the second signal latches checks.RemoveScanTempDirs process-wide.
+// the second removes it and calls exit with 1.
 func TestScanContextSignals(t *testing.T) {
 	if !testkit.RunInChild(t) {
 		return
@@ -705,9 +693,8 @@ func TestInvalidConfig(t *testing.T) {
 }
 
 // TestInvalidFilterPattern asserts the second boot gate: an include/exclude
-// pattern that does not compile is refused before anything is scanned, with the
-// same config_error envelope a malformed config produces. Before the selector
-// rework a bad whitelist silently skipped every file instead.
+// pattern that does not compile is refused before anything is scanned, with
+// the same config_error envelope a malformed config produces.
 func TestInvalidFilterPattern(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -823,10 +810,8 @@ func TestEmptyDirectory(t *testing.T) {
 	}
 }
 
-// TestConfigWithCKANCollector exercises the CkanCollector branch WITHOUT any
-// network access: it omits the -location flag, so the binary fails fast on the
-// "Please provide a CKAN package name" validation in main.go before it would
-// ever contact a CKAN server. It is therefore safe to run in CI.
+// TestConfigWithCKANCollector exercises the CKAN collector branch without network access: it
+// omits -location, so the binary fails on the package name check before contacting CKAN.
 func TestConfigWithCKANCollector(t *testing.T) {
 	tempDir := t.TempDir()
 

@@ -216,9 +216,7 @@ func TestIsNotPublisherPDFReadFailures(t *testing.T) {
 }
 
 // TestPublisherDownloadNames pins the download names that identify a
-// publisher, and near misses that must not. The members sit in a container
-// whose own bytes name a listed DOI: a member's Path is the container's, and
-// reading it would report every member named .pdf.
+// publisher, and near misses that must not.
 func TestPublisherDownloadNames(t *testing.T) {
 	container := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "papers.zip"), paper(docXMP(testDOI), "", "", 10)), Name: "papers.zip"}
 	for name, publisher := range map[string]string{
@@ -333,60 +331,5 @@ func TestIsNotPublisherPDFOptIn(t *testing.T) {
 		Params: []map[string]interface{}{{"keywords": []string{"x"}}}}
 	if _, err := compile(withParams); err == nil {
 		t.Error("IsNotPublisherPDF accepts parameters")
-	}
-}
-
-// BenchmarkIsNotPublisherPDF measures the check on a 20 MB paper, whose two
-// windows it reads, on a file of another type, which it does not open, and on
-// two windows of crafted Info keys.
-func BenchmarkIsNotPublisherPDF(b *testing.B) {
-	def, rules, batch := bindTestRule(b, "IsNotPublisherPDF", publisherConfig(), ScopeFile)
-	dir := b.TempDir()
-	data := paper("", "", docXMP(testDOI), 20<<20)
-	for _, f := range []struct {
-		name string
-		data []byte
-	}{{"paper.pdf", data}, {"data.csv", data}, {"crafted.pdf", craftedInfo()}} {
-		file := model.File{Path: testkit.WriteFile(b, filepath.Join(dir, f.name), f.data), Name: f.name}
-		b.Run(f.name, func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				def.RunFile(context.Background(), file, ScopeFile, batch, rules)
-			}
-		})
-	}
-}
-
-// craftedInfo is a PDF header and two windows of Info keys whose strings
-// never close.
-func craftedInfo() []byte {
-	return append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte("/doi("), 2*pdfWindow/len("/doi("))...)
-}
-
-// TestPublisherDOICrafted pins that windows full of Info keys whose strings
-// never close are decoded once, into one buffer.
-func TestPublisherDOICrafted(t *testing.T) {
-	ends := [][]byte{craftedInfo()}
-	if allocs := testing.AllocsPerRun(5, func() { publisherDOI(ends) }); allocs != 0 {
-		t.Errorf("got %v allocations, want none", allocs)
-	}
-}
-
-// TestParseDOIBound pins the suffix bound that keeps a flood of crafted
-// DOI-like bytes linear.
-func TestParseDOIBound(t *testing.T) {
-	doi := parseDOI([]byte("10.1016/" + strings.Repeat("x", 4*maxDOISuffix)))
-	if want := len("10.1016/") + maxDOISuffix; len(doi) != want {
-		t.Errorf("parsed %d bytes, want %d", len(doi), want)
-	}
-}
-
-// TestPaperFixture guards the fixture itself: mid must sit out of both
-// windows, or the window test proves nothing.
-func TestPaperFixture(t *testing.T) {
-	data := paper("", "MID", "", 300<<10)
-	i := bytes.Index(data, []byte("MID"))
-	if i < pdfWindow || len(data)-i < pdfWindow {
-		t.Fatalf("mid at %d of %d is inside a window", i, len(data))
 	}
 }

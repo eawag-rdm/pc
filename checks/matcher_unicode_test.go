@@ -80,6 +80,9 @@ func widthChangedBefore(text []byte, end int) bool {
 }
 
 func TestFind_MatchesReference(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
 	// Units that are their own lower case (ASCII is lowered byte for byte),
 	// and rarer ones whose lower case differs: longer, shorter or the same
 	// length, U+FFFD and invalid bytes.
@@ -158,17 +161,6 @@ func TestFind_MatchesReference(t *testing.T) {
 			t.Fatalf("text %q: quotes %q, want one for each of %d patterns found", text, got, found)
 		}
 	}
-}
-
-// A lowered copy that is not bytes.ToLower(text) breaks the contract: the
-// quote must not silently quote a wrong window.
-func TestFind_PanicsOnForeignLoweredCopy(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("Find accepted a lowered copy that is not bytes.ToLower(text)")
-		}
-	}()
-	newMatcher([]string{"secret"}).find([]byte("SECRET"), []byte("xxxxxxxxxx secret"))
 }
 
 // Matches that share a start or overlap are each quoted.

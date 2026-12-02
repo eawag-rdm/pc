@@ -24,9 +24,6 @@ func main() {
 	parsers.HandlePDFWorkerSentinel()
 
 	// The server is configured entirely from the TOML file - no tunable flags.
-	// The only argument is the optional config-file location (with a sensible
-	// search fallback); everything else, including the listen address, lives in
-	// the [server] section of pc.toml.
 	configPath := flag.String("config", "", "Path to PC config file (pc.toml); if omitted, standard locations are searched")
 	help := flag.Bool("help", false, "Show usage information")
 	showVersion := flag.Bool("version", false, "Print the version and exit")
@@ -58,10 +55,7 @@ func main() {
 	}
 
 	// Pin the CPU budget HERE, at the composition root, before anything sizes
-	// itself from it: every pool reads the budget per pass. The cap applies
-	// whether or not the operator set one, so it is logged rather than left to
-	// be discovered on a machine with more cores than the default. Both numbers
-	// are logged: the machine, a cgroup quota or GOMAXPROCS can bind below the cap.
+	// itself from it: every pool reads the budget per pass.
 	pcConfig, err := config.LoadConfig(*configPath)
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
@@ -84,12 +78,7 @@ func main() {
 		log.Fatalf("Failed to create server: %v", err)
 	}
 
-	// Set up graceful shutdown (§9). A SIGINT/SIGTERM triggers Shutdown, which
-	// flips the draining flag (new requests get server_restarting) and drains
-	// in-flight analyses. srv.DrainTimeout() is derived from the configured
-	// request timeout, so the drain outlasts any analysis that observes its
-	// deadline (cancellation is polled between files/checks; the orchestrator's
-	// SIGKILL remains the backstop).
+	// Graceful shutdown: a signal starts a drain.
 	shutdownComplete := make(chan struct{})
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -97,11 +86,7 @@ func main() {
 	go func() {
 		<-quit
 		// A drain can outlast the operator's patience, so a second signal must
-		// end the process. It is handled rather than left to the OS default:
-		// the shipped container runs this binary as PID 1, where the default
-		// disposition of a signal is a no-op, and an installed handler is
-		// delivered all the same. The channel therefore stays subscribed, with
-		// no window in which a second signal lands unread.
+		// end the process.
 		go func() {
 			<-quit
 			log.Println("second signal received, forcing exit")
@@ -118,20 +103,12 @@ func main() {
 			// cleanup would never run: remove its temp copies now.
 			checks.RemoveScanTempDirs()
 		} else {
-			// Only on a drain that finished: then no worker is mid-job. This
-			// merely ends idle workers a moment before the process exit that
-			// closes their pipes anyway - the EOF that reaps them on every
-			// path, with the Linux parent-death signal as the backstop for a
-			// parent killed outright.
+			// Only on a drain that finished: then no worker is mid-job.
 			parsers.ClosePDFWorkers()
 		}
 		close(shutdownComplete)
 	}()
 
-	// Start the server. ListenAndServe returns http.ErrServerClosed only on a
-	// graceful Shutdown; any OTHER error (e.g. a failed bind because the port is
-	// already in use or the address is invalid) is fatal and must exit non-zero
-	// instead of blocking on the shutdown channel forever (the previous bug).
 	err = srv.ListenAndServe()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("Server failed to start: %v", err)

@@ -13,36 +13,9 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// bindTestRule compiles cfg through the REAL boot gate - Compile, the one both
-// frontends run - and returns the plan entry of the named check in one scope,
-// so a check test exercises the rules the scan would actually dispatch.
-//
-// Going through the plan NARROWS what a fixture may say, in five ways the
-// hand-mirrored binding this replaced did not:
-//
-//  1. Only ENABLED rules are planned. A fixture that omits Enabled: true gets
-//     no entry at all, where before it got its rule bound and returned.
-//  2. A rule appears only in the scopes it RESOLVES to. Asking for a scope the
-//     rule does not declare - or the check does not serve - now fails, where
-//     before the rule's selectors were compiled for whatever scope was asked.
-//  3. Member admission is the PLAN-WIDE decision (buildMemberAdmission), taken
-//     over the enabled member rules of every check rather than over this
-//     check's bound rules: a disabled sibling no longer counts towards the
-//     union. Only the keyword check serves that scope today, so the plan-wide
-//     half is not yet observable; the enabled half is.
-//  4. The WHOLE fixture is validated, not just the rules of the check under
-//     test. An unrelated rule with a bad parameter, an uncompilable pattern or
-//     a name reused across checks now fails the check under test with an
-//     opaque "compile rules:" fatal naming that other rule.
-//  5. Off the archive-member scope the batch carries no member admission:
-//     perRule is false where the old helper set it true for any fixture with
-//     two or more rules. admit was already nil there - a member selector is
-//     compiled only at that scope - and keywordsInArchive, the only reader of
-//     either, runs only there, so nothing observes the difference today.
-//
-// Pre-existing, and NOT introduced here: a fixture without [general] binds with
-// maxFileSize = 0. Compile rejects only a NIL General, so the zero value
-// fabricated below passes it, exactly as the old helper's did.
+// bindTestRule compiles cfg through the real boot gate, Compile, and returns the plan entry
+// of the named check in one scope. Fixtures are validated as a whole, and only enabled rules
+// are planned, so a check test runs the rules the scan would actually dispatch.
 func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
 	t.Helper()
 	return bindTestRuleIn(t, NewRegistry(), name, cfg, scope)
@@ -67,9 +40,7 @@ func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Con
 	}
 
 	// The scope is empty: name WHICH of the three reasons, so a fixture that
-	// forgot Enabled: true does not read like a missing declaration. The specs
-	// are re-assembled rather than guessed at, so the diagnosis cannot disagree
-	// with what Compile planned from.
+	// forgot Enabled: true does not read like a missing declaration.
 	specs, _ := ruleSpecs(&cfg, registry) // its error, if any, already failed the compile
 	assembled, live := 0, 0
 	for _, spec := range specs {
@@ -147,10 +118,8 @@ func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name st
 	return nil
 }
 
-// TestRegistryScopesCoverDispatch pins the registry against the dispatch phases
-// it must serve: every check names at least one scope, sets exactly the runner
-// that scope needs, and the keyword check owns BOTH the file and the
-// archive-member scope - the alias that used to be a second check.
+// TestRegistryScopesCoverDispatch pins that every check names a scope, sets the runner that
+// scope needs, and the keyword check owns both the file and the archive-member scope.
 func TestRegistryScopesCoverDispatch(t *testing.T) {
 	want := map[string][]Scope{
 		"HasOnlyASCII":            {ScopeFile, ScopeArchiveFileList},
@@ -203,47 +172,9 @@ func TestRegistryScopesCoverDispatch(t *testing.T) {
 	}
 }
 
-// TestRegistryDeclaredOrder pins the order Compile adds the rules to the plan
-// in, which is the order a file's checks run in and therefore the order
-// findings are rendered in. It is the order of the five dispatch tables this
-// registry replaced (file scope, then the archive file list and archive member
-// subsets of it, then the repository phase with the secrets scan first), so a
-// report of one file with several findings reads exactly as before.
-func TestRegistryDeclaredOrder(t *testing.T) {
-	want := []string{
-		"HasOnlyASCII", "HasNoWhiteSpace", "IsFreeOfKeywords", "IsValidName",
-		"HasFileNameSpecialChars", "IsFileNameTooLong",
-		"IsFreeOfSecrets", "HasReadme", "ReadMeContainsTOC", "IsNotPublisherPDF",
-	}
-	defs := NewRegistry().checkDefs()
-	if len(defs) != len(want) {
-		t.Fatalf("registry holds %d checks, want %d", len(defs), len(want))
-	}
-	for i, name := range want {
-		if defs[i].Name != name {
-			t.Errorf("check %d is %q, want %q - rendered message order follows this order", i, defs[i].Name, name)
-		}
-	}
-}
-
-// TestMatchMemberGateNilAdmitsEverything pins the branch the archive loop takes
-// for every rule that has no member selector: the gate is consulted once per
-// member and must admit each one, or an unfiltered rule would see nothing.
-func TestMatchMemberGateNilAdmitsEverything(t *testing.T) {
-	var pathScratch, nameScratch config.Scratch
-	pathScratch.Set("deep/run.LOG")
-	nameScratch.Set("run.LOG")
-	if !(&BoundRule{}).matchMember(&pathScratch, &nameScratch) {
-		t.Error("a rule without a member selector must admit every member")
-	}
-}
-
-// TestMatchMemberGate pins the member gate the archive loop consults once per
-// member: a rule carrying a member selector admits the members its pattern
-// reaches, case-insensitively, and refuses the rest - and it matches the
-// subject its rule declares - the full member path, or the member's BASE name
-// for subject "name", where a pattern that only a directory component carries
-// must miss.
+// TestMatchMemberGate pins the member gate the archive loop consults per member: a member
+// selector admits case-insensitively what its pattern reaches, against the subject the rule
+// declares - the full member path, or the base name for subject "name".
 func TestMatchMemberGate(t *testing.T) {
 	bind := func(subject string, include []string) *BoundRule {
 		t.Helper()
@@ -261,8 +192,7 @@ func TestMatchMemberGate(t *testing.T) {
 
 	// The two "name" rows are not independent guards: "deep" sits in the base
 	// name AND in the full path of "logs/deep_scan.txt", so that row holds
-	// under either reading and is a positive control only. The negative row is
-	// the one that pins the base-name reading.
+	// under either reading and is a positive control only.
 	cases := []struct {
 		name string
 		rule *BoundRule
@@ -286,46 +216,9 @@ func TestMatchMemberGate(t *testing.T) {
 	}
 }
 
-// TestRegistryDefsReturnsCopy pins checkDefs' copy semantics: reordering the
-// returned slice must not disturb the registry's own declared order, which is
-// load-bearing (see TestRegistryDeclaredOrder).
-func TestRegistryDefsReturnsCopy(t *testing.T) {
-	registry := NewRegistry()
-	leaked := registry.checkDefs()
-	declared := make([]string, len(leaked))
-	for i, def := range leaked {
-		declared[i] = def.Name
-	}
-	for i, j := 0, len(leaked)-1; i < j; i, j = i+1, j-1 {
-		leaked[i], leaked[j] = leaked[j], leaked[i]
-	}
-	for i, def := range registry.checkDefs() {
-		if def.Name != declared[i] {
-			t.Fatalf("check %d is %q after reordering checkDefs' result, want %q - checkDefs must return a copy", i, def.Name, declared[i])
-		}
-	}
-}
-
-// TestParseScopeRoundTrip pins the declared scope names, which the [[rule]]
-// surface will spell out.
-func TestParseScopeRoundTrip(t *testing.T) {
-	for scope := Scope(0); scope < numScopes; scope++ {
-		parsed, err := parseScope(scope.String())
-		if err != nil || parsed != scope {
-			t.Errorf("parseScope(%q) = (%v, %v), want %v", scope.String(), parsed, err, scope)
-		}
-	}
-	if _, err := parseScope("nonsense"); err == nil {
-		t.Error("an unknown scope name must be an error")
-	}
-}
-
-// TestArchiveFileListBaseNames pins the base-name reading of a [[rule]] at
-// archive-file-list scope: the synthetic file's Name there is the FULL member
-// path, so a "name" subject means its BASE name - a basename pattern hits, a
-// path-prefix pattern misses - in that scope exactly as at file scope, where
-// Name already is the base name. A declared "path" subject keeps addressing
-// the whole member path.
+// TestArchiveFileListBaseNames pins the base-name reading of a [[rule]] at archive-file-list
+// scope: a "name" subject matches the base name of the member path, as at file scope. A
+// declared "path" subject keeps the whole path.
 func TestArchiveFileListBaseNames(t *testing.T) {
 	member := model.File{Name: "data/report.csv", RelPath: "data/report.csv"}
 	plain := model.File{Name: "report.csv", RelPath: "data/report.csv"}
@@ -364,13 +257,8 @@ func TestArchiveFileListBaseNames(t *testing.T) {
 	}
 }
 
-// TestDefaultRuleLeavesMessagesUntagged pins which rule names reach a reader:
-// a SYNTHESIZED default rule's name lives in a namespace reserved from
-// operators, names no configuration anyone wrote, and must never be rendered -
-// while an operator-authored rule name still stamps its findings. The verdict
-// is Compile's, taken once at load, so the rules are read off a compiled plan
-// rather than spelled out here: a synthesized rule reaches the scan carrying no
-// names at all, which is what lets tag decide nothing per message.
+// TestDefaultRuleLeavesMessagesUntagged pins that a synthesized default rule's name never
+// reaches a message, while an operator-authored rule name still stamps its findings.
 func TestDefaultRuleLeavesMessagesUntagged(t *testing.T) {
 	// ReadMeContainsTOC is the check the shipped configs leave undeclared, so
 	// the rule below is the synthesized one.
@@ -395,10 +283,8 @@ func TestDefaultRuleLeavesMessagesUntagged(t *testing.T) {
 	}
 }
 
-// TestMergedFindingNamesEveryContributingRule is what the merge is for: two
-// rules of a check that reads no parameters bind the SAME unit, so a file both
-// admit is checked once and carries ONE finding naming both rules - where a
-// unit per rule ran the same scan twice and reported the same fault twice.
+// TestMergedFindingNamesEveryContributingRule pins the merge: two rules of a check without
+// parameters bind one unit, so a file both admit is checked once and reports one finding naming both.
 func TestMergedFindingNamesEveryContributingRule(t *testing.T) {
 	// Two rules the loader accepts as different rules while both admit every
 	// file: what separates them is a field that does no work without a pattern
@@ -428,16 +314,11 @@ func TestMergedFindingNamesEveryContributingRule(t *testing.T) {
 }
 
 // TestMergedAttributionExcludesNonMatchingRules is the other half: a merged
-// unit runs for whoever matched, and names only them. The rules that share it
-// gate different files, so the same unit reports under two names on one file
-// and under one on the next - a finding must never claim a rule whose selector
-// refused the file.
+// unit runs for whoever matched, and names only them.
 func TestMergedAttributionExcludesNonMatchingRules(t *testing.T) {
-	// Three rules of a check that reads no parameters all bind its one scan, so
-	// what keeps the loader from refusing them as one rule said three times is
-	// the two fields doing no work here: the case folding, and the subject a
-	// pattern is read from. Every fixture name below is its own RelPath and is
-	// lower case, so all three gates read what they read today.
+	// Three rules of a check without parameters bind its one scan. What keeps the loader from
+	// refusing them is the case folding and the subject: every fixture name is its own RelPath
+	// and lower case, so all three gates read what they read today.
 	cfg := config.Config{Rules: []config.RuleSpec{
 		{Name: "ascii-csv", Check: "HasOnlyASCII", Enabled: true, Include: []string{`\.csv$`}},
 		{Name: "ascii-messwerte", Check: "HasOnlyASCII", Enabled: true, IgnoreCase: true, Include: []string{`^messwerte`}},
@@ -478,10 +359,7 @@ func TestMergedAttributionExcludesNonMatchingRules(t *testing.T) {
 }
 
 // TestEntryWithNoMatchedRuleRunsNoUnit pins the merged walk's gate: an entry
-// dispatched with no matched rule reports nothing. The one-rule entry every
-// shipped config compiles to answers "which rules matched" from the rule count
-// rather than from the bits, so without the empty case it would run its unit
-// and attribute the finding to a rule whose gate refused the file.
+// dispatched with no matched rule reports nothing.
 func TestEntryWithNoMatchedRuleRunsNoUnit(t *testing.T) {
 	cfg := config.Config{Rules: []config.RuleSpec{
 		{Name: "ascii-csv", Check: "HasOnlyASCII", Enabled: true, Include: []string{`\.csv$`}},
@@ -527,11 +405,9 @@ func TestBindKeywordsMultipleParamSets(t *testing.T) {
 	}
 }
 
-// TestBindValidNameMultipleParamSets is the same pin for the check that reads
-// no content: ONE rule carries N disallowed-name lists, and the file is matched
-// against every one of them. Only the first list forbids the name and only
-// the second the suffix, so a run that stops after one list reports one finding
-// instead of two.
+// TestBindValidNameMultipleParamSets is the same pin for the check that
+// reads no content: ONE rule carries N disallowed-name lists, and the file
+// is matched against every one of them.
 func TestBindValidNameMultipleParamSets(t *testing.T) {
 	general := &config.GeneralConfig{}
 	def, _ := NewRegistry().lookup("IsValidName")

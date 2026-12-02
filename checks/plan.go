@@ -14,31 +14,19 @@ import (
 
 // PlanEntry pairs one check with bound rules: in the Plan, every rule of that
 // scope which names the check; in a work item, the ones that matched the file.
-// Def and Batch are POINTERS into the Plan, which owns both and outlives every
-// work item - a work item is built per file, and copying a CheckType into each
-// one costs more than the selection pass it belongs to.
 type PlanEntry struct {
 	Def   *CheckType
 	Batch *Batch
 	Rules []*BoundRule
 }
 
-// pairScansDiffer reports whether rules a and b of this entry drive at least one
-// scan the other does not. Rules that bound the same parameter set share every
-// unit, so a file both admit yields ONE finding naming both - there is nothing
-// for an overlap notice to warn about. Rules whose parameters differ each keep a
-// unit the other does not, and a file both admit can be reported twice. A rule
-// that bound no unit at all - an empty keyword list binds none - drives no scan,
-// and what runs no scan can double nothing.
-//
-// a and b are positions in Rules, the same ones the rule report indexes
-// its marks by: rule i contributed the units whose mask carries 1<<i.
+// pairScansDiffer reports whether rules a and b of this entry drive at least
+// one scan the other does not.
 func (e PlanEntry) pairScansDiffer(a, b int) bool {
 	if e.Batch == nil || e.Batch.merged == nil {
 		// In a Compile-built plan that is the unmerged scope - repository -
 		// which hands every rule its own pass, so any two of them scan
-		// separately. An entry assembled by hand (NewPlan) can carry neither,
-		// and a diagnostic is the wrong place to panic over a wiring bug.
+		// separately.
 		return true
 	}
 	merged := e.Batch.merged
@@ -56,10 +44,9 @@ func (e PlanEntry) pairScansDiffer(a, b int) bool {
 	return contributed == pair && sole != 0
 }
 
-// Plan is the compiled rule set, per dispatch scope. It is built once at
-// startup by each frontend, hard-failing on error, and is immutable afterwards,
-// so every worker reads it without locking. It is carried explicitly - it never
-// lives in config.Config, which the server copies per request.
+// Plan is the compiled rule set, per dispatch scope. It is immutable once
+// built, so workers read it without locks. It is passed explicitly and never
+// stored in config.Config.
 type Plan struct {
 	scopes [numScopes][]PlanEntry
 
@@ -67,7 +54,6 @@ type Plan struct {
 	// every batch of the plan carries the same.
 	limits config.Limits
 
-	// rules is each enabled declared rule's own data, by rule name.
 	rules map[string]RuleInfo
 
 	// junkFiles and junkMembers are the junk tests (junkTest) of the file and
@@ -79,10 +65,8 @@ type Plan struct {
 	onBegin func(*Session)
 }
 
-// NewPlan builds a plan from ready-made entries. It is the only writer outside
-// Compile, and a TEST SEAM: it exists so a dispatch test can drive a synthetic
-// plan without a config. Nothing may call it on a plan Compile has returned -
-// the workers read one locklessly, so a plan is immutable once it is out.
+// NewPlan builds a plan from ready-made entries, for tests only. Never use it
+// on a plan Compile returned: workers read plans without locks.
 func NewPlan(entries map[Scope][]PlanEntry) *Plan {
 	plan := newPlan(&config.GeneralConfig{})
 	for scope, scoped := range entries {
@@ -139,19 +123,9 @@ func (p *Plan) scope(s Scope) []PlanEntry {
 	return p.scopes[s]
 }
 
-// Compile turns the configured rules into the plan the engine dispatches. It is
-// the boot gate for the whole rule surface: ruleSpecs assembles the specs
-// ([[rule]] sections and synthesized defaults - refusing a config silent about
-// the anchored checks), every rule's parameters are bound and its selectors
-// compiled - DISABLED rules included, so a config the checks could not honour
-// fails at load, not on the day a rule is re-enabled; an enabled rule also fails
-// when the host lacks what it runs (the secret scanner). Only enabled rules enter
-// the plan. Every load error is aggregated and named with its rule, so a config
-// author is told all of them at once rather than one per run.
-//
-// A bad include/exclude pattern is reported as a *config.SelectorError, which
-// errors.As pulls out of the aggregate - callers that want the faulty patterns
-// rather than the message can match on it.
+// Compile turns the configured rules into the plan the engine dispatches.
+// Disabled rules are validated too; only enabled ones enter the plan. All load
+// errors are joined.
 func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 	// A nil config is a caller bug, not a plan: dereferencing it below would
 	// panic, and a fabricated empty config would scan nothing.
@@ -263,12 +237,7 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 }
 
 // ruleScopes resolves the scopes a rule serves: the ones it names, or - through
-// defaultScopes - the check's own when it names none. It is the ONE reading of
-// a declared scope list: Compile plans by it and the duplicate refusal takes a
-// rule's identity under it, so a name no scope answers to cannot be a load
-// error on one path and a silent omission on the other. A scope the check does
-// not support is a load error, and so is a scope named twice - the rule would
-// be added to that scope's plan twice, doubling its findings.
+// defaultScopes - the check's own when it names none.
 func ruleScopes(spec config.RuleSpec, ct CheckType) ([]Scope, error) {
 	if len(spec.Scope) == 0 {
 		return defaultScopes(ct), nil
@@ -292,10 +261,7 @@ func ruleScopes(spec config.RuleSpec, ct CheckType) ([]Scope, error) {
 
 // contradictorySelector implements the honest subset of include/exclude
 // contradiction detection: an identical pattern in both lists can never match,
-// because exclude wins. Full regex intersection is undecidable, and a
-// recognizer for "exclude matches everything" could only ever spell out a
-// handful of its infinitely many forms, so the rest is the run-scoped
-// dead-rule report's job.
+// because exclude wins.
 func contradictorySelector(spec config.RuleSpec) error {
 	for _, excluded := range spec.Exclude {
 		for _, included := range spec.Include {
@@ -308,10 +274,8 @@ func contradictorySelector(spec config.RuleSpec) error {
 }
 
 // buildMemberAdmission records, on every archive-member entry, the member
-// pre-filter the iterator runs and whether the per-rule member gates still
-// have to run behind it. The decision is memberAdmission's, made over the WHOLE
-// plan and recorded on the entry: it describes what the iterator was given,
-// which the rules matching one archive cannot tell.
+// pre-filter the iterator runs and whether the per-rule member gates still have
+// to run behind it.
 func (p *Plan) buildMemberAdmission() {
 	entries := p.scopes[ScopeArchiveMember]
 	var rules []*BoundRule
@@ -328,25 +292,13 @@ func (p *Plan) buildMemberAdmission() {
 	}
 }
 
-// mergedScopes are the dispatch scopes whose entries are merged: the ones that
-// acquire ONCE per (file, check) and hand that acquisition to every rule that
-// matched the file, which is exactly what a shared unit set can serve. The
-// archive-member scope is among them: its member gate decides per MEMBER, which
-// the walk folds into the contributor mask of the member in hand rather than
-// into the node.
-//
-// The repository scope is out because each of its rules is handed a file set
-// narrowed by its own selector - the one thing a merged pass would have to
-// share.
+// mergedScopes are the scopes that acquire once per (file, check) and share
+// that acquisition among the matching rules. The repository scope is not one:
+// each rule gets its own narrowed file set.
 var mergedScopes = [...]Scope{ScopeFile, ScopeArchiveFileList, ScopeArchiveMember}
 
 // buildMergeNodes records, on every entry of the merged scopes, the entry's
 // rules folded into one pass over deduplicated units.
-//
-// Rule i of the entry becomes bit 1<<i - the same i the rule report
-// indexes its per-rule marks by, so the ENTRY'S RULE LIST STAYS AS COMPILED:
-// nothing here reorders it, filters it or renumbers it, and the node is a
-// sibling structure that only references it.
 func (p *Plan) buildMergeNodes() []error {
 	var errs []error
 	for _, scope := range mergedScopes {
@@ -363,10 +315,7 @@ func (p *Plan) buildMergeNodes() []error {
 	return errs
 }
 
-// maxMergedRules is what one entry's contributor mask holds. Past it the load
-// fails rather than falling back to a per-rule pass: an untested second loop on
-// the acquisition's hot path is worse than a refusal a config author can read,
-// and no configuration comes near 64 rules of ONE check in ONE scope.
+// maxMergedRules is what one entry's contributor mask holds.
 const maxMergedRules = 64
 
 // mergeUnits folds one entry's rules into its merge node: every rule's units in
@@ -413,10 +362,8 @@ func mergeUnits(rules []*BoundRule) (*mergeNode, error) {
 	return node, nil
 }
 
-// find returns the index of the unit these parameters already bound, or -1. A
-// unit that binds no key merges with nothing: every bind that emits one sets a
-// key, and folding two unkeyed units into one would silently drop a check's
-// findings.
+// find returns the index of the unit these parameters already bound, or -1.
+// An unkeyed unit merges with nothing: folding two would drop findings.
 func (m *mergeNode) find(key any) int {
 	if key == nil {
 		return -1

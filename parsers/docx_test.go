@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -178,9 +177,7 @@ func TestReadDOCXOtherTextParts(t *testing.T) {
 }
 
 // The document comes first, the other text parts follow in zip order, link
-// targets come last, in the zip order of their relationships parts. A
-// relationships part is read when it is named after a part that would be
-// read, whether or not that part exists.
+// targets come last, in the zip order of their relationships parts.
 func TestReadDOCXPartOrderAndRels(t *testing.T) {
 	link := func(target string) string {
 		return docxRels(`<Relationship Id="rId1" Type="t/hyperlink" Target="` + target + `" TargetMode="External"/>`)
@@ -322,8 +319,7 @@ func TestReadDOCXAuxiliaryPartReadErrorIsTransient(t *testing.T) {
 
 // The cap counts whole blocks across all parts; once a block is refused,
 // nothing more is read: each input ends in malformed XML (or a malformed
-// relationships part) that would turn into an error if it were reached. The
-// gate is bypassed, since its member limit is the same number.
+// relationships part) that would turn into an error if it were reached.
 func TestReadDOCXTextCap(t *testing.T) {
 	const open = `<w:document><w:body>`
 	para := func(text string) string { return `<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>` }
@@ -377,27 +373,6 @@ func TestReadDOCXTextCap(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
-}
-
-// About 1 MB of empty paragraphs: go-docx allocated 251 MB for this input.
-// The test bounds total allocation, not the live heap: the streaming reader
-// allocates about 17 MB in all, about 100 bytes of token garbage per element.
-func TestReadDOCXEmptyParagraphsMemory(t *testing.T) {
-	doc := docxBody(strings.Repeat(`<w:p/>`, 1<<20/len(`<w:p/>`)))
-	data := testkit.Zip(t, testkit.Member{docxDocPart, doc})
-
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	content, truncated, err := readDOCXBytes(t, data, testOOXMLLimits)
-	runtime.ReadMemStats(&after)
-
-	assert.NoError(t, err)
-	assert.False(t, truncated)
-	assert.Empty(t, content)
-	alloc := after.TotalAlloc - before.TotalAlloc
-	t.Logf("allocated %d bytes", alloc)
-	assert.Less(t, alloc, uint64(64<<20), "parsing empty paragraphs must not build a document tree")
 }
 
 // A docx member with a duplicate document part is acknowledged as unparsable

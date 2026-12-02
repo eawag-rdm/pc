@@ -66,7 +66,6 @@ func (sg *summaryGenerator) generate() string {
 		sb.WriteString("\n\n")
 	}
 
-	// Header
 	sb.WriteString("=== Package Checker Scan Summary ===\n")
 	if sg.location != "" {
 		sb.WriteString(fmt.Sprintf("Location: %s\n", output.TermSafe(sg.location)))
@@ -78,16 +77,13 @@ func (sg *summaryGenerator) generate() string {
 
 	counts := sg.data.Summary
 
-	// Nothing found at all
 	if counts.FileFindings+counts.RepositoryFindings+counts.MetadataFindings == 0 {
 		sb.WriteString("No issues found.\n")
 		return sb.String()
 	}
 
-	// One section per priority, most urgent first; a level without findings
-	// has none. In each: the metadata issues (metadata checks run before
-	// file checks), then the file and repository issues by check, in the
-	// report's order (checks by name).
+	// One section per priority, most urgent first; a level without findings has
+	// none.
 	for _, level := range counts.ByPriority {
 		if level.Findings == 0 {
 			continue
@@ -118,7 +114,6 @@ func (sg *summaryGenerator) generate() string {
 				continue
 			}
 			sb.WriteString(fmt.Sprintf("### %s (%s)\n", output.TermSafe(check.Check), plural(len(issues), "issue")))
-			// Format issues with smart truncation
 			sb.WriteString(formatIssuesWithTruncation(issues, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))
 			sb.WriteString("\n")
 		}
@@ -168,7 +163,6 @@ func pluralS(n int) string {
 // formatIssuesWithTruncation formats issues with automatic pattern-based truncation
 func formatIssuesWithTruncation(issues []issueItem, maxIssues, minGroupSize int) string {
 	if len(issues) <= maxIssues {
-		// No truncation needed, output all
 		var sb strings.Builder
 		for _, issue := range issues {
 			sb.WriteString(formatIssueItem(issue))
@@ -176,30 +170,24 @@ func formatIssuesWithTruncation(issues []issueItem, maxIssues, minGroupSize int)
 		return sb.String()
 	}
 
-	// Convert to grouped issues with computed keys
 	grouped := make([]groupedIssue, len(issues))
 	for i, issue := range issues {
 		grouped[i] = computeGroupingKeys(issue, i)
 	}
 
-	// Detect patterns and create groups
 	groups := detectAndGroupIssues(grouped)
 
-	// Format output with truncation
 	return formatGroupedOutput(groups, maxIssues, minGroupSize)
 }
 
-// computeGroupingKeys extracts grouping keys from an issue
 func computeGroupingKeys(issue issueItem, index int) groupedIssue {
 	gi := groupedIssue{
 		issue: issue,
 		index: index,
 	}
 
-	// Extract parent path
 	gi.parentPath = extractParentPath(issue.Subject)
 
-	// Normalize message for grouping
 	gi.messageKey = normalizeMessageKey(issue.Message)
 
 	return gi
@@ -220,11 +208,9 @@ func extractParentPath(path string) string {
 // "Security credentials detected 'password'" -> "Security credentials detected"
 // "Hardcoded file paths detected 'Q:'" -> "Hardcoded file paths detected"
 func normalizeMessageKey(msg string) string {
-	// Strip quoted values at the end (single quotes)
 	if idx := strings.Index(msg, " '"); idx != -1 {
 		return strings.TrimSpace(msg[:idx])
 	}
-	// Strip quoted values (double quotes)
 	if idx := strings.Index(msg, " \""); idx != -1 {
 		return strings.TrimSpace(msg[:idx])
 	}
@@ -238,7 +224,6 @@ func detectAndGroupIssues(issues []groupedIssue) []issueGroup {
 	groupOrder := []string{} // Maintain insertion order
 
 	for _, gi := range issues {
-		// Create compound key
 		compoundKey := gi.parentPath + "|" + gi.messageKey
 
 		if group, exists := groupMap[compoundKey]; exists {
@@ -254,7 +239,6 @@ func detectAndGroupIssues(issues []groupedIssue) []issueGroup {
 		}
 	}
 
-	// Convert to slice maintaining order
 	result := make([]issueGroup, 0, len(groupOrder))
 	for _, key := range groupOrder {
 		group := groupMap[key]
@@ -293,7 +277,6 @@ func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) strin
 	for _, group := range groups {
 		if len(group.issues) <= maxIssues ||
 			len(group.issues) < minGroupSize {
-			// Small group - show all issues
 			for _, gi := range group.issues {
 				sb.WriteString(formatIssueItem(gi.issue))
 			}
@@ -317,7 +300,6 @@ func formatIssueItem(item issueItem) string {
 	sb.WriteString("  - ")
 	sb.WriteString(output.TermSafe(item.Subject))
 
-	// Add message if present and different from subject
 	if item.Message != "" && item.Message != item.Subject {
 		sb.WriteString(": ")
 		sb.WriteString(output.TermSafe(item.Message))

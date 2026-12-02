@@ -29,7 +29,6 @@ func fixtureReport() *report.Report {
 // TestViewsGolden pins the texts the view shows for the fixture at 80x24:
 // the progress line, the counts, the tab bar, the key hints, both lists, the
 // details of every row (every archive unfolded in turn) and every other tab.
-// Texts keep their tview tags.
 func TestViewsGolden(t *testing.T) {
 	a := newTestApp(fixtureReport())
 	var sb strings.Builder

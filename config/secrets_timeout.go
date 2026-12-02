@@ -7,16 +7,8 @@ import "fmt"
 // exactly one copy.
 const DefaultSecretsTimeoutSeconds = 120
 
-// secretsTimeoutWithinRequestBudget rejects a secret-scan timeout longer than
-// the server's whole-request timeout: the request deadline cancels the scan
-// first, so such a timeout states a bound that can never apply. The one
-// cross-SECTION constraint the config layer keeps - everything per-check moved
-// into the checks' own Bind (checks.Compile).
-// It runs only when an IsFreeOfSecrets rule EXISTS - a config with no secrets
-// configuration declares no timeout to validate - but then covers EVERY
-// declared rule and every parameter set carrying a timeout, disabled rules
-// included: a bad combination fails at load, not on the day a disabled rule
-// is enabled.
+// secretsTimeoutWithinRequestBudget rejects a secrets timeout longer than the
+// server's request timeout.
 func secretsTimeoutWithinRequestBudget(c *Config) error {
 	if c.Server == nil || c.Server.RequestTimeoutSeconds <= 0 {
 		return nil

@@ -18,10 +18,8 @@ func loadTOML(t *testing.T, doc string) (*Config, error) {
 	return LoadConfig(path)
 }
 
-// TestSecretsTimeoutWithinRequestBudget pins the one cross-section constraint
-// the config layer kept when the per-check validation moved into the checks'
-// own Bind: a secret-scan timeout longer than the server's request timeout is
-// refused at load, even while the scan is disabled.
+// TestSecretsTimeoutWithinRequestBudget pins the one cross-section constraint left in config:
+// a secret-scan timeout longer than the request timeout is refused at load, even while disabled.
 func TestSecretsTimeoutWithinRequestBudget(t *testing.T) {
 	cases := []struct {
 		name string

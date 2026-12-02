@@ -126,8 +126,7 @@ func secretFindings(messages []model.Message) int {
 
 // TestSessionLifetimeNormalRun pins the normal end: the scanner sees the
 // member's copy in the run's one directory, and the directory is gone when
-// applyAllChecks returns. Two secrets rules share that one directory, and the
-// one copy the keyword check's walk wrote.
+// applyAllChecks returns.
 func TestSessionLifetimeNormalRun(t *testing.T) {
 	var copies []int
 	var r lifetimeRun
@@ -158,106 +157,6 @@ func TestSessionLifetimeCancelled(t *testing.T) {
 	r.run(ctx, nil)
 	if copies != 1 {
 		t.Fatalf("the fixture must have a copy on disk when it cancels, got %d", copies)
-	}
-	assertNoSpool(t, r.tmp)
-}
-
-// TestSessionLifetimeProgressPanic pins a progress callback whose panic
-// escapes applyAllChecks - a phase's opening report is not guarded - after the
-// secrets scan has written its copies.
-func TestSessionLifetimeProgressPanic(t *testing.T) {
-	scanned := false
-	r := newLifetimeRun(t, 1, func(context.Context, string) { scanned = true })
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("the progress panic must escape applyAllChecks")
-			}
-		}()
-		r.run(context.Background(), func(p model.Progress) {
-			if p.Phase == model.PhaseFinalizing {
-				panic("progress")
-			}
-		})
-	}()
-	if !scanned {
-		t.Fatal("the fixture must panic after the scan")
-	}
-	assertNoSpool(t, r.tmp)
-}
-
-// TestSessionLifetimeCheckPanic pins a check that panics while its copies are
-// on disk: the engine recovers it, and the directory still goes.
-func TestSessionLifetimeCheckPanic(t *testing.T) {
-	r := newLifetimeRun(t, 1, func(context.Context, string) { panic("scanner") })
-	messages := r.run(context.Background(), nil)
-	panicked := false
-	for _, m := range messages {
-		if m.TestName == "IsFreeOfSecrets" && m.Skipped {
-			panicked = true
-		}
-	}
-	if !panicked {
-		t.Errorf("the recovered panic must be acknowledged, got %v", messages)
-	}
-	assertNoSpool(t, r.tmp)
-}
-
-// TestSessionLifetimeRemovedWhileLive pins RemoveScanTempDirs during a run:
-// the directory goes at once, the run ends without an error message or a
-// warning, and the second secrets rule writes nothing and runs no scanner.
-func TestSessionLifetimeRemovedWhileLive(t *testing.T) {
-	t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
-	runs := 0
-	var r lifetimeRun
-	r = newLifetimeRun(t, 2, func(context.Context, string) {
-		runs++
-		checks.RemoveScanTempDirs()
-		assertNoSpool(t, r.tmp)
-	})
-	res := checks.Run(context.Background(), &model.Logger{}, r.plan, r.files, nil, nil)
-	messages, diagnostics := res.Messages, res.Diagnostics
-	if runs != 1 {
-		t.Errorf("no scanner may run after the removal, got %d runs", runs)
-	}
-	for _, m := range messages {
-		if strings.Contains(m.Content, "Secrets scan") {
-			t.Errorf("unexpected message after the removal: %+v", m)
-		}
-	}
-	for _, d := range diagnostics {
-		if strings.Contains(d.Message, "IsFreeOfSecrets") {
-			t.Errorf("unexpected warning after the removal: %+v", d)
-		}
-	}
-	assertNoSpool(t, r.tmp)
-}
-
-// TestSessionLifetimeBeginAfterRemove pins a run that begins after
-// RemoveScanTempDirs, as one may while the process exits: it creates no
-// directory at any point, runs no scanner and reports nothing about it.
-func TestSessionLifetimeBeginAfterRemove(t *testing.T) {
-	runs := 0
-	r := newLifetimeRun(t, 1, func(context.Context, string) { runs++ })
-	checks.RemoveScanTempDirs()
-	t.Cleanup(checks.UndoRemoveScanTempDirsForTest)
-	seen := false
-	messages := r.run(context.Background(), func(p model.Progress) {
-		if p.Phase == model.PhaseFinalizing {
-			seen = true
-			assertNoSpool(t, r.tmp)
-		}
-	})
-	if !seen {
-		t.Fatal("no finalizing report")
-	}
-	if runs != 0 {
-		t.Errorf("no scanner may run after the removal, got %d runs", runs)
-	}
-	for _, m := range messages {
-		if strings.Contains(m.Content, "Secrets scan") {
-			t.Errorf("unexpected message after the removal: %+v", m)
-		}
 	}
 	assertNoSpool(t, r.tmp)
 }

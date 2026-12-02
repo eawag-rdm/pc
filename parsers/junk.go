@@ -3,18 +3,7 @@ package parsers
 import "strings"
 
 // junkFolders applies a walk's junk test (WalkRequest.Junk) to the members of
-// one archive, in archive order. A member below a junk folder is dropped; the
-// outermost junk folder on its path is listed once - as the archive's own
-// entry for it where the archive stores one, otherwise as an entry made up at
-// the first member below it, so a folder entry stored after its contents
-// (7z), twice, or with the other separator is listed once. The nil
-// *junkFolders drops nothing.
-//
-// A folder is a member path up to and including a separator, "/" or "\" (an
-// archive made on Windows), exactly as the archive spells it.
-//
-// Cost: linear in the length of each member path, however deep; a member in
-// the folder of the member before it costs one comparison and no junk test.
+// one archive, in archive order.
 type junkFolders struct {
 	junk func(folder string) bool
 
@@ -35,10 +24,8 @@ func newJunkFolders(junk func(folder string) bool) *junkFolders {
 	return &junkFolders{junk: junk}
 }
 
-// visit decides one member, named as it is listed (folderEntry). drop
-// reports that the member is not listed: it lies below a junk folder, or it is
-// the entry of a junk folder listed already. folder, when not empty, is a junk
-// folder to list before the member.
+// visit decides one member, named as it is listed (folderEntry). drop reports
+// that the member is not listed.
 func (j *junkFolders) visit(name string) (drop bool, folder string) {
 	if j == nil {
 		return false, ""
@@ -90,10 +77,7 @@ func (j *junkFolders) visit(name string) (drop bool, folder string) {
 	return false, ""
 }
 
-// folderEntry is the name a member is listed under: a folder the archive
-// stores without its trailing separator (a zip folder marked by its
-// attributes only, a tar folder header without the slash) gets "/", so the
-// name checks and the junk test read it as the folder it is.
+// folderEntry is the name a member is listed under.
 func folderEntry(name string, isDir bool) string {
 	if isDir && name != "" && !strings.HasSuffix(name, "/") && !strings.HasSuffix(name, `\`) {
 		return name + "/"

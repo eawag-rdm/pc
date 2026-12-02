@@ -12,11 +12,6 @@ import (
 // junkTest decides whether a folder is junk: whether an enabled IsValidName
 // rule of one scope reports it - the folder's own name equals or ends with a
 // name the rule disallows, and its selector admits the folder entry.
-// Everything below a junk folder is left out before any check runs, so the
-// folder's finding is the one thing reported of it. The rule: a folder's
-// contents are dropped only where the folder is reported - at the top level
-// always (dropJunk), in an archive where its name listing reports it
-// (junkRun). The nil *junkTest finds no junk.
 type junkTest struct {
 	rules []*BoundRule // the IsValidName rules of the scope, as compiled for it
 }
@@ -64,11 +59,7 @@ func (t *junkTest) folder(f model.File) bool {
 
 // member is folder for a folder in an archive, named by its member path with
 // the trailing separator: the test the archive walks ask
-// (parsers.WalkRequest.Junk), once per folder of a member path. It reads the
-// folder's own name on the plain string first and builds the entry only for
-// a name that is junk: building it reads the whole path, so doing that for
-// every folder of a deep path costs its length squared. It is safe for
-// concurrent use.
+// (parsers.WalkRequest.Junk), once per folder of a member path.
 func (t *junkTest) member(folder string) bool {
 	if t == nil {
 		return false
@@ -80,12 +71,7 @@ func (t *junkTest) member(folder string) bool {
 	return t.folder(model.NewMember(model.File{}, folder, 0))
 }
 
-// junkRun is one run's use of the archive junk test (junkTest). A walk of an
-// archive drops the junk only after the archive's name listing completed
-// under the test, which reports every junk folder it dropped; a tar.gz walk
-// that is the listing itself (dispatch hands it the name collector) drops it
-// as it lists. Every other walk - the listing refused, failed or not yet run
-// - drops nothing. Plan.Begin hands every batch of a run the same junkRun.
+// junkRun is one run's use of the archive junk test (junkTest).
 type junkRun struct {
 	test *junkTest
 
@@ -142,11 +128,8 @@ func junkOf(entries []PlanEntry) *junkRun {
 	return entries[0].Batch.junk
 }
 
-// dropJunk returns the collected files without the entries below a junk
-// folder: the step that runs before every other. A nested junk folder goes
-// with its parent, so only the outermost is reported. files itself is
-// returned when nothing is dropped - CKAN lists no folders, so a CKAN package
-// always takes that path.
+// dropJunk returns the collected files without the entries below a junk folder:
+// the step that runs before every other.
 func dropJunk(files []model.File, test *junkTest) []model.File {
 	if test == nil {
 		return files

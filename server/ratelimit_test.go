@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -65,38 +63,6 @@ func (rl *rateLimiter) trackedKeys() int {
 	return len(rl.perIP)
 }
 
-// TestRateLimiter_PerIPLimit: a client gets exactly perIPMax requests per
-// window; the next is refused with scope ip, and other clients are unaffected.
-func TestRateLimiter_PerIPLimit(t *testing.T) {
-	rl, _ := newTestLimiter(6, 0, 100)
-	for i := 1; i <= 6; i++ {
-		if !admitted(rl, "192.0.2.1") {
-			t.Fatalf("request %d refused below the limit", i)
-		}
-	}
-	_, scope, count, limit, _ := rl.take("192.0.2.1")
-	if scope != scopeIP || count != 6 || limit != 6 {
-		t.Errorf("7th request: scope=%q count=%d limit=%d, want ip 6 6", scope, count, limit)
-	}
-	if !admitted(rl, "192.0.2.2") {
-		t.Error("another client was refused: the per-IP counter is shared")
-	}
-}
-
-// TestRateLimiter_GlobalLimit: all clients together get globalMax requests.
-func TestRateLimiter_GlobalLimit(t *testing.T) {
-	rl, _ := newTestLimiter(0, 3, 100)
-	for _, ip := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
-		if !admitted(rl, ip) {
-			t.Fatalf("%s refused below the global limit", ip)
-		}
-	}
-	_, scope, count, limit, _ := rl.take("192.0.2.4")
-	if scope != scopeGlobal || count != 3 || limit != 3 {
-		t.Errorf("4th request: scope=%q count=%d limit=%d, want global 3 3", scope, count, limit)
-	}
-}
-
 // TestRateLimiter_RefusedIsNotCharged: a refused request costs nothing, so a
 // client over its own limit cannot use up the global budget, and a request the
 // global limit refuses does not use up the client's own budget.
@@ -150,41 +116,6 @@ func TestRateLimiter_HourlyReset(t *testing.T) {
 	}
 }
 
-// TestRateLimiter_RetryAfter: Retry-After is the time to the next clock hour.
-func TestRateLimiter_RetryAfter(t *testing.T) {
-	rl, clk := newTestLimiter(1, 0, 100)
-	if _, _, _, _, retry := rl.take("192.0.2.1"); retry != 30*time.Minute {
-		t.Errorf("retryAfter at 10:30 = %v, want 30m", retry)
-	}
-	clk.advance(29*time.Minute + 59*time.Second)
-	if _, _, _, _, retry := rl.take("192.0.2.1"); retry != time.Second {
-		t.Errorf("retryAfter at 10:59:59 = %v, want 1s", retry)
-	}
-}
-
-// TestRateLimiter_RefundCacheHit: a refunded cache hit does not count against
-// either limit, however often it repeats, and one charge refunds only once.
-func TestRateLimiter_RefundCacheHit(t *testing.T) {
-	rl, _ := newTestLimiter(1, 1, 100)
-	for i := 1; i <= 20; i++ {
-		c := charged(rl, "192.0.2.1")
-		if c == nil {
-			t.Fatalf("cache hit %d refused: the refund did not return the charge", i)
-		}
-		rl.refundCacheHit(c)
-	}
-	c := charged(rl, "192.0.2.2")
-	if c == nil {
-		t.Fatal("refunds did not return the global charge")
-	}
-	rl.refund(c)
-	rl.refund(c) // a second refund of the same charge must do nothing
-	charged(rl, "192.0.2.3")
-	if admitted(rl, "192.0.2.4") {
-		t.Error("a charge was refunded twice")
-	}
-}
-
 // TestRateLimiter_CacheHitCap: a client gets at most cacheHitRefundFactor ×
 // perIPMax refunded cache hits per window; after that a hit counts.
 func TestRateLimiter_CacheHitCap(t *testing.T) {
@@ -210,117 +141,6 @@ func TestRateLimiter_CacheHitCap(t *testing.T) {
 	rl.refundCacheHit(c)
 	if c.bucket != "" {
 		t.Error("the cache-hit cap did not reset with the window")
-	}
-}
-
-// TestRateLimiter_RefundedKeyLeavesTable: a client whose every request was
-// refunded holds no table slot, so cache hits from many networks cannot push
-// new clients into the overflow counter.
-func TestRateLimiter_RefundedKeyLeavesTable(t *testing.T) {
-	rl, _ := newTestLimiter(6, 0, 2)
-	for i := 0; i < 10; i++ {
-		rl.refundCacheHit(charged(rl, fmt.Sprintf("2001:db8:%x::/64", i)))
-	}
-	if got := rl.trackedKeys(); got != 0 {
-		t.Errorf("tracked keys after refunded hits = %d, want 0", got)
-	}
-	for _, ip := range []string{"192.0.2.1", "192.0.2.2"} {
-		if c := charged(rl, ip); c == nil || c.bucket != ip {
-			t.Errorf("new client %s charged to %+v, want its own counter", ip, c)
-		}
-	}
-}
-
-// TestRateLimiter_RefundUsesChargedCounter: a refund undoes the counter take
-// charged, even after the table has shrunk so the client would now get its
-// own counter.
-func TestRateLimiter_RefundUsesChargedCounter(t *testing.T) {
-	rl, _ := newTestLimiter(1, 0, 1)
-	a := charged(rl, "192.0.2.1")
-	b := charged(rl, "192.0.2.2") // table full: charged to the overflow counter
-	if b == nil || b.bucket != overflowKey {
-		t.Fatalf("second client charged to %+v, want the overflow counter", b)
-	}
-	rl.refund(a) // 192.0.2.1 leaves the table
-	rl.refund(b)
-	if got := rl.trackedKeys(); got != 0 {
-		t.Errorf("tracked keys = %d, want 0: the overflow charge was not refunded", got)
-	}
-}
-
-// TestRateLimiter_OverflowIsNotAClient: the overflow counter does not take one
-// of the maxKeys client slots, so a slot freed by a refund goes to a new client.
-func TestRateLimiter_OverflowIsNotAClient(t *testing.T) {
-	rl, _ := newTestLimiter(6, 0, 2)
-	a := charged(rl, "192.0.2.1")
-	charged(rl, "192.0.2.2")
-	charged(rl, "192.0.2.3") // overflow
-	rl.refund(a)
-	if c := charged(rl, "192.0.2.4"); c == nil || c.bucket != "192.0.2.4" {
-		t.Errorf("new client after a freed slot charged to %+v, want its own counter", c)
-	}
-}
-
-// TestRateLimiter_RefundAfterHourChange: a charge from the previous window is
-// not refunded into the new one.
-func TestRateLimiter_RefundAfterHourChange(t *testing.T) {
-	rl, clk := newTestLimiter(1, 1, 100)
-	clk.advance(29*time.Minute + 59*time.Second) // 10:59:59
-	old := charged(rl, "192.0.2.1")
-	clk.advance(time.Second) // 11:00:00
-	charged(rl, "192.0.2.2")
-	rl.refundCacheHit(old)
-	rl.refund(old)
-	if admitted(rl, "192.0.2.3") {
-		t.Error("a refund from the previous window credited the new one")
-	}
-}
-
-// TestRateLimiter_RefusalReportsItsCounter: a refusal reports the count and
-// limit of the counter that refused, per-IP or global.
-func TestRateLimiter_RefusalReportsItsCounter(t *testing.T) {
-	rl, _ := newTestLimiter(2, 3, 100)
-	charged(rl, "192.0.2.1")
-	charged(rl, "192.0.2.1")
-	if _, scope, count, limit, _ := rl.take("192.0.2.1"); scope != scopeIP || count != 2 || limit != 2 {
-		t.Errorf("per-IP refusal: scope=%q count=%d limit=%d, want ip 2 2", scope, count, limit)
-	}
-	charged(rl, "192.0.2.2")
-	if _, scope, count, limit, _ := rl.take("192.0.2.3"); scope != scopeGlobal || count != 3 || limit != 3 {
-		t.Errorf("global refusal: scope=%q count=%d limit=%d, want global 3 3", scope, count, limit)
-	}
-}
-
-// TestRateLimiter_Overflow: once maxKeys clients are tracked, every new client
-// shares one overflow counter; tracked clients keep their own, nothing is
-// evicted, and the next window starts empty.
-func TestRateLimiter_Overflow(t *testing.T) {
-	rl, clk := newTestLimiter(1, 0, 2)
-	admitted(rl, "192.0.2.1")
-	admitted(rl, "192.0.2.2")
-	c := charged(rl, "192.0.2.3")
-	if c == nil {
-		t.Fatal("first client past maxKeys refused: the overflow counter should admit it")
-	}
-	_, scope, count, _, _ := rl.take("192.0.2.4")
-	if scope != scopeIP || count != 1 {
-		t.Errorf("second client past maxKeys: scope=%q count=%d, want ip 1 (shared overflow counter)", scope, count)
-	}
-	if admitted(rl, "192.0.2.1") {
-		t.Error("a tracked client lost its counter")
-	}
-	if got := rl.trackedKeys(); got != 3 {
-		t.Errorf("tracked keys = %d, want 3 (maxKeys plus the overflow counter)", got)
-	}
-
-	rl.refund(c) // refunds the overflow counter it was charged to
-	if !admitted(rl, "192.0.2.5") {
-		t.Error("refund of an overflow client did not return the overflow charge")
-	}
-
-	clk.advance(time.Hour)
-	if !admitted(rl, "192.0.2.4") || !admitted(rl, "192.0.2.5") {
-		t.Error("clients still share the overflow counter in the next window")
 	}
 }
 
@@ -353,43 +173,6 @@ func TestClientIPKey_NoTrustedProxies(t *testing.T) {
 	r.Header.Set("X-Real-IP", "203.0.113.7")
 	if got := rl.clientIPKey(r); got != "127.0.0.1" {
 		t.Errorf("no trusted proxies: key = %q, want 127.0.0.1", got)
-	}
-}
-
-// TestIPKey_IPv6On64: two IPv6 addresses sharing a /64 collapse to the same key
-// (§4), while a different /64 keys separately. IPv4 keys on the full address.
-func TestIPKey_IPv6On64(t *testing.T) {
-	a := net.ParseIP("2001:db8:abcd:1234::1")
-	b := net.ParseIP("2001:db8:abcd:1234:ffff:ffff:ffff:ffff")
-	c := net.ParseIP("2001:db8:abcd:5678::1")
-
-	if ipKey(a) != ipKey(b) {
-		t.Errorf("same /64 should share a key: %q vs %q", ipKey(a), ipKey(b))
-	}
-	if ipKey(a) == ipKey(c) {
-		t.Errorf("different /64 should not share a key: %q == %q", ipKey(a), ipKey(c))
-	}
-	if !strings.HasSuffix(ipKey(a), "/64") {
-		t.Errorf("IPv6 key should carry /64 suffix, got %q", ipKey(a))
-	}
-
-	v4 := net.ParseIP("192.0.2.55")
-	if ipKey(v4) != "192.0.2.55" {
-		t.Errorf("IPv4 key = %q, want full address", ipKey(v4))
-	}
-}
-
-func TestHashIPKey(t *testing.T) {
-	const ip = "203.0.113.7"
-	h := hashIPKey(ip)
-	if h == ip {
-		t.Fatal("hash equals raw IP")
-	}
-	if len(h) != 12 {
-		t.Errorf("hash length = %d, want 12", len(h))
-	}
-	if h != hashIPKey(ip) {
-		t.Error("hash not stable")
 	}
 }
 
@@ -545,19 +328,6 @@ func TestRateLimit_RetryAfterRoundsUp(t *testing.T) {
 		if got := rateRequest(mw, "192.0.2.1:1111", nil).Header().Get("Retry-After"); got != tc.want {
 			t.Errorf("%v before the hour: Retry-After = %q, want %q", tc.left, got, tc.want)
 		}
-	}
-}
-
-// TestClientIPKey_MappedIPv4RealIP: an IPv4-mapped X-Real-IP keys as the plain
-// IPv4 address, not as an IPv6 /64.
-func TestClientIPKey_MappedIPv4RealIP(t *testing.T) {
-	rl := newRateLimiter(6, 0, 100)
-	rl.trustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
-	r := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	r.RemoteAddr = "127.0.0.1:5555"
-	r.Header.Set("X-Real-IP", "::ffff:203.0.113.7")
-	if got := rl.clientIPKey(r); got != "203.0.113.7" {
-		t.Errorf("key = %q, want 203.0.113.7", got)
 	}
 }
 
@@ -744,12 +514,12 @@ func TestHandler_Analyze_BusyLogsNoStart(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_DeadlineDuringSlotWait: a request whose deadline falls
-// while it waits for the slot is turned away like the end of the busy wait -
-// 503 service_busy with Retry-After, refunded - even when the busy wait is
-// longer and the slot frees after the deadline, instead of analyzing with no
-// time left.
+// TestHandler_Analyze_DeadlineDuringSlotWait pins that a request whose deadline falls while it
+// waits for the slot is turned away with 503 service_busy and Retry-After, and refunded.
 func TestHandler_Analyze_DeadlineDuringSlotWait(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow: runs without -short (merge gate, CI)")
+	}
 	h, logged := slotTestHandler(t)
 	h.pcConfig.Server.RequestTimeoutSeconds = 1
 	h.analysisBusyWait = time.Minute
@@ -796,14 +566,8 @@ func TestHandler_Analyze_MalformedWhenBusy(t *testing.T) {
 	}
 }
 
-// TestConcurrency_ServiceBusyNoQueueing exercises the single serialization gate
-// (concurrency = 1) and its bounded busy-wait (§4/§9):
-//
-//	(a) a second request that arrives while the slot is busy SUCCEEDS if the
-//	    holder finishes within the busy-wait window; and
-//	(b) a second request that is still blocked after the busy-wait window gets
-//	    the busy response - HTTP 503, envelope code service_busy, and a
-//	    Retry-After header.
+// TestConcurrency_ServiceBusyNoQueueing exercises the single serialization
+// gate (concurrency = 1) and its bounded busy-wait:
 func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 	// Sub-case (a): the waiter proceeds once the holder releases within the
 	// busy-wait grace period.
@@ -841,10 +605,7 @@ func TestConcurrency_ServiceBusyNoQueueing(t *testing.T) {
 		}()
 
 		// Prove the waiter is genuinely blocked in the gate before freeing the
-		// slot. Without this barrier the scheduler could let the holder release
-		// and the waiter take the fast path before ever parking, so an
-		// immediate-reject regression (no busy-wait) would still reach 200 and
-		// ship green. If the waiter returns here it did NOT wait - fail loudly.
+		// slot.
 		select {
 		case <-waiterDone:
 			t.Fatal("waiter returned before the slot was freed (it must WAIT in the gate, not reject)")

@@ -83,10 +83,8 @@ func (r *Resource) UnmarshalJSON(b []byte) error {
 }
 
 // decodeFields decodes the JSON object b by exact key, the way a lookup in a
-// decoded map reads it: field names the destination for a key, nil ignores
-// the key, and of two equal keys the last wins. Struct decoding would not do:
-// encoding/json also matches a key that differs only in case, which would let
-// a package extra like "URL" or "Name" override the field pc reads.
+// decoded map reads it: field names the destination for a key, nil ignores the
+// key, and of two equal keys the last wins.
 func decodeFields(b []byte, field func(key string) json.Unmarshaler) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil {

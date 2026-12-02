@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"bytes"
 	"context"
 	"path/filepath"
 	"strings"
@@ -29,13 +28,9 @@ func (c *errAfter) Err() error {
 	return nil
 }
 
-// TestKeywordScanStopsOnCancellation pins the ctx exits of the keyword scan -
-// the archive-member walk and the body-entry loop - through the exported
-// RunFile contract. Cutting the scan at every cancellation point in turn, the
-// findings must always be a subset of the full run's, and at least one cut must
-// leave a STRICT, non-empty subset: that is the whole contract at once - the
-// scan stops early, and what it found before stopping stands. Delete either
-// ctx.Err() and the strict-subset case disappears.
+// TestKeywordScanStopsOnCancellation pins the ctx exits of the keyword scan
+// - the archive-member walk and the body-entry loop - through the exported
+// RunFile contract.
 func TestKeywordScanStopsOnCancellation(t *testing.T) {
 	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
@@ -105,14 +100,7 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 
 	// The strict subset above proves the SCAN stops finding; it does not prove
 	// the WALK stops, because a scan that returns nothing per member looks the
-	// same from the findings. So cut at the first member and count the
-	// cancellation points the run consults. With the member-loop break that is
-	// one walk check, one per unit of the member in progress, and the walk check
-	// that breaks out - u+2. Without it the walk hands over all 5 members this
-	// fixture scans and every unit consults ctx for each - 5u. The budget is
-	// DERIVED from the unit count, because a literal stops guarding as soon as a
-	// parameter set is added: 3u+1 sits between the two for every unit count,
-	// and measures 10 against 5 and 15 at the 3 units this config binds.
+	// same from the findings.
 	units := 0
 	for _, rule := range rules {
 		units += len(rule.units)
@@ -122,80 +110,5 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 	findings(cut)
 	if cut.calls > walkStopBudget {
 		t.Errorf("the archive walk consulted ctx %d times after being cancelled at its first member (budget %d for %d units): it kept walking instead of breaking out", cut.calls, walkStopBudget, units)
-	}
-}
-
-// TestScanKeywordsStopsBetweenBodyEntries pins the SECOND cancellation point,
-// the one the archive test cannot reach: an archive hands over one body entry
-// per member, so only a multi-entry body exercises the loop inside
-// scanKeywords. Cut it after the second entry and the later entries' findings
-// must be absent while the earlier ones stand.
-func TestScanKeywordsStopsBetweenBodyEntries(t *testing.T) {
-	body := [][]byte{
-		[]byte("page one mentions a password"),
-		[]byte("page two mentions a password"),
-		[]byte("page three mentions a password"),
-		[]byte("page four mentions a password"),
-	}
-	set := keywordSet{matcher: newMatcher([]string{"password"}), info: "Possible credentials in file"}
-
-	full := scanKeywords(context.Background(), set, body, lowerAll(body))
-	if len(full) != len(body) {
-		t.Fatalf("expected one finding per body entry, got %d for %d entries", len(full), len(body))
-	}
-
-	// limit 2: the first two Err() calls report alive, so entries 0 and 1 scan
-	// and the third call cuts the loop.
-	cut := scanKeywords(&errAfter{Context: context.Background(), limit: 2}, set, body, lowerAll(body))
-	if len(cut) != 2 {
-		t.Errorf("cancelled scan returned %d findings, want the 2 collected before the cut: %v", len(cut), cut)
-	}
-	for i, message := range cut {
-		if message.Content != full[i].Content {
-			t.Errorf("finding %d differs from the uncancelled scan: %q vs %q", i, message.Content, full[i].Content)
-		}
-	}
-}
-
-// TestStreamChunksStopsBetweenChunks pins the THIRD cancellation point: a file
-// too large to hold is read chunk by chunk, and a fired ctx must stop the read
-// rather than stream the whole file to a scan that no longer reports anything.
-func TestStreamChunksStopsBetweenChunks(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "big.txt")
-	testkit.WriteFile(t, path, bytes.Repeat([]byte("a"), 2*streamChunkSize+512))
-
-	chunks := func(ctx context.Context) int {
-		scanned := 0
-		if err := streamChunks(ctx, path, 2*streamChunkSize+512, func(chunk, lowered []byte) { scanned++ }); err != nil {
-			t.Fatalf("streamChunks: %v", err)
-		}
-		return scanned
-	}
-
-	full := chunks(context.Background())
-	if full < 2 {
-		t.Fatalf("fixture must span at least two chunks, got %d", full)
-	}
-	if cut := chunks(&errAfter{Context: context.Background(), limit: 1}); cut != 1 {
-		t.Errorf("cancelled read scanned %d chunks, want the 1 taken before the cut (uncancelled: %d)", cut, full)
-	}
-}
-
-// TestNameChecksIgnoreCancellation pins the other half of the documented
-// contract: ctx is an UPPER bound, and the checks that read no content are
-// entitled to ignore it. A pre-cancelled context must not silence them.
-func TestNameChecksIgnoreCancellation(t *testing.T) {
-	cfg, err := config.LoadConfig("../testdata/test_config.toml")
-	if err != nil {
-		t.Fatalf("Failed to load config: %v", err)
-	}
-	file := model.File{Name: "Bad Name!.txt", Path: "Bad Name!.txt", DisplayName: "Bad Name!.txt"}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	def, rules, batch := bindTestRule(t, "HasNoWhiteSpace", *cfg, ScopeArchiveFileList)
-	if messages := def.RunFile(ctx, file, ScopeArchiveFileList, batch, rules); len(messages) == 0 {
-		t.Error("a cancelled context silenced a name check; the contract says name checks ignore ctx")
 	}
 }

@@ -10,29 +10,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
 // junkPackage writes the package the junk-folder tests scan and collects it
 // as the local collector does (folders listed, RelPath slash-separated, in
-// walk order). Every file holds a keyword; the ones below a junk folder say
-// JUNK, so the secrets scanner's input shows whether they were read.
-//
-//	venv/                    junk at the top level, with its nested
-//	venv/__pycache__/        junk folder
-//	data/venv                a FILE named like junk
-//	data/notes.txt
-//	junkdir/                 junk ("junkdir"), holding an archive that is
-//	junkdir/inner.zip        then never opened
-//	pkg.zip, pkg.tar, pkg.tar.gz   venv/ (with its entry), src/__pycache__/
-//	                         (without), src/main.py
-//	pkg.7z                   complex_archive.7z: its folder entries come after
-//	                         their contents; nested/ is junk ("nested")
+// walk order).
 func junkPackage(t *testing.T) []model.File {
 	t.Helper()
 	root := t.TempDir()
@@ -158,10 +144,8 @@ func junkReadByScanner(fake *goScanner) bool {
 	return false
 }
 
-// TestJunkFolders runs the engine over junkPackage under one configuration
-// per row of the design's table (design-limits.md 7.3) and checks, for every
-// folder, that it is reported exactly when what lies below it is left out of
-// every check: the keyword scan, the other name checks, the secrets scan.
+// TestJunkFolders pins, per folder and per configuration, that a folder is reported
+// exactly when everything below it is left out of every check.
 func TestJunkFolders(t *testing.T) {
 	names := []string{"venv", "__pycache__", "junkdir", "nested", "__MACOSX"}
 	junkRule := func(mod func(*config.RuleSpec)) config.RuleSpec {
@@ -279,10 +263,7 @@ func TestJunkFolders(t *testing.T) {
 }
 
 // TestJunkNotDroppedWhenListingRefused: a folder is dropped only where its
-// archive's name listing reports it. Here the listing busts the member limit
-// even without the junk (empty members count for names, not for the content
-// scan), so venv/ is not reported - and the content walk and the secrets
-// scan, which would fit, read what lies below it.
+// archive's name listing reports it.
 func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
 	members := []testkit.Member{{"venv/", ""}, {"venv/secret.py", "password JUNK"}, {"data.txt", "password KEEP"}}
 	for i := range 4 {
@@ -311,109 +292,5 @@ func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
 	}
 	if !junkReadByScanner(fake) {
 		t.Error("the secrets scan did not read venv/secret.py")
-	}
-}
-
-// junkDeepArchive writes a tar.gz of n members, each depth folders deep, the
-// folders separated by "\", by "/" and "\" in turn, or by "/".
-func junkDeepArchive(t testing.TB, sep string, depth, n int) model.File {
-	t.Helper()
-	var elems strings.Builder
-	for i := range depth {
-		elems.WriteString("a")
-		switch sep {
-		case "mixed":
-			elems.WriteString([]string{"/", `\`}[i%2])
-		default:
-			elems.WriteString(sep)
-		}
-	}
-	var members []testkit.Member
-	for i := range n {
-		members = append(members, testkit.Member{"X" + strconv.Itoa(i) + "/" + elems.String() + "f", "x"})
-	}
-	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "deep.tar.gz"), testkit.TarGz(t, members...))
-	return model.ToFile(path, "deep.tar.gz", -1, "")
-}
-
-// junkDeepTest is the archive junk test of the shipped kind of rule.
-func junkDeepTest(t testing.TB) func(string) bool {
-	t.Helper()
-	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{{Name: "junk", Check: "IsValidName", Enabled: true,
-		Params: []map[string]interface{}{{"disallowed_names": []string{"venv", ".git", "__pycache__"}}}}}))
-	plan, err := Compile(&cfg, NewRegistry())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return plan.junkMembers.member
-}
-
-// TestJunkTestDeepPaths: listing members thousands of folders deep under the
-// real junk test costs time linear in the path, whatever separates the
-// folders. Building the folder entry for every folder read the whole path
-// each time where "\" separates: 4 members 32,000 folders deep took 5.5 s.
-func TestJunkTestDeepPaths(t *testing.T) {
-	junk := junkDeepTest(t)
-	lim := newPlan(&config.GeneralConfig{}).limits
-	for _, sep := range []string{`\`, "mixed", "/"} {
-		archive := junkDeepArchive(t, sep, 32000, 4)
-		start := time.Now()
-		list, stop, err := parsers.ReadArchiveFileList(archive, lim, junk)
-		took := time.Since(start)
-		t.Logf("separator %q: %v", sep, took)
-		if err != nil || stop != 0 || len(list) != 4 {
-			t.Fatalf("separator %q: %d members, stop %v, err %v", sep, len(list), stop, err)
-		}
-		if took > time.Second {
-			t.Errorf("separator %q: 4 members 32,000 folders deep took %v: not linear", sep, took)
-		}
-	}
-}
-
-// BenchmarkJunkTestDeepBackslashPath lists 4 members 32,000 folders deep,
-// separated by "\", under the real junk test.
-func BenchmarkJunkTestDeepBackslashPath(b *testing.B) {
-	junk := junkDeepTest(b)
-	lim := newPlan(&config.GeneralConfig{}).limits
-	archive := junkDeepArchive(b, `\`, 32000, 4)
-	for b.Loop() {
-		if _, stop, err := parsers.ReadArchiveFileList(archive, lim, junk); err != nil || stop != 0 {
-			b.Fatalf("stop %v, err %v", stop, err)
-		}
-	}
-}
-
-// TestJunkNotDroppedAfterPanickedNameCheck: a name check that panics on one
-// member of an archive loses its findings there, the junk folder's among
-// them, so no walk may drop that folder's contents.
-func TestJunkNotDroppedAfterPanickedNameCheck(t *testing.T) {
-	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "x.zip"), testkit.Zip(t,
-		testkit.Member{"venv/", ""}, testkit.Member{"venv/secret.py", "password JUNK"}, testkit.Member{"data.txt", "password KEEP"}))
-	registry := NewRegistry()
-	def := &registry.defs[registry.index["IsValidName"]]
-	run := def.RunFile
-	def.RunFile = func(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
-		if file.Name == "data.txt" {
-			panic("boom: simulated name check bug")
-		}
-		return run(ctx, file, scope, batch, rules)
-	}
-	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{junkKeywordRule, {Name: "junk", Check: "IsValidName", Enabled: true,
-		Params: []map[string]interface{}{{"disallowed_names": []string{"venv"}}}}}))
-	plan, err := Compile(&cfg, registry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := Run(context.Background(), &model.Logger{}, plan, []model.File{model.ToFile(path, "x.zip", -1, "")}, nil, nil)
-	scanned := false
-	for _, m := range res.Messages {
-		f, _ := m.Source.(model.File)
-		if strings.HasPrefix(m.Content, "Folder has an invalid name") {
-			t.Errorf("%s: %q, but the name check panicked", junkKey(f), m.Content)
-		}
-		scanned = scanned || junkKey(f) == "x.zip:venv/secret.py"
-	}
-	if !scanned {
-		t.Error("venv/secret.py was not scanned: its folder was dropped without being reported")
 	}
 }

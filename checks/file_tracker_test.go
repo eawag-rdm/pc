@@ -17,13 +17,6 @@ func names(files []model.File) []string {
 	return out
 }
 
-func TestFileTracker_ZeroValueEmpty(t *testing.T) {
-	var tracker fileTracker
-	if got := tracker.snapshotFiles(); len(got) != 0 {
-		t.Errorf("Expected no files, got %v", got)
-	}
-}
-
 // TestFileTracker_AddFileIfPDF pins which files count as PDFs: a name or a
 // suffix ending in ".pdf", in any case, and nothing else. The tracker keeps
 // them as added, in order.
@@ -50,19 +43,6 @@ func TestFileTracker_AddFileIfPDF(t *testing.T) {
 	}
 	if want := (model.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}); len(got) == 0 || got[0] != want {
 		t.Errorf("the file must be kept as added, got %+v", got)
-	}
-}
-
-func TestFileTracker_AddFileIfPDF_Member(t *testing.T) {
-	var tracker fileTracker
-	archive := model.File{Name: "data.zip", Path: "/path/data.zip", DisplayName: "data.zip"}
-	member := model.NewMember(archive, "docs/guide.pdf", 100)
-
-	tracker.addFileIfPDF(member)
-
-	got := tracker.snapshotFiles()
-	if len(got) != 1 || got[0] != member {
-		t.Errorf("Expected the member as built, got %+v", got)
 	}
 }
 

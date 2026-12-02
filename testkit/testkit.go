@@ -1,7 +1,6 @@
-// Package testkit holds the builders the tests of several packages share:
-// files and archives written into a temporary directory, the bare rules a
-// config needs to compile, and a fake CKAN with a FileStore. Only _test.go
-// files import it.
+// Package testkit holds the builders the tests of several packages share: files
+// and archives written into a temporary directory, the bare rules a config
+// needs to compile, and a fake CKAN with a FileStore.
 package testkit
 
 import (
@@ -124,10 +123,8 @@ func writeTar(t testing.TB, out io.Writer, members []Member) {
 	}
 }
 
-// PDF is a valid single-font PDF with one page per text. Object offsets are
-// recorded while writing, so the xref table is always correct: PDFium silently
-// rebuilds a broken one, so a stale hand-written fixture still parses but
-// exercises the recovery path. Texts must not contain (, ) or backslashes.
+// PDF is a valid single-font PDF with one page per text, with a correct xref
+// (PDFium silently repairs a broken one). Texts must not contain (, ) or backslashes.
 func PDF(texts ...string) []byte {
 	var buf bytes.Buffer
 	offsets := []int{0} // object 0 is the free head
@@ -186,11 +183,7 @@ func WriteTarGz(t testing.TB, path string, members ...Member) string {
 }
 
 // WithAnchors returns rules plus a bare enabled rule, named after its check,
-// for every check in anchored that rules configure no rule for. Compile
-// refuses a config that leaves an anchored check undeclared, so a fixture
-// that configures only the check under test stays complete. The caller
-// passes checks.AnchoredChecks(); the kit cannot import checks, whose own
-// tests use it.
+// for every check in anchored that rules configure no rule for.
 func WithAnchors(rules []config.RuleSpec, anchored []string) []config.RuleSpec {
 	filled := slices.Clip(slices.Clone(rules))
 	for _, check := range anchored {
@@ -237,12 +230,8 @@ func MemberRule(name string, include []string, ignoreCase bool) config.RuleSpec 
 const ChildEnv = "PC_TEST_CHILD"
 
 // RunInChild reports whether this process is the child that runs the calling
-// test. In the parent it runs the test alone in a fresh copy of the test
-// binary, fails when the child fails or does not run it, and returns false.
-// A test whose body leaves process-wide state behind (a signal handler, a
-// latch) starts with `if !testkit.RunInChild(t) { return }`, so the state
-// dies with the child and -count or -cpu repeats start clean. The child
-// writes its coverage into the parent's coverage directory.
+// test. A test that leaves process-wide state (a signal handler) starts with
+// `if !testkit.RunInChild(t) { return }`, so the state dies with the child.
 func RunInChild(t *testing.T) bool {
 	t.Helper()
 	if os.Getenv(ChildEnv) == t.Name() {
@@ -284,10 +273,8 @@ func Tool(t testing.TB, name string) string {
 	return path
 }
 
-// AckGolden is one line of the acknowledgement table the parsers and the
-// checks tests share (testdata/acks.golden): the subject ("archive",
-// "member:" plus the member path, "file" or "repository"), whether the
-// acknowledgement is transient, and its sentence.
+// AckGolden is one line of the acknowledgement table the parsers and the checks
+// tests share (testdata/acks.golden).
 type AckGolden struct {
 	Subject   string
 	Transient bool
@@ -309,10 +296,9 @@ func LoadAckGolden(t testing.TB, path string) map[string]AckGolden {
 	return out
 }
 
-// LoadTable reads a tab-separated table keyed by its first column (such as
-// the typed-skip table testdata/acks_skips.golden): by id, the other columns
-// of its line. Empty lines and lines starting with # are skipped; a repeated
-// id fails the test.
+// LoadTable reads a tab-separated table keyed by its first column (such as the
+// typed-skip table testdata/acks_skips.golden): by id, the other columns of its
+// line.
 func LoadTable(t testing.TB, path string) map[string][]string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -340,13 +326,7 @@ type Upload struct {
 	Data []byte
 }
 
-// FakeCKAN serves package_show for one package of uploads, each stored in a
-// FileStore under storage the way CKAN lays it out
-// (resources/<id[:3]>/<id[3:6]>/<id[6:]>). extra is spliced into the result
-// object as further fields (e.g. `"metadata_modified":"..."`), empty for
-// none. package_search answers search verbatim when it is not empty; every
-// other request gets the package_show answer. The server is closed when the
-// test ends.
+// FakeCKAN serves package_show for one package of uploads.
 func FakeCKAN(t testing.TB, storage, pkgName, extra, search string, uploads ...Upload) *httptest.Server {
 	t.Helper()
 	resources := make([]string, 0, len(uploads))

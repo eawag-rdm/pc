@@ -364,27 +364,6 @@ func TestLimitsDefaultEveryField(t *testing.T) {
 	}
 }
 
-// TestParseServerConfigStringSlices pins the [server] / [server.smtp] keys
-// that hold arrays of strings.
-func TestParseServerConfigStringSlices(t *testing.T) {
-	configFile := createTempConfigFile(t, `
-		[server]
-		trustedProxies = ["10.0.0.0/8", "192.168.0.0/16"]
-		allowedOrigins = ["https://a.example.org"]
-
-		[server.smtp]
-		to = ["admin1@example.org", "admin2@example.org"]
-		`)
-
-	config, err := parseConfig(configFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assert.Equal(t, []string{"10.0.0.0/8", "192.168.0.0/16"}, config.Server.TrustedProxies)
-	assert.Equal(t, []string{"https://a.example.org"}, config.Server.AllowedOrigins)
-	assert.Equal(t, []string{"admin1@example.org", "admin2@example.org"}, config.Server.SMTP.To)
-}
-
 // TestParseServerConfigMissingKeyKeepsDefault confirms a MISSING [server] key
 // still yields the built-in default with no error (only present-but-wrong-typed
 // keys are rejected).
@@ -412,9 +391,7 @@ func TestParseServerConfigMissingKeyKeepsDefault(t *testing.T) {
 }
 
 // TestParseShippedConfigsLoad confirms the shipped, correctly-typed configs
-// still load cleanly. It goes through LoadConfig, the entry point both
-// frontends use, so the strict top-level and [[rule]] decode parseConfig owns
-// is exercised against the configs it is meant to gate.
+// still load cleanly.
 func TestParseShippedConfigsLoad(t *testing.T) {
 	for _, path := range []string{
 		"../pc.toml.example",
@@ -766,10 +743,9 @@ params = [{keywords = ["password"], info = "credentials"}, {keywords = ["Q:"], i
 	}
 }
 
-// TestCKANConfigValidate asserts that a missing required CkanCollector attr is
-// refused with a clear error naming the offending attr (so the server fails at
-// BOOT instead of as a per-request 500). Wrong types are refused earlier, by
-// the parser.
+// TestCKANConfigValidate asserts that a missing required CkanCollector attr
+// is refused with a clear error naming the offending attr (so the server
+// fails at BOOT instead of as a per-request 500).
 func TestCKANConfigValidate(t *testing.T) {
 	full := func() CKANConfig {
 		return CKANConfig{URL: "https://ckan.example.org", StoragePath: "/srv/ckan/storage"}

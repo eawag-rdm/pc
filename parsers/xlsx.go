@@ -35,9 +35,7 @@ func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncate
 		return nil, false, false, err
 	}
 	// NOTE: *XlsxFile has no Close; each ReadRows spawns a producer goroutine
-	// whose only exit is draining its channel to EOF. Never break out of the
-	// row loop - on cap hit we stop APPENDING but keep DRAINING the current
-	// sheet (bounded by the declared-size gate), and open no further sheets.
+	// whose only exit is draining its channel to EOF.
 	textCap := limits.MaxText
 	var total int64
 	var opened int
@@ -98,7 +96,7 @@ func readXLSXZip(zr *zip.Reader, limits ooxmlLimits) (content [][]byte, truncate
 		}
 
 		if sheetBuffer.Len() > 0 {
-			// Copy BEFORE returning the buffer to the pool (aliasing).
+			// Copy before returning the buffer to the pool (aliasing).
 			sheetContent := make([]byte, sheetBuffer.Len())
 			copy(sheetContent, sheetBuffer.Bytes())
 			content = append(content, sheetContent)

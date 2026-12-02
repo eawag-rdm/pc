@@ -38,15 +38,10 @@ func main() {
 	// Small CLI: collect files via the configured collector, apply the checks,
 	// and render the results (TUI by default; -json/-plain to stdout and
 	// -html/-json-file/-plain-file to files otherwise, all from one scan).
-	// Errors are reported as JSON error envelopes on stdout; any error - startup
-	// or rendering - also exits 1, only a completed run exits 0.
 
-	// Define default values for the config and folder arguments
 	defaultConfig := config.FindConfigFile()
-	// current word directory
 	defaultFolder := "."
 
-	// Parse CLI arguments
 	cfg := flag.String("config", defaultConfig, "Path to the config file")
 	folder_or_url := flag.String("location", defaultFolder, "Path to local folder or CKAN package name. It depends on the set collector.")
 	help := flag.Bool("help", false, "Show usage information")
@@ -83,16 +78,11 @@ func main() {
 		return
 	}
 
-	// Validate mutually exclusive flags
 	if *jsonOutput && *plainOutput {
 		fmt.Fprintln(os.Stderr, "Error: --json and --plain cannot be used together. Please choose one output format.")
 		os.Exit(1)
 	}
 
-	// Enable CPU profiling if requested. The error paths below exit without
-	// running these defers, so profiling a run that dies on a bad config, an
-	// unreachable location or an unwritable report leaves a truncated profile
-	// (error path only).
 	if *cpuprofile != "" {
 		f, err := os.Create(*cpuprofile)
 		if err != nil {
@@ -110,7 +100,6 @@ func main() {
 		return
 	}
 
-	// Helper function to output error in JSON format
 	outputError := func(errorType, message string) {
 		errorResult := map[string]interface{}{
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
@@ -132,19 +121,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Pin the CPU budget before anything is sized off it. Nothing is printed:
-	// every CLI stream is spoken for - stdout carries the JSON envelope (error
-	// envelopes too, whatever the output flags say) and the tests read the
-	// streams merged - so a startup notice here would break that contract. The
-	// server, which has a logging channel of its own, reports its budget at boot.
+	// Pin the CPU budget before anything is sized off it.
 	config.ApplyMaxCores(generalConfig.General.EffectiveMaxCores())
 	config.ApplyMemoryLimit(generalConfig.General.Limits().MaxMemory)
 
-	// The one boot gate for the rules (like the server's at boot): bind every
-	// check's parameters and compile every include/exclude pattern once, here,
-	// so a bad pattern, a wrong-typed parameter or an unknown section is an
-	// operator error before anything scans - not a silently unfiltered (or
-	// fully filtered) run.
+	// The one boot gate for the rules (like the server's at boot).
 	plan, err := checks.Compile(generalConfig, checks.NewRegistry())
 	if err != nil {
 		outputError("config_error", fmt.Sprintf("Invalid config: %v", err))
@@ -168,7 +149,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Decide which collector to use
 	if op.Collector == "LocalCollector" {
 		if depth != nil {
 			generalConfig.Local.MaxFolderDepth = *depth
@@ -193,10 +173,7 @@ func main() {
 			outputError("collector_error", err.Error())
 			os.Exit(1)
 		}
-		// Single package_show call; files and metadata both derive from it. It
-		// is bounded by [server] ckanRequestTimeoutSeconds, as in the server
-		// (the parser fills in the default), and authenticates with the
-		// config's token.
+		// Single package_show call; files and metadata both derive from it.
 		timeout := generalConfig.Server.CKANRequestTimeoutSeconds
 		if timeout <= 0 {
 			outputError("collector_error", fmt.Sprintf("[server] ckanRequestTimeoutSeconds must be > 0, got %d", timeout))
@@ -221,10 +198,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Zero files is NOT an error: the analysis proceeds and the result carries a
-	// clear "no files to analyse" notice (added by applyAllChecks), surfaced the
-	// same way a skipped file is. This matches the server, which returns a normal
-	// result for a package with no analyzable resources.
+	// Zero files is not an error: the analysis proceeds and the result carries
+	// a clear "no files to analyse" notice (added by applyAllChecks), surfaced
+	// the same way a skipped file is.
 
 	// Determine output modes. -json and -json-file print the same rendered
 	// document.
@@ -251,16 +227,13 @@ func main() {
 			app.Stop()
 		}()
 
-		// Channel for scan completion
 		scanComplete := make(chan *report.Report)
 		scanErrors := make(chan error)
 
 		// How the scan ended, for the exit status once the viewer closes.
 		outcome := make(chan error, 1)
 
-		// Set up startup callback to begin scanning
 		app.SetStartupCallback(func() {
-			// Start scanning in a goroutine
 			go func() {
 				defer func() {
 					if r := recover(); r != nil {
@@ -268,7 +241,6 @@ func main() {
 					}
 				}()
 
-				// Run scanning with progress updates
 				res := checks.Run(ctx, scanLog, plan, files, metadataResult, app.UpdateScanProgress)
 				if ctx.Err() != nil {
 					// Partial: never shown or written as a result.
@@ -310,7 +282,6 @@ func main() {
 			}()
 		})
 
-		// Run TUI (this blocks until user exits)
 		if err := app.Run(); err != nil {
 			outputError("tui_error", fmt.Sprintf("Error running TUI: %v", err))
 			os.Exit(1)
@@ -327,7 +298,6 @@ func main() {
 			fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
 		}
 	} else {
-		// Non-TUI mode: run regular scan
 		res := checks.Run(ctx, scanLog, plan, files, metadataResult, nil)
 		interrupted := ctx.Err() != nil
 		// The scan is over: a signal from here on gets the default handling
@@ -359,7 +329,6 @@ func main() {
 			fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
 		}
 
-		// Output to stdout based on flags
 		if *jsonOutput {
 			fmt.Println(string(doc))
 		} else if *plainOutput {
@@ -370,7 +339,6 @@ func main() {
 		// If only --no-tui (with or without file outputs), no stdout output
 	}
 
-	// Enable memory profiling if requested
 	if *memprofile != "" {
 		f, err := os.Create(*memprofile)
 		if err != nil {
@@ -388,11 +356,6 @@ var (
 	errScanInterrupted = errors.New("scan interrupted by a signal")
 )
 
-// scanContext returns the context the scan runs under and its stop. The
-// first SIGINT or SIGTERM cancels ctx, and the scan ends through its own
-// cleanup; a second one abandons the scan and calls exit(1) at once. stop
-// cancels ctx and gives both signals back their default handling. exit is
-// os.Exit outside the tests.
 func scanContext(exit func(int)) (ctx context.Context, stop context.CancelFunc) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// Subscribed up front, beside NotifyContext's own channel: no second
@@ -475,8 +438,7 @@ func fileOutputs(htmlPath, jsonPath, plainPath, location string) []fileOutput {
 
 // writeOutputs writes rep to each of outputs in order, for the terminal view
 // and the run without it alike; doc is rep's JSON document, needed only by
-// -json-file. It stops at the first output that fails and returns it with the
-// error.
+// -json-file.
 func writeOutputs(rep *report.Report, doc []byte, outputs []fileOutput) (fileOutput, error) {
 	for _, o := range outputs {
 		if err := o.write(rep, doc, o.path); err != nil {

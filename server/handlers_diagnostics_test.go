@@ -15,13 +15,9 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// makeBrokenArchiveCKAN is makePDFCKAN's sibling: it serves one uploaded
-// resource whose FileStore bytes are NOT the archive their name claims, so the
-// archive-file-list phase fails to read it and the check engine emits a run
-// diagnostic (the run's logger -> checks.Result.Diagnostics). It
-// returns the storage root so a caller can assert that path never reaches the
-// response - t.TempDir() hands out a NEW directory per call and asserting on a
-// second one can never fire.
+// makeBrokenArchiveCKAN serves one uploaded resource whose stored bytes are not the archive
+// their name claims, so the engine emits a run diagnostic. It returns the storage root, so a
+// caller can assert that path never reaches the response.
 func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, string) {
 	t.Helper()
 
@@ -40,16 +36,9 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 	return server, cfg, storage
 }
 
-// TestHandler_Analyze_EngineDiagnosticReachesResponse pins the SERVER WIRING of
-// the returned diagnostics: a diagnostic the check ENGINE produced
-// must reach the audience split - its raw text into the operator log, a soft
-// path-free acknowledgement into the depositor's response.
-//
-// It asserts PROVENANCE, not just presence, and that is deliberate. Asserting
-// only that the response holds an acknowledgement for broken.zip pins nothing:
-// parsers emits its own subject-tagged warning for the same file through
-// the run's logger, so the acknowledgement appears either way. Only the
-// engine's own text ("archive filelist checks") is unique to the engine.
+// TestHandler_Analyze_EngineDiagnosticReachesResponse pins the server wiring of diagnostics:
+// one the check engine produced must reach the operator log in raw text and the depositor's
+// response as a path-free acknowledgement. It asserts the engine's own text, which parsers' warning does not carry.
 func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 	ckan, pcConfig, storage := makeBrokenArchiveCKAN(t)
 	defer ckan.Close()
@@ -96,17 +85,9 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 	}
 }
 
-// TestHandler_Analyze_RuleFocusedInResponse pins the SERVER WIRING of the
-// rules: the CONFIGURED RULE that produced a finding must reach the response,
-// on the finding and in the rules list, not just the check that implements it.
-//
-// The assertion is on the RULE NAME on purpose. Asserting only that the list
-// exists and is non-empty would still pass if the field were populated from
-// the check name, and telling rule from check is the entire reason it exists.
-// "zip-pkg" ships no readme, and testdata/test_config.toml binds rule
-// "readme-present" to check "HasReadme", so the pair is unambiguous: a
-// rule-name regression shows up as "HasReadme" in both fields. The rule's
-// message from the config reaches its rules entry too.
+// TestHandler_Analyze_RuleFocusedInResponse pins that the configured rule, not only the check,
+// reaches the response, on the finding and in the rules list. The assertion is on the rule name:
+// a rule-name regression would show "HasReadme" in both fields.
 func TestHandler_Analyze_RuleFocusedInResponse(t *testing.T) {
 	ckan, pcConfig, _ := makeBrokenArchiveCKAN(t)
 	defer ckan.Close()

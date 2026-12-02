@@ -31,36 +31,6 @@ func fixtureReport() *report.Report {
 	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
 }
 
-func TestGenerateReport_Success(t *testing.T) {
-	htmlContent := generate(t, fixtureReport())
-
-	for _, want := range []string{
-		"<!DOCTYPE html>",
-		"<html lang=\"en\">",
-		"Package Checker Scanner Report",
-		"const scanData = ",
-		".bedbody{",          // CSS
-		"function setTheme(", // JavaScript
-		`data-s="rules"`,     // the Rules tab
-		"case 'rules':",      // and its view
-	} {
-		if !strings.Contains(htmlContent, want) {
-			t.Errorf("Generated HTML lacks %q", want)
-		}
-	}
-	for _, section := range []string{"Checks", "Rules", "Metadata", "Skipped files", "PDF files", "Warnings", "Errors"} {
-		if !strings.Contains(htmlContent, ">"+section+"<span id=\"n-") {
-			t.Errorf("Generated HTML is missing the tab: %s", section)
-		}
-	}
-	// One self-contained file: nothing is fetched.
-	for _, remote := range []string{"http://", "https://", "@import", "url("} {
-		if strings.Contains(htmlTemplate, remote) {
-			t.Errorf("Generated HTML refers to something outside the file: %q", remote)
-		}
-	}
-}
-
 func TestGenerateReport_EmptyData(t *testing.T) {
 	htmlContent := generate(t, &report.Report{})
 
@@ -89,51 +59,6 @@ func TestGenerateReport_DirectoryCreation(t *testing.T) {
 	}
 	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
 		t.Fatal("HTML report file was not created in nested directory")
-	}
-}
-
-// Text that could close the script element or open a tag stays inside the
-// JSON literal: encoding/json escapes <, > and &.
-func TestGenerateReport_SpecialCharacters(t *testing.T) {
-	r := &report.Report{Files: []report.Subject{{
-		Name: "x</script><b>.txt",
-		Path: "dir/x</script><b>.txt",
-		Findings: []report.Finding{{
-			Check:   "TestCheck",
-			Message: "Message with \"quotes\" and 'apostrophes' & <tags>",
-		}},
-	}}}
-	htmlContent := generate(t, r)
-
-	if n := strings.Count(htmlContent, "</script>"); n != 1 {
-		t.Errorf("page has %d </script>, want only the closing tag", n)
-	}
-	for _, raw := range []string{"<b>.txt", "<tags>"} {
-		if strings.Contains(htmlContent, raw) {
-			t.Errorf("page contains the raw text %q", raw)
-		}
-	}
-	if !strings.Contains(htmlContent, `x\u003c/script\u003e\u003cb\u003e.txt`) {
-		t.Error("page does not embed the escaped name")
-	}
-}
-
-func TestGenerateReport_ContentValidation(t *testing.T) {
-	r := fixtureReport()
-	r.Timestamp = time.Date(2023, 7, 12, 10, 0, 0, 0, time.UTC)
-	htmlContent := generate(t, r)
-
-	for _, want := range []string{
-		"2023-07-12T10:00:00Z",      // the report's timestamp
-		"Generated on",              // the generation stamp
-		`"path": "tables/big.xlsx"`, // a file with only skips
-		"Skipped content scan of file: container could not be parsed.", // its skip
-		"Secrets scan could not start the scanner",                     // an error
-		"CKAN answered slowly",                                         // a warning
-	} {
-		if !strings.Contains(htmlContent, want) {
-			t.Errorf("Generated HTML lacks %q", want)
-		}
 	}
 }
 

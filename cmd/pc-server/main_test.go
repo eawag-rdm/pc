@@ -14,9 +14,8 @@ import (
 )
 
 // TestForceExitRemovesScanTempDirs pins the second-signal path: the temp
-// directory of a run still in flight is removed before exit is called, with 1.
-// It runs in a child process, because forceExit latches
-// checks.RemoveScanTempDirs process-wide.
+// directory of a run still in flight is removed before exit is called, with
+// 1.
 func TestForceExitRemovesScanTempDirs(t *testing.T) {
 	if !testkit.RunInChild(t) {
 		return
@@ -48,9 +47,8 @@ func TestForceExitRemovesScanTempDirs(t *testing.T) {
 }
 
 // TestPositionalArguments pins that a positional argument is refused like an
-// unknown flag: exit 2, the reason and the usage on stderr, nothing on stdout.
-// Without the check, "-version x" printed the version and "foo" started the
-// server. The -version row is the control: the same binary exits 0 without one.
+// unknown flag: exit 2, the reason and the usage on stderr, nothing on
+// stdout.
 func TestPositionalArguments(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "pc-server")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {

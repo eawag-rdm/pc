@@ -82,10 +82,8 @@ func TestOOXMLNotZipSentinel(t *testing.T) {
 	assert.True(t, errors.Is(err, errOOXMLNotZip))
 }
 
-// buildAmplifiedXLSX rebuilds the fixture with one 2 KB shared string
-// referenced by 200 cells: every zip entry stays small (passes the gate) but
-// the EXTRACTED text is ~400 KB - the shared-string amplification the text
-// cap exists for.
+// buildAmplifiedXLSX rebuilds the fixture with one 2 KB shared string referenced by 200
+// cells: each zip entry stays small, but the extracted text is ~400 KB, which the text cap stops.
 func buildAmplifiedXLSX(t *testing.T) []byte {
 	t.Helper()
 	src, err := zip.OpenReader("../testdata/test.xlsx")

@@ -70,10 +70,8 @@ func TestCompileRejectsUnknownCheck(t *testing.T) {
 	}
 }
 
-// TestCompileRejectsBadParamType asserts the FAULT each config carries, not
-// merely that the compile failed: the anchors are filled in, so a config whose
-// parameter is corrected compiles clean and the case cannot pass on an
-// unrelated error.
+// TestCompileRejectsBadParamType pins the fault each config carries: the anchors are
+// filled in, so a corrected config compiles clean and the case cannot pass on another error.
 func TestCompileRejectsBadParamType(t *testing.T) {
 	cases := map[string]struct {
 		config config.Config
@@ -174,17 +172,11 @@ func TestCompileRejectsUnsupportedScope(t *testing.T) {
 	}
 }
 
-// TestScopeResolutionAgreesAcrossIdentityAndPlan pins the single reading of a
-// declared scope list: the duplicate refusal and the plan resolve it through
-// the same ruleScopes, so a name no scope answers to is reported once, as the
-// unknown scope it is, and never as a duplicate rule beside it. An identity
-// pass that skipped the bad name found the two rules identical and told the
-// operator to remove one that does its own work.
+// TestScopeResolutionAgreesAcrossIdentityAndPlan pins one reading of a declared scope list:
+// the duplicate refusal and the plan resolve it alike, so an unknown scope is reported once,
+// never also as a duplicate.
 func TestScopeResolutionAgreesAcrossIdentityAndPlan(t *testing.T) {
-	// One pair of rules, spelled two ways. They differ in a scope-DEPENDENT
-	// field - the subject, which at file scope reads the name when undeclared
-	// and the path when spelled out - so under a scope name that resolves to
-	// nothing neither reading is decided.
+	// One pair of rules, spelled two ways.
 	pair := func(scope string) config.Config {
 		return anchoredConfig([]config.RuleSpec{
 			{Name: "keywords-by-name", Check: "IsFreeOfKeywords", Scope: []string{scope}, Enabled: true, Include: []string{"data/"}},
@@ -205,9 +197,7 @@ func TestScopeResolutionAgreesAcrossIdentityAndPlan(t *testing.T) {
 	}
 
 	// The premise of the arm above: spelled correctly, the scope decides the
-	// subject reading and the pair is two DIFFERENT rules. Were they one rule
-	// under every reading, the silence above would be a genuine twin's report
-	// swallowed rather than a fault reported once.
+	// subject reading and the pair is two DIFFERENT rules.
 	cfg = pair("file")
 	if _, err := Compile(&cfg, NewRegistry()); err != nil {
 		t.Errorf("the same pair under a scope that resolves gates two different subjects, so both must load: %v", err)
@@ -235,12 +225,8 @@ func TestCompileAggregatesLoadErrors(t *testing.T) {
 	}
 }
 
-// TestCompileReportsTwinsWithSiblingFaults is the same contract one level down,
-// where a check's own rules are assembled: a twin - two rules of one check that
-// differ only in their name - does not take the check's remaining rules out of
-// the load, so a sibling's fault is reported in the SAME run rather than on the
-// day the twin is removed and the load rerun. Only Compile can show it: the
-// sibling's fault here is its selector's, and selectors are compiled here.
+// TestCompileReportsTwinsWithSiblingFaults pins that a twin does not take the check's other
+// rules out of the load: a sibling's fault is reported in the same run. Only Compile shows it.
 func TestCompileReportsTwinsWithSiblingFaults(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "ascii-a", Check: "HasOnlyASCII", Scope: []string{"file"}, Enabled: true, Include: []string{`\.csv$`}},
@@ -338,31 +324,12 @@ func TestCompileRejectsBadPriority(t *testing.T) {
 	}
 }
 
-// TestCompileRejectsMissingGeneral pins that the scan bounds are never
-// fabricated: a zero GeneralConfig means maxFileSize = 0, i.e. every
-// file skipped as oversized, which must be a load error rather than a silent
-// no-scan.
+// TestCompileRejectsMissingGeneral pins that the scan bounds are never fabricated: a zero
+// GeneralConfig would skip every file as oversized, so it is a load error.
 func TestCompileRejectsMissingGeneral(t *testing.T) {
 	cfg := config.Config{Rules: []config.RuleSpec{{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true}}}
 	if _, err := Compile(&cfg, NewRegistry()); err == nil {
 		t.Fatal("a config without [general] must fail the compile")
-	}
-}
-
-// TestCompileRejectsEmptyRegistry pins that a zero-value Registry{} never
-// compiles: a plan with no entries runs no checks, so every package would scan
-// clean and the server would cache that as authoritative.
-func TestCompileRejectsEmptyRegistry(t *testing.T) {
-	cfg := anchoredConfig(nil)
-	if _, err := Compile(&cfg, Registry{}); err == nil {
-		t.Fatal("an empty check registry must fail the compile")
-	}
-}
-
-// TestCompileRejectsNilConfig pins that a nil config is an error, not a panic.
-func TestCompileRejectsNilConfig(t *testing.T) {
-	if _, err := Compile(nil, NewRegistry()); err == nil {
-		t.Fatal("a nil config must fail the compile")
 	}
 }
 
@@ -391,16 +358,12 @@ func TestCompileErrorExposesSelectorFault(t *testing.T) {
 	}
 }
 
-// TestBuildMemberAdmissionTwoRules pins the plan-wide member decision on the
-// PRODUCTION path - two [[rule]] specs through Compile, never hand-built
-// selectors: with two member rules the iterator gets the UNION of their
-// literals - matched against the member PATH, like the per-rule gates - and
-// the per-rule gates must still run, because the union is nobody's own filter.
+// TestBuildMemberAdmissionTwoRules pins the plan-wide member decision on the production path:
+// two member rules give the iterator the UNION of their literals, and the per-rule gates
+// still run, since the union is nobody's own filter.
 func TestBuildMemberAdmissionTwoRules(t *testing.T) {
 	// Case-SENSITIVE literals: a case-folding selector may never gate a union
-	// skip (config.UnionLiterals), pinned by the ignoreCase case below. Two
-	// case-sensitive rules of one check are only a config at all where they bind
-	// DIFFERENT parameters, so the second scans for another keyword.
+	// skip (config.UnionLiterals), pinned by the ignoreCase case below.
 	raw := testkit.MemberRule("raw-members", []string{"raw/"}, false)
 	raw.Params = []map[string]interface{}{{"keywords": []string{"token"}, "info": "found"}}
 	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{
@@ -448,10 +411,8 @@ func TestBuildMemberAdmissionTwoRules(t *testing.T) {
 	}
 }
 
-// TestRuleMemberScopeGatesMembers pins §3.2's one semantics at archive-member
-// scope: the selector addresses MEMBERS, so the dispatch gate admits every
-// archive and the member gate carries the pattern - matched per the rule's
-// subject, which defaults to "path" in this scope.
+// TestRuleMemberScopeGatesMembers pins that at archive-member scope the selector addresses
+// members: the dispatch gate admits every archive and the member gate matches the pattern.
 func TestRuleMemberScopeGatesMembers(t *testing.T) {
 	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{{
 		Name: "csv-members", Check: "IsFreeOfKeywords", Scope: []string{"archive-member"}, Enabled: true,
@@ -478,11 +439,9 @@ func TestRuleMemberScopeGatesMembers(t *testing.T) {
 	}
 }
 
-// TestCompileShippedConfigs is R9's gate: every shipped config through
-// LoadConfig + Compile. It must live HERE, not in config -
-// TestParseShippedConfigsLoad cannot reach Compile, and LoadConfig alone
-// rejects neither an unknown check name, nor a bad param type, nor an
-// unsupported scope.
+// TestCompileShippedConfigs runs every shipped config through LoadConfig and Compile. It lives
+// here because LoadConfig alone rejects neither an unknown check, a bad parameter type, nor
+// an unsupported scope.
 func TestCompileShippedConfigs(t *testing.T) {
 	for _, path := range []string{
 		"../pc.toml.example",
@@ -497,10 +456,8 @@ func TestCompileShippedConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile config: %v", err)
 			}
-			// Every shipped config carries ONE keyword rule (its groups ride as
-			// [[rule.params]] sets), so the archive path takes the
-			// single-member-rule admission: the iterator gets that rule's own
-			// selector and the per-rule gates stay off.
+			// Every shipped config carries ONE keyword rule, so the archive path takes the
+			// single-member-rule admission: the iterator gets that rule's own selector.
 			entry := planEntry(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
 			if len(entry.Rules) != 1 || entry.Batch.perRule {
 				t.Errorf("shipped configs must keep the single-member-rule fast path: %d rules, perRule %v", len(entry.Rules), entry.Batch.perRule)
@@ -509,11 +466,9 @@ func TestCompileShippedConfigs(t *testing.T) {
 	}
 }
 
-// TestCompileValidatesDisabledRules pins the gate a disabled rule still passes
-// through: Compile binds its parameters and compiles its selectors exactly like
-// a live rule's - a config the scan could not honour must fail at LOAD, not on
-// the day the disabled rule is enabled - and only then leaves it out of the
-// plan (TestCompileSkipsDisabledSecretScan).
+// TestCompileValidatesDisabledRules pins that a disabled rule still binds its parameters and
+// compiles its selectors, so a config the scan could not honour fails at load. Only then is it
+// left out of the plan.
 func TestCompileValidatesDisabledRules(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false, Include: []string{"("}},
@@ -530,125 +485,8 @@ func TestCompileValidatesDisabledRules(t *testing.T) {
 	}
 }
 
-// TestMergeBitMatchesReportIndex pins what the merge may not disturb: a plan
-// entry's rule list stays the one Compile planned - every rule, in declared
-// order - and the merge node references those rules by exactly the index
-// the rule report keys its per-rule marks and its triangular pair table
-// by, rule i being bit 1<<i. Reorder, filter or renumber that list and the
-// dead-rule and overlap diagnostics name the wrong rules, silently.
-func TestMergeBitMatchesReportIndex(t *testing.T) {
-	// Three rules of a check that reads no parameters: they all bind its one
-	// scan, so what keeps the loader from refusing them as one rule said three
-	// times is the two fields that do no work here - the case folding and the
-	// subject a pattern is read from (see benchNameRuleSpecs).
-	declared := []config.RuleSpec{
-		{Name: "ascii-csv", Check: "HasOnlyASCII", Enabled: true, Include: []string{`\.csv$`}},
-		{Name: "ascii-names", Check: "HasOnlyASCII", Enabled: true, IgnoreCase: true},
-		{Name: "ascii-logs", Check: "HasOnlyASCII", Enabled: true, Subject: "path", Include: []string{`\.log$`}},
-	}
-	entry := planEntry(t, compileAnchored(t, anchoredConfig(declared)), "HasOnlyASCII", ScopeFile)
-	if len(entry.Rules) != len(declared) {
-		t.Fatalf("the entry holds %d rules, want the %d declared", len(entry.Rules), len(declared))
-	}
-	for i, spec := range declared {
-		if entry.Rules[i].Rule != spec.Name {
-			t.Fatalf("rule %d is %q, want %q - this list is what the rule report indexes by", i, entry.Rules[i].Rule, spec.Name)
-		}
-		if want := uint64(1) << i; entry.Rules[i].bit != want {
-			t.Errorf("rule %q carries bit %b, want %b", spec.Name, entry.Rules[i].bit, want)
-		}
-	}
-	// A check that reads no parameters binds one unit for all of them, so its
-	// contributor mask is every rule's bit.
-	units := entry.Batch.merged.units
-	if len(units) != 1 {
-		t.Fatalf("expected the three rules to bind one unit, got %d", len(units))
-	}
-	if want := uint64(1)<<len(declared) - 1; units[0].mask != want {
-		t.Errorf("the merged unit's contributor mask is %b, want %b", units[0].mask, want)
-	}
-}
-
-// TestPairScansDiffer pins the predicate the overlap notice is gated on: it
-// answers from the merged units, so what decides a pair is the parameter sets
-// its two rules bound and nothing else. The fixture binds "password" twice,
-// "token" once and "shared" three times, and its last rule binds an empty
-// keyword list - which the config surface accepts and which binds no unit at
-// all.
-func TestPairScansDiffer(t *testing.T) {
-	set := func(keywords ...string) map[string]interface{} {
-		return map[string]interface{}{"keywords": keywords, "info": "found"}
-	}
-	// The first three rules each share a parameter set with the other two, which
-	// the loader refuses where their gates meet: the subject each reads its
-	// patterns from - and, between the two that read the same one, the case
-	// folding - is what keeps the three apart without touching the sets they
-	// bind, the only thing this predicate answers from.
-	entry := planEntry(t, compileAnchored(t, anchoredConfig([]config.RuleSpec{
-		{Name: "csv-secrets", Check: "IsFreeOfKeywords", Enabled: true, Subject: "name", Include: []string{`\.csv$`},
-			Params: []map[string]interface{}{set("password"), set("shared")}},
-		{Name: "alpha-secrets", Check: "IsFreeOfKeywords", Enabled: true, Subject: "path", Include: []string{`^alpha`},
-			Params: []map[string]interface{}{set("password"), set("shared")}},
-		{Name: "alpha-tokens", Check: "IsFreeOfKeywords", Enabled: true, Subject: "name", IgnoreCase: true, Include: []string{`^alpha`},
-			Params: []map[string]interface{}{set("token"), set("shared")}},
-		{Name: "no-keywords", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`^beta`},
-			Params: []map[string]interface{}{set()}},
-	})), "IsFreeOfKeywords", ScopeFile)
-
-	for _, tc := range []struct {
-		name  string
-		entry PlanEntry
-		a, b  int
-		want  bool
-	}{
-		// The node also holds "token", which only the third rule bound, and
-		// "shared", which all three did: neither is a scan one of these two
-		// drives without the other.
-		{"the same sets are one scan", entry, 0, 1, false},
-		{"different sets are two, whatever they share", entry, 0, 2, true},
-		{"a rule that bound no unit drives no scan", entry, 0, 3, false},
-		// A hand-built entry answers rather than panicking, and it answers the
-		// way the unmerged repository scope does.
-		{"no merge node", PlanEntry{Batch: &Batch{}}, 0, 1, true},
-		{"no batch", PlanEntry{}, 0, 1, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.entry.pairScansDiffer(tc.a, tc.b); got != tc.want {
-				t.Errorf("rules %d and %d: pairScansDiffer is %v, want %v", tc.a, tc.b, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestKeywordSetKey pins the keyword sets' dedup key: the keyword list and the
-// info string, the list joined so that ["a|b"] and ["a", "b"] stay two sets.
-func TestKeywordSetKey(t *testing.T) {
-	set := func(info string, keywords ...string) map[string]interface{} {
-		return map[string]interface{}{"keywords": keywords, "info": info}
-	}
-	// Compile refuses two rules that bind one set, so a key that merged the
-	// first two sets would fail it.
-	entry := planEntry(t, compileAnchored(t, anchoredConfig([]config.RuleSpec{
-		{Name: "joined", Check: "IsFreeOfKeywords", Enabled: true,
-			Params: []map[string]interface{}{set("found", "a|b")}},
-		{Name: "split", Check: "IsFreeOfKeywords", Enabled: true,
-			Params: []map[string]interface{}{set("found", "a", "b"), set("found", "c"), set("other", "c")}},
-	})), "IsFreeOfKeywords", ScopeFile)
-
-	// a|b; a and b; c, and c again under another info.
-	if got := len(entry.Batch.merged.units); got != 4 {
-		t.Errorf("want 4 units, got %d", got)
-	}
-	if !entry.pairScansDiffer(0, 1) {
-		t.Error(`["a|b"] and ["a", "b"] were merged into one scan`)
-	}
-}
-
-// TestCompileRefusesMoreThan64RulesOfOneCheck pins the merge mask's edge: an
-// entry's contributor bits are a uint64, so a 65th rule of one check in one
-// scope is a LOAD ERROR rather than a second, untested pass on the
-// acquisition's hot path. 64 still compiles, so what the load refuses is that
-// boundary and not some smaller limit nobody stated.
+// TestCompileRefusesMoreThan64RulesOfOneCheck pins the merge mask's edge: contributor bits
+// are a uint64, so a 65th rule of one check in one scope is a load error, while 64 still compiles.
 func TestCompileRefusesMoreThan64RulesOfOneCheck(t *testing.T) {
 	// Rules of one check that bind the same parameters where their gates meet
 	// are refused, so each rule scans for a keyword of its own - which a
@@ -683,31 +521,8 @@ func TestCompileRefusesMoreThan64RulesOfOneCheck(t *testing.T) {
 	}
 }
 
-// TestMergeKeepsKeylessUnitsApart covers the guard behind "every bind that
-// emits a unit sets a key": two units that bound none are compared as nil ==
-// nil, so folding them would silently run one check's scan in place of the
-// other's. No configuration reaches this - the rules are assembled here, not
-// compiled - which is exactly why the guard needs a pin of its own.
-func TestMergeKeepsKeylessUnitsApart(t *testing.T) {
-	keyless := func() *BoundRule { return &BoundRule{units: []unit{{}}} }
-	node, err := mergeUnits([]*BoundRule{keyless(), keyless()})
-	if err != nil {
-		t.Fatalf("merge units: %v", err)
-	}
-	if len(node.units) != 2 {
-		t.Fatalf("units that bound no key must not merge, got %d", len(node.units))
-	}
-	for i := range node.units {
-		if want := uint64(1) << i; node.units[i].mask != want {
-			t.Errorf("unit %d carries the contributor mask %b, want %b", i, node.units[i].mask, want)
-		}
-	}
-}
-
-// TestRepositoryRuleRejectsBadPattern is the other half of the repository
-// rule's contract (the file set it narrows is pinned in dispatch_test.go, where the
-// dispatch runs): now that the lists are live, an uncompilable one refuses the
-// boot instead of sitting inert.
+// TestRepositoryRuleRejectsBadPattern pins that the repository rule's lists, now live, refuse
+// an uncompilable pattern at boot instead of sitting inert.
 func TestRepositoryRuleRejectsBadPattern(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{

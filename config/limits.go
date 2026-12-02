@@ -10,16 +10,14 @@ const (
 	minMaxMemory                 = 64 << 20    // smallest maxMemory accepted (bytes)
 	defaultMaxArchiveMemberCount = 1000        // unpack candidates per archive
 	defaultMaxPDFFileSize        = 1024 * 1024 // PDF admission gate (bytes); larger PDFs are not read at all
-	defaultMaxPDFPages           = 10          // page ceiling per PDF; a longer document is skipped WHOLE, not truncated
+	defaultMaxPDFPages           = 10          // page ceiling per PDF; a longer document is skipped whole, not truncated
 
 	defaultMaxSizeZip, defaultMaxSize7z    = 5 << 30, 1 << 30 // package totals per archive type (bytes)
 	defaultMaxSizeTar, defaultMaxSizeTarGz = 5 << 30, 500 << 20
 )
 
 // Limits is the scan limits of [general], every default applied. Checks and
-// parsers read these, never the raw GeneralConfig fields. A limit applies
-// verbatim and fails closed: a non-positive one admits nothing, never
-// "unlimited" (the zero Limits{} scans nothing).
+// parsers read these, never the raw GeneralConfig fields.
 type Limits struct {
 	MaxFileSize           int64 // largest file or member whose content is read (bytes)
 	MaxUnpackedSize       int64 // data unpacked from one archive (bytes)
@@ -33,9 +31,7 @@ type Limits struct {
 }
 
 // Limits returns the scan limits with the documented defaults applied to every
-// non-positive value: 0 means the default, never "unlimited". It is the one
-// place the defaults apply, for parsed configs and GeneralConfig values built
-// in code alike.
+// non-positive value: 0 means the default, never "unlimited".
 func (g *GeneralConfig) Limits() Limits {
 	return Limits{
 		MaxFileSize:           orDefault(g.MaxFileSize, defaultMaxFileSize),
@@ -90,7 +86,6 @@ func (l Limits) validateMemory(secrets bool) error {
 	return nil
 }
 
-// secretsEnabled reports whether an enabled rule runs the secrets scan.
 func secretsEnabled(rules []RuleSpec) bool {
 	for _, r := range rules {
 		if r.Enabled && r.Check == "IsFreeOfSecrets" {

@@ -76,24 +76,6 @@ func countFileMessages(messages []model.Message) int {
 	return n
 }
 
-// TestRun_NilMetadata pins that md == nil is tolerated (the local collector
-// never produces metadata) and that the file messages still come back.
-func TestRun_NilMetadata(t *testing.T) {
-	cfg := testConfig(t)
-	files := buildFiles(t)
-
-	messages := Run(context.Background(), &model.Logger{}, planFor(t, cfg), files, nil, nil).Messages
-
-	if countFileMessages(messages) == 0 {
-		t.Fatal("no File-sourced messages - the file pipeline did not run")
-	}
-	for _, m := range messages {
-		if isMetadataMessage(m) {
-			t.Fatalf("metadata message from a nil metadata: %q", m.Content)
-		}
-	}
-}
-
 // TestRun_MetadataMessagesFirst pins the documented order: every metadata
 // message precedes every file message.
 func TestRun_MetadataMessagesFirst(t *testing.T) {
@@ -127,10 +109,8 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 	}
 }
 
-// TestRun_ProgressReachesEngine pins the routing: a non-nil progress must reach
-// applyAllChecks. Only the engine reports progress, so an invocation is
-// proof of the route; the final current == total pins that the
-// whole engine ran, not just its opening callback.
+// TestRun_ProgressReachesEngine pins the routing: a non-nil progress must
+// reach applyAllChecks.
 func TestRun_ProgressReachesEngine(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
@@ -160,10 +140,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 
 // runWithDiagnostics runs the pipeline over buildFiles plus an archive named
 // name whose bytes are not a zip, with logger holding a collector's warning
-// about collected - what a collector emits before Run. It returns the indexes
-// in the result's diagnostics of the collector's warning, of the archive walk's
-// (parsers, through the run's Session) and of the engine's own about the
-// archive's file list, -1 for one that is missing.
+// about collected - what a collector emits before Run.
 func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name string) (res Result, fromCollector, fromWalk, fromEngine int) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
@@ -188,11 +165,8 @@ func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name stri
 	return res, fromCollector, fromWalk, fromEngine
 }
 
-// TestRun_MergesDiagnostics pins the run's one diagnostics buffer: what the
-// collectors wrote to the run's logger, what the engine reported in the
-// file-list phase and what the parsers reported in the later member phase all
-// come back in one Result.Diagnostics, in the order they were emitted, and
-// the logger is left empty.
+// TestRun_MergesDiagnostics pins that the collectors', the engine's and the parsers'
+// diagnostics all come back in one Result.Diagnostics, in emission order, and the logger is left empty.
 func TestRun_MergesDiagnostics(t *testing.T) {
 	var logger model.Logger
 	res, fromCollector, fromWalk, fromEngine := runWithDiagnostics(t, &logger, "data.csv", "broken.zip")

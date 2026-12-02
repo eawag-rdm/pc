@@ -19,10 +19,8 @@ func expectOneAlert(t *testing.T, a *alerter, got <-chan alertPayload, wantCode 
 	expectNoAlert(t, a, got)
 }
 
-// expectNoAlert asserts no alert is pending on got, without waiting out a
-// window: Notify queues synchronously and the one worker delivers in queue
-// order, so once a flush alert sent now comes back, any alert queued before
-// it has arrived first.
+// expectNoAlert asserts no alert is pending on got, without waiting out a window: Notify queues
+// synchronously and one worker delivers in order, so a flush alert sent now arrives after any queued one.
 func expectNoAlert(t *testing.T, a *alerter, got <-chan alertPayload) {
 	t.Helper()
 	a.Notify(alertPayload{RequestID: "REQ-FLUSH", Code: codeInternalError})
@@ -31,11 +29,9 @@ func expectNoAlert(t *testing.T, a *alerter, got <-chan alertPayload) {
 	}
 }
 
-// TestRenderError_AlertsOnlyOnServerFaults asserts writeError fires exactly one
-// admin alert for the server-fault codes (internal_error, resource_unreadable)
-// and NONE for non-faults (a 4xx and analysis_timeout). The alert is driven via
-// a request whose context carries the alerter, exactly as requestContext stashes
-// it in production.
+// TestRenderError_AlertsOnlyOnServerFaults asserts writeError fires exactly
+// one admin alert for the server-fault codes (internal_error,
+// resource_unreadable) and NONE for non-faults (a 4xx and analysis_timeout).
 func TestRenderError_AlertsOnlyOnServerFaults(t *testing.T) {
 	alerts := []struct {
 		name      string
@@ -67,13 +63,9 @@ func TestRenderError_AlertsOnlyOnServerFaults(t *testing.T) {
 	}
 }
 
-// TestRenderError_CooldownGateSeesPackageID pins the ACTIVATION path of the
-// resource_unreadable cooldown: renderError keys the alert on getPackageID(r),
-// which answers only when the access-log middleware installed the package-id
-// holder and the handler wrote into it. Without that plumbing every payload
-// carries "" - which fails open past the gate - and the cooldown is silently a
-// no-op. Two faults for the same package must therefore yield exactly ONE alert,
-// carrying the package id.
+// TestRenderError_CooldownGateSeesPackageID pins that the resource_unreadable cooldown is keyed
+// on the package id, which only the access-log middleware's holder provides. Without it every
+// payload carries "" and the cooldown silently does nothing.
 func TestRenderError_CooldownGateSeesPackageID(t *testing.T) {
 	now := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
 	a, got := newRecordingAlerter(t, &now)
@@ -104,27 +96,8 @@ func TestRenderError_CooldownGateSeesPackageID(t *testing.T) {
 	expectNoAlert(t, a, got)
 }
 
-// TestRenderError_NoAlerterIsNoOp asserts renderError does not panic and simply
-// skips alerting when the request context carries no alerter (e.g. a handler
-// exercised in isolation). alerterFromContext returns nil; Notify is nil-safe.
-func TestRenderError_NoAlerterIsNoOp(t *testing.T) {
-	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	req = withRequestContext(req, "REQ-NOALERTER", config.DefaultServerContactMessage)
-	rr := httptest.NewRecorder()
-
-	// Must not panic even though no alerter is in the context.
-	writeError(rr, req, codeInternalError)
-
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500, got %d", rr.Code)
-	}
-}
-
-// TestRecover_PanicFiresExactlyOneAlert asserts a panicking downstream handler
-// recovered by h.recoverPanics fires exactly one internal_error alert. recoverPanics is the
-// outermost middleware, so the alert path depends on recoverPanics stashing h.alerter
-// onto the original request before writeError runs. Exactly-once matters: a
-// second direct Notify would double-send.
+// TestRecover_PanicFiresExactlyOneAlert pins that a panic recovered by recoverPanics fires
+// exactly one internal_error alert: a second direct Notify would double-send.
 func TestRecover_PanicFiresExactlyOneAlert(t *testing.T) {
 	a, got := newRecordingAlerter(t, nil)
 

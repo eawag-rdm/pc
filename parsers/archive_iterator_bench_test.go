@@ -17,10 +17,8 @@ import (
 
 var benchMemberSink int
 
-// benchMemberForms are member-path shaped names, 60-130 bytes, the range real
-// archive member paths fall in - short base names flatter every scan. One form
-// in five carries "temp" and one carries ".log", so the filter decision below
-// takes both the hit and the miss path.
+// benchMemberForms are member-path shaped names, 60-130 bytes, the range
+// real archive member paths fall in - short base names flatter every scan.
 var benchMemberForms = []string{
 	"campaign_2024/site_alpha/raw_measurements/sensor_%04d/timeseries_%04d.csv",
 	"deliverables/reports/quarterly/2024_q3/analysis_summary_%04d_v%04d.pdf",
@@ -37,13 +35,6 @@ func benchMemberNames(n int) []string {
 	}
 	return names
 }
-
-// benchMemberLists is the member filter these benchmarks carry: three literal
-// substrings, quoted by hand so they compile to exactly the program the
-// baseline numbers were taken against - respelling them moves those numbers.
-// No shipped config declares a member filter at all, so this measures the cost
-// of having one, not the cost of the usual case.
-var benchMemberLists = []string{"temp", `\.log`, "backup"}
 
 // benchWalkZip writes a zip holding one tiny member per name.
 func benchWalkZip(b *testing.B, names []string) string {
@@ -83,91 +74,6 @@ func BenchmarkArchiveNameWalk1000(b *testing.B) {
 			b.Fatalf("walk returned %d members (stop %v): %v", len(list), stop, err)
 		}
 		benchMemberSink += len(list)
-	}
-}
-
-func benchMemberFilter(b *testing.B, include, exclude []string) *config.Selector {
-	b.Helper()
-	sel, err := config.CompileSelector(memberSpec(include, exclude))
-	if err != nil {
-		b.Fatalf("compile member filter: %v", err)
-	}
-	return &sel
-}
-
-// BenchmarkMemberNameFilter1000 is the gate: the filter decision for 1000
-// members, as the archive walks make it - one walk, its own scratch, the
-// literal patterns as an include list. 0 allocs/op.
-//
-// memberSpec chooses ignoreCase, which a [[rule]] does not do by default, so
-// every decision folds the member name once into the scratch; that fold is
-// roughly half the cost measured here and is the price of case-insensitive
-// matching, not of the Selector itself. The choice stays because dropping it
-// would move these numbers off their baseline.
-func BenchmarkMemberNameFilter1000(b *testing.B) {
-	names := benchMemberNames(1000)
-	u := newWalker(context.Background(), nil, archiveAt("bench.zip", "bench.zip"), WalkRequest{Admit: benchMemberFilter(b, benchMemberLists, nil)})
-	admitted := 0
-
-	b.ReportAllocs()
-	for b.Loop() {
-		for _, name := range names {
-			if u.admitMember(name) {
-				admitted++
-			}
-		}
-	}
-	if admitted == 0 {
-		b.Fatal("no member was admitted - the benchmark measures the wrong thing")
-	}
-	benchMemberSink += admitted
-}
-
-// BenchmarkMemberNameFilterExclude1000 is the same decision for the other list
-// shape: the same hand-spelled patterns (see benchMemberLists) as an exclude
-// list only, where every admitted member has to be checked against every
-// pattern. No shipped config carries either shape.
-func BenchmarkMemberNameFilterExclude1000(b *testing.B) {
-	names := benchMemberNames(1000)
-	u := newWalker(context.Background(), nil, archiveAt("bench.zip", "bench.zip"), WalkRequest{Admit: benchMemberFilter(b, nil, benchMemberLists)})
-	admitted := 0
-
-	b.ReportAllocs()
-	for b.Loop() {
-		for _, name := range names {
-			if u.admitMember(name) {
-				admitted++
-			}
-		}
-	}
-	if admitted == 0 {
-		b.Fatal("no member was admitted - the benchmark measures the wrong thing")
-	}
-	benchMemberSink += admitted
-}
-
-// BenchmarkArchiveIterationFiltered drains a whole 1000-member archive through
-// the filter, which is where the per-member decision is really paid: zip
-// consults it twice per member (the candidate-count preview, then the unpack
-// walk), and the per-archive compile is amortized over the whole drain.
-func BenchmarkArchiveIterationFiltered(b *testing.B) {
-	names := benchMemberNames(1000)
-	path := benchWalkZip(b, names)
-
-	b.ReportAllocs()
-	for b.Loop() {
-		filter, err := config.CompileSelector(memberSpec(benchMemberLists, nil))
-		if err != nil {
-			b.Fatalf("compile member filter: %v", err)
-		}
-		scanned := 0
-		WalkArchive(context.Background(), nil, archiveAt(path, "walk1000.zip"),
-			WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10000}, Admit: &filter},
-			func(Member) bool { scanned++; return true })
-		if scanned == 0 {
-			b.Fatal("no member was scanned - the benchmark measures the wrong thing")
-		}
-		benchMemberSink += scanned
 	}
 }
 

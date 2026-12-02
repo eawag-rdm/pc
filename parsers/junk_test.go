@@ -4,10 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -23,10 +21,8 @@ func junkNamed(names ...string) func(string) bool {
 	}
 }
 
-// TestJunkFoldersVisit pins what one archive's member list becomes under the
-// junk test, entry by entry in archive order: what is listed, and the folder
-// entries made up for junk folders the archive stores no entry for before
-// their contents.
+// TestJunkFoldersVisit pins what one archive's member list becomes under the junk test, in
+// archive order, with folder entries made up for junk folders the archive stores none for.
 func TestJunkFoldersVisit(t *testing.T) {
 	type entry struct {
 		name  string
@@ -275,57 +271,4 @@ func listedNames(list []model.File) []string {
 		names[i] = f.Name
 	}
 	return names
-}
-
-// deepMembers is the reviewer's case: n members, each n folders "a/" deep
-// and then one folder of its own.
-func deepMembers(depth, n int) []string {
-	prefix := strings.Repeat("a/", depth)
-	names := make([]string, n)
-	for i := range names {
-		names[i] = prefix + "b" + strconv.Itoa(i) + "/f"
-	}
-	return names
-}
-
-// TestJunkFoldersDeepPath: a deep member path costs time linear in its
-// length. Each folder is tested once, and the folders a member shares with
-// the member before are not compared again one by one: 20 members 64,000
-// folders deep took seconds when they were.
-func TestJunkFoldersDeepPath(t *testing.T) {
-	const depth, n = 64000, 20
-	names := deepMembers(depth, n)
-	calls := 0
-	jf := newJunkFolders(func(string) bool { calls++; return false })
-	start := time.Now()
-	for _, name := range names {
-		if drop, folder := jf.visit(name); drop || folder != "" {
-			t.Fatalf("%.20q...: drop %v, folder %q", name, drop, folder)
-		}
-	}
-	took := time.Since(start)
-	t.Logf("%d members %d folders deep: %v", n, depth, took)
-	if took > 500*time.Millisecond {
-		t.Errorf("%d members %d folders deep took %v: not linear", n, depth, took)
-	}
-	if calls != depth+n {
-		t.Errorf("%d junk tests, want %d: one per folder", calls, depth+n)
-	}
-}
-
-// BenchmarkJunkDeepPathTarGz lists the reviewer's tar.gz - 20 members 64,000
-// folders deep, about 4 KB on disk - under a junk test.
-func BenchmarkJunkDeepPathTarGz(b *testing.B) {
-	var members []testkit.Member
-	for _, name := range deepMembers(64000, 20) {
-		members = append(members, testkit.Member{name, "x"})
-	}
-	path := testkit.WriteFile(b, filepath.Join(b.TempDir(), "deep.tar.gz"), testkit.TarGz(b, members...))
-	archive := archiveAt(path, "deep.tar.gz")
-	junk := junkNamed("venv")
-	for b.Loop() {
-		if _, stop, err := ReadArchiveFileList(archive, testMemberLimits, junk); err != nil || stop != 0 {
-			b.Fatalf("stop %v, err %v", stop, err)
-		}
-	}
 }

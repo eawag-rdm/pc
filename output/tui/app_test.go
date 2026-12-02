@@ -294,16 +294,8 @@ func TestQuitKeys(t *testing.T) {
 	}
 }
 
-// TestSummaryOmitsRuleNames guards ONE artefact: the TUI's clipboard summary.
-//
-// That text is copied by a curator and sent to the DEPOSITOR — it is prefixed
-// by the configured summaryIntroText ("We have analyzed your data
-// package..."). Rule names are the operator's own configuration vocabulary
-// (internal grouping labels), so they are kept out of THAT text, no matter how
-// the rule section grows. This says nothing about the other outputs: the
-// server's analyze response deliberately carries the rules, by an explicit
-// operator decision that the section behaves like its two sibling
-// sections everywhere.
+// TestSummaryOmitsRuleNames guards ONE artefact: the TUI's clipboard
+// summary.
 func TestSummaryOmitsRuleNames(t *testing.T) {
 	const ruleName = "internal-only-rule-name"
 
@@ -505,9 +497,7 @@ const taggedName = "a[:::https://evil.example/]tag[red]x.txt"
 func unbreak(s string) string { return strings.ReplaceAll(s, tagBreak, "") }
 
 // TestUntrustedTextShownLiterally feeds a tag-shaped value into every view
-// and asserts the screen shows it verbatim, not as styling. The value is an
-// archive's path and its member's path, so a label "<archive> > <path>"
-// shows it twice; the member's name is the path's last element.
+// and asserts the screen shows it verbatim, not as styling.
 func TestUntrustedTextShownLiterally(t *testing.T) {
 	archive := localFile(taggedName)
 	member := memberOf(archive, taggedName)

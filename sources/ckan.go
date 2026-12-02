@@ -19,36 +19,11 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// maxResponseBytes caps how much of a CKAN response is read. Package metadata
-// for even very large packages is a few MB of JSON; the cap only guards
-// against a misbehaving/compromised upstream streaming unbounded data into
-// memory. A response exceeding it is treated as an unusable response (mapped to
-// ckan_unavailable), like any other unusable reply. It is a var (not a const)
-// so tests can lower it without allocating the full default.
+// maxResponseBytes caps how much of a CKAN response is read.
 var maxResponseBytes int64 = 50 << 20 // 50 MiB
 
-// CKANError carries the outcome of a CKAN call so the caller (the server) can map
-// the package_show one to the fixed error catalogue (spec §3, §5) WITHOUT
-// re-fetching; a freshness-probe error is logged, never mapped. It
-// distinguishes:
-//   - a transport/connection failure (Transport == true, StatusCode == 0) →
-//     mapped to ckan_unavailable;
-//   - a response that DID arrive but is unusable - malformed JSON, no "result"
-//     object, or a body past the size cap (Unusable == true) → also
-//     ckan_unavailable, but a distinct upstream condition: CKAN is reachable and
-//     speaking garbage, which is not the same fault as CKAN being down;
-//   - an HTTP status (StatusCode set), including a CKAN Action API body that
-//     reports success:false even on HTTP 200 (StatusFromBody == true) →
-//     mapped by status (404 → package_not_found, 401 → invalid_token,
-//     403 → access_denied, 5xx → ckan_unavailable).
-//
-// The error message is deliberately non-secret: it never embeds the token or
-// the package-id-carrying URL, only the status code and (for Unusable) a static
-// Detail string chosen from the unusableDetail* constants below.
-//
-// The discriminators are checked in the fixed order Transport > Unusable >
-// StatusCode (here in Error() and in the server's mapping/logging switches);
-// no constructor sets more than one of them.
+// CKANError carries the outcome of a CKAN call, so the server can map it to its
+// error catalogue without re-fetching.
 type CKANError struct {
 	StatusCode     int  // HTTP status; for a success:false body this is the effective status (e.g. 404)
 	Transport      bool // true for a transport/connection error (no HTTP response)
@@ -56,8 +31,7 @@ type CKANError struct {
 	Unusable       bool // true when a response arrived but is not usable (malformed JSON, no result, oversized)
 	// Detail is a safe, static diagnostic for the Unusable case, surfaced by
 	// Error() so the CLI (which has no server log to fall back on) still says
-	// WHAT was wrong with the response. It never carries a URL, a token or any
-	// upstream body content.
+	// WHAT was wrong with the response.
 	Detail string
 }
 
@@ -83,14 +57,14 @@ func (e *CKANError) Error() string {
 }
 
 // actionErrorStatus returns the effective HTTP status a success:false body
-// implies by its error.__type. CKAN may answer HTTP 200 with success:false
-// (spec §3), so the body must be parsed, not just the status.
+// implies by its error.__type. CKAN may answer HTTP 200 with success:false, so
+// the body must be parsed, not just the status.
 func actionErrorStatus(errType string) int {
 	switch errType {
 	case "Authorization Error":
 		// CKAN uses this for both "not authorized" and "not found" under the
 		// default reveal_private_datasets=false; treat it as 404 so it maps to
-		// the combined package_not_found message (spec §3).
+		// the combined package_not_found message.
 		return http.StatusNotFound
 	case "Not Found Error":
 		return http.StatusNotFound
@@ -188,12 +162,7 @@ func (r *result) UnmarshalJSON(b []byte) error {
 	return r.v.UnmarshalJSON(b)
 }
 
-// call performs an Action API GET and decodes the "result" object into dst. The
-// supplied context bounds the in-flight call: when its deadline fires (the
-// server's hard requestTimeout, spec §2) or it is cancelled (client
-// disconnect), client.Do and the subsequent body read are aborted instead of
-// blocking on a slow/hung CKAN socket. A cancelled/expired context surfaces as
-// a transport *CKANError (mapped to ckan_unavailable / 504 by the server).
+// call performs an Action API GET and decodes the "result" object into dst.
 func (c *CKANClient) call(ctx context.Context, a action, query, token string, dst json.Unmarshaler) error {
 	url := fmt.Sprintf("%s/api/3/action/%s?%s", c.baseURL, a.name, query)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -207,10 +176,7 @@ func (c *CKANClient) call(ctx context.Context, a action, query, token string, ds
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// Transport/connection failure (including a context deadline/cancel
-		// aborting the in-flight call): no usable HTTP response. Never embed the
-		// underlying error (it can carry the package-id-carrying URL) nor the
-		// token; the server maps this to ckan_unavailable (and distinguishes a
-		// deadline as 504 via the request context).
+		// aborting the in-flight call): no usable HTTP response.
 		return &CKANError{Transport: true}
 	}
 	defer resp.Body.Close()
@@ -259,15 +225,9 @@ func (c *CKANClient) call(ctx context.Context, a action, query, token string, ds
 	return nil
 }
 
-// PackageShow performs THE single CKAN package_show call for a package (spec
-// §5). The context bounds the upstream HTTP call so a slow/hung CKAN cannot
-// outlive the caller's deadline (spec §2); CLI callers with no deadline pass
-// context.Background(). It is the sole fetch of the package document: the
-// files and the metadata checks both work from the returned Package, so one
-// analysis fetches the package exactly once. token authenticates the call; an
-// empty one makes it anonymous.
+// PackageShow performs the single CKAN package_show call for a package.
 func (c *CKANClient) PackageShow(ctx context.Context, packageID, token string) (*Package, error) {
-	// Always escape the package id when building the CKAN URL (spec §2): the id
+	// Always escape the package id when building the CKAN URL: the id
 	// is validated upstream, but escaping is a defence-in-depth invariant of URL
 	// construction here.
 	var pkg Package
@@ -278,9 +238,7 @@ func (c *CKANClient) PackageShow(ctx context.Context, packageID, token string) (
 }
 
 // solrPhraseEscaper escapes the two characters that can end or reshape a quoted
-// Solr term. Everything else inside the quotes is literal to Solr, and URL
-// escaping does not help here: an embedded '"' terminates the phrase after CKAN
-// has decoded the parameter.
+// Solr term.
 var solrPhraseEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // searchResult is the part of a package_search result the probe reads.
@@ -321,34 +279,12 @@ func (h *searchHit) UnmarshalJSON(b []byte) error {
 	})
 }
 
-// ModifiedAt is a best-effort freshness probe: it asks package_search for one
-// package's metadata_modified instead of fetching the whole document, so a
-// caller holding a cached result can revalidate it without paying for a full
-// package_show. ok is true ONLY when the search matched exactly one package,
-// that package IS the one asked for (its id or name), and it carried a
-// non-empty metadata_modified. Every other outcome - no match, several
-// matches, a different package, a missing field - returns ok=false with a nil
-// error, and a transport/HTTP/parse failure returns ok=false with the error for
-// logging. A false ok is never an error condition for the caller: it falls
-// back to package_show, which owns the error surface. In particular a count of
-// 0 is ambiguous (an absent package and one this token may not read look
-// identical here), so it must never be mapped to a response code.
-//
-// The search runs with include_private=true: without it stock CKAN never
-// returns private datasets from search at all, which would make the probe -
-// and with it the cache - inert for every token-gated package. With it CKAN
-// applies the request token's own permission labels, so a private package
-// appears only for a token authorized to read it.
-//
-// packageID is expected to be a valid CKAN name or id; the Solr terms it goes
-// into are escaped so a stray quote or backslash cannot restructure the query,
-// not so that arbitrary text becomes a meaningful search.
+// ModifiedAt asks package_search (private datasets included) for one package's
+// metadata_modified. ok is true only when exactly the asked package matched; a
+// false ok is not an error for the caller.
 func (c *CKANClient) ModifiedAt(ctx context.Context, packageID, token string) (string, bool, error) {
-	// Both spellings, quoted: package_show accepts an id or a name, so the probe
-	// must resolve whichever the caller passed. Quoting keeps a value with Solr
-	// syntax in it from becoming query structure, and the whole term is escaped
-	// on the way into the URL. Parenthesized: CKAN silently drops an fq whose top
-	// level contains a bare OR, degrading the filter to match-all.
+	// Both spellings, quoted: package_show accepts an id or a name, so the
+	// probe must resolve whichever the caller passed.
 	term := solrPhraseEscaper.Replace(packageID)
 	fq := neturl.QueryEscape(fmt.Sprintf(`(name:"%s" OR id:"%s")`, term, term))
 
@@ -380,11 +316,7 @@ func (c *CKANClient) ModifiedAt(ctx context.Context, packageID, token string) (s
 	return modified, true, nil
 }
 
-// Ping reports whether the CKAN Action API is reachable. It issues a tokenless
-// GET to status_show (a public, cheap action) and treats any HTTP response as
-// "reachable" - readiness only needs the repository to answer, not a specific
-// status. A transport error (DNS / connection refused / timeout) means not
-// reachable. It never logs the URL or any secret.
+// Ping reports whether the CKAN Action API is reachable.
 func (c *CKANClient) Ping(ctx context.Context) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/3/action/status_show", nil)
 	if err != nil {

@@ -1,26 +1,8 @@
 //go:build ignore
 
-// Generator for the filter_semantics.{zip,tar,7z} fixtures used by
-// TestFiltersDuringArchiveIteration (parsers/archive_iterator_test.go).
-//
-// The four members are chosen so that a literal reading and a regex reading of
-// the same pattern disagree:
-//
-//	app.log             regex `.*\.log$` selects it, a literal never does
-//	temp.*.txt          the only member holding the literal text `temp.*`
-//	temporary_notes.txt regex `temp.*` selects it, the literal never does
-//	UPPER_CASE.TXT      uppercase name, for case-sensitivity coverage
-//
-// Usage (from this directory):
-//
-//	go run gen_filter_semantics.go
-//
-// It rewrites filter_semantics.zip and filter_semantics.tar in place, stages
-// the four members in a temp directory and prints the p7zip command that
-// produces filter_semantics.7z from them - Go has no 7z writer
-// (github.com/bodgit/sevenzip is read-only), so that step stays manual. The
-// -spd switch is required: without it p7zip treats the member name temp.*.txt
-// as a wildcard.
+// Generator for the filter_semantics.{zip,tar,7z} fixtures (TestFiltersDuringArchiveIteration).
+// `go run gen_filter_semantics.go` here rewrites zip and tar and prints the p7zip
+// command for the 7z; keep -spd, or p7zip reads temp.*.txt as a wildcard.
 package main
 
 import (

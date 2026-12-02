@@ -15,11 +15,9 @@ import (
 // baseTOML is the [general] section every [[rule]] fixture below shares.
 const baseTOML = "[general]\nmaxFileSize = 1048576\n\n"
 
-// anchors declares the checks Compile requires a rule for (derived from
-// AnchoredChecks, so fixtures cannot drift from the code), minus the
-// ones the fixture declares itself, so a success-path fixture stays a complete
-// config. The keyword anchor is scoped to "file" so a fixture probing the
-// archive-member scope keeps that scope to itself.
+// anchors declares the rules Compile requires for the checks not set by the fixture,
+// derived from AnchoredChecks so fixtures cannot drift. The keyword anchor is scoped to
+// "file", so a fixture probing archive members keeps that scope to itself.
 func anchors(except ...string) string {
 	var doc strings.Builder
 	for _, check := range AnchoredChecks() {
@@ -208,14 +206,9 @@ check = "ReadMeContainsTOC"
 `, "toc-one", "toc-two", "takes no parameters")
 }
 
-// TestRuleAmbiguousReadmeBlamesOnlyDeclaredRules pins the other ordering of the
-// refused pair - the parameter fault on the FIRST readme rule - and what the
-// refusal must not make of it: two DECLARED definitions of the readme elect
-// neither, so the synthesized TOC rule binds its own defaults and an ambiguous
-// readme blames no rule but the two the operator wrote. Both rules carry a bad
-// key, so electing either of them would show up, and both faults must be named.
-// Switching the second one off changes nothing: the config still declares the
-// readme twice, and the refusal and the sharing read that same count.
+// TestRuleAmbiguousReadmeBlamesOnlyDeclaredRules pins the other order of the refused pair:
+// two declared readme rules elect neither, so the synthesized TOC rule keeps its defaults
+// and only the two rules written by the operator are blamed, each for its bad key.
 func TestRuleAmbiguousReadmeBlamesOnlyDeclaredRules(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -258,10 +251,9 @@ check = "HasReadme"
 	}
 }
 
-// TestRuleDisabledReadmeLeavesTOCDefaults pins the disabled half of the same
-// contract: a DISABLED HasReadme rule contributes nothing, so the synthesized
-// ReadMeContainsTOC falls back to the check's default names - which recognize
-// readme.md, proving the disabled rule's list was not inherited.
+// TestRuleDisabledReadmeLeavesTOCDefaults pins that a DISABLED HasReadme rule contributes
+// nothing: the synthesized ReadMeContainsTOC keeps the check's default names, so it still
+// recognizes readme.md.
 func TestRuleDisabledReadmeLeavesTOCDefaults(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "readme.md")
@@ -309,10 +301,8 @@ check = "HasOnlyASCII"
 	planRule(t, plan, "HasNoWhiteSpace", ScopeArchiveFileList)
 }
 
-// TestRuleMemberSubjectDefaultsToPath pins the member scope's subject default:
-// the selector addresses member PATHS unless the rule declares otherwise, so a
-// pattern like ^data/ works - under a "name" default it would silently match
-// nothing. A declared subject stays respected.
+// TestRuleMemberSubjectDefaultsToPath pins that the member scope selects by PATH unless
+// the rule declares a subject, so a pattern like ^data/ works. A declared subject is respected.
 func TestRuleMemberSubjectDefaultsToPath(t *testing.T) {
 	plan, err := loadAndCompile(t, anchors("IsFreeOfKeywords")+`
 [[rule]]
@@ -358,10 +348,8 @@ include = ["\\.csv$"]
 	}
 }
 
-// TestRuleRepositorySubjectDefaultsToPath pins the repository scope's subject
-// default: the selector addresses the collection-relative PATH unless the rule
-// declares otherwise - the string the legacy lists always matched there, so a
-// migrated blacklist keeps matching. A declared subject stays respected.
+// TestRuleRepositorySubjectDefaultsToPath pins that the repository scope selects by the
+// collection-relative PATH unless the rule declares a subject, as the legacy lists did.
 func TestRuleRepositorySubjectDefaultsToPath(t *testing.T) {
 	plan, err := loadAndCompile(t, anchors("HasReadme")+`
 [[rule]]

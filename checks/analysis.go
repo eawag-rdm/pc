@@ -13,9 +13,7 @@ type Result struct {
 	Messages []model.Message
 	// Diagnostics are the run's operator-facing notes, in the order they were
 	// emitted: what the collectors reported before Run, then the scan's, then
-	// the verdicts on the rule configuration. Frontends route these to their
-	// operator channel; model.Diagnostic documents which of them may also be
-	// acknowledged to a depositor.
+	// the verdicts on the rule configuration.
 	Diagnostics []model.Diagnostic
 	// PDFFiles is the run's PDF list (applyAllChecks says in which
 	// order). It belongs to this run alone: nothing carries it across runs.
@@ -26,31 +24,9 @@ type Result struct {
 	Transient bool
 }
 
-// Run is the single entry point for running the checks, shared by the CLI and
-// the server: callers collect files, call Run, and render its Result.
-//
-// Run executes the metadata checks and then the file check pipeline over files,
-// returning their messages in that order. md may be nil (no metadata collected,
-// e.g. the local collector). ctx bounds the file pipeline coarsely: once it is
-// done the scan stops at the next cancellation point (between files, or
-// mid-archive), and the messages are then PARTIAL in an unspecified way - no
-// error, no marker, so ctx.Err() is the caller's only signal. It does not bound
-// the metadata checks - RunMetadataChecks takes no ctx. The CLI passes a
-// context that SIGINT or SIGTERM cancels.
-//
-// progress may be nil (server, non-TUI CLI); it is handed to
-// applyAllChecks, which reports progress only when it is non-nil.
-//
-// plan carries the bound rules of every check and the scan limits, compiled once
-// at startup by each frontend (Compile) so a bad pattern or parameter fails the
-// boot rather than a run.
-//
-// logger is the run's one diagnostics buffer: the collectors have written to
-// it by the time Run is called, and the scan writes to it after them, so
-// Result.Diagnostics comes out in time order and frontends reassemble
-// nothing. Runs with loggers of their own share no diagnostics and may run
-// concurrently; the PDF worker pool, and its once-per-process startup note,
-// stay process-wide.
+// Run is the single entry point for the checks, shared by the CLI and the
+// server. md and progress may be nil. A cancelled ctx gives a partial result
+// without a marker: the caller reads ctx.Err().
 func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *CKANMetadata, progress ProgressCallback) Result {
 	messages := RunMetadataChecks(md)
 	fileMessages, diagnostics, pdfs := applyAllChecks(ctx, logger, plan, files, progress)

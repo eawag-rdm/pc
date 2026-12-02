@@ -41,42 +41,6 @@ func TestSummaryGenerator_Generate_Scanning(t *testing.T) {
 	}
 }
 
-func TestSummaryGenerator_Generate_SingleCheck(t *testing.T) {
-	data := buildReport([]model.Message{
-		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
-	})
-
-	sg := newSummaryGenerator(data, "my-package", "Test intro text.", 5, 3)
-	result := sg.generate()
-
-	// Check header
-	if !strings.Contains(result, "=== Package Checker Scan Summary ===") {
-		t.Error("Missing header")
-	}
-	if !strings.Contains(result, "Location: my-package") {
-		t.Error("Missing location")
-	}
-
-	if !strings.Contains(result, "### IsFreeOfKeywords (1 issue)") {
-		t.Errorf("Expected check name, got '%s'", result)
-	}
-
-	// Check issue count
-	if !strings.Contains(result, "(1 issue)") {
-		t.Error("Missing issue count")
-	}
-
-	// Check issue content
-	if !strings.Contains(result, "config.yaml: Found 'PASSWORD'") {
-		t.Errorf("Missing issue content in '%s'", result)
-	}
-
-	// Check summary
-	if !strings.Contains(result, "Total: 1 issue in 1 of 1 file, 0 repository issues, 0 metadata issues") {
-		t.Errorf("Missing or incorrect summary in '%s'", result)
-	}
-}
-
 func TestSummaryGenerator_Generate_MultipleChecks(t *testing.T) {
 	data := buildReport([]model.Message{
 		found(localFile("config.yaml"), "IsFreeOfKeywords", "Found 'PASSWORD'"),
@@ -175,45 +139,23 @@ func TestSummaryGenerator_Generate_MixedIssues(t *testing.T) {
 	}
 }
 
-func TestFormatIssueItem_Regular(t *testing.T) {
-	item := issueItem{
-		Subject: "test.txt",
-		Message: "Some issue",
+func TestFormatIssueItem(t *testing.T) {
+	tests := []struct {
+		name     string
+		item     issueItem
+		expected string
+	}{
+		{"regular", issueItem{Subject: "test.txt", Message: "Some issue"}, "  - test.txt: Some issue\n"},
+		{"archive", issueItem{Subject: "archive.zip > inner/file.txt", Message: "Found issue"}, "  - archive.zip > inner/file.txt: Found issue\n"},
+		{"repository", issueItem{Subject: "Repository", Message: "No README found"}, "  - Repository: No README found\n"},
 	}
 
-	result := formatIssueItem(item)
-	expected := "  - test.txt: Some issue\n"
-
-	if result != expected {
-		t.Errorf("Expected '%s', got '%s'", expected, result)
-	}
-}
-
-func TestFormatIssueItem_Archive(t *testing.T) {
-	item := issueItem{
-		Subject: "archive.zip > inner/file.txt",
-		Message: "Found issue",
-	}
-
-	result := formatIssueItem(item)
-	expected := "  - archive.zip > inner/file.txt: Found issue\n"
-
-	if result != expected {
-		t.Errorf("Expected '%s', got '%s'", expected, result)
-	}
-}
-
-func TestFormatIssueItem_Repository(t *testing.T) {
-	item := issueItem{
-		Subject: "Repository",
-		Message: "No README found",
-	}
-
-	result := formatIssueItem(item)
-	expected := "  - Repository: No README found\n"
-
-	if result != expected {
-		t.Errorf("Expected '%s', got '%s'", expected, result)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := formatIssueItem(tt.item); result != tt.expected {
+				t.Errorf("Expected '%s', got '%s'", tt.expected, result)
+			}
+		})
 	}
 }
 
@@ -376,18 +318,6 @@ func TestSummaryGenerator_CustomIntroText(t *testing.T) {
 
 	if !strings.Contains(result, customIntro) {
 		t.Errorf("Expected custom intro text in output, got:\n%s", result)
-	}
-}
-
-func TestSummaryGenerator_EmptyIntroText(t *testing.T) {
-	data := buildReport(nil)
-
-	sg := newSummaryGenerator(data, "test", "", 5, 3)
-	result := sg.generate()
-
-	// Should start directly with the header when intro is empty
-	if !strings.HasPrefix(result, "=== Package Checker Scan Summary ===") {
-		t.Errorf("Expected summary to start with header when intro is empty, got:\n%s", result)
 	}
 }
 

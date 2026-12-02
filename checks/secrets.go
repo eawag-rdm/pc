@@ -31,15 +31,8 @@ type secretAttrs struct {
 	scanner secretScanner // built at bind: what the run's batches scan with
 }
 
-// secretAttrsFrom reads the knobs and clamps maxProcs to general's maxCores: the
-// scanner is a CHILD PROCESS, so it does not inherit this process's GOMAXPROCS
-// and would otherwise be the one place that ignores [general] maxCores. The
-// number is the CONFIGURED maxCores, never this process's settled runtime
-// budget: reading the live runtime here would make the bind - and so all of
-// config compilation - depend on the CPU cap having been applied first, an
-// ordering no signature states. On a machine smaller than the configured cap
-// the child is granted the configured number regardless, because the parent's
-// own ceiling bounds only the parent.
+// secretAttrsFrom reads the knobs and clamps maxProcs to the configured
+// maxCores: the scanner is a child process and does not inherit GOMAXPROCS.
 func secretAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig) secretAttrs {
 	a := secretAttrs{
 		timeoutSeconds: config.DefaultSecretsTimeoutSeconds,
@@ -61,19 +54,9 @@ func secretAttrsFrom(attrs map[string]interface{}, general *config.GeneralConfig
 	return a
 }
 
-// bindSecrets binds the secrets scan: its attrs, and nothing else. The ONE
-// selector matched at both of the scan's gates - the repository narrowing that
-// picks the files, and the archive walk that picks the members - and the
-// scan bounds are HANDED IN by the dispatch, which holds the rule and its
-// batch. The closure must not read them back off the rule it lives on: that
-// would make a BoundRule uncopyable and force a bind per scope.
-//
-// Typing is strict: an unknown or wrong-typed knob is a load error, validated
-// for a DISABLED rule too (Compile binds those and then leaves them out of the
-// plan), so a config the scan could not honour fails at load, not on the day
-// the rule is enabled; only an enabled rule has its scanner binary looked up
-// on PATH. A rule carries the knobs as its ONE parameter set, where
-// "enabled" is the rule's own key and refused here.
+// bindSecrets binds the secrets scan. Unknown or wrong-typed knobs are load
+// errors, for a disabled rule too; only an enabled rule has its scanner looked
+// up.
 func bindSecrets(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
 	return bindSecretsWith(spec, general, newSecretScanner)
 }
@@ -202,9 +185,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	}
 
 	// Each file in repository order: what the run's other checks staged of it
-	// already is reused; the rest is staged here - top-level files, and the
-	// members of archives through the same size-gated walk the keyword
-	// check walks them with.
+	// already is reused; the rest is staged here.
 	in.inputs = make([]stagedItem, 0, len(read)) // archives add their members on top
 	in.index = make(map[string]int, len(read))
 	stage := in.run.stage
@@ -274,9 +255,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 		if err != nil {
 			if ctx.Err() != nil {
 				// The CALLER cancelled (not the scan's own timeout, which is
-				// still acknowledged below): a scan the caller stopped did not
-				// fail, so the messages collected so far stand, like every
-				// other ctx exit.
+				// still acknowledged below).
 				return messages
 			}
 			if in.run.spool.removed() {
@@ -310,19 +289,9 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	return append(messages, in.unscannedMessages()...)
 }
 
-// stageFile hands the top-level file in.files[i] to the scanner and returns
-// the acknowledgements staging it produced. A pdf/xlsx/docx goes as the text
-// pc extracts from it, with what the extraction could not read worded for the
-// secrets scan: the scanner cannot read those formats itself. Any other file -
-// and one that is not really a zip or a PDF - is scanned where it is. Only a
-// regular file is handed on: a FIFO would block the read, and a directory
-// would be scanned recursively, past pc's gates. A file that cannot be stat'ed
-// is acknowledged instead, Transient where a retry may clear the error.
-//
-// Text whose copy could not be written is counted in in.lost, and its
-// extraction notes are dropped: they speak of a scan that never happened. Once
-// the spool has failed, a file named like a pdf/xlsx/docx is counted without
-// being extracted.
+// stageFile hands the top-level file in.files[i] to the scanner and returns the
+// acknowledgements: a pdf/xlsx/docx as extracted text, any other regular file
+// where it is.
 func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
@@ -357,22 +326,9 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	return msgs
 }
 
-// walkArchive hands the size-gated text members of the archive in.files[i]
-// to the scanner input and returns the walk's skip acknowledgements
-// (member too large / unpack limit reached), worded for the secrets scan. It
-// is the scan's own walk, for an archive the keyword check's walk did not
-// stage, and stages through the same archiveStage. A failed write of a
-// member's copy ends the walk, and the archive counts as one file in in.lost,
-// the failed member and the rest of it together. The member notes from the
-// failed member on are dropped: its own, and any the walk records after it,
-// which speak of text never scanned or of the rest. Notes about the members
-// met before it are kept. An archive met after the spool has failed is not
-// walked at all and counts as one file.
-//
-// memberFilter is the rule's own selector, matched against the member path by
-// the walk. nil means "no filter, admit every member" - a convenience for
-// callers that have no lists to honour; production callers pass the selector
-// the top-level files were narrowed with.
+// walkArchive hands the text members of the archive in.files[i] to the scanner
+// and returns the walk's skip acknowledgements. A failed copy write ends the
+// walk; the archive then counts as lost.
 func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	archive := in.files[i]
 	rec := stagedFile{wants: in.rs.own}
@@ -414,9 +370,6 @@ func isBinarySkip(s parsers.Skip) bool { return s.Kind == parsers.SkipBinary }
 // condenseSecretFindings folds the scanner's per-secret findings into one
 // message per file: every rule listed once with its match lines (capped at
 // secretMaxLinesShown), so a file with many hits stays one readable issue.
-// The messages follow the scanner's input: the files in repository order, an
-// archive's members in walk order - whatever order the copies were written
-// in. A finding for a path the input never held comes last.
 func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Message {
 	type fileHits struct {
 		pos    int // in in.inputs; len(in.inputs) for a path it never held

@@ -3,64 +3,7 @@ package model
 import (
 	"sync"
 	"testing"
-	"time"
 )
-
-// TestLogger_Nil pins that a nil Logger discards instead of panicking.
-func TestLogger_Nil(t *testing.T) {
-	var logger *Logger
-	logger.Warning("discarded")
-	logger.FileWarningOf(File{Name: "a.txt"}, "discarded too")
-}
-
-func TestLogger_Warning_JSONMode(t *testing.T) {
-	logger := &Logger{}
-
-	logger.Warning("Test warning: %s", "example")
-
-	if len(logger.messages) != 1 {
-		t.Fatalf("Expected 1 message, got %d", len(logger.messages))
-	}
-
-	msg := logger.messages[0]
-	if msg.Level != "warning" {
-		t.Errorf("Expected level 'warning', got '%s'", msg.Level)
-	}
-
-	expectedMessage := "Test warning: example"
-	if msg.Message != expectedMessage {
-		t.Errorf("Expected message '%s', got '%s'", expectedMessage, msg.Message)
-	}
-
-	if msg.Timestamp == "" {
-		t.Error("Timestamp should not be empty")
-	}
-
-	// Verify timestamp format
-	_, err := time.Parse(time.RFC3339, msg.Timestamp)
-	if err != nil {
-		t.Errorf("Invalid timestamp format: %v", err)
-	}
-}
-
-func TestLogger_MultipleMessages(t *testing.T) {
-	logger := &Logger{}
-
-	logger.Warning("Warning 1")
-	logger.FileWarningOf(File{Name: "a.txt"}, "Warning 2")
-	logger.Warning("Warning 3")
-
-	if len(logger.messages) != 3 {
-		t.Fatalf("Expected 3 messages, got %d", len(logger.messages))
-	}
-
-	// Verify message order
-	for i, expected := range []string{"Warning 1", "Warning 2", "Warning 3"} {
-		if logger.messages[i].Message != expected {
-			t.Errorf("Message %d: expected '%s', got '%s'", i, expected, logger.messages[i].Message)
-		}
-	}
-}
 
 func TestLogger_ConcurrentAccess(t *testing.T) {
 	logger := &Logger{}

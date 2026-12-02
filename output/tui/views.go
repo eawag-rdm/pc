@@ -17,10 +17,9 @@ const (
 	tabChecks
 )
 
-// tabs are the views, in the order of the HTML report: its list of files,
-// then its tabs. count is the number in the tab bar; write writes the details
-// pane, for the selected row in a tab with a list. Every write asks the page
-// for each entry it lists.
+// tabs are the views, in the order of the HTML report: its list of files, then
+// its tabs. count is the number in the tab bar; write writes the details pane,
+// for the selected row in a tab with a list.
 var tabs = [...]struct {
 	name  string
 	count func(*App) int
@@ -180,8 +179,7 @@ func (a *App) writeRules(p *page) {
 	}
 	// The subjects of each rule, in the report's order, and the number of
 	// findings that name a rule (one finding of two rules counts once): one
-	// pass over the findings. A rule keeps the hits the page has room for;
-	// more counts the others.
+	// pass over the findings.
 	hits := make(map[string][]hit, len(a.data.Rules))
 	more := make(map[string]int)
 	counts := make(map[string]int)
@@ -318,9 +316,8 @@ func writeNotices(p *page, title, color string, notices []report.Notice) {
 const tagBreak = "͏"
 
 // safeText prepares untrusted text for a tview widget. tview.Escape is not
-// enough: it skips tags whose URL field holds other characters, and those
-// reach the terminal as OSC 8 hyperlinks. Text ending in a non-ASCII rune also
-// gets a final tagBreak, so a Prepend rune cannot join a tag written after it.
+// enough: it skips tags whose URL field holds other characters, and those reach
+// the terminal as OSC 8 hyperlinks.
 func safeText(s string) string {
 	s = output.TermSafe(s)
 	nonASCIIEnd := s != "" && s[len(s)-1] >= utf8.RuneSelf

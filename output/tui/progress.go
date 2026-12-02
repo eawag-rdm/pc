@@ -74,9 +74,7 @@ func (a *App) frame() {
 }
 
 // progressLine is the progress line of a running scan for a line of width
-// cells: spinner, bar (when it fits), tests run of the total, percent, the
-// phase's wording and the time since the start. p is nil before the first
-// report.
+// cells.
 func progressLine(p *model.Progress, frame int, elapsed time.Duration, width int) string {
 	spin := spinner[frame%len(spinner)]
 	secs := int(elapsed.Seconds())

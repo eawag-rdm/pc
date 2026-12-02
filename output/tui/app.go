@@ -1,7 +1,4 @@
-// Package tui is pc's interactive terminal view. Its layout follows the HTML
-// report: the counts on top, then the views as tabs, a list beside the details
-// of the selected entry, and the progress line. The first tab is the overview
-// of the files (files.go).
+// Package tui is pc's interactive terminal view.
 package tui
 
 import (
@@ -263,10 +260,9 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// infoText is the counts for lines of width cells, and the number of its
-// lines: the findings per priority and the timestamp, then the HTML report's
-// count tiles. The priorities come first because a low screen shows only the
-// first two lines, and the tab bar repeats most of the tiles.
+// infoText is the counts for lines of width cells, and the number of its lines:
+// the findings per priority and the timestamp, then the HTML report's count
+// tiles.
 func (a *App) infoText(width int) (string, int) {
 	s := a.data.Summary
 	tile := func(n int, label string) string {
@@ -506,7 +502,6 @@ func (a *App) showSummary() {
 	a.app.SetRoot(a.summary, true)
 }
 
-// hideSummary returns from the summary to the view.
 func (a *App) hideSummary() {
 	a.summaryVisible = false
 	a.app.SetRoot(a.root, true)

@@ -21,10 +21,8 @@ const (
 	secretsScan = "secrets scan"
 )
 
-// acks words what the parsers could not read in full of src - a top-level
-// file, or an archive and its members - as acknowledgements of the named scan.
-// It is the one place a parsers.Skip becomes a Message. The caller's dispatch
-// stamps the check name.
+// acks words what the parsers could not read in full of src - a top-level file,
+// or an archive and its members - as acknowledgements of the named scan.
 func acks(noun string, src model.File, skips []parsers.Skip) []model.Message {
 	if len(skips) == 0 {
 		return nil
@@ -135,7 +133,6 @@ const (
 )
 
 const (
-	// checkPanicReason acknowledges a check that panicked on its subject.
 	checkPanicReason = "Skipped: the check failed with an internal error."
 	// archivePanicReason acknowledges a check that panicked on an archive's
 	// members, telling it apart from a panic on the archive itself.
@@ -151,12 +148,8 @@ func panicSkip(source model.Source, name, reason string) model.Message {
 	return skip
 }
 
-// archiveWalkSkipMessage acknowledges an archive whose member list busts the
-// walk bound stop names: the member count, the same words for every archive
-// type, the unpacked data of a tar.gz, in the content scan's words, or the
-// size of a zip's central directory.
-// It must be a Message, not a logger warning: warnings collapse into the
-// generic unscanned acknowledgement in server responses, hiding the reason.
+// archiveWalkSkipMessage acknowledges an archive whose member names were not
+// checked because the listing hit the bound that stop names.
 func archiveWalkSkipMessage(archiveFile model.File, stop parsers.SkipKind, lim config.Limits) model.Message {
 	reason := fmt.Sprintf("Skipped name checks of archive members: member count exceeds maximum (%d).", lim.MaxArchiveMemberCount)
 	switch stop {
@@ -170,10 +163,8 @@ func archiveWalkSkipMessage(archiveFile model.File, stop parsers.SkipKind, lim c
 	return skip
 }
 
-// archiveStopSkipMessage acknowledges the names a tar.gz walk did not reach:
-// it stopped early, and its member list holds the names before that point.
-// Why it stopped is the content scan's note on the same archive; transient
-// when that was a read a retry may clear, so the result is not cached.
+// archiveStopSkipMessage acknowledges the names a tar.gz walk did not reach: it
+// stopped early, and its member list holds the names before that point.
 func archiveStopSkipMessage(archiveFile model.File, transient bool) model.Message {
 	skip := model.Skip(archiveFile, "Stopped name checks of archive members: unpacking stopped before the end of the archive; the names after that point were not checked.")
 	skip.TestName = archiveFileListCheck
@@ -183,7 +174,6 @@ func archiveStopSkipMessage(archiveFile model.File, transient bool) model.Messag
 
 // archiveCountStopMessage acknowledges the names a tar.gz walk did not keep: it
 // saw more members than the cap, and its member list holds the first ones.
-// The member count reads as it does for every archive type.
 func archiveCountStopMessage(archiveFile model.File, maxMembers int) model.Message {
 	reason := fmt.Sprintf("Stopped name checks of archive members: member count exceeds maximum (%d); the names after that point were not checked.", maxMembers)
 	skip := model.Skip(archiveFile, reason)
@@ -193,9 +183,7 @@ func archiveCountStopMessage(archiveFile model.File, maxMembers int) model.Messa
 
 // archiveReadSkipMessage acknowledges an archive whose member list could not be
 // read, whether opening it or listing it part-way failed, so its member names
-// never read as checked and clean. A read error a retry may clear is marked
-// Transient (uncached); any other error a retry cannot clear is acknowledged as
-// a corrupt archive.
+// never read as checked and clean.
 func archiveReadSkipMessage(archiveFile model.File, err error) model.Message {
 	transient := parsers.IsTransientReadError(err)
 	reason := "Skipped name checks of archive members: archive is corrupt or not a valid archive."
@@ -224,12 +212,8 @@ func archiveTotalSkip(f model.File, kind, key string, limit int64, names bool) m
 	return skip
 }
 
-// noFilesNotice returns a skip-style acknowledgement that no files were found to
-// analyse. applyAllChecks appends it whenever the collected file set is empty,
-// so every output (CLI plain/TUI/JSON and the server) surfaces the same clear,
-// non-issue message - rather than the CLI erroring or the server returning a
-// silent empty result. It is modelled on a per-file skip but is
-// repository-scoped.
+// noFilesNotice is the repository-level note that no files were found to
+// analyse.
 func noFilesNotice() model.Message {
 	skip := model.Skip(model.Repository{}, "No files were found to analyse.")
 	skip.TestName = filesPresentCheck
@@ -287,10 +271,8 @@ func secretsLostSkip(cause string, lost int) model.Message {
 	return m
 }
 
-// secretsCopyTooLargeSkip acknowledges the top-level file f, or its archive
-// member when member is not "", whose copy for the secrets scan, size bytes,
-// exceeds the scan's temporary space, budget bytes: it was not written, so
-// not scanned. A verdict on the size alone, so not Transient.
+// secretsCopyTooLargeSkip acknowledges a file, or its archive member, whose
+// copy exceeds the secrets scan's temporary space and so was not scanned.
 func secretsCopyTooLargeSkip(f model.File, member string, size, budget int64) model.Message {
 	subject, of := f, "file"
 	if member != "" {
@@ -310,10 +292,9 @@ func tocOversizeSkip(readme model.File, limit int64) model.Message {
 // not read.
 const tocUnreadableReason = "Skipped table-of-contents check: the ReadMe could not be read."
 
-// unscannedReason is the soft, user-facing acknowledgement the server shows
-// for a file whose content could not be fully scanned - read error, unreadable
-// archive, or an internal check failure. The technical cause stays in the
-// server log, keyed by request_id.
+// unscannedReason is the soft, user-facing acknowledgement the server shows for
+// a file whose content could not be fully scanned - read error, unreadable
+// archive, or an internal check failure.
 const unscannedReason = "The file could not be fully scanned."
 
 // UnscannedSkip is the server's one acknowledgement of a file a diagnostic

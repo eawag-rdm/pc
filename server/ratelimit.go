@@ -12,7 +12,7 @@ import (
 )
 
 // rateScope names the counter that refused a request, for the rate_limited
-// slog event (§8).
+// slog event.
 type rateScope string
 
 const (
@@ -32,7 +32,7 @@ const overflowKey = "@overflow"
 // many times perIPRequestsPerHour; past it a hit counts like any request.
 const cacheHitRefundFactor = 100
 
-// rateLimiter is the fixed hourly window from §4: one counter per client key
+// rateLimiter is the fixed hourly window: one counter per client key
 // plus one global counter, all reset together when the clock hour changes. A
 // limit of 0 disables its scope. The token is never a key.
 type rateLimiter struct {
@@ -109,10 +109,8 @@ func bucket(m map[string]int, key string, maxKeys int) string {
 	return key
 }
 
-// take charges one request to key and to the global counter, unless one of
-// them is full. A refused request is charged nothing and gets a nil charge;
-// scope then names the full counter, and count and limit are its state.
-// retryAfter is the time until the next window.
+// take charges one request to key and to the global counter, unless one of them
+// is full.
 func (rl *rateLimiter) take(key string) (c *rateCharge, scope rateScope, count, limit int, retryAfter time.Duration) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -178,19 +176,14 @@ func (rl *rateLimiter) refundLocked(c *rateCharge) {
 }
 
 // clientIPKey returns the rate-limit key for a request: the /64 prefix for IPv6
-// or the full address for IPv4. The source address is X-Real-IP only when the
-// connection's RemoteAddr is within a trusted proxy CIDR; otherwise it is
-// RemoteAddr, so a spoofed X-Real-IP from an untrusted peer is ignored (§4).
+// or the full address for IPv4.
 func (rl *rateLimiter) clientIPKey(r *http.Request) string {
 	ip := rl.clientIP(r)
 	return ipKey(ip)
 }
 
-// clientIP resolves the effective client IP for r per the proxy-trust policy.
-// This derivation is the rate limiter's alone: the client allow-list gate
-// deliberately does not use it, because a header is spoofable by any client
-// reaching a proxy that does not overwrite it - the gate matches the connection
-// peer instead.
+// clientIP resolves the effective client IP for r per the proxy-trust policy:
+// X-Real-IP counts only from a trustedProxies peer.
 func (rl *rateLimiter) clientIP(r *http.Request) net.IP {
 	remoteIP := hostIP(r.RemoteAddr)
 
@@ -205,12 +198,8 @@ func (rl *rateLimiter) clientIP(r *http.Request) net.IP {
 }
 
 // containsAddr reports whether ip falls inside one of prefixes - the matcher
-// behind both [server] CIDR lists. The stored prefixes are always unmapped
-// (parsePrefixList refuses IPv4-mapped ones), so the address is unmapped before
-// the sweep: an unmapped IPv4 address matches only IPv4 prefixes and never a
-// wide IPv6 one such as ::/0, whereas a mapped address would do the reverse.
-// That is the matching the pre-netip implementation had. An address that is
-// neither 4 nor 16 bytes - nil included - matches nothing.
+// behind both [server] CIDR lists. It unmaps first: a mapped IPv4 address would
+// otherwise match ::/0.
 func containsAddr(prefixes []netip.Prefix, ip net.IP) bool {
 	addr, ok := netip.AddrFromSlice(ip)
 	if !ok {
@@ -235,11 +224,7 @@ func hostIP(remoteAddr string) net.IP {
 	return net.ParseIP(strings.TrimSpace(host))
 }
 
-// ipKey renders an IP as a rate-limit key. IPv6 addresses are keyed on their
-// /64 prefix so a single client cannot trivially rotate through its /64 to
-// evade the per-IP cap (§4). IPv4 addresses are keyed on the full address. A
-// nil/unparseable IP yields a stable sentinel so such requests still share one
-// bucket rather than minting unbounded keys.
+// ipKey renders an IP as a rate-limit key.
 func ipKey(ip net.IP) string {
 	if ip == nil {
 		return "@unknown"
@@ -247,13 +232,12 @@ func ipKey(ip net.IP) string {
 	if v4 := ip.To4(); v4 != nil {
 		return v4.String()
 	}
-	// IPv6: mask to the /64 network prefix.
 	masked := ip.Mask(net.CIDRMask(64, 128))
 	return masked.String() + "/64"
 }
 
 // hashIPKey returns a non-reversible, truncated identifier for a rate-limit key,
-// for logging (§8): a request_id-correlated abuse signal that is not the raw IP
+// for logging: a request_id-correlated abuse signal that is not the raw IP
 // and never the token. It is the first 12 hex chars of SHA-256(key).
 func hashIPKey(key string) string {
 	sum := sha256.Sum256([]byte(key))

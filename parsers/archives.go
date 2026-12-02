@@ -19,21 +19,15 @@ import (
 )
 
 // tarGzStreamOpens counts how often a gzip reader was built over a tar.gz
-// archive stream, in the file-list walk and in the content walk alike. Test
-// instrumentation: dispatch tests pin the single-walk invariant by counting
-// opens. One atomic add per archive open, nothing per member.
+// archive stream, in the file-list walk and in the content walk alike.
 var tarGzStreamOpens atomic.Int64
 
 // TarGzStreamOpens reports how many tar.gz streams this process has opened for
-// reading. Test instrumentation; see tarGzStreamOpens. The counter is
-// process-wide and only ever grows, so a test reads it as a DELTA around the
-// run it measures - and must not run in parallel with anything else that walks
-// an archive.
+// reading. Test instrumentation; see tarGzStreamOpens.
 func TarGzStreamOpens() int64 {
 	return tarGzStreamOpens.Load()
 }
 
-// readZipFileList reads the file list with archive display name
 func readZipFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, SkipKind, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -45,9 +39,7 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int,
 		return nil, 0, err
 	}
 	// The end record first: archive/zip reads the whole central directory,
-	// O(entries) in memory, before len(reader.File) is known. Its size is
-	// bounded whatever the count says; the count refuses at once only without
-	// a junk test, which leaves out entries before they count.
+	// O(entries) in memory, before len(reader.File) is known.
 	if n, dirBytes, ok := zipDeclaredEntries(f, info.Size()); ok {
 		if dirBytes > MaxZipDirectory {
 			return nil, SkipZipDirectory, nil
@@ -67,7 +59,6 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int,
 		return nil, SkipMemberCount, nil
 	}
 
-	// Read the file list from the zip file
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	fileList := make([]model.File, 0, listCap(len(reader.File), maxMembers))
 	for _, file := range reader.File {
@@ -80,21 +71,14 @@ func readZipFileList(filePath string, archiveDisplayName string, maxMembers int,
 
 }
 
-// MaxZipDirectory is the largest zip central directory, in bytes, whose
-// member list pc reads: archive/zip holds every entry of it in memory, and a
-// zip of empty entries packs about 1.4 million into 64 MiB. A fixed bound, not
-// a setting.
+// MaxZipDirectory is the largest zip central directory, in bytes, whose member
+// list pc reads: archive/zip holds every entry of it in memory, and a zip of
+// empty entries packs about 1.4 million into 64 MiB.
 const MaxZipDirectory = 64 << 20
 
 // zipDeclaredEntries reads a zip's total entry count from its end of central
 // directory record, or from the zip64 one it points to, without reading the
-// central directory. It locates the records as archive/zip does. dirBytes is
-// what archive/zip may read as the directory: the bytes from the offset the
-// record gives to the end of the file - a bound the count cannot fake, since
-// archive/zip checks only its low 16 bits. ok is false when no record is
-// found, the offset lies past the end, or the count does not fit the
-// directory size (a record is at least 46 bytes): archive/zip then gives its
-// own verdict.
+// central directory.
 func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, dirBytes int64, ok bool) {
 	const (
 		endLen   = 22 // end of central directory record, without comment
@@ -157,12 +141,6 @@ func zipDeclaredEntries(r io.ReaderAt, size int64) (n uint64, dirBytes int64, ok
 	return n, size - int64(dirOffset), true
 }
 
-// readTarFileList reads the file list with archive display name.
-// No byte cap here: plain tar decompresses nothing and tar.Next SEEKS over
-// member bodies, so the walk reads at most the on-disk size (wrapping the file
-// would turn every seek into a full read). The member cap bounds entries, not
-// memory: a single tar.Next can still buffer a whole GNU sparse-1.0 map before
-// the cap is consulted.
 func readTarFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, SkipKind, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -233,8 +211,6 @@ func readTarGzFileList(filePath string, archiveDisplayName string, maxMembers in
 	return fileList, 0, nil
 }
 
-// read7ZipFileList reads the file list with archive display
-// name.
 func read7ZipFileList(filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders) ([]model.File, SkipKind, error) {
 	r, err := open7z(filePath)
 	if err != nil {
@@ -359,28 +335,9 @@ func IsStreamListArchive(filePath string) bool {
 }
 
 // ReadArchiveFileList lists an archive's members for the name checks, under
-// lim; non-positive limits fail closed, never "unlimited". Every reader stops
-// at lim.MaxArchiveMemberCount counting ALL listed entries (directories included,
-// unlike the content scan's unpack candidates), and tar.gz additionally bounds
-// decompressed bytes by lim.MaxUnpackedSize (tar.Next decompresses THROUGH
-// member bodies, so a member cap alone never stops a gzip bomb).
-// stop names the bound a list busted - SkipMemberCount, or SkipUnpackLimit
-// for the unpacked data of a tar.gz - and is 0 for a complete list. A
-// busted list is nil: unlike the content scan, which keeps the members it
-// already scanned, this walk discards everything on purpose, so a partial
-// list can never be mistaken for a complete one. The caller must skip the
-// archive.
-// junk, when not nil, is the junk test of the walk (WalkRequest.Junk): the
-// members below a junk folder are not listed and do not count.
-// Every listed member carries the member path VERBATIM in Name and in RelPath -
-// a directory member keeps its trailing slash, and no reader normalizes it, so
-// one selector never sees two conventions. A directory member stored without
-// its trailing separator gets "/" (folderEntry). Every member is built by
-// model.NewMember, so the nameless member a crafted archive can hold is
-// listed with an empty Name and RelPath, never under the archive's own name.
+// lim; non-positive limits fail closed, never "unlimited".
 func ReadArchiveFileList(file model.File, lim config.Limits, junk func(folder string) bool) ([]model.File, SkipKind, error) {
 	maxMembers := lim.MaxArchiveMemberCount
-	// Use DisplayName for archive reference (CKAN resource name or filename)
 	archiveDisplayName := file.GetDisplayName()
 	if archiveDisplayName == "" {
 		archiveDisplayName = path.Base(file.Path)

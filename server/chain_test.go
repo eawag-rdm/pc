@@ -14,10 +14,8 @@ import (
 	"time"
 )
 
-// chainServer is the handler New builds for a pc.toml whose [server] section
-// holds serverLines, against a fake CKAN that holds package_show for the
-// package "slow" until release is closed and answers every other package at
-// once with one external link (nothing to download).
+// chainServer is the handler New builds for a pc.toml whose [server] section holds serverLines,
+// against a fake CKAN where package "slow" waits for release and every other package answers at once.
 func chainServer(t *testing.T, serverLines string, started chan<- struct{}, release <-chan struct{}) (*Server, *httptest.Server) {
 	t.Helper()
 	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,13 +66,8 @@ func send(t *testing.T, method, url string, header http.Header, body string) (in
 	return resp.StatusCode, env.Error.Code, resp.Header
 }
 
-// TestNewWiresTheMiddlewareChain drives the handler New builds, not a chain a
-// test assembles, so the middlewares are pinned where production puts them:
-// request ids and CORS on every response, the access log, catalogue envelopes
-// for unknown routes, the token parser, the single analysis slot, draining,
-// and the rate limiter (per client, global, proxy-aware) on the analyze route
-// only. recoverPanics is the one link not pinned here: no handler behind it can
-// panic, so removing it from New passes this test.
+// TestNewWiresTheMiddlewareChain drives the handler New builds, so each middleware is pinned where
+// production puts it. recoverPanics is not pinned here: no handler behind it can panic.
 func TestNewWiresTheMiddlewareChain(t *testing.T) {
 	const analyze = "/api/v1/analyze"
 	const origin = "https://portal.example.org"

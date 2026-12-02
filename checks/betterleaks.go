@@ -19,14 +19,8 @@ type secretFinding struct {
 	Line int
 }
 
-// secretScanner scans the files in one folder on disk. The folder is pc's,
-// made for the run, and its path absolute. It holds regular files and
-// symlinks to regular files, in subfolders too, and nothing else: the
-// scanner reads each file, a symlink's target for a symlink. Every finding
-// names the path in the folder the file was found through - a symlink's own
-// path, not its target's: that is how pc maps a finding back to its file. It
-// must not unpack archives: pc hands it archive members already extracted,
-// within the configured size limits.
+// secretScanner scans the files in one folder on disk. The folder is pc's, made
+// for the run, and its path absolute.
 type secretScanner interface {
 	Scan(ctx context.Context, dir string) ([]secretFinding, error)
 }
@@ -35,10 +29,7 @@ type secretScanner interface {
 // looked up on PATH.
 const betterleaksDefaultBinary = "betterleaks"
 
-// newSecretScanner builds the scanner a rule runs: binary, or the default
-// when binary is "", capped to maxProcs. probe looks the binary up first, so
-// an enabled rule whose scanner is missing fails at load instead of on every
-// request; a disabled rule is built without the lookup.
+// newSecretScanner builds the scanner a rule runs.
 func newSecretScanner(binary string, maxProcs int, probe bool) (secretScanner, error) {
 	if binary == "" {
 		binary = betterleaksDefaultBinary
@@ -52,18 +43,13 @@ func newSecretScanner(binary string, maxProcs int, probe bool) (secretScanner, e
 }
 
 // betterleaks is the secretScanner backed by the external betterleaks binary.
-// This file owns how it is run: the default binary and the PATH probe, its
-// flags, the child process and how its CPU use is capped, its report format
-// and report caps. How many procs comes from the rule (secrets.go).
 type betterleaks struct {
 	binary   string
 	maxProcs int // > 0 caps the child's GOMAXPROCS
 }
 
 // blFinding is the subset of a betterleaks JSON report entry the secrets check
-// consumes. The Secret/Match report fields are deliberately not decoded: the
-// scanner runs with --redact=100 and secret values must never reach analysis
-// output.
+// consumes.
 type blFinding struct {
 	RuleID      string `json:"RuleID"`
 	StartLine   int    `json:"StartLine"`
@@ -101,12 +87,7 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Scan scans the folder dir in one run and returns the parsed findings. All
-// unpacking and size gating happens in pc before this call, so the scanner
-// itself never opens archives (--max-archive-depth 0); it follows the
-// folder's symlinks to the files pc links there (--follow-symlinks). The
-// caller bounds the run through ctx; on cancellation the child process is
-// killed.
+// Scan scans the folder dir in one run and returns the parsed findings.
 func (b betterleaks) Scan(ctx context.Context, dir string) ([]secretFinding, error) {
 	// An absolute path only: a relative name could be parsed as a flag by
 	// the scanner and is ambiguous against pc-server's working directory.

@@ -11,17 +11,8 @@ import (
 	"github.com/rivo/tview"
 )
 
-// The Files list is the overview of the scan, after the step-by-step view on
-// the documentation's home page: one row per file with its number of
-// findings, the repository last. An archive's members are rows under it while
-// the cursor is on the archive or on one of them; every other archive is
-// folded to one row that counts its members' findings with its own.
-//
-// The report lists the files and members that have a finding or a skip, an
-// archive's members right after it. The list keeps one topRow per top-level
-// row and reads everything else from the report when a row is drawn.
-//
-// rows, the table's content, is here too; it also serves the Checks list.
+// The Files list is the overview of the scan: one row per file with its number
+// of findings, the repository last.
 
 // topRow is a top-level row of the Files list: a file, or an archive with
 // its members.
@@ -144,7 +135,6 @@ type fileRow struct {
 	unfolded bool             // an archive's members are listed
 }
 
-// fileRow is the row of the Files list at row.
 func (a *App) fileRow(row int) fileRow {
 	g, member := a.locate(row)
 	if g == len(a.tops) {
@@ -175,10 +165,8 @@ func (r *fileRow) listLabel() string {
 	return safeText(r.label)
 }
 
-// count is the number of findings of the Files list's row and the most
-// urgent of their priorities; an archive's row counts its members' findings
-// too. A top-level row has both in its topRow: a draw does not walk the
-// members of the archives it shows.
+// count is the number of findings of the Files list's row and the most urgent
+// of their priorities; an archive's row counts its members' findings too.
 func (a *App) count(row int) (int, model.Priority) {
 	g, member := a.locate(row)
 	findings := a.data.Repository.Findings

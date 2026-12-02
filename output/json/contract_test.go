@@ -172,10 +172,8 @@ func TestJSONSchema(t *testing.T) {
 	}
 }
 
-// TestJSONEmptyArraysNotNull pins that a run with nothing in it serializes
-// every list as [], never null - including a nil PDF list and nil
-// diagnostics, which is what both frontends pass for an empty run - and
-// leaves out the omitempty keys.
+// TestJSONEmptyArraysNotNull pins that a run with nothing in it serializes every list as [],
+// never null, and leaves out the omitempty keys.
 func TestJSONEmptyArraysNotNull(t *testing.T) {
 	out, err := jsonformatter.Render(report.Build(nil, nil, nil, nil, nil, now))
 	if err != nil {

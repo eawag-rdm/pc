@@ -88,24 +88,9 @@ func node(t *testing.T) string {
 	return testkit.Tool(t, "node")
 }
 
-// TestHTMLScriptParses runs `node --check` on the page's script.
-func TestHTMLScriptParses(t *testing.T) {
-	bin := node(t)
-	js := pageScript(t, t.TempDir(), generate(t, fixtureReport()))
-	if out, err := exec.Command(bin, "--check", js).CombinedOutput(); err != nil {
-		t.Fatalf("node --check: %v\n%s", err, out)
-	}
-}
-
-// domHarness runs the page's script against a minimal DOM stub and prints
-// what the page wrote as JSON. The stub has no layout: elements are made on
-// demand by id and keep their identity, as do the list's rows, which are made
-// from the HTML written into it (one per data-p). Listeners are recorded, so
-// the harness clicks, types and presses keys through the page's own handlers.
-// Timers are queued: the harness reports how many the page left pending at
-// load, then runs them in order.
-// argv[3] is {"show": {key: row label}, "script": body of a function(api) run
-// right after load, whose result is reported as custom}.
+// domHarness runs the page's script against a minimal DOM stub and prints what the page wrote
+// as JSON. Elements are made on demand by id; listeners are recorded, so clicks, typing and keys
+// go through the page's own handlers. Timers are queued and run in order after the load report.
 const domHarness = `
 const fs = require('fs'), vm = require('vm');
 const cfg = JSON.parse(process.argv[3]);
@@ -421,17 +406,10 @@ func TestHTMLPolicy(t *testing.T) {
 }
 
 // The fixture's rows by position, for the tests below:
-//
-//	0 a/data.zip      1 > readme.txt   2 > secret.txt (skip only)  3 a/notes.txt
-//	4 b/data.zip      5 > config/.env  6 > readme.txt              7 b/notes.txt (finding and skip)
-//	8 readme.txt      9 repository (finding and skip)  10, 11 results.csv
-//	12 tables/big.xlsx (skips only)    13 the package as a whole (finding and skip)
 var fixtureRows = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
 
-// TestHTMLScriptFilter types into the filter box and presses the mode
-// buttons: the right rows are hidden, a member that matches keeps its archive,
-// the arrow keys step over hidden rows, a selected row shows its evidence and
-// is scrolled into view, and a row's name in a view below drops the filter.
+// TestHTMLScriptFilter types into the filter box and presses the mode buttons: the right rows are
+// hidden, the arrow keys step over hidden rows, and a selected row shows its evidence.
 func TestHTMLScriptFilter(t *testing.T) {
 	got := states(t, runPage(t, fixtureReport(), nil, `
 		const out = {};

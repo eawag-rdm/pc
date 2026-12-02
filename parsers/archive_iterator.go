@@ -50,17 +50,12 @@ func (c *unpackCount) fits(n uint64) bool {
 }
 
 // headerSlack is how far the count may pass the limit inside one tar.Next
-// before the gzip stream fails: Next reads every PAX and GNU long-name header
-// before the member it belongs to without returning (Go caps each at 1 MiB),
-// so the walk's own check comes after them. Honest headers stay far below it;
-// a run of them is stopped within it.
+// before the gzip stream fails.
 const headerSlack = 4 << 20
 
 // countingReader counts the bytes it hands on toward an unpackCount, less what
 // a countingReader beneath it counted during the same read, so a byte counts
-// once: a tar.gz member read counts only what the tar layer adds to the gzip
-// stream, the zeros of a sparse member's holes. It fails before a read once
-// the count has passed the limit by more than slack; got is what it handed on.
+// once.
 type countingReader struct {
 	r     io.Reader
 	count *unpackCount
@@ -94,29 +89,17 @@ func addSat(a, b uint64) uint64 {
 type WalkRequest struct {
 	Limits config.Limits
 
-	// Admit decides which members are admitted for content scanning; nil is
-	// the single form of "unfiltered", and a selector holding no pattern is
-	// normalized to it, so the member loop never asks a filter that cannot
-	// reject anything. Compile it once and share it - it is stateless, and the
-	// per-member scratch lives on the walk.
+	// Admit decides which members are admitted for content scanning.
 	Admit *config.Selector
 
-	// Names is the collector dispatch hands over, so the member names this
-	// walk already sees do not have to be decompressed a second time for the
-	// name checks. Only the tar.gz walk fills it; nil - the hot path -
-	// collects nothing.
+	// Names is the collector dispatch hands over, so the member names this walk
+	// already sees do not have to be decompressed a second time for the name
+	// checks.
 	Names *model.ArchiveNameCollector
 
-	// Junk reports whether a folder, named by its member path up to and
-	// including its separator ("proj/venv/"), is junk: the members below it
-	// are not read and do not count for the member limit (junkFolders). A
-	// tar.gz still decompresses them on the way, and a 7z decodes them on the
-	// way to a later member of their folder: that counts toward
-	// MaxUnpackedSize. The name collector notes the folder once instead, as
-	// ReadArchiveFileList lists it; once the collector has dropped names,
-	// nothing more is left out, since a folder it did not keep is not
-	// reported. nil leaves every member in. It must be safe for concurrent
-	// use.
+	// Junk reports whether a folder, named by its member path with the trailing
+	// separator, is junk: the members below it are not read and do not count
+	// for the member limit.
 	Junk func(folder string) bool
 
 	// Pool is the run's RAM pool: a member's worst-case memory is reserved
@@ -125,14 +108,8 @@ type WalkRequest struct {
 }
 
 // WalkArchive hands the scannable members of one archive to yield, once each
-// and in archive order, as req asks, and returns what it could not
-// content-scan in full: members it skipped or read only in part, and why the
-// archive as a whole stopped. yield returning false ends the walk.
-//
-// ctx must be non-nil: it bounds PDF member extraction and, once cancelled,
-// ends the walk before the next PDF or OOXML member is extracted, while the
-// member walk at large is the caller's to stop. The walk's diagnostics go to
-// logger.
+// and in archive order, as req asks, and returns what it could not content-scan
+// in full.
 func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, req WalkRequest, yield func(Member) bool) []Skip {
 	w := newWalker(ctx, logger, archive, req)
 	w.walk(req.Names, yield)
@@ -148,11 +125,8 @@ type walker struct {
 	yield   func(Member) bool
 	stop    bool // yield returned false, a cancelled ctx was seen, or unpacked is spent
 
-	// admit is the member filter, nil for none. scratch carries one member
-	// name through it and is NOT shareable, so it lives here. baseName selects
-	// the base-name subject, read once instead of per member - forward support
-	// for rule-derived selectors, which no production caller builds yet:
-	// every filter reaching this walk today declares subject "path".
+	// admit is the member filter, nil for none; scratch carries one member name
+	// through it; baseName selects the base-name subject.
 	admit    *config.Selector
 	scratch  config.Scratch
 	baseName bool
@@ -164,12 +138,8 @@ type walker struct {
 
 	candidates int // tar family: unpack candidates (regular, size > 0, admitted) so far
 
-	// unpacked counts what the walk unpacks: the bytes each opened member
-	// hands on (a sparse member's holes included); for a tar.gz also every
-	// byte out of the gzip stream, skipped bodies included; for a 7z also
-	// what opening a member decodes before it in its folder; the inner parts
-	// of each xlsx/docx member parsed; and the text extracted from xlsx,
-	// docx and PDF members.
+	// unpacked counts what the walk unpacks; for a tar.gz also every byte out
+	// of the gzip stream.
 	unpacked unpackCount
 
 	// PDF members: the per-archive wall-clock budget spent so far, which
@@ -313,8 +283,7 @@ func (w *walker) addMemberSkip(s Skip, name string, size int64) {
 
 // recordUnreadableArchive records an archive that could not be opened, a tar
 // whose first header could not be read, or a tar read failure a retry may
-// clear. A read error a retry may clear is marked Transient so the result is
-// not cached; any other error is a corrupt archive.
+// clear.
 func (w *walker) recordUnreadableArchive(err error) {
 	if IsTransientReadError(err) {
 		w.skipArchive(SkipUnreadable, 0).Transient = true
@@ -325,7 +294,6 @@ func (w *walker) recordUnreadableArchive(err error) {
 
 // recordReadSkip records a member dropped because reading it failed; a read
 // error a retry may clear is marked Transient so the result is not cached.
-// A member that would pass the unpack limit stops the archive instead.
 func (w *walker) recordReadSkip(name string, declared int64, err error) {
 	if errors.Is(err, errUnpackLimit) {
 		w.stopUnpacking()
@@ -336,16 +304,6 @@ func (w *walker) recordReadSkip(name string, declared int64, err error) {
 
 // admitMember reports whether a member survives the name filter, the first and
 // cheapest of the admission gates (name -> nameless -> size).
-//
-// The subject is the member path VERBATIM - no normalization, so a directory
-// member keeps the trailing slash its archive gave it - or the member's base
-// name when the filter declares subject "name", which for a directory member is
-// the last path element (path.Base("sub/dir/") == "dir"). The scratch folds the
-// subject at most once however many patterns read it. The admitted set is
-// pinned by the frozen table in TestFiltersDuringArchiveIteration
-// (archive_iterator_test.go).
-//
-// Hot path: one call per member per walk, no allocation and no lock.
 func (w *walker) admitMember(memberPath string) bool {
 	if w.admit == nil {
 		return true
@@ -358,11 +316,8 @@ func (w *walker) admitMember(memberPath string) bool {
 	return w.admit.MatchScratch(&w.scratch)
 }
 
-// gate runs an admitted candidate through the nameless and size gates, in
-// that order, and records the skip of a member it turns away. A member with
-// an empty name is not scanned: a finding in it could not say where it is.
-// size is the header-declared size; non-positive limits fail closed (a
-// negative int64 would wrap huge as uint64).
+// gate runs an admitted candidate through the nameless and size gates, in that
+// order, and records the skip of a member it turns away.
 func (w *walker) gate(name string, size uint64) bool {
 	declared := int64(size)
 	switch {
@@ -450,13 +405,8 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 		}
 		headerSeen = true
 
-		// Every header but the junk, before any admission gate: the name
-		// checks see the directories and the zero-size members too. The names
-		// are noted as listMember lists them, so the fused walk and the
-		// standalone file list hand the name checks identical input - except for
-		// ArchiveName, which is the archive's Name here and its DISPLAY name
-		// there, and which dispatch rewrites on the collected members before
-		// running any check over them.
+		// Every header but the junk, before any admission gate: the name checks
+		// see the directories and the zero-size members too.
 		name := folderEntry(header.Name, header.Typeflag == tar.TypeDir)
 		junk, folder := w.junk.visit(name)
 		if w.names != nil {
@@ -474,10 +424,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 
 		// tar.gz: stop before decompressing a member that would pass
 		// MaxUnpackedSize anyway - its name, read with its header, is noted
-		// above. This stays ahead of every gate: the count covers the drains
-		// too. Headers and padding count but stop a walk only past
-		// headerSlack, so the end of an archive that fits never does. A
-		// header-only entry may carry a negative size: it unpacks nothing.
+		// above.
 		if w.counter != nil && w.room(header.Size) != nil {
 			w.stopUnpacking()
 			return
@@ -497,9 +444,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 			return
 		}
 		// Truncated members yield their truncated content (tar errors are
-		// sticky, so the walk ends on the next Next call either way). Plain
-		// tar seeks over the members it does not read, so only what is read
-		// counts.
+		// sticky, so the walk ends on the next Next call either way).
 		if w.gate(header.Name, uint64(header.Size)) {
 			w.read(header.Name, header.Size, w.memberReader(tarReader))
 		}
@@ -516,17 +461,7 @@ type indexedFile interface {
 func zipMeta(f *zip.File) (string, uint64)           { return f.Name, f.UncompressedSize64 }
 func sevenZipMeta(f *sevenzip.File) (string, uint64) { return f.Name, f.UncompressedSize }
 
-// walkIndexed walks a zip or 7z index. It first counts unpack candidates over
-// the index: field reads plus the name filter, zero decompression, early exit
-// past the limit. Directory entries carry size 0 and are excluded by the size
-// term (no FileInfo call - it allocates); a crafted entry that claims a size
-// AND a trailing slash is excluded by the slash, so the count admits exactly
-// what the walk's IsDir test admits.
-//
-// An opened member counts the bytes it hands on. folderOf (7z) names the
-// folder a member is decoded in: opening a member first decodes what lies
-// before it in its folder - the members passed over and the unread rest of
-// the last one opened there - and that counts too, when it is opened.
+// walkIndexed walks a zip or 7z index.
 func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint64), folderOf func(F) int) {
 	count := 0
 	for _, f := range files {
@@ -548,9 +483,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 			return
 		}
 		// Ack precedence: junk, name filter (both silent) -> nameless -> size
-		// -> unpack limit. Members the check excludes by name get no
-		// acknowledgements at all. A 7z still decodes a junk member on the
-		// way to the next one opened in its folder: it counts as passed.
+		// -> unpack limit.
 		name, size := meta(f)
 		if size == 0 {
 			continue
@@ -585,9 +518,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, meta func(F) (string, uint
 }
 
 // read runs one gated member through the shared classify -> read ->
-// ack-or-yield tail. Non-text members are skipped silently; read errors and
-// overruns get an ack. OOXML and PDF members route by extension BEFORE the
-// sniff (they classify as binary).
+// ack-or-yield tail.
 func (w *walker) read(name string, declared int64, r io.Reader) {
 	defer w.release()
 	if kind := ooxmlKind(name); kind != "" {
@@ -606,12 +537,8 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 		return
 	}
 	if !isText {
-		// Content-routed PDF: a genuine PDF whose name lacks the .pdf
-		// extension (stripped, or "report.pdf " with a trailing space that
-		// extractors normalize away) classifies as binary and would be
-		// skipped as binary - the extension is the attacker's to choose.
-		// The sniff bytes are reused, so this costs nothing extra; members
-		// that then fail to parse are skipped as binary like any other.
+		// A PDF without the .pdf extension would classify as binary: route it
+		// by its magic bytes.
 		if prefix := w.sniff[:w.sniffLen]; bytes.Contains(prefix, pdfMagic) {
 			w.readPDF(name, declared, r, prefix, false)
 			return
@@ -627,15 +554,7 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 }
 
 // readDeclaredMember reads up to declared bytes, optionally after a prefix
-// already consumed from r, and returns what actually arrived. A member that
-// delivers LESS than its header declares is common in 7z and is also a
-// scan-evasion vector in zip (a one-byte over-declaration would otherwise
-// make the member vanish silently while extractors still hand the recipient
-// the complete file), so short delivery yields the partial content instead
-// of discarding it - the same stance sniffThenRead takes for text members.
-// err is non-nil only for a hard read error. A member read in full is probed
-// one byte past declared, as sniffThenRead does: for zip, only a read that
-// reaches EOF runs the CRC check, so a corrupt member fails here like a text one.
+// already consumed from r, and returns what actually arrived.
 func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, error) {
 	data := make([]byte, declared)
 	copy(data, prefix)
@@ -655,7 +574,7 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 	return data, nil
 }
 
-// readOOXML yields an xlsx/docx member's text as ONE block (no per-sheet index), capped at
+// readOOXML yields an xlsx/docx member's text as one block (no per-sheet index), capped at
 // the declared size of its parts (xlsx: every entry, docx: the parts read), so shared strings
 // cannot blow past it. That size, text or not, and the text count toward MaxUnpackedSize.
 func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string) {
@@ -728,18 +647,8 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	w.emit(name, text, true)
 }
 
-// readPDF extracts the text of a PDF archive member and yields it as ONE
-// concatenated block, as a top-level PDF is scanned: no page is cited. The
-// magic is sniffed from a small prefix BEFORE committing to the full member
-// read, so a binary member merely named .pdf costs at most pdfMagicWindow
-// decompressed bytes, like the generic sniff path. Extracted text is capped
-// at PDFTextCap; a per-archive wall-clock budget (MaxArchivePDFTime)
-// bounds crafted many-PDF archives.
-//
-// consumed carries bytes already read from r (the caller's sniff). byName is
-// true when the .pdf extension routed the member here: content-routed members
-// that turn out too large or not to parse are skipped as binary, exactly like
-// the binary members they would otherwise have been.
+// readPDF extracts the text of a PDF archive member and yields it as one
+// concatenated block, as a top-level PDF is scanned: no page is cited.
 func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []byte, byName bool) {
 	if w.lim.MaxPDFPages <= 0 || w.lim.MaxPDFFileSize <= 0 {
 		return // fail closed, silently: a walk without PDF limits
@@ -832,9 +741,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		Timeout: min(defaultPDFTimeout, remainingBudget),
 	}
 	// Charge extraction only: pool queue time belongs to whoever held the
-	// worker, and charging it here would let a busy pool silently consume
-	// this archive's scan budget. A crash retry's worker wait is the one
-	// exception, bounded like a timed-out document: its timeout plus the grace.
+	// worker, and charging it here would let a busy pool silently consume this
+	// archive's scan budget.
 	pageBlocks, truncated, extractTime, err := readPDFTimed(w.ctx, w.logger, data, limits)
 	w.pdfTime += extractTime
 
@@ -893,13 +801,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 }
 
 // sniffThenRead classifies member name by the rule top-level files follow
-// (IsText), on its name and its first 512 bytes - except that a sample holding
-// the PDF magic outside text is a PDF, not text - and reads the rest only for
-// text members, so non-text members cost at most 512 decompressed bytes.
-// declared is the header-declared size, already validated against
-// MaxFileSize; both archive libraries cap reads at it, so the content is
-// preallocated exactly. overrun means the stream outgrew declared (defense in
-// depth against library bugs).
+// (IsText), on its name and first 512 bytes; a sample holding the PDF magic is
+// a PDF.
 func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isText bool, content []byte, overrun bool, err error) {
 	n, err := io.ReadFull(rc, w.sniff[:])
 	w.sniffLen = n
@@ -917,7 +820,7 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 	if err := w.room(declared - int64(n)); err != nil {
 		return true, nil, false, err
 	}
-	// Held whole: the bytes plus the consumer's lowercase copy, up to 3x (design-limits 3.2).
+	// Held whole: the bytes plus the consumer's lowercase copy, up to 3x.
 	if !w.hold(name, declared, 4*declared) {
 		return true, nil, false, errNotHeld
 	}
@@ -928,9 +831,6 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 		m, err := io.ReadFull(rc, content[n:])
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			// Stream ended early (7z members may be shorter than declared).
-			// A much-shorter member would pin the declared-size backing array
-			// for as long as the caller keeps it: copy the small actual
-			// content out and release the big allocation.
 			read := n + m
 			if int64(cap(content))-int64(read) >= 64*1024 {
 				trimmed := make([]byte, read)

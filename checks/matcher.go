@@ -13,7 +13,6 @@ type fastMatcher struct {
 	patterns [][]byte
 }
 
-// newMatcher builds the matcher for patterns.
 func newMatcher(patterns []string) *fastMatcher {
 	fm := &fastMatcher{}
 	for _, p := range patterns {
@@ -25,10 +24,9 @@ func newMatcher(patterns []string) *fastMatcher {
 	return fm
 }
 
-// find returns, sorted, one quote for each pattern found: a match as it
-// appears in text, the first unless a character before it changes width when
-// lowered (see quote). lowerText MUST be bytes.ToLower(text); callers lower the
-// text once and share it between matchers.
+// find returns, sorted, one quote for each pattern found: a match as it appears
+// in text, the first unless a character before it changes width when lowered
+// (see quote). lowerText must be bytes.ToLower(text).
 func (fm *fastMatcher) find(text, lowerText []byte) []string {
 	var quotes []string
 	for _, lp := range fm.patterns {
@@ -40,16 +38,9 @@ func (fm *fastMatcher) find(text, lowerText []byte) []string {
 	return quotes
 }
 
-// quote returns the text that lowerText[i:i+len(lp)] was lowered from.
-//
-// bytes.ToLower lowers each unit of text (a rune or an invalid byte) to
-// exactly one rune, so the match is the units of text that follow those
-// lowered to lowerText[:i], one per rune of lp. Walking them costs O(i), so the
-// same offset is tried first: if text[i:j] starts and ends at a rune start it
-// is whole units, and if it also lowers to lp it is an occurrence. It is the
-// first one unless a unit before that lowers to a different width (İ, the
-// Kelvin sign, invalid bytes): up to there the offsets of text and lowerText
-// agree. If the try fails, the units are walked.
+// quote returns the text that lowerText[i:i+len(lp)] was lowered from. It tries
+// the same offset in text first and walks the runes only when lowering changed
+// a width before it.
 func quote(text, lowerText, lp []byte, i int) []byte {
 	j := i + len(lp)
 	if j <= len(text) && utf8.RuneStart(text[i]) && (j == len(text) || utf8.RuneStart(text[j])) &&

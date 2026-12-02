@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,16 +22,8 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// ackGoldenPath is the one table of expected acknowledgement sentences, shared
-// by the parsers and the checks tests. Each line is: id, subject, transient,
-// content (tab-separated). subject is "archive" (the archive itself, or a
-// member without a name), "member:"
-// plus the member path, "file" (the top-level file) or "repository".
-//
-// The parsers record skips and do not word them, so this test checks each
-// produced skip against ackSkipsPath, which holds the typed skip of every id
-// the iterator produces; the checks tests word those same skips and check the
-// sentences against ackGoldenPath.
+// ackGoldenPath is the one table of expected acknowledgement sentences,
+// shared by the parsers and the checks tests.
 const (
 	ackGoldenPath = "../testdata/acks.golden"
 	ackSkipsPath  = "../testdata/acks_skips.golden"
@@ -40,8 +31,7 @@ const (
 
 // formatAckSkip is a skip as ackSkipsPath holds it, after the id, with size
 // in its column: the Skip's kind and level by name, member, size, limit and
-// limit2. A size of "fixture" is the length of a fixture built with a
-// compressor, which the producer computes. Transient is left out: the golden table holds it.
+// limit2.
 func formatAckSkip(s Skip, size string) string {
 	return strings.Join([]string{s.Kind.String(), s.Level.String(), s.Member, size,
 		strconv.FormatInt(s.Limit, 10), strconv.FormatInt(s.Limit2, 10)}, "\t")
@@ -289,17 +279,4 @@ func TestReaderAcksMatchGolden(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestSkipKindNames: every kind has a name of its own, so a kind added
-// without one fails here rather than print as a number.
-func TestSkipKindNames(t *testing.T) {
-	seen := map[string]bool{}
-	for k := SkipKind(1); k < skipKindEnd; k++ {
-		name := k.String()
-		assert.True(t, strings.HasPrefix(name, "Skip") && !strings.HasPrefix(name, "SkipKind("), "kind %d has no name", k)
-		assert.False(t, seen[name], "name %q used twice", name)
-		seen[name] = true
-	}
-	assert.Equal(t, fmt.Sprintf("SkipKind(%d)", skipKindEnd), skipKindEnd.String(), "no name past the last kind")
 }

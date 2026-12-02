@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Error codes for the fixed error catalogue (§3). Every failure rendered to a
+// Error codes for the fixed error catalogue. Every failure rendered to a
 // client uses exactly one of these codes.
 const (
 	codeMissingPackage     = "missing_package"
@@ -38,7 +38,7 @@ type catalogueEntry struct {
 }
 
 // errorCatalogue is the single source of truth for client-facing error
-// responses (§3). Messages are intentionally non-technical: raw errors, CKAN
+// responses. Messages are intentionally non-technical: raw errors, CKAN
 // bodies, URLs and file paths are kept out and logged instead.
 var errorCatalogue = map[string]catalogueEntry{
 	codeMissingPackage:     {http.StatusBadRequest, "Please provide a dataset name."},
@@ -64,7 +64,7 @@ var errorCatalogue = map[string]catalogueEntry{
 	codeInternalError: {http.StatusInternalServerError, "Something went wrong on our side."},
 }
 
-// errorBody is the nested payload of the error envelope (§3).
+// errorBody is the nested payload of the error envelope.
 type errorBody struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
@@ -77,30 +77,20 @@ type errorResponse struct {
 	Error errorBody `json:"error"`
 }
 
-// writeError renders the error envelope for the given catalogue code. The
-// request_id is taken from the request context (set by the request-id
-// middleware) and echoed in the X-Request-Id header. The contact suffix is
-// included for every code except internal_error, which instead cites the
-// request_id in its message.
+// writeError renders the error envelope for the given catalogue code.
 func writeError(w http.ResponseWriter, r *http.Request, code string) {
 	renderError(w, r, code, "")
 }
 
 // writeErrorMessage renders the envelope for code but with a dynamic,
-// already-user-facing message in place of the catalogue default. It is used for
-// malformed_resource, whose message is authored by the collector and names the
-// exact resource + package the user must fix (spec §3). The override is safe to
-// surface verbatim: it carries no token, URL or internal path. The override is
-// ignored for internal_error, which always cites the request_id instead.
+// already-user-facing message in place of the catalogue default.
 func writeErrorMessage(w http.ResponseWriter, r *http.Request, code, message string) {
 	renderError(w, r, code, message)
 }
 
 // renderError is the single envelope renderer shared by writeError and
 // writeErrorMessage: it resolves the catalogue entry (unknown codes fall back
-// to internal_error). When messageOverride is non-empty it replaces the
-// catalogue message (except for internal_error, which always cites the
-// request_id and omits contact).
+// to internal_error).
 func renderError(w http.ResponseWriter, r *http.Request, code string, messageOverride string) {
 	entry, ok := errorCatalogue[code]
 	if !ok {
@@ -111,13 +101,9 @@ func renderError(w http.ResponseWriter, r *http.Request, code string, messageOve
 
 	requestID := requestIDOf(r)
 	if requestID == "" {
-		// The recoverPanics middleware is the OUTERMOST middleware (spec §9), so its
-		// deferred handler still holds the ORIGINAL request whose context predates
-		// requestContext and therefore carries no request_id. requestContext does,
-		// however, set the X-Request-Id response header on the shared
-		// ResponseWriter before calling downstream. Fall back to that header so the
-		// recovered internal_error envelope still cites a valid id (spec §3:
-		// request_id present and equals X-Request-Id).
+		// recoverPanics is the outermost middleware and holds the original
+		// request, without a request id: fall back to the response header
+		// requestContext set.
 		requestID = w.Header().Get("X-Request-Id")
 	}
 
@@ -146,13 +132,8 @@ func renderError(w http.ResponseWriter, r *http.Request, code string, messageOve
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(errorResponse{Error: body})
 
-	// After the response is written, email the admin list for server-fault
-	// responses ONLY (internal_error - including a recovered panic - and
-	// resource_unreadable). 4xx and the other 5xx codes (analysis_timeout,
-	// ckan_unavailable, service_busy, ...) are not server faults and never alert.
-	// Notify is non-blocking and nil-safe (a nil alerter = alerts disabled) and
-	// applies the resource_unreadable cooldown itself, so this gate stays a pure
-	// "is this a server fault?" test.
+	// Email the admin list for server faults only: internal_error and
+	// resource_unreadable.
 	if code == codeInternalError || code == codeResourceUnreadable {
 		a := alerterFromContext(r.Context())
 		a.Notify(alertPayload{

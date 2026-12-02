@@ -42,22 +42,18 @@ func (h *Formatter) GenerateReport(r *report.Report, outputPath string) error {
 		Title:       "Package Checker Scanner Report",
 	}
 
-	// Create the HTML template
 	tmpl := template.Must(template.New("report").Funcs(template.FuncMap{"priorities": priorities}).Parse(htmlTemplate))
 
-	// Ensure output directory exists
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// Create the output file
 	file, err := os.Create(outputPath)
 	if err != nil {
 		return fmt.Errorf("failed to create HTML file: %w", err)
 	}
 	defer file.Close()
 
-	// Execute the template
 	if err := tmpl.Execute(file, templateData); err != nil {
 		return fmt.Errorf("failed to execute template: %w", err)
 	}
@@ -80,12 +76,9 @@ func priorities() (template.JS, error) {
 	return template.JS(out), err
 }
 
-// htmlTemplate is the page: the report's files as a list beside a panel that
-// shows what pc found in the selected one, with the other views (checks,
-// rules, metadata, skips, PDFs, warnings, errors) below. Its script draws the
-// whole page at load; nothing is animated and nothing is loaded from the
-// network. The file is not named *.html because .gitignore and .dockerignore
-// exclude those.
+// htmlTemplate is the page: a file list beside a panel with what pc found in
+// the selected file, and the other views below. Nothing loads from the network.
+// Not named *.html: .gitignore and .dockerignore exclude those.
 //
 //go:embed report.gohtml
 var htmlTemplate string

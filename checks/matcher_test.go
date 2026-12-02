@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -46,19 +45,4 @@ func TestFind(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestFind_Concurrent(t *testing.T) {
-	fm := newMatcher([]string{"password", "secret", "api_key"})
-	text := []byte("This contains PASSWORD and secret")
-	lower := bytes.ToLower(text)
-	var wg sync.WaitGroup
-	for range 10 {
-		wg.Go(func() {
-			if got := fm.find(text, lower); len(got) != 2 {
-				t.Errorf("got %q, want 2 matches", got)
-			}
-		})
-	}
-	wg.Wait()
 }

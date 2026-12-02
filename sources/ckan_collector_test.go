@@ -68,8 +68,7 @@ func TestCKANResources(t *testing.T) {
 
 // TestCKANCollectorRelPath asserts a resource's RelPath is its CKAN name
 // (the namespace is flat) and that it survives the FileStore rewrite, which
-// replaces Path with the local blob path. A resource with an empty name falls
-// back to the URL basename, for RelPath exactly as for Name.
+// replaces Path with the local blob path.
 func TestCKANCollectorRelPath(t *testing.T) {
 	root := t.TempDir()
 
@@ -262,8 +261,7 @@ func TestCKANResourcesMalformedAndSkips(t *testing.T) {
 
 // TestCKANCollectorRefusesInvalidConfig: the CLI's CKAN client and the
 // collection refuse what CKANConfig.Validate refuses, in its words, as the
-// server does at boot. An empty storage path would resolve resource files
-// against the working directory, past the containment check.
+// server does at boot.
 func TestCKANCollectorRefusesInvalidConfig(t *testing.T) {
 	for _, cc := range []config.CKANConfig{
 		{URL: "  ", StoragePath: "/srv"},
@@ -342,11 +340,8 @@ func TestGetLocalResourcePath(t *testing.T) {
 	}
 }
 
-// TestStorageRootRefused: a storage root that cannot confine resource paths -
-// the filesystem root, however spelled, or a relative path - is refused when a
-// package is collected and again by getLocalResourcePath itself, so no
-// resource resolves to a path outside a mounted share. An absolute root below
-// "/" resolves as before.
+// TestStorageRootRefused pins that a storage root which cannot confine resource paths (the
+// filesystem root, or a relative path) is refused at collection and by getLocalResourcePath.
 func TestStorageRootRefused(t *testing.T) {
 	const url = "https://opendata.eawag.ch/dataset/d/resource/abcdef123/download/readme.md"
 	for _, tt := range []struct {
@@ -378,7 +373,7 @@ func TestStorageRootRefused(t *testing.T) {
 	}
 }
 
-// TestContainWithinRoot covers the path-containment primitive (spec §5):
+// TestContainWithinRoot covers the path-containment primitive:
 // normal paths under the root are accepted; paths that escape via "../" or an
 // absolute injection are rejected.
 func TestContainWithinRoot(t *testing.T) {
@@ -426,12 +421,9 @@ func TestContainWithinRoot(t *testing.T) {
 	}
 }
 
-// TestGetLocalResourcePathContainment covers the containment guard as wired into
-// getLocalResourcePath (spec §5). A normal resource id resolves to a cleaned
-// path under the storage root. The escape-rejection path of the guard is proven
-// directly in TestContainWithinRoot; here we confirm getLocalResourcePath
-// returns the cleaned, contained path (and surfaces an ErrResourceUnreadable
-// error if the guard ever trips).
+// TestGetLocalResourcePathContainment covers the containment guard as wired
+// into getLocalResourcePath. A normal resource id resolves to a
+// cleaned path under the storage root.
 func TestGetLocalResourcePathContainment(t *testing.T) {
 	const root = "/srv/ckan/storage"
 
@@ -473,11 +465,8 @@ func TestResolveLocalResourceUnmappableURL(t *testing.T) {
 	}
 }
 
-// TestResolveLocalResourceMissingOnDisk covers the missing-on-disk case (spec
-// §5): an upload resource whose resolved file does not exist must yield an
-// error wrapping ErrResourceUnreadable (so the server maps it to
-// resource_unreadable) rather than being silently skipped. A present file
-// resolves cleanly.
+// TestResolveLocalResourceMissingOnDisk pins that an upload resource whose file is missing yields
+// an error wrapping ErrResourceUnreadable, not a silent skip. A present file resolves cleanly.
 func TestResolveLocalResourceMissingOnDisk(t *testing.T) {
 	root := t.TempDir()
 

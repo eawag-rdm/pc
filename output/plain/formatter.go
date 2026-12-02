@@ -17,15 +17,11 @@ func New() *Formatter {
 }
 
 // FormatResults formats the report as a concise plain text summary, in the
-// report's order: files, the repository, metadata, skips, diagnostics. Every
-// count comes from the report. Diagnostics are rendered as a trailing
-// section, one line each: this is the terse surface, so a diagnostic gets its
-// level, its file when it has one, and its message - nothing more.
+// report's order: files, the repository, metadata, skips, diagnostics.
 func (f *Formatter) FormatResults(location string, r *report.Report) string {
 	var output strings.Builder
 	s := r.Summary
 
-	// Header
 	output.WriteString("=== PC Scan Results ===\n")
 	output.WriteString(fmt.Sprintf("Location: %s\n", pcoutput.TermSafe(location)))
 	output.WriteString(fmt.Sprintf("Files scanned: %d\n", s.Files))
@@ -104,7 +100,6 @@ func (f *Formatter) FormatResults(location string, r *report.Report) string {
 		output.WriteString("\n")
 	}
 
-	// Summary footer
 	output.WriteString("=== Summary ===\n")
 	output.WriteString(fmt.Sprintf("Total issues: %d\n", totalIssues))
 	output.WriteString(fmt.Sprintf("By priority: %s\n", priorityCounts(s.ByPriority)))

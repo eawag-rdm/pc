@@ -33,10 +33,8 @@ func overviewReport() *report.Report {
 	}, testTime)
 }
 
-// TestFilesListUnfoldsTheArchiveUnderTheCursor walks the Files list: an
-// archive's members are rows while the cursor is on the archive or on one of
-// them, and the row the cursor moves to is the one the key meant, whatever
-// folds above it.
+// TestFilesListUnfoldsTheArchiveUnderTheCursor walks the Files list: an archive's members are rows
+// while the cursor is on the archive or on one of them, and the cursor moves to the row the key meant.
 func TestFilesListUnfoldsTheArchiveUnderTheCursor(t *testing.T) {
 	app := newTestApp(overviewReport())
 	const (
@@ -105,10 +103,8 @@ func TestFilesListUnfoldsTheFirstRow(t *testing.T) {
 	}
 }
 
-// TestArchiveRowCountsItsMembers pins what the views golden does not show of
-// an archive: its count is in the colour of the most urgent finding of its
-// members, folded or not, and an archive with no finding of its own has
-// details.
+// TestArchiveRowCountsItsMembers pins that an archive's count takes the colour of the most urgent
+// finding of its members, folded or not.
 func TestArchiveRowCountsItsMembers(t *testing.T) {
 	app := newTestApp(overviewReport())
 	for range 2 { // folded, then under the cursor
@@ -209,10 +205,8 @@ func TestRepositoryCountHasRoom(t *testing.T) {
 	}
 }
 
-// TestFoldingKeepsTheCursorInPlace pins the list's scroll position when the
-// cursor leaves an archive with more members than the list has rows: the
-// next file stays where the cursor was, at the bottom, with the rows before
-// the archive above it.
+// TestFoldingKeepsTheCursorInPlace pins the list's scroll position when the cursor leaves an archive
+// with more members than the list has rows: the next file stays where the cursor was.
 func TestFoldingKeepsTheCursorInPlace(t *testing.T) {
 	const before, members, after = 30, 100, 30
 	zip := localFile("m.zip")

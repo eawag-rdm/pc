@@ -32,11 +32,9 @@ func TestApply(t *testing.T) {
 	}
 }
 
-// TestApplyPinsEqualBudget covers the case the ceiling check alone would skip:
-// a cap EQUAL to the budget must still call GOMAXPROCS, because that call is
-// what stops the runtime raising the budget past the cap later. Nothing about
-// the settled budget can show this - the numbers are identical either way - so
-// the call itself is the observable, recorded through apply's setter parameter.
+// TestApplyPinsEqualBudget covers the case the ceiling check alone would
+// skip: a cap EQUAL to the budget must still call GOMAXPROCS, because that
+// call is what stops the runtime raising the budget past the cap later.
 func TestApplyPinsEqualBudget(t *testing.T) {
 	start := runtime.GOMAXPROCS(0)
 	orig := runtime.GOMAXPROCS

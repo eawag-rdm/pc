@@ -20,28 +20,14 @@ import (
 var anchoredChecks = []string{"IsFreeOfKeywords", "IsValidName", "HasReadme"}
 
 // AnchoredChecks returns, as a copy, the checks that must be explicitly
-// configured for a config to load. Only test fixtures call it, in several
-// packages: they derive their anchor declarations from it, so adding an anchor
-// cannot desynchronise them.
+// configured for a config to load.
 func AnchoredChecks() []string {
 	return append([]string(nil), anchoredChecks...)
 }
 
-// ruleSpecs assembles the rule specs one config declares, in the registry's
-// DECLARED order by check - that order is the order the dispatch runs a file's
-// checks in, and therefore the order findings are rendered in. Per check: its
-// [[rule]] sections in config order, else - anchoredChecks excepted - a
-// synthesized default rule with an empty selector and the parameters its own
-// Bind produces for the zero spec; without that, assembly would silently
-// delete every check no config names.
-// Two rules of one check that differ only in their name are refused as well -
-// see duplicateRuleErrors. Errors are aggregated into one joined error, not
-// short-circuited.
-//
-// The assembled specs are returned beside a non-nil error - a provisional
-// signature: the caller binds and compiles them to collect the faults assembly
-// cannot see, so one load reports every fault of the specs returned here. A
-// non-nil error still means the load must fail.
+// ruleSpecs assembles the rule specs of one config in the registry's declared
+// order: a check's [[rule]] sections, else a synthesized default. The specs are
+// returned beside a non-nil error.
 func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 	var errs []error
 	byCheck := make(map[string][]config.RuleSpec, len(cfg.Rules))
@@ -65,13 +51,11 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 			if def.Name == "HasReadme" && len(rules) > 1 {
 				errs = append(errs, fmt.Errorf("check %q allows exactly one rule (it defines what counts as the readme), got %d", def.Name, len(rules)))
 			}
-			// The rules this arm refuses are assembled anyway: the joined error
-			// fails the load either way, and dropping the check's remaining rules
-			// here would hide their faults until the refusal is settled and the
-			// load rerun.
+			// The refused rules are assembled anyway, so their other faults are
+			// reported in the same load.
 			errs = append(errs, duplicateRuleErrors(rules, def)...)
 			errs = append(errs, duplicateParamsSiblingErrors(rules, def)...)
-			// Within ONE rule the same question is whether a [[rule.params]]
+			// Within one rule the same question is whether a [[rule.params]]
 			// group is declared twice, which buys that rule the duplicate scan a
 			// sibling would have bought it.
 			for _, rule := range rules {
@@ -93,45 +77,15 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 	return specs, errors.Join(errs...)
 }
 
-// duplicateRuleErrors refuses a check's rules that differ ONLY in their name:
-// the config says one thing twice, and the pair binds ONE scan whose every
-// finding then carries both names. The comparison is SYNTACTIC, over identity
-// keys, so what it catches is one rule written twice UP TO SPELLING -
-// ruleIdentityOf resolves the no-op spellings (an empty list against an omitted
-// one, scope order, the subject default) and nothing further. A pair made
-// distinct by a field that does no work here (ignoreCase with no pattern to
-// fold, a subject with no pattern to read it from) or by a pattern that matches
-// nothing passes it and is merged like any other repeat, so what it costs is
-// the redundant name and not a second scan. Nothing reports it at run time
-// either: the rule-overlap notice fires only on rules that scan for DIFFERENT
-// things (rule_report.go).
-//
-// It runs on the DECLARED specs, before shareReadmeNames rewrites params,
-// provenance and (for a synthesized TOC) selectors - a comparison after that
-// would judge normalization output rather than what the operator wrote. Each
-// twin is reported against the FIRST rule it repeats, so N copies name one
-// original.
-//
-// Disabled rules are compared too: a disabled twin does no work today, but
-// this is config hygiene, and Compile already validates disabled rules
-// deliberately, so a config the checks cannot honour fails at load rather than
-// on the day someone re-enables it.
+// duplicateRuleErrors refuses a check's rules that differ only in their name.
 func duplicateRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
 	identities := make([]ruleIdentity, len(rules))
 	resolved := make([]bool, len(rules))
 	for i, rule := range rules {
 		scopes, err := ruleScopes(rule, ct)
 		if err != nil {
-			// A scope list that does not resolve leaves every scope-dependent
-			// reading of the rule undecided, so there is no identity to compare -
-			// and comparing one anyway made two rules collide over a scope name
-			// neither of them serves.
-			//
-			// This is the one fault the load does NOT report in full: Compile
-			// reports the same ruleScopes error, so no bad config gets through,
-			// but a genuine twin sharing that scope typo goes unreported until
-			// the typo is fixed and the load rerun - two cycles where the rest of
-			// this file promises one.
+			// An unresolved scope list gives no identity to compare; Compile
+			// reports the ruleScopes error.
 			continue
 		}
 		identities[i], resolved[i] = ruleIdentityOf(rule, scopes), true
@@ -158,13 +112,8 @@ func duplicateRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
 	return errs
 }
 
-// ruleIdentity is what makes two rules of one check the SAME rule: every
-// declared field that does work, under the readings the rest of the load gives
-// it. Name is not among them - a twin differs in its name, and leaving it out
-// is the whole statement of that. Nor are Message and Priority: they are
-// shown with the findings and change nothing a rule scans. The key is EXPLICIT rather
-// than the whole config.RuleSpec so that a field added in config joins the
-// identity relation only when someone decides it belongs here.
+// ruleIdentity is what makes two rules of one check the same rule: every
+// declared field that does work. Name, Message and Priority are not part of it.
 type ruleIdentity struct {
 	Check      string
 	Scope      []string // resolved and sorted: a set, not a declaration order
@@ -175,34 +124,13 @@ type ruleIdentity struct {
 	Params     []map[string]interface{}
 
 	// NameSubject and PathSubject are the rule's subject reading per scope
-	// CLASS, the two readings compileRuleSelectors compiles, and each is set
-	// only where the rule's scopes contain a scope that reads it. A check
-	// serving both classes - IsFreeOfKeywords, over files AND archive members -
-	// therefore carries two readings, and two of its rules are the same rule
-	// only where they agree on both: an undeclared subject and a spelled-out
-	// subject = "path" are one rule at the archive-member scope and two
-	// different ones at the file scope, where the first gates on the base name
-	// and the second on the path.
+	// class, each set only where the rule's scopes read it.
 	NameSubject string
 	PathSubject string
 }
 
-// ruleIdentityOf reads one declared spec, under the scopes ruleScopes resolved
-// it to, into its identity key, so a comparison sees what a rule DOES rather
-// than how it was spelled. Three no-op config edits that would evade a raw
-// compare are resolved:
-//
-//  1. Empty against nil: an omitted key decodes to nil, a declared empty list
-//     (include = [], params = []) to a non-nil empty value, so the two are one
-//     filter in two shapes. Only a non-empty value enters the key. An empty
-//     [rule.params] TABLE is not one of these shapes - it decodes to ONE empty
-//     parameter set, which every check but the secret scan refuses at bind -
-//     and is therefore kept as declared.
-//  2. Scope: the key carries the RESOLVED scopes, the ones Compile plans by, so
-//     an omitted scope and a spelled-out list of every supported scope are one
-//     set. The names are sorted - declaration order is no part of the meaning.
-//  3. Subject: one reading per scope class, over the same scope switch
-//     compileRuleSelectors compiles by - see ruleIdentity.
+// ruleIdentityOf reads one declared spec into its identity key: empty equals
+// omitted, scopes are resolved and sorted, the subject is read per scope class.
 func ruleIdentityOf(spec config.RuleSpec, scopes []Scope) ruleIdentity {
 	id := ruleIdentity{
 		Check:      spec.Check,
@@ -239,9 +167,7 @@ func ruleIdentityOf(spec config.RuleSpec, scopes []Scope) ruleIdentity {
 }
 
 // defaultScopes returns the scopes a rule serves when it declares none: the
-// check's own, in dispatch order. It is the ONE statement of that default -
-// ruleScopes resolves through it - so the plan and the duplicate refusal cannot
-// come to disagree about what an undeclared scope means.
+// check's own, in dispatch order.
 func defaultScopes(ct CheckType) []Scope {
 	var scopes []Scope
 	for scope := Scope(0); scope < numScopes; scope++ {
@@ -253,11 +179,8 @@ func defaultScopes(ct CheckType) []Scope {
 }
 
 // resolvedSubject is the subject a rule addresses over the given scopes: the
-// one it declares, or - undeclared - "path" where those scopes include the
-// archive-member or repository scope and "name" otherwise (see
-// compileRuleSelectors for why those two default to the path). It is the ONE
-// statement of that default: compileRuleSelectors compiles the path scopes'
-// selector through it and the duplicate refusal normalizes through it.
+// declared one, else "path" where they include archive-member or repository,
+// else "name".
 func resolvedSubject(spec config.RuleSpec, scopes []Scope) string {
 	if spec.Subject != "" {
 		return spec.Subject
@@ -276,56 +199,13 @@ func declaredSubject(spec config.RuleSpec) string {
 	return subject.String()
 }
 
-// duplicateParamsSiblingErrors refuses one check's rules that bind the SAME
-// parameters where they gate the same strings. A [[rule]] block buys a
-// parameter set, not a scan of its own: two rules of one check binding one
-// parameter set at one scope run that scan once, and the only thing the second
-// rule adds is its name on every finding of it. A name is no reason for a
-// second rule, so the load refuses the pair and leaves it to the operator to
-// state in ONE rule which files that scan covers.
-//
-// The patterns are NO part of the verdict. A rule excluding the very pattern a
-// sibling includes is an ordinary config as long as the two bind different
-// parameters: they are two scans, and each one carries the file set it was
-// written for. What one rule's include and exclude do to EACH OTHER is
-// contradictorySelector's, where exclude wins.
-//
-// "The same parameters" is read off the groups as WRITTEN: any [[rule.params]]
-// group of one rule deeply equal to a group of the other - the repeated form
-// declares several, and sharing one of them is enough - and, for a check taking
-// no parameters, no groups on either side. Two groups differing in a field the
-// scan never reads are two parameter sets: what the operator wrote is what can
-// be compared by eye, and every check owns which of its fields matter. A rule's
-// ignoreCase belongs to that reading although it is no parameter: where at least
-// one of the two declares a pattern, it folds that pattern and the pair gates
-// two file sets no single rule can express. A pattern-less pair differing only
-// in ignoreCase gates identically and LOADS, deliberately: the two bind one
-// merged scan, and all it costs is the second rule's name on that scan's
-// findings.
-//
-// Two rules are compared only where they gate the SAME STRINGS: a scope both
-// serve, read there through the same subject. Rules of different scopes address
-// different phases of the scan; a path pattern beside a name pattern addresses
-// a different string of the same file. Both readings are the ones
-// ruleIdentityOf takes, per scope class.
-//
-// Like duplicateRuleErrors it judges the specs as DECLARED - only the arm that
-// found [[rule]] sections calls it, so a synthesized rule never reaches it -
-// and disabled rules with them, the policy Compile states for the whole
-// surface: a parked duplicate is reported now rather than on the day someone
-// re-enables the rule. The operator pays for that by keeping a predecessor
-// beside the rule that replaced it: parked with enabled = false or not, if it
-// binds the replacement's parameters at the same scope, the config stops
-// loading.
+// duplicateParamsSiblingErrors refuses one check's rules that bind the same
+// parameters where they gate the same strings (same scope, same subject).
 func duplicateParamsSiblingErrors(rules []config.RuleSpec, ct CheckType) []error {
 	gates := make([]ruleGate, len(rules))
 	for i, rule := range rules {
-		// A scope list that does not resolve leaves "do these two meet" with no
-		// answer, and an unresolved rule meets nothing: its zero gate serves no
-		// scope. Compile reports the same ruleScopes error, so no bad config
-		// gets through, but a genuine duplicate behind that scope typo goes
-		// unreported until the typo is fixed and the load rerun - two cycles
-		// where the rest of this file promises one.
+		// An unresolved rule meets nothing; Compile reports the ruleScopes
+		// error.
 		scopes, err := ruleScopes(rule, ct)
 		if err != nil {
 			continue
@@ -350,14 +230,8 @@ func duplicateParamsSiblingErrors(rules []config.RuleSpec, ct CheckType) []error
 	return errs
 }
 
-// bindsSameParams reports whether two rules bind one parameter set in common
-// under one case folding: a group both of them declare, or no group at all on
-// either side - a check taking no parameters has one scan, so all its rules
-// bind it. ignoreCase is part of the answer because it is the rule's, not a
-// pattern's: two rules folding differently cannot be written as one, as long as
-// there is a pattern between them to fold. A pattern-less pair differing only in
-// ignoreCase therefore passes here although it gates identically - the accepted
-// cost is the second rule's name on the findings of the one scan they merge to.
+// bindsSameParams reports whether two rules share a parameter group (or both
+// have none) under one case folding.
 func bindsSameParams(a, b config.RuleSpec) bool {
 	if a.IgnoreCase != b.IgnoreCase {
 		return false
@@ -377,9 +251,7 @@ func bindsSameParams(a, b config.RuleSpec) bool {
 
 // repeatsParams reports the first [[rule.params]] group one rule declares
 // twice: the index of the group repeated and of the copy repeating it, which is
-// what the operator has to find in a rule holding several groups. A rule
-// repeating two of them is told about the first pair; the second is reported
-// once that one is gone.
+// what the operator has to find in a rule holding several groups.
 func repeatsParams(spec config.RuleSpec) (first, again int, ok bool) {
 	for i := 1; i < len(spec.Params); i++ {
 		for j := 0; j < i; j++ {
@@ -392,9 +264,7 @@ func repeatsParams(spec config.RuleSpec) (first, again int, ok bool) {
 }
 
 // ruleGate is what one rule of a compared pair gates on: the scopes it serves
-// and its subject reading per scope CLASS - the two readings ruleIdentityOf
-// takes, because the question is the same one, which string a pattern is
-// matched against. The zero value serves no scope and therefore meets nothing.
+// and its subject reading per scope CLASS.
 type ruleGate struct {
 	scopes []Scope
 	name   string // read at every scope but the archive-member and repository ones
@@ -423,15 +293,8 @@ func (g ruleGate) meets(other ruleGate) bool {
 	return false
 }
 
-// shareReadmeNames keeps "what counts as the readme" single-sourced: the one
-// ENABLED HasReadme rule defines it (ruleSpecs refuses a second, and a
-// disabled one contributes nothing - the TOC check then falls back to the
-// built-in default names), and every ReadMeContainsTOC spec reads that rule's
-// parameters. Two DECLARED HasReadme rules elect neither, enabled or not - see
-// electReadme. Declaring parameters on a TOC [[rule]] is refused, so the two
-// checks can never disagree. A synthesized TOC - no declaration of its own -
-// additionally takes the readme rule's file filter; a declared one keeps its
-// own.
+// shareReadmeNames makes every ReadMeContainsTOC spec read the parameters of
+// the one enabled HasReadme rule; parameters on a TOC rule are refused.
 func shareReadmeNames(specs []config.RuleSpec, tocSynthesized bool) []error {
 	var errs []error
 	readme := electReadme(specs)
@@ -456,12 +319,8 @@ func shareReadmeNames(specs []config.RuleSpec, tocSynthesized bool) []error {
 	return errs
 }
 
-// electReadme returns the rule that defines what counts as the readme: the one
-// enabled HasReadme spec, or nothing where none is enabled. More than one
-// DECLARED HasReadme spec - the config ruleSpecs refuses - elects nothing
-// either: the operator wrote two, and honouring either would pick one for them.
-// A spec switched off today still declares a readme, so it is counted here
-// although it can never be elected.
+// electReadme returns the one enabled HasReadme spec, or nil when none is
+// enabled or more than one is declared.
 func electReadme(specs []config.RuleSpec) *config.RuleSpec {
 	var readme *config.RuleSpec
 	declared := 0
@@ -480,16 +339,13 @@ func electReadme(specs []config.RuleSpec) *config.RuleSpec {
 	return readme
 }
 
-// defaultRuleSpec synthesizes the default rule of a check no config names: an
-// empty selector, the parameters its Bind produces for the zero spec, and a
-// name OUTSIDE the operator's namespace - the prefix is reserved at decode, so
-// a [[rule]] can never collide with it. The secret scan and the publisher-PDF
-// check stay opt-in: their default rules are disabled.
+// defaultRuleSpec synthesizes the default rule of a check no config names,
+// under a name outside the operator's namespace.
 func defaultRuleSpec(name string) config.RuleSpec {
 	return config.RuleSpec{Name: config.DefaultRulePrefix + name, Check: name, Enabled: name != "IsFreeOfSecrets" && name != "IsNotPublisherPDF"}
 }
 
-// ruleSelectors is one rule's compiled filters for ONE scope: the dispatch
+// ruleSelectors is one rule's compiled filters for one scope: the dispatch
 // gate, the archive-member gate (nil admits every member), and whether the
 // gate's "name" subject means the BASE name of a member path.
 type ruleSelectors struct {
@@ -498,21 +354,9 @@ type ruleSelectors struct {
 	BaseNames bool
 }
 
-// compileRuleSelectors compiles one rule's file filters for all the scopes it
-// serves; the returned slice is parallel to scopes. The patterns compile ONCE
-// per rule, so a fault is reported once.
-//
-// A [[rule]] has ONE selector semantics: regex, case-sensitive unless
-// ignoreCase, matched against its declared subject per scope - at file and
-// repository scope the collected file's name or RelPath, at the archive scopes
-// the member path or its BASE name. An archive-member rule therefore gates
-// MEMBERS, never the container: its dispatch gate admits every archive and the
-// member selector decides inside - gating the container on a member-addressed
-// pattern is exactly the two-readings bug the one semantics removes. At the
-// archive-member and repository scopes an UNDECLARED subject defaults to
-// "path", the string those scopes address in practice: a "name" default would
-// make a member pattern like include = ["data/"] silently match nothing, and
-// would silently stop a repository exclude like ["^raw/"] from matching.
+// compileRuleSelectors compiles one rule's file filters for the scopes it
+// serves; the result is parallel to scopes. An archive-member rule gates
+// members, never the container; its undeclared subject is "path".
 func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors, error) {
 	sel, err := config.CompileSelector(ruleSelectorSpec(spec, spec.Subject))
 	if err != nil {
@@ -556,14 +400,9 @@ func ruleSelectorSpec(spec config.RuleSpec, subject string) config.SelectorSpec 
 	}
 }
 
-// memberAdmission decides the member pre-filter the archive iterator runs for
-// a plan's member-scope rules, and whether the per-rule member gates must
-// still be consulted behind it: ONE rule hands the iterator its own member
-// selector and the gates are skipped - every shipped config's case - while
-// several rules share a union pre-filter that is nobody's own filter, so each
-// rule's gate still decides. Compile is the only caller: it records the pair on
-// the batch over the WHOLE plan, which is what makes the decision independent
-// of the rules that happen to match one archive.
+// memberAdmission decides the member pre-filter of a plan's member-scope rules:
+// one rule hands over its own selector, several share a union and keep their
+// own gates.
 func memberAdmission(rules []*BoundRule) (admit *config.Selector, perRule bool) {
 	if len(rules) == 0 {
 		return nil, false
@@ -576,11 +415,7 @@ func memberAdmission(rules []*BoundRule) (admit *config.Selector, perRule bool) 
 
 // unionMemberAdmission builds the one pre-filter pass the iterator runs in
 // front of several member rules' own gates: the union of their include
-// literals, matched over the member PATH. A name-subject rule's literal
-// appears in the path whenever it appears in the base name, so the union only
-// ever over-admits - and the per-rule gates still decide. nil when any rule
-// may not take part (see config.UnionLiterals): then no member may be
-// skipped on the union's behalf.
+// literals, matched over the member PATH.
 func unionMemberAdmission(rules []*BoundRule) *config.Selector {
 	var include []string
 	for _, rule := range rules {

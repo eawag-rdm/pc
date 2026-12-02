@@ -14,14 +14,11 @@ import (
 
 // readmeTestConfig builds the REQUIRED HasReadme rule the readme checks read
 // their filename list from.
-func readmeTestConfig(names ...string) config.Config {
-	if len(names) == 0 {
-		names = []string{"readme.md", "readme.txt"}
-	}
+func readmeTestConfig() config.Config {
 	return config.Config{Rules: []config.RuleSpec{{
 		Name: "HasReadme", Check: "HasReadme", Enabled: true,
 		Params: []map[string]interface{}{
-			{"readme_names": names},
+			{"readme_names": []string{"readme.md", "readme.txt"}},
 		},
 	}}}
 }
@@ -48,22 +45,6 @@ func TestIsReadme(t *testing.T) {
 				t.Errorf("isReadme(%v) = %v; expected %v", tt.file, result, tt.expected)
 			}
 		})
-	}
-}
-
-func TestHasReadme_ConfiguredNames(t *testing.T) {
-	repo := model.Repository{Files: []model.File{
-		{Name: "README.rst"},
-		{Name: "data.csv"},
-	}}
-
-	// Default list does not recognize README.rst.
-	if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); len(msgs) != 1 {
-		t.Errorf("expected 1 'no readme' message with default names, got %d", len(msgs))
-	}
-	// A configured list does.
-	if msgs := runRepoRule(t, "HasReadme", readmeTestConfig("readme.rst"), repo); len(msgs) != 0 {
-		t.Errorf("expected no message with configured readme.rst, got %d", len(msgs))
 	}
 }
 

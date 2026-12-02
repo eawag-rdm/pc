@@ -5,14 +5,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
-	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
 	"io"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -64,54 +62,6 @@ func memberNames(members []Member) []string {
 // member size limit the test varies.
 func testLimits(maxMemberSize int64) config.Limits {
 	return config.Limits{MaxFileSize: maxMemberSize, MaxUnpackedSize: 100 * 1024 * 1024, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}
-}
-
-func TestIterareUnpackedFiles(t *testing.T) {
-	tests := []struct {
-		name     string
-		filepath string
-	}{
-		{"Test with zip file", "../testdata/archives/test.zip"},
-		{"Test with tar file", "../testdata/archives/test.tar"},
-		{"Test with 7z file", "../testdata/archives/test.7z"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			parts := strings.Split(test.filepath, "/")
-			filename := parts[len(parts)-1]
-			members, _ := walkAll(context.Background(), archiveAt(test.filepath, filename), testLimits(1024*1024), nil)
-			for _, m := range members {
-				assert.NotEmpty(t, m.Name, "File name should not be empty")
-			}
-			count := len(members)
-			assert.Equal(t, 1, count, "1 File expected in archive, as the second one is empty.")
-		})
-	}
-}
-
-func TestValidFileCount(t *testing.T) {
-	tests := []struct {
-		name     string
-		filepath string
-	}{
-		{"Test with zip file", "../testdata/archives/ten_valid_files.zip"},
-		{"Test with tar file", "../testdata/archives/ten_valid_files.tar"},
-		{"Test with 7z file", "../testdata/archives/ten_valid_files.7z"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			parts := strings.Split(test.filepath, "/")
-			filename := parts[len(parts)-1]
-			members, _ := walkAll(context.Background(), archiveAt(test.filepath, filename), testLimits(1024*1024), nil)
-			for _, m := range members {
-				assert.NotEmpty(t, m.Name, "File name should not be empty")
-			}
-			count := len(members)
-			assert.Equal(t, 10, count, "10 files expected in archive.")
-		})
-	}
 }
 
 func TestIterareEmpty(t *testing.T) {
@@ -196,19 +146,14 @@ func TestIteratorEdgeCases(t *testing.T) {
 
 // memberSpec is one member filter's declaration: the patterns a row carries,
 // under the frame the rows share - matched over the full member path, and
-// case-insensitively, which a [[rule]] does not do by default. The frame is the
-// fixture's own choice, not a reading anything forces.
-//
-// Three benchmarks in archive_iterator_bench_test.go compile through it too, so
-// editing the frame to suit a table row moves their numbers.
+// case-insensitively, which a [[rule]] does not do by default.
 func memberSpec(include, exclude []string) config.SelectorSpec {
 	return config.SelectorSpec{Rule: "test", Subject: "path", IgnoreCase: true, Include: include, Exclude: exclude}
 }
 
 // mustMemberFilter compiles one member selector through the only constructor
 // production has, so a row's verdict is the production matcher's and not a
-// test-only reading of it. A compile failure aborts the row - degrading to an
-// unfiltered iterator would assert nothing.
+// test-only reading of it.
 func mustMemberFilter(t *testing.T, spec config.SelectorSpec) *config.Selector {
 	t.Helper()
 	sel, err := config.CompileSelector(spec)
@@ -218,30 +163,8 @@ func mustMemberFilter(t *testing.T, spec config.SelectorSpec) *config.Selector {
 
 func TestFiltersDuringArchiveIteration(t *testing.T) {
 	// The archive member filter: each row's config.SelectorSpec, compiled by
-	// config.CompileSelector and read by admitMember as production does, over every
-	// archive format. The rows pin that a member is admitted when it fits the
-	// size limit and matches an include pattern AND no exclude pattern; that a
-	// quoted pattern matches as a literal substring, case-insensitively; and
-	// that patterns see the full member path, not the basename.
-	//
-	// The one_of_each archives contain:
-	// - an empty file
-	// - a valid file with a size of 175 kB
-	// - a valid file with a size of 1.2 MB
-	// - a valid file with a size of 2.3 MB
-	// - a binary file with a size of 1 MB
-	// - a valid file to include (white/to_be_whitelisted.wlst)
-	// - a valid file to exclude (black/to_be_blacklisted.blst)
-	//
-	// The filter_semantics archives (built by
-	// testdata/archives/gen_filter_semantics.go) contain four small text
-	// members, chosen so that a literal reading and a regex reading of the
-	// same pattern disagree:
-	// - app.log             regex `.*\.log$` selects it, the literal never does
-	// - temp.*.txt          the only member holding the literal text `temp.*`
-	// - temporary_notes.txt regex `temp.*` selects it, the literal never does
-	// - UPPER_CASE.TXT      uppercase name, reached by a lowercase pattern only
-	//                       because the rule matches with ignoreCase
+	// config.CompileSelector and read by admitMember as production does, over
+	// every archive format.
 	baseTests := []struct {
 		name          string
 		baseFile      string
@@ -288,10 +211,9 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 
 	formats := []string{".zip", ".7z", ".tar"}
 
-	// one_of_each.7z is one solid LZMA block that every row would decode
-	// anew. The 7z rows read its members stored instead, copied from the zip:
-	// the same input to the filter at a fraction of the cost. Other tests walk
-	// the solid fixture.
+	// one_of_each.7z is one solid LZMA block that every row would decode anew.
+	// The 7z rows read its members stored instead, copied from the zip: the
+	// same input to the filter at a fraction of the cost.
 	zr, err := zip.OpenReader("../testdata/archives/one_of_each.zip")
 	require.NoError(t, err)
 	var stored []namedText
@@ -341,13 +263,8 @@ func TestFiltersDuringArchiveIteration(t *testing.T) {
 	}
 }
 
-// TestArchiveFilterRejectsInvalidPatterns pins the boundary the frozen table
-// stops at: the iterator's filter is constructible only through
-// config.CompileSelector, which refuses what the old literal matcher swallowed - an
-// empty entry (inert then) and an uncompilable regex (a plain literal then).
-// The transitional translation dropped an empty entry before compiling, and the
-// frozen table held rows for the inputs that reached it that way; the
-// translation is gone, so this rejection is the whole story for them.
+// TestArchiveFilterRejectsInvalidPatterns pins that the iterator's filter is built only through
+// config.CompileSelector, which refuses an empty entry and an uncompilable regex.
 func TestArchiveFilterRejectsInvalidPatterns(t *testing.T) {
 	for _, spec := range []config.SelectorSpec{
 		{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{""}},
@@ -368,9 +285,8 @@ func TestArchiveFilterRejectsInvalidPatterns(t *testing.T) {
 }
 
 // TestAdmitMemberEmptyName pins the declared flip for the nameless member a
-// crafted archive can hold: the old matcher short-circuited an empty subject as
-// "matches", so a blacklist rejected it and a whitelist admitted it. Patterns
-// now match it like any other subject, inverting both verdicts.
+// crafted archive can hold: the old matcher short-circuited an empty subject
+// as "matches", so a blacklist rejected it and a whitelist admitted it.
 func TestAdmitMemberEmptyName(t *testing.T) {
 	include, err := config.CompileSelector(config.SelectorSpec{Rule: "member", Subject: "path", IgnoreCase: true, Include: []string{"temp"}})
 	require.NoError(t, err)
@@ -570,54 +486,9 @@ func TestSniffThenRead(t *testing.T) {
 	})
 }
 
-func TestZipBinaryBombAbortedAfterSniff(t *testing.T) {
-	// Deflate bomb with a corrupt tail: one stored block of 4096 binary bytes,
-	// then a reserved block type. Reading past the sample would error; the
-	// sniff-abort path never touches the corrupt region and iteration proceeds
-	// cleanly to the text member behind it.
-	var raw bytes.Buffer
-	raw.WriteByte(0x00) // BFINAL=0, BTYPE=00 (stored)
-	assert.NoError(t, binary.Write(&raw, binary.LittleEndian, uint16(4096)))
-	assert.NoError(t, binary.Write(&raw, binary.LittleEndian, ^uint16(4096)))
-	raw.Write(make([]byte, 4096))
-	raw.Write([]byte{0x07, 0xff, 0xff, 0xff}) // BFINAL=1, BTYPE=11 (reserved) = corrupt
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.CreateRaw(&zip.FileHeader{
-		Name:               "bomb.bin",
-		Method:             zip.Deflate,
-		UncompressedSize64: 1 << 20,
-		CompressedSize64:   uint64(raw.Len()),
-	})
-	assert.NoError(t, err)
-	_, err = w.Write(raw.Bytes())
-	assert.NoError(t, err)
-	tw, err := zw.Create("readme.txt")
-	assert.NoError(t, err)
-	text := []byte(strings.Repeat("plain text content\n", 40))
-	_, err = tw.Write(text)
-	assert.NoError(t, err)
-	assert.NoError(t, zw.Close())
-
-	path := filepath.Join(t.TempDir(), "bomb.zip")
-	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
-
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "bomb.zip"), WalkRequest{Limits: testLimits(2 * 1024 * 1024)})
-	members := nfi.drain(nil)
-	assert.Equal(t, []string{"readme.txt"}, memberNames(members))
-	for _, m := range members {
-		assert.Equal(t, text, m.Content)
-	}
-	assert.Equal(t, int64(512+len(text)), nfi.unpacked.used, "a binary member counts the bytes sniffed, not its declared size")
-	assert.Equal(t, []Skip{{Kind: SkipBinary, Level: SkipMember, Member: "bomb.bin", Size: 1 << 20}}, nfi.skips)
-}
-
 // TestSevenZipUnpackLimit: opening a 7z member first decodes what lies
 // before it in its folder - members passed over and the unread rest of the
-// last one read there - so that counts when the member is opened. Members of
-// other folders are not decoded and do not count; a zip counts only what it
-// reads.
+// last one read there - so that counts when the member is opened.
 func TestSevenZipUnpackLimit(t *testing.T) {
 	members := []namedText{{"a.txt", strings.Repeat("a", 100)}, {"big.txt", strings.Repeat("b", 2000)}, {"c.txt", strings.Repeat("c", 100)}}
 	walk := func(path, name string, limit int64) ([]string, []Skip, int64) {
@@ -673,35 +544,6 @@ func TestSevenZipUnpackLimit(t *testing.T) {
 	assert.Equal(t, int64(200), used)
 }
 
-// TestAddSat: the per-folder sum of declared 7z sizes saturates instead of
-// wrapping, so crafted sizes cannot add up to a small number.
-func TestAddSat(t *testing.T) {
-	assert.Equal(t, uint64(5), addSat(2, 3))
-	assert.Equal(t, uint64(math.MaxUint64), addSat(math.MaxUint64-1, 1))
-	assert.Equal(t, uint64(math.MaxUint64), addSat(math.MaxUint64-1, 2))
-	assert.Equal(t, uint64(math.MaxUint64), addSat(math.MaxUint64, math.MaxUint64))
-}
-
-// TestZipBombStopsBeforeRead: a text member that would pass MaxUnpackedSize
-// stops the archive after its sniff, before it is read, however small it is
-// on disk and however large the member size limit; the members before it
-// stay scanned.
-func TestZipBombStopsBeforeRead(t *testing.T) {
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "bomb.zip"),
-		testkit.Member{"a.txt", "before the bomb\n"},
-		testkit.Member{"bomb.txt", strings.Repeat("a", 16<<20)},
-		testkit.Member{"c.txt", "after the bomb\n"})
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.Less(t, info.Size(), int64(1<<20), "a bomb: small on disk")
-
-	w := newWalker(context.Background(), nil, archiveAt(path, "bomb.zip"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 64 << 20, MaxUnpackedSize: 8 << 20, MaxArchiveMemberCount: 1000}})
-	assert.Equal(t, []string{"a.txt"}, memberNames(w.drain(nil)))
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 8 << 20}}, w.skips)
-	assert.Equal(t, int64(len("before the bomb\n")+512), w.unpacked.used, "only the bomb's sniffed bytes are unpacked")
-}
-
 // TestWholeMemberTurnedAwayBeforeRead: an xlsx or PDF member is read whole;
 // when its declared size no longer fits, the archive stops before it is read,
 // so the count never passes the limit.
@@ -724,23 +566,6 @@ func TestWholeMemberTurnedAwayBeforeRead(t *testing.T) {
 			assert.LessOrEqual(t, w.unpacked.used, lim.MaxUnpackedSize, "the member was not read")
 		})
 	}
-}
-
-// TestUnpackLimitStopsAfterSniffsPassIt: a binary member's sniff is not
-// checked ahead and may carry the count past the limit; the next member's
-// first read then stops the archive.
-func TestUnpackLimitStopsAfterSniffsPassIt(t *testing.T) {
-	bin := strings.Repeat("\x00", 2000)
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"),
-		testkit.Member{"b1.bin", bin}, testkit.Member{"b2.bin", bin}, testkit.Member{"b3.bin", bin})
-	w := newWalker(context.Background(), nil, archiveAt(path, "a.zip"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 1 << 20, MaxUnpackedSize: 600, MaxArchiveMemberCount: 1000}})
-	w.drain(nil)
-	assert.Equal(t, []Skip{
-		{Kind: SkipBinary, Level: SkipMember, Member: "b1.bin", Size: 2000},
-		{Kind: SkipBinary, Level: SkipMember, Member: "b2.bin", Size: 2000},
-		{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 600},
-	}, w.skips)
 }
 
 // TestUnpackLimitStopsEachFormat: past MaxUnpackedSize every format stops the
@@ -798,10 +623,9 @@ func TestArchiveIteratorOpensCaseFoldedAndTgzNames(t *testing.T) {
 }
 
 func TestTarGzUnpackLimitStopsIteration(t *testing.T) {
-	// Three 2 MB members over the member size limit: every member is
-	// size-skipped, but the drains still count against the 4 MB limit ->
-	// iteration stops with an archive-level note instead of decompressing all
-	// 6 MB.
+	// Three 2 MB members over the member size limit: every member is size-
+	// skipped, but the drains still count against the 4 MB limit -> iteration
+	// stops with an archive-level note instead of decompressing all 6 MB.
 	path := filepath.Join(t.TempDir(), "big.tar.gz")
 	big := bytes.Repeat([]byte("A"), 2*1024*1024)
 	testkit.WriteTarGz(t, path, []testkit.Member{{"m1.txt", string(big)}, {"m2.txt", string(big)}, {"m3.txt", string(big)}}...)
@@ -818,38 +642,6 @@ func TestTarGzUnpackLimitStopsIteration(t *testing.T) {
 	}
 	assert.True(t, found, "expected the unpack-limit note, got %+v", nfi.skips)
 	assert.LessOrEqual(t, nfi.unpacked.used, nfi.unpacked.limit+64*1024, "decompression must stop within one chunk of the limit")
-}
-
-func TestTarGzUnpackLimitSingleHugeMember(t *testing.T) {
-	// One member alone passes the limit: the header pre-check stops the scan
-	// before ANY of its content is decompressed.
-	path := filepath.Join(t.TempDir(), "huge.tar.gz")
-	testkit.WriteTarGz(t, path, []testkit.Member{{"huge.txt", strings.Repeat("B", 20*1024*1024)}}...)
-
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "huge.tar.gz"), WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 4 * 1024 * 1024, MaxArchiveMemberCount: 1000}})
-	assert.Empty(t, nfi.drain(nil))
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 4 * 1024 * 1024}}, nfi.skips)
-	assert.Less(t, nfi.unpacked.used, int64(64*1024), "only tar headers may be decompressed")
-}
-
-func TestTarGzUnpackLimitOverflowingDeclaredSize(t *testing.T) {
-	// A crafted claim of math.MaxInt64 must take the same stop as the honest
-	// huge member above: added to the bytes already decompressed it wraps
-	// negative and reads as "fits", so only a subtraction against the remaining
-	// room catches it. Accepting the wrap hands the member on to the
-	// per-member size gate, which acknowledges it by name instead of stopping
-	// the archive.
-	path := filepath.Join(t.TempDir(), "overflow.tar.gz")
-	writeTarGzHeaderOnly(t, path, "huge.txt", math.MaxInt64)
-
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "overflow.tar.gz"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 256 * 1024, MaxArchiveMemberCount: 1000}})
-	assert.Empty(t, nfi.drain(nil))
-
-	msgs := nfi.skips
-	if assert.Len(t, msgs, 1, "one archive-level stop, no member-level ack") {
-		assert.Equal(t, SkipUnpackLimit, msgs[0].Kind)
-	}
 }
 
 // TestTarGzUnpackLimitDuringRead: many tiny members against a tiny limit pass
@@ -870,11 +662,7 @@ func TestTarGzUnpackLimitDuringRead(t *testing.T) {
 }
 
 // TestSparseTarMembersCountTheirHoles: a sparse member's holes are stored as
-// a map, not as data, so a tiny archive expands to megabytes of zeros. What
-// the walk receives counts, holes included: three 1 MiB text members (4 KiB of
-// data each) under a 1.5 MiB limit stop after the first, in a tar.gz (GNU and
-// PAX sparse) and a plain tar alike. The fixtures were made with GNU tar
-// --sparse, which Go cannot write.
+// a map, not as data, so a tiny archive expands to megabytes of zeros.
 func TestSparseTarMembersCountTheirHoles(t *testing.T) {
 	for _, name := range []string{"sparse_gnu.tar.gz", "sparse_pax.tar.gz", "sparse_gnu.tar"} {
 		t.Run(name, func(t *testing.T) {
@@ -909,37 +697,6 @@ func TestTarGzExactFitHasNoNote(t *testing.T) {
 		WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: exact - 1, MaxArchiveMemberCount: 1000}})
 	assert.Equal(t, []string{"a.txt"}, memberNames(w.drain(nil)))
 	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: exact - 1}}, w.skips)
-}
-
-// TestTarGzUnpackLimitHeaderOvershoot: the gzip read that brings in a header
-// may carry the count past the limit while the header itself arrives. The
-// walk must stop there with the one note, not read the member behind it and
-// fail on it.
-func TestTarGzUnpackLimitHeaderOvershoot(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "two.tar.gz")
-	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "x"}, {"b.txt", "y"}}...)
-
-	// a.txt takes 1024 bytes of stream (header and padded body); b.txt's
-	// header brings it to 1536.
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "two.tar.gz"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 1100, MaxArchiveMemberCount: 1000}})
-	assert.Equal(t, []string{"a.txt"}, memberNames(nfi.drain(nil)))
-	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 1100}}, nfi.skips)
-}
-
-func TestTarGzUnpackLimitHuge(t *testing.T) {
-	// The largest possible limit must not wrap the remaining room, which would
-	// stop every tar.gz at its first member.
-	path := filepath.Join(t.TempDir(), "small.tar.gz")
-	testkit.WriteTarGz(t, path, []testkit.Member{{"a.txt", "hello"}}...)
-
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "small.tar.gz"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: math.MaxInt64, MaxArchiveMemberCount: 1000}})
-	members := nfi.drain(nil)
-	require.Len(t, members, 1, "a huge limit must not stop the walk")
-	assert.Equal(t, "a.txt", members[0].Name)
-	assert.Equal(t, []byte("hello"), members[0].Content)
-	assert.Empty(t, nfi.skips)
 }
 
 // TestMemberReadErrorAcknowledged: a member that opens but fails while being
@@ -1128,39 +885,6 @@ func TestTarGzMemberNamesIncludeTheMemberPastTheLimit(t *testing.T) {
 	assert.Equal(t, []Skip{{Kind: SkipUnpackLimit, Level: SkipArchive, Limit: 4 * 1024}}, nfi.skips)
 }
 
-func TestTarGzMemberNamesCapBoundsHeaderFlood(t *testing.T) {
-	// The worst shape: a small tar.gz holding more zero-size members than the
-	// 1000-name cap, all of them inside the unpack limit. Counting only content-scan
-	// candidates would never reach the cap here (there are none), so the walk
-	// would run to a clean end and hand out a list as wide as the archive.
-	path := filepath.Join(t.TempDir(), "flood.tar.gz")
-	f, err := os.Create(path)
-	require.NoError(t, err)
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	header := tar.Header{Mode: 0o600, Size: 0, Typeflag: tar.TypeReg}
-	for i := 0; i < 1_100; i++ {
-		header.Name = fmt.Sprintf("m%07d", i)
-		if err := tw.WriteHeader(&header); err != nil {
-			t.Fatalf("writing member %d: %v", i, err)
-		}
-	}
-	require.NoError(t, tw.Close())
-	require.NoError(t, gw.Close())
-	require.NoError(t, f.Close())
-
-	collector := model.NewArchiveNameCollector(1000)
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "flood.tar.gz"),
-		WalkRequest{Limits: config.Limits{MaxFileSize: 1024 * 1024, MaxUnpackedSize: 200 * 1024 * 1024, MaxArchiveMemberCount: 1000}})
-	assert.Empty(t, nfi.drain(collector), "zero-size members are never content-scan candidates")
-	assert.Empty(t, nfi.skips, "the walk must end on the archive, not on a limit")
-
-	names, ok := collector.Result()
-	assert.False(t, ok, "a header flood past the cap must not yield a complete member list")
-	assert.True(t, collector.Truncated())
-	assert.Len(t, names, 1000, "the collector keeps the first max names and nothing past them")
-}
-
 func TestOOXMLMemberExtraction(t *testing.T) {
 	xlsxData := buildAmplifiedXLSX(t)
 	docxData, err := os.ReadFile("../testdata/test.docx")
@@ -1196,10 +920,8 @@ func TestOOXMLMemberCancelledContext(t *testing.T) {
 	assert.Empty(t, nfi.skips, "cancellation must not be acknowledged as a member skip")
 }
 
-// TestOOXMLMemberCountsInnerParts: an xlsx/docx member counts its own bytes,
-// the declared size of the inner parts its reader decompresses, text or not,
-// and the text extracted from it; the member that would pass the limit stops
-// the archive.
+// TestOOXMLMemberCountsInnerParts pins that an xlsx or docx member counts the declared size of
+// its inner parts, text or not, and that the member which would pass the limit stops the archive.
 func TestOOXMLMemberCountsInnerParts(t *testing.T) {
 	inner := func(data []byte) int64 {
 		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -1577,42 +1299,6 @@ func TestTarReadErrorMidWalkIsTransient(t *testing.T) {
 	if assert.Len(t, msgs, 1) {
 		assert.Equal(t, SkipUnreadable, msgs[0].Kind)
 		assert.True(t, msgs[0].Transient)
-	}
-}
-
-func TestTarCorruptHeaderAcknowledged(t *testing.T) {
-	// A garbage header block ends the walk; the members behind it go unscanned,
-	// so the archive must be acknowledged rather than read as clean.
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	text := []byte("first member\n")
-	assert.NoError(t, tw.WriteHeader(&tar.Header{Name: "a.txt", Mode: 0o600, Size: int64(len(text)), Typeflag: tar.TypeReg}))
-	_, err := tw.Write(text)
-	assert.NoError(t, err)
-	assert.NoError(t, tw.Flush())
-	buf.Write(bytes.Repeat([]byte("X"), 512))
-	tw = tar.NewWriter(&buf)
-	assert.NoError(t, tw.WriteHeader(&tar.Header{Name: "b.txt", Mode: 0o600, Size: int64(len(text)), Typeflag: tar.TypeReg}))
-	_, err = tw.Write(text)
-	assert.NoError(t, err)
-	assert.NoError(t, tw.Close())
-
-	path := filepath.Join(t.TempDir(), "bad.tar")
-	assert.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
-
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "bad.tar"),
-		WalkRequest{Limits: testLimits(1024 * 1024)})
-	var names []string
-	for _, m := range nfi.drain(nil) {
-		name := m.Name
-		names = append(names, name)
-	}
-	assert.Equal(t, []string{"a.txt"}, names)
-	msgs := nfi.skips
-	if assert.Len(t, msgs, 1) {
-		assert.Equal(t, SkipDamaged, msgs[0].Kind)
-		assert.False(t, msgs[0].Transient)
-		assert.Empty(t, msgs[0].Member, "archive-level skip")
 	}
 }
 

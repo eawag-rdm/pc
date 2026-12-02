@@ -8,9 +8,8 @@ import (
 )
 
 // TestMembersAndFilesAreTextAlike pins the one text rule: a top-level file
-// (IsText on its first bytes) and an archive member (the walk's sniff) with the
-// same name and bytes are text or binary alike. The one exception is a PDF
-// found by its content, which a member walk extracts instead.
+// (IsText on its first bytes) and an archive member (the walk's sniff) with
+// the same name and bytes are text or binary alike.
 func TestMembersAndFilesAreTextAlike(t *testing.T) {
 	utf16 := append([]byte{0xff, 0xfe}, []byte("h\x00i\x00\n\x00")...)
 	tests := []struct {

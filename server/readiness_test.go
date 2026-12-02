@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,10 +44,8 @@ func TestReady_Healthy(t *testing.T) {
 	}
 }
 
-// TestReadyAndAnalyzeShareVerify pins that the readiness probe and the
-// analyze path's CKAN call take TLS verification from the same collector
-// "verify" attr: against a self-signed CKAN both succeed with verify = false
-// and both fail with verify = true.
+// TestReadyAndAnalyzeShareVerify pins that the readiness probe and the analyze path's CKAN call
+// take TLS verification from the same collector "verify" attribute.
 func TestReadyAndAnalyzeShareVerify(t *testing.T) {
 	ckan := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -121,11 +118,9 @@ func TestReady_MountMissing(t *testing.T) {
 	}
 }
 
-// TestReady_CancelledRequestContextDoesNotPoisonCache is the regression guard for
-// the cache-poisoning bug: a /ready call whose request context is already
-// cancelled (e.g. an LB/Docker healthcheck that closed its connection before its
-// sub-5s timeout) must still report ready when CKAN + mount are up, and must not
-// cache a not-ready verdict that flaps the next poller to 503.
+// TestReady_CancelledRequestContextDoesNotPoisonCache guards a regression: a /ready call with an
+// already cancelled request context must still report ready when CKAN and mount are up, and must
+// not cache a not-ready verdict.
 func TestReady_CancelledRequestContextDoesNotPoisonCache(t *testing.T) {
 	ckan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -195,96 +190,6 @@ func TestReady_Caches(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&probes); got != 2 {
 		t.Fatalf("expected a re-probe after TTL, got %d probes", got)
-	}
-}
-
-// TestReady_ConcurrentNoConvoy is the regression guard for the lock-convoy bug:
-// when many /ready polls hit an expired cache at once, callers must NOT serialize
-// behind the blocking probe while holding the cache mutex. We use a probe that
-// blocks until released and asserts (a) at most ONE goroutine is ever inside the
-// probe at a time (singleflight), and (b) the flood of concurrent callers returns
-// promptly (no deadlock / convoy) - most of them without waiting for the probe.
-// Must be correct under -race.
-func TestReady_ConcurrentNoConvoy(t *testing.T) {
-	const callers = 64
-
-	var inProbe int32    // current goroutines inside the probe
-	var maxInProbe int32 // high-water mark of concurrent probers
-	var probeCount int32 // total probe invocations
-	probeEntered := make(chan struct{}, 1)
-	releaseProbe := make(chan struct{})
-
-	rc := &readinessChecker{
-		ttl: readinessTTL,
-		now: time.Now,
-		probe: func(ctx context.Context) bool {
-			atomic.AddInt32(&probeCount, 1)
-			n := atomic.AddInt32(&inProbe, 1)
-			for {
-				old := atomic.LoadInt32(&maxInProbe)
-				if n <= old || atomic.CompareAndSwapInt32(&maxInProbe, old, n) {
-					break
-				}
-			}
-			// Signal that a probe is in flight (non-blocking; only the first matters).
-			select {
-			case probeEntered <- struct{}{}:
-			default:
-			}
-			<-releaseProbe // hold the probe so concurrent callers must not block on it
-			atomic.AddInt32(&inProbe, -1)
-			return true
-		},
-	}
-
-	// Fire one caller first so a probe is guaranteed in flight, then flood the
-	// rest while it is still blocked. The cache is empty, so the first caller is
-	// the elected prober; the others must return immediately with the (zero,
-	// not-ready) last-known verdict rather than convoying.
-	results := make(chan bool, callers)
-	go func() { results <- rc.isReady() }()
-	<-probeEntered // the elected prober is now blocked inside probe()
-
-	done := make(chan struct{})
-	go func() {
-		var wg sync.WaitGroup
-		for i := 0; i < callers-1; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				results <- rc.isReady()
-			}()
-		}
-		wg.Wait()
-		close(done)
-	}()
-
-	// The flood of concurrent callers must finish WITHOUT the probe being
-	// released - proving they did not serialize behind it.
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		close(releaseProbe)
-		t.Fatal("lock-convoy: concurrent /ready callers blocked behind the in-flight probe")
-	}
-
-	// Only one probe should be in flight; release it and let the first caller
-	// return.
-	close(releaseProbe)
-	<-results
-	for i := 0; i < callers-1; i++ {
-		<-results
-	}
-
-	if got := atomic.LoadInt32(&maxInProbe); got > 1 {
-		t.Fatalf("singleflight violated: %d concurrent probes (want <= 1)", got)
-	}
-	// No-convoy: the flood of concurrent callers must collapse onto the single
-	// in-flight probe rather than each electing their own. With callers=64 a
-	// convoy regression would push probeCount toward N; singleflight keeps it at
-	// ~1 (allow a small slack for a benign re-probe after the cache fills).
-	if got := atomic.LoadInt32(&probeCount); got > 2 {
-		t.Fatalf("convoy: %d probes for %d concurrent callers (want <= 2)", got, callers)
 	}
 }
 

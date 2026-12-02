@@ -21,9 +21,7 @@ This file contains tests that need a collection of files. Eg: Checking if a repo
 const tocMaxMissingShown = 10
 
 // defaultReadmeNames is the readme filename list a rule that configures none is
-// bound to. The check's defaults live in its own Bind - default-rule synthesis
-// relies on exactly that - and a readme check with NO names would be incoherent
-// (it could never find a readme).
+// bound to.
 var defaultReadmeNames = []string{
 	"readme.md", "readme.txt", "readme",
 	"read me", "read me.txt", "read me.md",
@@ -32,9 +30,7 @@ var defaultReadmeNames = []string{
 }
 
 // bindReadmeNames type-checks the readme filename list of a rule's parameter
-// sets (readme_names), once, at load. HasReadme and ReadMeContainsTOC bind the
-// SAME list: "what counts as the readme" must have exactly one definition, so
-// ruleSpecs feeds both from one declaration (shareReadmeNames).
+// sets (readme_names), once, at load.
 func bindReadmeNames(spec config.RuleSpec) ([]string, error) {
 	sets, err := ruleSets(spec, "readme_names")
 	if err != nil {
@@ -135,7 +131,6 @@ func readMeContainsTOC(repository model.Repository, names []string, maxFileSize 
 		return []model.Message{tocOversizeSkip(readmeFile, maxFileSize)}
 	}
 
-	// read the content of the readme file
 	content, err := os.ReadFile(readmeFile.Path)
 
 	if err != nil {
