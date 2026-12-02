@@ -192,21 +192,25 @@ func TestPDFWorkerSentinel(t *testing.T) {
 	}
 }
 
-func TestHelpFlag(t *testing.T) {
-	// Test help flag
-	cmd := exec.Command(testBinaryPath, "-help")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Help flag failed: %v", err)
-	}
-
-	// Verify help output contains expected flags
-	helpText := string(output)
+func TestHelpFlagWins(t *testing.T) {
 	expectedFlags := []string{"-config", "-location", "-help", "-version", "-no-tui", "-html", "-json", "-plain", "-json-file", "-plain-file", "-depth"}
-	for _, flag := range expectedFlags {
-		if !strings.Contains(helpText, flag) {
-			t.Errorf("Help output missing flag: %s", flag)
-		}
+	for _, args := range [][]string{
+		{"-help"},
+		{"-help", "-version"},
+		{"-help", "-json", "-plain"},
+		{"-help", "foo"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			output, err := exec.Command(testBinaryPath, args...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("want exit status 0, got %v\n%s", err, output)
+			}
+			for _, flag := range expectedFlags {
+				if !strings.Contains(string(output), flag) {
+					t.Errorf("help output missing flag: %s", flag)
+				}
+			}
+		})
 	}
 }
 

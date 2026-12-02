@@ -55,10 +55,6 @@ func main() {
 		stopProfile := startCPUProfile(opts.cpuProfile)
 		defer stopProfile()
 	}
-	if opts.help {
-		flag.Usage()
-		return
-	}
 
 	cfg, plan := loadConfig(opts.config)
 	scanLog := &model.Logger{}
@@ -102,6 +98,10 @@ func parseFlags() options {
 	flag.StringVar(&o.memProfile, "memprofile", "", "write memory profile to file")
 	flag.Parse()
 
+	if o.help {
+		flag.Usage()
+		os.Exit(0)
+	}
 	// Parsing stops at the first positional argument, so it and every flag
 	// after it would be dropped silently; refuse it like an unknown flag.
 	if flag.NArg() > 0 {
