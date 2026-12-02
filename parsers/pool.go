@@ -3,6 +3,7 @@ package parsers
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"sync"
 
@@ -16,6 +17,7 @@ var errExceedsPool = errors.New("reservation exceeds the memory pool")
 // served first in, first out, so a large request is not starved.
 type MemoryPool struct {
 	capacity int64
+	lane     chan struct{} // one token: held by a reservation from its first byte until it grows
 	mu       sync.Mutex
 	used     int64
 	waiters  []*poolWaiter // FIFO; the head is served first
@@ -34,11 +36,16 @@ type Reservation struct {
 
 // NewMemoryPool returns a pool of capacity bytes.
 func NewMemoryPool(capacity int64) *MemoryPool {
-	return &MemoryPool{capacity: capacity}
+	return &MemoryPool{capacity: capacity, lane: make(chan struct{}, 1)}
 }
 
-// Capacity is the pool's size in bytes.
-func (p *MemoryPool) Capacity() int64 { return p.capacity }
+// Capacity is the pool's size in bytes; a nil pool has no bound.
+func (p *MemoryPool) Capacity() int64 {
+	if p == nil {
+		return math.MaxInt64
+	}
+	return p.capacity
+}
 
 // Used is the bytes reserved now; tests assert 0 at the end of a run.
 func (p *MemoryPool) Used() int64 {
@@ -65,21 +72,51 @@ func (p *MemoryPool) Reserve(ctx context.Context, n int64) (Reservation, error) 
 	w := &poolWaiter{n: n, ready: make(chan struct{})}
 	p.waiters = append(p.waiters, w)
 	p.mu.Unlock()
+	if err := p.wait(ctx, w); err != nil {
+		return Reservation{}, err
+	}
+	return Reservation{pool: p, n: n}, nil
+}
+
+// wait blocks until w, already queued, is granted; cancelled, it gives back
+// what it was granted or leaves the queue.
+func (p *MemoryPool) wait(ctx context.Context, w *poolWaiter) error {
 	pdf.RetireIdle() // an idle PDF worker holds memory the pool does not count
 	select {
 	case <-w.ready:
-		return Reservation{pool: p, n: n}, nil
+		return nil
 	case <-ctx.Done():
 		p.mu.Lock()
 		select {
 		case <-w.ready: // granted while cancelling: give it back
-			p.used -= n
+			p.used -= w.n
 		default:
 			p.waiters = slices.DeleteFunc(p.waiters, func(x *poolWaiter) bool { return x == w })
 		}
 		p.grantLocked() // freed bytes, or a new head
 		p.mu.Unlock()
-		return Reservation{}, ctx.Err()
+		return ctx.Err()
+	}
+}
+
+// enterLane takes the pool's one lane token, for a reservation that grows once
+// it knows its size; nothing else waits for memory while holding pool memory.
+func (p *MemoryPool) enterLane(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
+	select {
+	case p.lane <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// leaveLane gives the lane token back.
+func (p *MemoryPool) leaveLane() {
+	if p != nil {
+		<-p.lane
 	}
 }
 
@@ -104,6 +141,32 @@ func (r *Reservation) shrink(n int64) {
 	r.n = n
 	r.pool.grantLocked()
 	r.pool.mu.Unlock()
+}
+
+// grow adds n bytes, waiting at the head of the queue: errExceedsPool at once
+// when the total would pass the capacity. Only the lane holder grows.
+func (r *Reservation) grow(ctx context.Context, n int64) error {
+	p := r.pool
+	if p == nil || n <= 0 {
+		return nil
+	}
+	if n > p.capacity-r.n {
+		return errExceedsPool
+	}
+	w := &poolWaiter{n: n, ready: make(chan struct{})}
+	p.mu.Lock()
+	p.waiters = slices.Insert(p.waiters, 0, w)
+	p.grantLocked()
+	p.mu.Unlock()
+	select {
+	case <-w.ready:
+	default:
+		if err := p.wait(ctx, w); err != nil {
+			return err
+		}
+	}
+	r.n += n
+	return nil
 }
 
 // grantLocked serves waiters from the head while they fit.

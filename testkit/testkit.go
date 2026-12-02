@@ -52,26 +52,6 @@ func Zip(t testing.TB, members ...Member) []byte {
 	return buf.Bytes()
 }
 
-// DeclaredZip is a zip of one deflated entry whose index declares declared
-// bytes while it stores 8: the declared-size bomb the OOXML gate refuses
-// before parsing.
-func DeclaredZip(t testing.TB, name string, declared uint64) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.CreateRaw(&zip.FileHeader{Name: name, Method: zip.Deflate, UncompressedSize64: declared, CompressedSize64: 8})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write([]byte{0x07, 0xff, 0xff, 0xff, 0, 0, 0, 0}); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 // Tar is a tar of members, each a regular file.
 func Tar(t testing.TB, members ...Member) []byte {
 	t.Helper()

@@ -52,10 +52,6 @@ func (g *GeneralConfig) Limits() Limits {
 // SpoolBudget is the temporary space of the secrets scan: MaxMemory / SpoolDivisor.
 func (l Limits) SpoolBudget() int64 { return l.MaxMemory / SpoolDivisor }
 
-// ContainerBudget bounds one docx/xlsx: MaxMemory / ContainerDivisor. One whose parts declare
-// more than budget / OOXMLCopies is skipped; an archived one reserves it for its text.
-func (l Limits) ContainerBudget() int64 { return l.MaxMemory / ContainerDivisor }
-
 // PDFTextCap bounds the text extracted from one PDF, and each copy of it the
 // pool reserves: PDFPageText per allowed page.
 func (l Limits) PDFTextCap() int64 { return int64(l.MaxPDFPages) * PDFPageText }

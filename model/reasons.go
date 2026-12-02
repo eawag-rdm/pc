@@ -39,7 +39,6 @@ const (
 	ReasonSize    // Limit: maxFileSize
 	ReasonOverrun // Size: what the archive declared
 	ReasonNameless
-	ReasonOOXMLDeclared // Limit: the declared-size cap
 	ReasonOOXMLUnparsable
 	ReasonWorkbookIncomplete
 	ReasonDocumentIncomplete
@@ -103,7 +102,6 @@ var texts = [reasonEnd]struct{ reason, notDone string }{
 	ReasonSize:               {"larger than maxFileSize ({bytes})", ""},
 	ReasonOverrun:            {"the member holds more data than the archive says ({size})", ""},
 	ReasonNameless:           {"the member has no name", ""},
-	ReasonOOXMLDeclared:      {"the document needs more memory than maxMemory allows ({bytes}, a twelfth of maxMemory)", ""},
 	ReasonOOXMLUnparsable:    {"the document could not be read as docx/xlsx", ""},
 	ReasonWorkbookIncomplete: {"some parts of the workbook could not be read", "the rest was scanned"},
 	ReasonDocumentIncomplete: {"some parts of the document could not be read", "the rest was scanned"},

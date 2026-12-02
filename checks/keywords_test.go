@@ -344,24 +344,6 @@ func TestTopLevelGatesAtTheLimit(t *testing.T) {
 	}
 }
 
-func TestOOXMLGateEmitsSkipAck(t *testing.T) {
-	// A container whose zip index declares far more than the limits allow is
-	// rejected before parsing, with an acknowledgement.
-	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "bomb.xlsx"), testkit.DeclaredZip(t, "xl/worksheets/sheet1.xml", 1<<40))
-
-	cfg := newKeywordConfig(1<<30, 100<<20)
-	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "bomb.xlsx"})
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding && strings.Contains(m.Content, "needs more memory than maxMemory allows") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected declared-size gate ack, got %v", msgs)
-	}
-}
-
 func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
 	// Valid zip, not a valid xlsx: parse fails AFTER the container opened ->
 	// acknowledgement instead of the former silent warning.

@@ -25,7 +25,7 @@ func Kind(path string) string {
 // Limits bounds xlsx/docx extraction. Like pdf.Limits it fails closed:
 // non-positive limits mean nothing is extracted.
 type Limits struct {
-	MaxDeclared int64 // declared size of the parts (xlsx: every entry, docx: the parts read); ContainerBudget/OOXMLCopies in a scan
+	MaxDeclared int64 // declared size of the parts (xlsx: every entry, docx: the parts read); in a scan what the memory pool allows
 	MaxText     int64 // extracted text; that declared size in a scan
 }
 

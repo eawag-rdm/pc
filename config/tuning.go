@@ -14,10 +14,8 @@ const (
 	// SpoolDivisor sizes the secrets scan's temporary space: maxMemory / SpoolDivisor,
 	// taken off the pool while a secrets rule is enabled.
 	SpoolDivisor = 4
-	// ContainerDivisor sizes the budget of one docx/xlsx: maxMemory / ContainerDivisor.
-	ContainerDivisor = 4
-	// OOXMLCopies: a top-level docx/xlsx reserves this many × its declared size (library, text, lowercase)
-	// and is skipped over budget / OOXMLCopies; an archived one: max(declared + budget, TextMemberFactor × declared).
+	// OOXMLCopies: a docx/xlsx reserves this many × the declared size of its parts (library, text,
+	// lowercase), a member also its own size; it is skipped when that does not fit in the pool.
 	OOXMLCopies = 3
 	// TextMemberFactor is the reservation of a text member held whole, in
 	// multiples of its size: the bytes plus a lowercase copy of up to 3x.

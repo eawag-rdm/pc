@@ -31,7 +31,6 @@ func TestNoteTexts(t *testing.T) {
 		{ContentScan, Cause{Reason: ReasonSize, Limit: 10*1024 - 1}, "Content scan skipped: larger than maxFileSize (10 KiB)."},
 		{ContentScan, Cause{Reason: ReasonOverrun, Size: 1536}, "Content scan skipped: the member holds more data than the archive says (1.5 KiB)."},
 		{ContentScan, Cause{Reason: ReasonNameless}, "Content scan skipped: the member has no name."},
-		{ContentScan, Cause{Reason: ReasonOOXMLDeclared, Limit: (1 << 30) / 12}, "Content scan skipped: the document needs more memory than maxMemory allows (85 MiB, a twelfth of maxMemory)."},
 		{ContentScan, Cause{Reason: ReasonOOXMLUnparsable}, "Content scan skipped: the document could not be read as docx/xlsx."},
 		{ContentScan, Cause{Reason: ReasonWorkbookIncomplete}, "Content scan incomplete: some parts of the workbook could not be read; the rest was scanned."},
 		{SecretsScan, Cause{Reason: ReasonDocumentIncomplete}, "Secrets scan incomplete: some parts of the document could not be read; the rest was scanned."},

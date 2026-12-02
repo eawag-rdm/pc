@@ -106,13 +106,12 @@ Content scan and member-name checks skipped: the tar.gz archives of this package
 
 `maxMemory` bounds the file content pc holds in memory at once, for the whole run. With a secrets rule on, a quarter of `maxMemory` is kept for the secrets scan's copies; the rest is the memory for files. Before pc reads a file, it reserves what the read may need, and gives it back when the checks on it are done. When the memory is in use, the next file waits; the result does not change.
 
-A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a text member of an archive four times its size, a PDF its size plus 384 KiB per page of `maxPDFPages` plus its worker process, a top-level `.docx` or `.xlsx` three times the size its parts declare, and a `.docx` or `.xlsx` in an archive its size plus a quarter of `maxMemory` (at least four times its size). So the largest text member that can be read is a quarter of the memory for files. A `.docx` or `.xlsx` whose parts declare more than a twelfth of `maxMemory` (85 MiB at 1 GiB) is not read; for an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at that declared size.
+A top-level text file reserves 5 MiB (a file over 1 MiB is read in pieces), a text member of an archive four times its size, a PDF its size plus 384 KiB per page of `maxPDFPages` plus its worker process, and a `.docx` or `.xlsx` three times the unpacked size of its parts, plus its own size in an archive. So the largest text member that can be read is a quarter of the memory for files the memory for files. For an `.xlsx` every part counts, for a `.docx` the parts pc reads. Its text is capped at the unpacked size of those parts.
 
-A file that needs more than the memory for files is skipped. The first note is for 1 GiB with a secrets rule on, the second for a `.docx` at 1 GiB:
+A file that needs more than the memory for files is skipped, whatever its kind. The note at 1 GiB with a secrets rule on:
 
 ```text {title="skips"}
 Content scan skipped: needs more memory than maxMemory allows (768 MiB).
-Content scan skipped: the document needs more memory than maxMemory allows (85 MiB, a twelfth of maxMemory).
 ```
 
 pc does not start when one PDF of the largest allowed size and page count, with its worker process, could not fit in the memory for files. One PDF needs 6 × `maxPDFFileSize`, plus 55 MiB, plus 674 KiB per page of `maxPDFPages`. With the defaults (1 MiB, 10 pages) that is about 68 MiB: `maxMemory` must be at least that, or about 91 MiB with a secrets rule.

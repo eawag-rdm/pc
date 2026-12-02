@@ -3,11 +3,18 @@ package parsers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
+
+	"github.com/eawag-rdm/pc/testkit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMemoryPoolRefusesOversize(t *testing.T) {
@@ -95,4 +102,36 @@ func TestMemoryPoolCancelWhileWaiting(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTwoDocxWalksFinishInAPoolForOneDocx(t *testing.T) {
+	body := testkit.DOCXBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)
+	doc := testkit.Zip(t, testkit.Member{testkit.DOCXDocument, body})
+	need := int64(len(doc)) + 3*int64(len(body))
+	require.LessOrEqual(t, 2*int64(len(doc)), need)
+	var members []testkit.Member
+	for i := range 16 {
+		members = append(members, testkit.Member{fmt.Sprintf("d%d.docx", i), string(doc)})
+	}
+	pool := NewMemoryPool(need)
+	start, done := make(chan struct{}), make(chan int)
+	for range 2 {
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "a.zip"), members...)
+		go func() {
+			<-start
+			n := 0
+			WalkArchive(context.Background(), nil, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits, Pool: pool}, func(Member) bool { n++; return true })
+			done <- n
+		}()
+	}
+	close(start)
+	for range 2 {
+		select {
+		case n := <-done:
+			assert.Equal(t, len(members), n)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the walks are stuck")
+		}
+	}
+	assert.Zero(t, pool.Used())
 }

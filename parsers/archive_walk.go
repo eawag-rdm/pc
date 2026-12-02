@@ -266,6 +266,19 @@ func (w *walker) hold(name string, declared, n int64) bool {
 	return ok
 }
 
+// grow adds n bytes to the reservation of member name, as hold: past the
+// pool it is skipped (ReasonPool), cancelled the walk stops.
+func (w *walker) grow(name string, declared, n int64) bool {
+	err := w.held.grow(w.ctx, n)
+	switch {
+	case errors.Is(err, errExceedsPool):
+		w.addMemberSkip(model.Cause{Reason: model.ReasonPool, Limit: w.pool.Capacity()}, name, declared)
+	case err != nil:
+		w.stop = true
+	}
+	return err == nil
+}
+
 // release gives back the reservation of the member just read.
 func (w *walker) release() {
 	w.held.Release()
@@ -586,9 +599,21 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		w.recordReadSkip(name, declared, err)
 		return
 	}
-	// Its inner size is unknown until it is read: the container budget covers
-	// the extraction, 4x a misnamed text member held whole.
-	if !w.hold(name, declared, max(declared+w.lim.ContainerBudget(), config.TextMemberFactor*declared)) {
+	// Its parts are known only once it is read: it holds its size, then grows
+	// by three copies of its parts (a misnamed text member: to 4x its size).
+	if err := w.pool.enterLane(w.ctx); err != nil {
+		w.stop = true
+		return
+	}
+	inLane := true
+	leave := func() {
+		if inLane {
+			inLane = false
+			w.pool.leaveLane()
+		}
+	}
+	defer leave()
+	if !w.hold(name, declared, declared) {
 		return
 	}
 	data, err := readDeclaredMember(r, declared, nil)
@@ -598,14 +623,15 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
 
-	limits := office.Limits{MaxDeclared: w.lim.ContainerBudget() / config.OOXMLCopies}
+	limits := ooxmlLimits(w.pool, w.held.n)
 	var content [][]byte
 	var truncated, incomplete bool
 	zr, declaredPart, err := office.Open(bytes.NewReader(data), declared, kind, limits)
 	if err == nil {
-		if !w.unpack(uint64(declaredPart)) {
+		if !w.unpack(uint64(declaredPart)) || !w.grow(name, declared, config.OOXMLCopies*declaredPart) {
 			return
 		}
+		leave()
 		limits.MaxText = declaredPart
 		content, truncated, incomplete, err = office.Read(zr, limits, kind)
 	}
@@ -617,12 +643,16 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 			w.skipMember(model.ReasonBinary, name, declared, 0)
 			return
 		}
+		if !w.grow(name, declared, (config.TextMemberFactor-1)*w.held.n) {
+			return
+		}
+		leave()
 		w.emit(name, data, false)
 		return
 	}
 	if err != nil {
-		s := ooxmlSkip(err, limits)
-		if s.Reason != model.ReasonOOXMLDeclared {
+		s := ooxmlSkip(err, w.pool)
+		if s.Reason != model.ReasonPool {
 			w.warn("Cannot parse %s member '%s' -> %v", kind, name, err)
 		}
 		w.addMemberSkip(s, name, declared)

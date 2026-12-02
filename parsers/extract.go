@@ -20,9 +20,7 @@ import (
 // OOXML sees ctx only while waiting on the pool; cancelled, ok comes without text or skips.
 func ExtractText(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
 	if kind := office.Kind(file.Name); kind != "" {
-		// Library, text and its lowercase copy each take up to the declared size.
-		ol := office.Limits{MaxDeclared: limits.ContainerBudget() / config.OOXMLCopies}
-		if text, held, skips, ok := extractOOXMLFile(ctx, logger, file, ol, kind, pool); ok {
+		if text, held, skips, ok := extractOOXMLFile(ctx, logger, file, kind, pool); ok {
 			return text, held, skips, true
 		}
 	}
@@ -49,12 +47,18 @@ func ExtractsText(name string) bool {
 	return office.Kind(name) != "" || strings.EqualFold(filepath.Ext(name), ".pdf")
 }
 
+// ooxmlLimits lets an xlsx/docx declare parts whose three copies (library,
+// text, lowercase) fit in the pool beside the held bytes.
+func ooxmlLimits(pool *MemoryPool, held int64) office.Limits {
+	return office.Limits{MaxDeclared: (pool.Capacity() - held) / config.OOXMLCopies}
+}
+
 // ooxmlSkip is the skip an xlsx/docx read that failed with err gets, top-level
 // file and archive member alike.
-func ooxmlSkip(err error, limits office.Limits) model.Cause {
+func ooxmlSkip(err error, pool *MemoryPool) model.Cause {
 	switch {
 	case errors.Is(err, office.ErrDeclaredSize):
-		return model.Cause{Reason: model.ReasonOOXMLDeclared, Limit: limits.MaxDeclared}
+		return model.Cause{Reason: model.ReasonPool, Limit: pool.Capacity()}
 	case model.IsTransientRead(err):
 		return model.Cause{Reason: model.ReasonUnreadable, Transient: true}
 	}
@@ -105,10 +109,11 @@ func pdfTextSkip(n int, cut pdf.Cut, limits pdf.Limits) (s model.Cause, ok bool)
 
 // extractOOXMLFile reads a top-level xlsx/docx; ok = false: not a zip at all.
 // Once the index is read it reserves 3x the declared size of the parts it reads.
-func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File, limits office.Limits, kind string, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
+func extractOOXMLFile(ctx context.Context, logger *model.Logger, file model.File, kind string, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
+	limits := ooxmlLimits(pool, 0)
 	failed := func(err error) ([][]byte, Reservation, []model.Cause, bool) {
-		s := ooxmlSkip(err, limits)
-		if s.Reason != model.ReasonOOXMLDeclared {
+		s := ooxmlSkip(err, pool)
+		if s.Reason != model.ReasonPool {
 			logger.WarnFile(file, "Error reading %s file '%s': %v", kind, file.Path, err)
 		}
 		return nil, Reservation{}, []model.Cause{s}, true

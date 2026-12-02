@@ -1022,43 +1022,6 @@ func TestOOXMLMemberDuplicateDOCXPart(t *testing.T) {
 	}
 }
 
-func TestOOXMLMemberGateReject(t *testing.T) {
-	// Container member whose inner index declares 1 TB: gate ack, member
-	// skipped, iteration continues to the scannable member behind it.
-	var raw bytes.Buffer
-	zw := zip.NewWriter(&raw)
-	w, err := zw.CreateRaw(&zip.FileHeader{
-		Name:               "xl/worksheets/sheet1.xml",
-		Method:             zip.Deflate,
-		UncompressedSize64: 1 << 40,
-		CompressedSize64:   8,
-	})
-	assert.NoError(t, err)
-	_, err = w.Write([]byte{0x07, 0xff, 0xff, 0xff, 0, 0, 0, 0})
-	assert.NoError(t, err)
-	assert.NoError(t, zw.Close())
-
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{
-		{"bomb.xlsx", raw.String()},
-		{"safe.txt", "still scanned\n"},
-	}...)
-	nfi := newWalker(context.Background(), nil, archiveAt(path, "members.zip"),
-		WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
-	var names []string
-	for _, m := range nfi.drain(nil) {
-		name := m.Name
-		names = append(names, name)
-	}
-	assert.Equal(t, []string{"safe.txt"}, names)
-	foundGate := false
-	for _, m := range nfi.skips {
-		if m.Reason == model.ReasonOOXMLDeclared {
-			foundGate = true
-		}
-	}
-	assert.True(t, foundGate, "expected gate ack, got %+v", nfi.skips)
-}
-
 func TestOOXMLMemberMisnamedTextFallback(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), []testkit.Member{{"data.xlsx", "csv,misnamed,as,xlsx\nplain,text\n"}}...)
 	members, _ := walkAll(context.Background(), archiveAt(path, "members.zip"), testLimits(10*1024*1024), nil)

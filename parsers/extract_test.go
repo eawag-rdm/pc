@@ -159,16 +159,6 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		u.recordReadSkip("m.txt", 5, &fs.PathError{Op: "read", Path: "/data/a.tar", Err: syscall.EIO})
 		return ackRun{skips: u.skips}
 	},
-	"member-ooxml-declared": func(t *testing.T) ackRun {
-		var raw bytes.Buffer
-		zw := zip.NewWriter(&raw)
-		w, err := zw.CreateRaw(&zip.FileHeader{Name: "xl/worksheets/sheet1.xml", Method: zip.Deflate, UncompressedSize64: 1 << 40, CompressedSize64: 8})
-		require.NoError(t, err)
-		_, err = w.Write([]byte{0x07, 0xff, 0xff, 0xff, 0, 0, 0, 0})
-		require.NoError(t, err)
-		require.NoError(t, zw.Close())
-		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"bomb.xlsx", raw.String()}), "a.zip", smallLimits)
-	},
 	"member-ooxml-unparsable": func(t *testing.T) ackRun {
 		doc := testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`)}
 		return walkMember(t, "dup.docx", testkit.Zip(t, doc, doc), testMemberLimits)
@@ -235,7 +225,6 @@ var readerAckWants = map[string]model.Cause{
 	"archive-unreadable":               {Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: true},
 	"member-binary":                    {Reason: model.ReasonBinary, Level: model.CauseMember, Member: "raw/blob.bin", Size: 6},
 	"member-nameless":                  {Reason: model.ReasonNameless, Level: model.CauseMember, Size: 16},
-	"member-ooxml-declared":            {Reason: model.ReasonOOXMLDeclared, Level: model.CauseMember, Member: "bomb.xlsx", Size: 182, Limit: 10000},
 	"member-ooxml-incomplete-document": {Reason: model.ReasonDocumentIncomplete, Level: model.CauseMember, Member: "report.docx"},
 	"member-ooxml-incomplete-workbook": {Reason: model.ReasonWorkbookIncomplete, Level: model.CauseMember, Member: "bad.xlsx"},
 	"member-ooxml-truncated":           {Reason: model.ReasonTextTruncated, Level: model.CauseMember, Member: "big.xlsx", Limit: 31588},
@@ -286,8 +275,7 @@ func TestReadPDFTextCapPerPage(t *testing.T) {
 	assert.Contains(t, string(pages[2]), "secret on page three", "the pages after a cut one are read")
 }
 
-// poolLimits are testMemberLimits with a 4 KiB maxMemory (container budget
-// 1 KiB) and 10 PDF pages.
+// poolLimits are testMemberLimits with a 4 KiB maxMemory and 10 PDF pages.
 var poolLimits = func() config.Limits {
 	l := testMemberLimits
 	l.MaxMemory = 4096
@@ -301,14 +289,16 @@ var poolLimits = func() config.Limits {
 func TestWalkReservesPerMember(t *testing.T) {
 	text := strings.Repeat("plain text line\n", 40)
 	four := func(s int64) int64 { return 4 * s }
+	body := testkit.DOCXBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)
+	docx := func(s int64) int64 { return s + 3*int64(len(body)) }
 	for _, m := range []struct {
 		name, content string
 		need          func(s int64) int64
 		kept          func(s int64) int64
 	}{
 		{"a.txt", text, four, four},
-		{"doc.docx", string(testkit.Zip(t, testkit.Member{testkit.DOCXDocument, testkit.DOCXBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)})), func(s int64) int64 { return s + 1024 }, func(s int64) int64 { return s + 1024 }},
-		{"misnamed.xlsx", text, four, four}, // 4s over s + 1 KiB
+		{"doc.docx", string(testkit.Zip(t, testkit.Member{testkit.DOCXDocument, body})), docx, docx},
+		{"misnamed.xlsx", text, four, four},
 		{"doc.pdf", string(testkit.PDF("pdf text")), poolLimits.PDFNeed, func(int64) int64 { return 3 * int64(len("pdf text")) }},
 		{"misnamed.pdf", text, four, four},
 	} {
@@ -365,10 +355,17 @@ func TestExtractTextReserves(t *testing.T) {
 		held.Release()
 		assert.Zero(t, pool.Used(), c.name)
 	}
-	need := poolLimits.PDFNeed(int64(len(pdf)))
-	file := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.pdf"), pdf), Name: "a.pdf"}
-	_, _, skips, _ := ExtractText(t.Context(), nil, file, poolLimits, NewMemoryPool(need-1))
-	assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Limit: need - 1}}, skips, "a PDF reserves its whole need before it is read")
+	for name, c := range map[string]struct {
+		data []byte
+		need int64
+	}{"a.pdf": {pdf, poolLimits.PDFNeed(int64(len(pdf)))}, "a.docx": {testkit.Zip(t, testkit.Member{testkit.DOCXDocument, docx}), 3 * int64(len(docx))}} {
+		file := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), name), c.data), Name: name}
+		text, held, skips, _ := ExtractText(t.Context(), nil, file, poolLimits, NewMemoryPool(c.need))
+		held.Release()
+		assert.True(t, len(text) > 0 && len(skips) == 0, "%s fits a pool of its need: %+v", name, skips)
+		_, _, skips, _ = ExtractText(t.Context(), nil, file, poolLimits, NewMemoryPool(c.need-1))
+		assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Limit: c.need - 1}}, skips, "%s reserves its whole need before it is read", name)
+	}
 }
 
 func TestExtractTextPDFOverReaderInput(t *testing.T) {
