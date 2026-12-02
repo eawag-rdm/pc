@@ -322,6 +322,31 @@ func BenchmarkArchiveZip1000(b *testing.B) {
 	})
 }
 
+// BenchmarkArchiveZipBinary1000 runs the keyword content walk over one zip of 1000
+// binary members of 64 KiB that hardly compress: the cost of telling them binary.
+func BenchmarkArchiveZipBinary1000(b *testing.B) {
+	rng := rand.New(rand.NewSource(1))
+	members := make([]testkit.Member, 1000)
+	for i := range members {
+		data := make([]byte, 64<<10)
+		rng.Read(data)
+		data[0] = 0 // binary on the first byte, whatever the look-ahead
+		members[i] = testkit.Member{fmt.Sprintf("raw/blob_%04d.dat", i), string(data)}
+	}
+	files := []model.File{model.NewFile(testkit.WriteZip(b, filepath.Join(b.TempDir(), "blobs.zip"), members...), "blobs.zip", -1, "")}
+	plan := benchLimitsPlan(b, config.GeneralConfig{}, false, benchKeywordSpec())
+	res := benchRun(b, plan, files)
+	binary := 0
+	for _, m := range res.Messages {
+		if m.Kind == model.Skip && strings.HasSuffix(m.Content, "binary file.") {
+			binary++
+		}
+	}
+	if binary != len(members) {
+		b.Fatalf("%d binary notes, want %d - the members were not all read as binary", binary, len(members))
+	}
+}
+
 // benchCores sets GOMAXPROCS to 4 for one benchmark: the worker pools size from it.
 func benchCores(b *testing.B) {
 	prev := runtime.GOMAXPROCS(4)
