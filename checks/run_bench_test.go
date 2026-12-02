@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -319,4 +320,55 @@ func BenchmarkArchiveZip1000(b *testing.B) {
 			b.Fatalf("%d keyword findings, want %d - the benchmark measures the wrong thing", got, benchArchiveMembers/5)
 		}
 	})
+}
+
+// benchCores sets GOMAXPROCS to 4 for one benchmark: the worker pools size from it.
+func benchCores(b *testing.B) {
+	prev := runtime.GOMAXPROCS(4)
+	b.Cleanup(func() { runtime.GOMAXPROCS(prev) })
+}
+
+// BenchmarkRunPDFs200Pages runs the keyword check over 8 top-level PDFs of 200 pages each.
+func BenchmarkRunPDFs200Pages(b *testing.B) {
+	benchCores(b)
+	dir := b.TempDir()
+	pages := make([]string, 200)
+	for i := range pages {
+		pages[i] = strings.Repeat("benchmark page text with several words ", 20)
+	}
+	pages[199] = "the password is on the last page"
+	var files []model.File
+	for i := range 8 {
+		path := testkit.WriteFile(b, filepath.Join(dir, fmt.Sprintf("scan_%d.pdf", i)), testkit.PDF(pages...))
+		files = append(files, model.NewFile(path, "", -1, ""))
+	}
+	plan := benchLimitsPlan(b, config.GeneralConfig{MaxPDFPages: 200, MaxMemory: 1 << 30}, false, benchKeywordSpec())
+	res := benchRun(b, plan, files)
+	requireNoSkips(b, res.Messages)
+	if got := countFindings(res.Messages, "IsFreeOfKeywords"); got != len(files) {
+		b.Fatalf("%d keyword findings, want %d - the PDFs were not read", got, len(files))
+	}
+}
+
+// BenchmarkArchiveOfficeMembers runs the keyword check over 2 zips of 20 docx
+// members, each declaring about 1 MiB of text.
+func BenchmarkArchiveOfficeMembers(b *testing.B) {
+	benchCores(b)
+	dir := b.TempDir()
+	text := strings.Repeat("lorem ipsum dolor sit amet ", 1<<20/27)
+	var files []model.File
+	for z := range 2 {
+		var members []testkit.Member
+		for i := range 20 {
+			members = append(members, testkit.Member{fmt.Sprintf("docs/memo_%02d.docx", i), string(benchDOCX(text, "the password is hunter2"))})
+		}
+		path := testkit.WriteZip(b, filepath.Join(dir, fmt.Sprintf("memos_%d.zip", z)), members...)
+		files = append(files, model.NewFile(path, "", -1, ""))
+	}
+	plan := benchLimitsPlan(b, config.GeneralConfig{}, false, benchKeywordSpec())
+	res := benchRun(b, plan, files)
+	requireNoSkips(b, res.Messages)
+	if got := countFindings(res.Messages, "IsFreeOfKeywords"); got != 40 {
+		b.Fatalf("%d keyword findings, want 40 - the docx members were not read", got)
+	}
 }
