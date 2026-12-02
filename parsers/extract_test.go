@@ -206,7 +206,15 @@ var readerAckProducers = map[string]func(t *testing.T) ackRun{
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"two.pdf", string(testkit.PDF("one", "two"))}), "a.zip", limits)
 	},
 	"member-pdf-unparsable": func(t *testing.T) ackRun {
-		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"bad.pdf", "%PDF-1.4\nthis is not a pdf body\n"}), "a.zip", testMemberLimits)
+		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"bad.pdf", "%PDF-1.4\nthis is not a pdf body\n"})
+		var logger model.Logger
+		u := newWalker(context.Background(), &logger, archiveAt(path, "a.zip"), WalkRequest{Limits: testMemberLimits})
+		drainMembers(u)
+		diags := logger.Drain()
+		require.Len(t, diags, 1)
+		require.NotNil(t, diags[0].File)
+		assert.Equal(t, "a.zip > bad.pdf", diags[0].File.ArchiveName+" > "+diags[0].File.RelPath, "the diagnostic names the member")
+		return ackRun{skips: u.skips}
 	},
 	"member-pdf-no-text": func(t *testing.T) ackRun {
 		return walkAcks(testkit.WriteZip(t, filepath.Join(t.TempDir(), "fixture.zip"), testkit.Member{"scan.pdf", string(testkit.PDF("", ""))}), "a.zip", testMemberLimits)

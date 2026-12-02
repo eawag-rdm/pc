@@ -202,6 +202,11 @@ func (w *walker) warn(format string, args ...interface{}) {
 	w.logger.WarnFile(w.archive, format, args...)
 }
 
+// warnMember reports a diagnostic about the archive's member name.
+func (w *walker) warnMember(name string, size int64, format string, args ...interface{}) {
+	w.logger.WarnFile(model.NewMember(w.archive, name, size), format, args...)
+}
+
 // openFailed reports and records an archive that could not be opened.
 func (w *walker) openFailed(what string, err error) {
 	w.warn("Error (archive content checks) %s '%s' -> %v", what, w.archive.Name, err)
@@ -525,7 +530,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 		}
 		rc, err := f.Open()
 		if err != nil {
-			w.warn("Cannot open archive member '%s' -> %v", name, err)
+			w.warnMember(name, int64(size), "Cannot open archive member '%s' -> %v", name, err)
 			w.recordReadSkip(name, int64(size), err)
 			continue
 		}
@@ -662,7 +667,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	if err != nil {
 		s := ooxmlSkip(err, w.pool)
 		if s.Reason != model.ReasonPool {
-			w.warn("Cannot parse %s member '%s' -> %v", kind, name, err)
+			w.warnMember(name, declared, "Cannot parse %s member '%s' -> %v", kind, name, err)
 		}
 		w.addMemberSkip(s, name, declared)
 		return
@@ -836,7 +841,7 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 			w.skipMember(model.ReasonBinary, name, declared, 0) // content-routed non-PDF
 			return
 		}
-		w.warn("Cannot parse PDF member '%s' -> %v", name, err)
+		w.warnMember(name, declared, "Cannot parse PDF member '%s' -> %v", name, err)
 	}
 	w.addMemberSkip(s, name, declared)
 }

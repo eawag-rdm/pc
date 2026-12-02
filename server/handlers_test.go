@@ -1725,10 +1725,7 @@ func makeBrokenArchiveCKAN(t *testing.T) (*httptest.Server, *config.Config, stri
 	return server, cfg, storage
 }
 
-// TestHandler_Analyze_EngineDiagnosticReachesResponse pins the server wiring of diagnostics:
-// one the check engine produced must reach the operator log in raw text and the depositor's
-// response as a path-free acknowledgement. It asserts the engine's own text, which parsers' warning does not carry.
-func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
+func TestHandler_Analyze_DiagnosticLoggedSpecificNoteOnly(t *testing.T) {
 	ckan, pcConfig, storage := makeBrokenArchiveCKAN(t)
 	defer ckan.Close()
 
@@ -1752,8 +1749,8 @@ func TestHandler_Analyze_EngineDiagnosticReachesResponse(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	if !strings.Contains(body, unscannedReason) {
-		t.Errorf("no soft acknowledgement for the unreadable archive: %s", body)
+	if !strings.Contains(body, "the archive is corrupt or not a valid archive.") || strings.Contains(body, unscannedReason) {
+		t.Errorf("want the corrupt archive's specific note and no general one: %s", body)
 	}
 	if strings.Contains(body, storage) {
 		t.Errorf("FileStore path leaked into the response: %s", body)
@@ -1867,7 +1864,7 @@ func TestConvertScanDiagnostics(t *testing.T) {
 	)
 
 	h := testHandler(&config.Config{}, discardLogger())
-	soft := h.diagnosticSkips(context.Background(), "pkg-x", diags)
+	soft := h.diagnosticSkips(context.Background(), "pkg-x", diags, nil)
 
 	if len(soft) != 3 {
 		t.Fatalf("expected 3 deduplicated soft skips, got %d: %v", len(soft), soft)
@@ -1905,22 +1902,34 @@ func TestConvertScanDiagnostics(t *testing.T) {
 }
 
 // TestConvertScanDiagnostics_SameNameTwoFiles: two files of one display name are two files,
-// each acknowledged at its own source; two diagnostics about one file give one acknowledgement.
+// each acknowledged at its own source unless it has a note; two diagnostics about one file
+// give one acknowledgement.
 func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 	notesA := model.File{Path: "/store/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
 	notesB := model.File{Path: "/store/b/notes.txt", Name: "notes.txt", RelPath: "b/notes.txt", DisplayName: "notes.txt"}
 	archive := model.File{Path: "/store/data.zip", Name: "data.zip", RelPath: "data.zip", DisplayName: "data.zip"}
 	member := model.NewMember(archive, "data.zip", 1)
+	other := model.NewMember(archive, "other.txt", 1)
 	diag := func(f model.File, msg string) model.Diagnostic {
 		return model.Diagnostic{Level: model.DiagWarning, Message: msg, Subject: f.Label(), File: &f}
 	}
 	diags := []model.Diagnostic{
 		diag(notesA, "first"), diag(notesB, "second"), diag(notesA, "again"),
-		diag(archive, "archive"), diag(member, "member"),
+		diag(archive, "archive"), diag(member, "member"), diag(other, "other"),
 	}
 
-	h := testHandler(&config.Config{}, discardLogger())
-	soft := h.diagnosticSkips(context.Background(), "pkg-x", diags)
+	messages := []model.Message{
+		model.NewFinding(notesA, "a finding is no note"),
+		model.NewWarning(notesB, model.ContentScan, model.Cause{Reason: model.ReasonTextTruncated, Limit: 1}),
+		model.NewSkip(member, model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
+	}
+
+	var logBuf bytes.Buffer
+	h := testHandler(&config.Config{}, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	soft := h.diagnosticSkips(context.Background(), "pkg-x", diags, messages)
+	if !strings.Contains(logBuf.String(), `"message":"member","archive":"data.zip"`) {
+		t.Errorf("the member's log record must name its archive: %s", logBuf.String())
+	}
 
 	var got []string
 	for _, m := range soft {
@@ -1930,7 +1939,7 @@ func TestConvertScanDiagnostics_SameNameTwoFiles(t *testing.T) {
 		}
 		got = append(got, f.ArchiveName+"|"+f.RelPath)
 	}
-	want := []string{"|a/notes.txt", "|b/notes.txt", "|data.zip", "data.zip|data.zip"}
+	want := []string{"|a/notes.txt", "|data.zip", "data.zip|other.txt"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("acknowledgements = %q, want %q", got, want)
 	}

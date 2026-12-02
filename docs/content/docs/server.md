@@ -85,7 +85,7 @@ Three things differ from the output of `pc -json`:
 
 - `metadata` is filled with the findings of the [metadata checks](../checks/#metadata).
 - `warnings` and `errors` are always empty. The server writes such notices to its log, as `scan_diagnostic` records with the `request_id`.
-- A file the scan logged a notice about gets one skip without a check: "Some checks skipped: the file could not be fully checked (details in the server log)." The technical cause is in the log.
+- A file the scan logged a notice about gets one general skip, but only when the file has no note of its own: "Some checks skipped: the file could not be fully checked (details in the server log)." It names no check. For a file inside an archive, the skip is on that file, not on the archive. The technical cause is in the log.
 
 A package that exists but has no uploaded files, for example only links, is not an error. The response is `200` with a normal result.
 

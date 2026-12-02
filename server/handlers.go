@@ -391,7 +391,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 
 	// Server responses carry no internal paths and no raw diagnostics: convert
 	// them first.
-	soft := h.diagnosticSkips(ctx, packageID, res.Diagnostics)
+	soft := h.diagnosticSkips(ctx, packageID, res.Diagnostics, messages)
 	messages = append(messages, soft...)
 	// res.Transient covers the run's messages. The acknowledgements above are
 	// built with model.Skip, which never sets Transient today; the OR keeps
@@ -467,14 +467,26 @@ const (
 	probeResultFailed   = "failed"
 )
 
-// diagnosticSkips splits this analysis's diagnostics by audience.
-func (h *handler) diagnosticSkips(ctx context.Context, packageID string, diags []model.Diagnostic) []model.Message {
+// diagnosticSkips logs this analysis's diagnostics and gives each file they
+// name the general skip, unless messages already hold a note on that file.
+func (h *handler) diagnosticSkips(ctx context.Context, packageID string, diags []model.Diagnostic, messages []model.Message) []model.Message {
 	if len(diags) == 0 {
 		return nil
 	}
 	type fileID struct{ path, member, name string }
+	idOf := func(f model.File) fileID {
+		if f.ArchiveName != "" {
+			return fileID{path: f.Path, member: f.RelPath}
+		}
+		return fileID{path: f.Path}
+	}
 	var soft []model.Message
 	seen := make(map[fileID]struct{}, len(diags))
+	for _, m := range messages {
+		if f, ok := m.Source.(model.File); ok && m.Kind != model.Finding {
+			seen[idOf(f)] = struct{}{}
+		}
+	}
 	for _, d := range diags {
 		level := slog.LevelWarn
 		switch d.Level {
@@ -483,12 +495,16 @@ func (h *handler) diagnosticSkips(ctx context.Context, packageID string, diags [
 		case model.DiagInfo:
 			level = slog.LevelInfo
 		}
-		h.logger.LogAttrs(ctx, level, "scan_diagnostic",
+		attrs := []slog.Attr{
 			slog.String("request_id", requestIDFromContext(ctx)),
 			slog.String("package_id", packageID),
 			slog.String("subject", d.Subject),
 			slog.String("message", d.Message),
-		)
+		}
+		if d.File != nil && d.File.ArchiveName != "" {
+			attrs = append(attrs, slog.String("archive", d.File.ArchiveName))
+		}
+		h.logger.LogAttrs(ctx, level, "scan_diagnostic", attrs...)
 		if d.Subject == "" {
 			continue
 		}
@@ -496,10 +512,7 @@ func (h *handler) diagnosticSkips(ctx context.Context, packageID string, diags [
 		// path too, which keeps two such files apart in the report.
 		id, source := fileID{name: d.Subject}, model.File{Path: d.Subject, Name: d.Subject, RelPath: d.Subject}
 		if d.File != nil {
-			id, source = fileID{path: d.File.Path}, *d.File
-			if d.File.ArchiveName != "" {
-				id.member = d.File.RelPath
-			}
+			id, source = idOf(*d.File), *d.File
 		}
 		if _, dup := seen[id]; dup {
 			continue

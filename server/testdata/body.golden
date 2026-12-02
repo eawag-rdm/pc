@@ -106,10 +106,6 @@
       ],
       "skipped": [
         {
-          "type": "SkippedSomeChecks",
-          "reason": "Some checks skipped: the file could not be fully checked (details in the server log)."
-        },
-        {
           "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
           "reason": "Content scan skipped: the file could not be read."

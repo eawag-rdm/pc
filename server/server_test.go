@@ -710,7 +710,8 @@ func fixturePaths(f testkit.Fixture) []string {
 
 // TestServerBodyGolden pins the response body for the fixture, in its own
 // order, the timestamp masked. No path is absolute, errors and warnings are
-// empty, and each file a diagnostic named got one skip without a check.
+// empty, and each file a diagnostic named got one skip without a check unless
+// it has a note of its own.
 func TestServerBodyGolden(t *testing.T) {
 	handler, storage := contractHandler(t, false)
 	rr := analyzeWithToken(handler, "golden-pkg", "tok")
