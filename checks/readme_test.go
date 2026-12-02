@@ -186,6 +186,24 @@ func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
 	}
 }
 
+func TestReadMeContainsTOCReadmeOverPool(t *testing.T) {
+	readmePath := filepath.Join(t.TempDir(), "readme.md")
+	testkit.WriteFile(t, readmePath, []byte("file1.txt is described here"))
+	repository := model.Repository{Files: []model.File{
+		{Name: "readme.md", Path: readmePath},
+		{Name: "file1.txt"},
+	}}
+	cfg := readmeTestConfig()
+	cfg.General = &config.GeneralConfig{MaxMemory: 10}
+
+	result := runRepoRule(t, "ReadMeContainsTOC", cfg, repository)
+
+	want := "Table-of-contents check skipped: needs more memory than maxMemory allows (10 bytes)."
+	if len(result) != 1 || result[0].Kind == model.Finding || result[0].Content != want {
+		t.Fatalf("want one skip %q, got %+v", want, result)
+	}
+}
+
 // TestReadMeContainsTOCUnreadableReadme pins the unreadable-readme path: a
 // directory at the readme's path fails os.ReadFile for every user, root
 // included, where a mode-0 file would not.
