@@ -12,79 +12,87 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// Report is one run's result. Every slice in the model is nil when empty
-// (Summary.ByPriority, which lists every level, excepted); renderers write []
-// for nil.
+// Report is one run's result and, with json tags, the JSON document's layout
+// (docs/content/docs/output.md). Build makes every list non-nil, so the JSON
+// writes [] for an empty one; Finding.Rules alone stays nil without rules.
 type Report struct {
-	Timestamp  time.Time
-	Summary    Summary
-	Files      []Subject // top-level files by Path, each archive's members right after it
-	Repository Block
-	Metadata   []Entity    // first-seen order
-	Checks     []Count     // by check name
-	Rules      []RuleCount // by rule name
-	PDFFiles   []Ref       // in the order of Files
-	Errors     []Notice    // input order
-	Warnings   []Notice    // input order
+	Timestamp  time.Time   `json:"-"` // output/json writes it in UTC
+	Summary    Summary     `json:"summary"`
+	Files      []Subject   `json:"files"` // top-level files by Path, each archive's members right after it
+	Repository Block       `json:"repository"`
+	Metadata   []Entity    `json:"metadata"`  // first-seen order
+	Checks     []Count     `json:"checks"`    // by check name
+	Rules      []RuleCount `json:"rules"`     // by rule name
+	PDFFiles   []Ref       `json:"pdf_files"` // in the order of Files
+	Errors     []Notice    `json:"errors"`    // input order
+	Warnings   []Notice    `json:"warnings"`  // input order
 }
 
 // Subject is a file or an archive member. Archive is empty for a top-level
 // file; for a member it is the archive's path and Path is the path inside it.
 type Subject struct {
-	Name, Path, Archive string
-	Findings            []Finding // by Check, then in the order the check reported them
-	Skipped             []Skip    // by Check, then Reason
+	Name     string    `json:"name"`
+	Path     string    `json:"path"`
+	Archive  string    `json:"archive,omitempty"`
+	Findings []Finding `json:"findings"` // by Check, then in the order the check reported them
+	Skipped  []Skip    `json:"skipped"`  // by Check, then Reason
 }
 
 // Block is the repository's own findings and skips.
 type Block struct {
-	Findings []Finding
-	Skipped  []Skip
+	Findings []Finding `json:"findings"`
+	Skipped  []Skip    `json:"skipped"`
 }
 
 // Finding is one failed check.
 type Finding struct {
-	Check, Message string
-	Rules          []string
-	Priority       model.Priority
+	Check    string         `json:"check"`
+	Rules    []string       `json:"rules,omitempty"`
+	Priority model.Priority `json:"priority"`
+	Message  string         `json:"message"`
 }
 
 // Skip is a check that did not run (or not in full) on its subject.
 type Skip struct {
-	Check, Reason string
+	Check  string `json:"check"`
+	Reason string `json:"reason"`
 }
 
 // Entity is a metadata entity (a package or a resource) and its findings.
 type Entity struct {
-	Kind, Name string
-	Findings   []Finding
+	Kind     string    `json:"kind"`
+	Name     string    `json:"name"`
+	Findings []Finding `json:"findings"`
 }
 
 // Count is the number of findings of one check over files, members and the
 // repository.
 type Count struct {
-	Check    string
-	Findings int
+	Check    string `json:"check"`
+	Findings int    `json:"findings"`
 }
 
 // RuleCount is the number of findings that name a rule, with the rule's own
 // data from checks.RuleInfo.
 type RuleCount struct {
-	Rule, Check string
-	Findings    int
-	Priority    model.Priority
-	Message     string
+	Rule     string         `json:"rule"`
+	Check    string         `json:"check"`
+	Priority model.Priority `json:"priority"`
+	Findings int            `json:"findings"`
+	Message  string         `json:"message,omitempty"`
 }
 
 // PriorityCount is the number of findings of one priority.
 type PriorityCount struct {
-	Priority model.Priority
-	Findings int
+	Priority model.Priority `json:"priority"`
+	Findings int            `json:"findings"`
 }
 
 // Ref names a file the way Subject does, without findings.
 type Ref struct {
-	Name, Path, Archive string
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Archive string `json:"archive,omitempty"`
 }
 
 // Label is how every output names a file: its path, a member as
@@ -100,15 +108,23 @@ func Label(archive, path string) string {
 // it concerns the way Subject does; a diagnostic that knows only the file's
 // display name has just Name, a run-wide one none.
 type Notice struct {
-	Message, Timestamp  string
-	Name, Path, Archive string
+	Message   string `json:"message"`
+	Timestamp string `json:"timestamp"`
+	Name      string `json:"name,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Archive   string `json:"archive,omitempty"`
 }
 
 // Summary holds the counts every output shows.
 type Summary struct {
-	Files, FilesWithFindings, FileFindings, RepositoryFindings, MetadataFindings, FilesSkipped int
+	Files              int `json:"files"`
+	FilesWithFindings  int `json:"files_with_findings"`
+	FileFindings       int `json:"file_findings"`
+	RepositoryFindings int `json:"repository_findings"`
+	MetadataFindings   int `json:"metadata_findings"`
+	FilesSkipped       int `json:"files_skipped"`
 
-	ByPriority []PriorityCount
+	ByPriority []PriorityCount `json:"by_priority"`
 }
 
 // key identifies a subject while building: a top-level file by its absolute
@@ -180,7 +196,8 @@ type ruleSet struct {
 // run saw; rules the rules' own data by rule name (checks.Plan.RuleInfo; nil:
 // none). Build only reads rules. now is the report's timestamp.
 func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]checks.RuleInfo, now time.Time) *Report {
-	r := &Report{Timestamp: now}
+	r := &Report{Timestamp: now, Repository: Block{Findings: []Finding{}, Skipped: []Skip{}},
+		Metadata: []Entity{}, Checks: []Count{}, Rules: []RuleCount{}, Errors: []Notice{}, Warnings: []Notice{}}
 	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files)), info: rules}
 	var entities map[*checks.MetaEntity]int
@@ -250,9 +267,7 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 	// path, which a member shares with its archive. A directory is no file.
 	withFindings := make(map[string]bool, len(files))
 	withSkips := make(map[string]bool)
-	if len(order) > 0 {
-		r.Files = make([]Subject, 0, len(order))
-	}
+	r.Files = make([]Subject, 0, len(order))
 	for _, j := range order {
 		e := &b.entries[j]
 		sortSubject(e.Findings, e.Skipped)
@@ -378,7 +393,7 @@ func (b *builder) subject(f model.File) *entry {
 	if i, ok := b.index[k]; ok {
 		return &b.entries[i]
 	}
-	var e entry
+	e := entry{Subject: Subject{Findings: []Finding{}, Skipped: []Skip{}}}
 	e.place, e.Name, e.Path, e.Archive = b.locate(f)
 	e.dir = f.IsDir
 	b.index[k] = len(b.entries)
@@ -433,9 +448,6 @@ func (b *builder) archive(m model.File) *archive {
 
 // refs names pdfs as Build names subjects, in the same order.
 func (b *builder) refs(pdfs []model.File) []Ref {
-	if len(pdfs) == 0 {
-		return nil
-	}
 	type ref struct {
 		place
 		Ref

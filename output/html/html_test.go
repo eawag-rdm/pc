@@ -478,7 +478,7 @@ func fixtureReport() *report.Report {
 }
 
 func TestGenerateReport_EmptyData(t *testing.T) {
-	htmlContent := generate(t, &report.Report{})
+	htmlContent := generate(t, report.Build(nil, nil, nil, nil, nil, time.Time{}))
 
 	if !strings.Contains(htmlContent, "Package Checker Scanner Report") {
 		t.Error("Generated HTML with empty data is missing title")

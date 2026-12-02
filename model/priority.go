@@ -60,6 +60,9 @@ func (p Priority) String() string {
 	return ""
 }
 
+// MarshalText writes the level as its name: the JSON's priority.
+func (p Priority) MarshalText() ([]byte, error) { return []byte(p.String()), nil }
+
 // Label is how the outputs show the level, e.g. "Must fix"; "" for none.
 func (p Priority) Label() string {
 	if int(p) < len(levels) {

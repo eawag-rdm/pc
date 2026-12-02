@@ -178,15 +178,6 @@ func TestBuildSkipOrder(t *testing.T) {
 	}
 }
 
-// TestBuildEmpty: every slice of an empty report is nil, but the count of
-// each priority, which is zero.
-func TestBuildEmpty(t *testing.T) {
-	want := &Report{Timestamp: now, Summary: Summary{ByPriority: []PriorityCount{{model.PriorityMust, 0}, {model.PriorityShould, 0}, {model.PriorityRecommended, 0}}}}
-	if r := Build(nil, nil, nil, nil, nil, now); !reflect.DeepEqual(r, want) {
-		t.Errorf("empty report = %+v", r)
-	}
-}
-
 // TestBuildRepositoryFile: a file named repository and the repository stay
 // apart; an empty TestName is "Unknown" as in the old JSON.
 func TestBuildRepositoryFile(t *testing.T) {
@@ -267,8 +258,8 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 	diags := []model.Diagnostic{{Level: model.DiagWarning, Message: "m", File: &member}}
 	r := Build([]model.Message{hit(res, "C", "x"), hit(member, "C", "x")}, diags, []model.File{res}, []model.File{member}, nil, now)
 	want := []Subject{
-		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}},
-		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}},
+		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Skip{}},
+		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Skip{}},
 	}
 	if !reflect.DeepEqual(r.Files, want) {
 		t.Errorf("files = %+v, want %+v", r.Files, want)
@@ -337,10 +328,10 @@ func TestBuildPriority(t *testing.T) {
 		t.Errorf("by priority = %+v, want %+v", r.Summary.ByPriority, wantByPriority)
 	}
 	wantRules := []RuleCount{
-		{"gone", "E", 1, model.DefaultPriority, ""},
-		{"loose", "A", 3, model.PriorityShould, ""},
-		{"nice", "C", 1, model.PriorityRecommended, ""},
-		{"strict", "A", 2, model.PriorityMust, ""},
+		{"gone", "E", model.DefaultPriority, 1, ""},
+		{"loose", "A", model.PriorityShould, 3, ""},
+		{"nice", "C", model.PriorityRecommended, 1, ""},
+		{"strict", "A", model.PriorityMust, 2, ""},
 	}
 	if !slices.Equal(r.Rules, wantRules) {
 		t.Errorf("rules = %+v, want %+v", r.Rules, wantRules)
