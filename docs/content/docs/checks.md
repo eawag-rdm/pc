@@ -234,7 +234,15 @@ On the command line, `betterleaks` must be installed. The Docker image of the se
 
 ### How it works
 
-pc writes what the scanner should read into a temporary folder: the members of archives, and the text of `.pdf`, `.xlsx` and `.docx` files. All other files are given to the scanner as they are. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
+pc writes what the scanner should read into a temporary folder: the text members of archives, and the text of `.pdf`, `.xlsx` and `.docx` files. All other files outside archives are given to the scanner as they are, binary files included. A binary member of an archive never reaches the scanner. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
+
+The scanner itself leaves out some of the files it gets, and pc does not note this:
+
+- Files named like images or programs, for example `.png`, `.jpg`, `.gif`, `.svg`, `.exe`, `.dll` and `.bin`, and files named `.doc`, `.xls` or `.pdf`. This holds even when the file is plain text. The extracted text of a real PDF, `.docx` or `.xlsx` file gets a `.txt` name, so it is scanned.
+- Files outside archives that are in folders such as `node_modules/` or `env/lib/`.
+- Files whose first bytes show a known data format, such as an SQLite database.
+
+Other binary files, for example data with NUL bytes, are scanned like text.
 
 When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a file cannot be read completely, each of the two checks reports its own skip.
 

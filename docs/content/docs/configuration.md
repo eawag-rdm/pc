@@ -124,7 +124,7 @@ pc also sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless the envi
 
 pc fixes the number of cores when it starts. If a container's CPU quota changes later, pc does not follow it.
 
-The secrets scanner is a separate process. It may use `maxProcs` cores from its rule, but never more than the `maxCores` you configured. While it runs, a machine can briefly use up to twice `maxCores`. The same holds for the PDF worker processes.
+The secrets scanner is a separate process. It may use `maxProcs` cores from its rule, but never more than the `maxCores` you configured. PDF text is read in separate worker processes too: at most `min(4, maxCores)`, with one core each. Together, pc, its PDF workers and the scanner use about `maxCores` cores. For short moments, they can use up to twice `maxCores`.
 
 ## Collectors
 
