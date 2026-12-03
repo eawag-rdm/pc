@@ -54,10 +54,6 @@ func newSummaryGenerator(data *report.Report, location, introText string, maxIss
 
 // generate creates the plain-text summary grouped by check type
 func (sg *summaryGenerator) generate() string {
-	if sg.data == nil {
-		return "No scan data available."
-	}
-
 	var sb strings.Builder
 
 	// Introductory text (only if configured)
