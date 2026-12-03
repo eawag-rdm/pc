@@ -13,10 +13,10 @@ import (
 )
 
 // overviewReport has a file, an archive with a finding of its own and two
-// members, an archive only a member of which has a finding, a file and the
-// repository.
+// members, an archive only a member of which has a finding, a file, another
+// such archive and the repository.
 func overviewReport() *report.Report {
-	b, c := localFile("b.zip"), localFile("c.zip")
+	b, c, e := localFile("b.zip"), localFile("c.zip"), localFile("e.zip")
 	msgs := []model.Message{
 		found(localFile("a.txt"), "IsValidName", "bad a"),
 		found(b, "IsValidName", "bad b", "names"),
@@ -25,48 +25,80 @@ func overviewReport() *report.Report {
 		skipped(memberOf(b, "in/two.pdf"), "IsFreeOfKeywords", "no text"),
 		found(memberOf(c, "x.txt"), "IsValidName", "bad x"),
 		found(localFile("d.txt"), "IsValidName", "bad d"),
+		found(memberOf(e, "y.txt"), "IsValidName", "bad y"),
 		found(model.Repository{}, "HasReadme", "no readme"),
 	}
-	files := []model.File{localFile("a.txt"), b, c, localFile("d.txt"), localFile("clean.txt")}
+	files := []model.File{localFile("a.txt"), b, c, localFile("d.txt"), e, localFile("clean.txt")}
 	return report.Build(msgs, nil, files, nil, map[string]model.RuleInfo{
 		"names": {Priority: model.PriorityRecommended},
 		"words": {Priority: model.PriorityMust},
 	}, testTime)
 }
 
-func TestFilesListUnfoldsTheArchiveUnderTheCursor(t *testing.T) {
+func TestSpaceFoldsArchives(t *testing.T) {
 	app := newTestApp(overviewReport())
 	const (
-		folded = "a.txt: 1\n▸ b.zip: 3\n▸ c.zip: 1\nd.txt: 1\nRepository: 1"
-		openB  = "a.txt: 1\n▾ b.zip: 3\n  └ in/one.txt: 2\n  └ in/two.pdf: skip\n▸ c.zip: 1\nd.txt: 1\nRepository: 1"
-		openC  = "a.txt: 1\n▸ b.zip: 3\n▾ c.zip: 1\n  └ x.txt: 1\nd.txt: 1\nRepository: 1"
+		a, d, r  = "a.txt: 1\n", "d.txt: 1\n", "Repository: 1"
+		b, bOpen = "▸ b.zip: 3\n", "▾ b.zip: 3\n  └ in/one.txt: 2\n  └ in/two.pdf: skip\n"
+		c, cOpen = "▸ c.zip: 1\n", "▾ c.zip: 1\n  └ x.txt: 1\n"
+		e, eOpen = "▸ e.zip: 1\n", "▾ e.zip: 1\n  └ y.txt: 1\n"
+		folded   = a + b + c + d + e + r
+		all      = a + bOpen + cOpen + d + eOpen + r
 	)
 	steps := []struct {
 		key     tcell.Key
+		r       rune
 		row     int
 		list    string
 		details string // the heading of the details
 	}{
-		{tcell.KeyDown, 1, openB, "b.zip"},
-		{tcell.KeyDown, 2, openB, "b.zip > in/one.txt"},
-		{tcell.KeyDown, 3, openB, "b.zip > in/two.pdf"},
-		{tcell.KeyDown, 2, openC, "c.zip"}, // b folds above the cursor
-		{tcell.KeyDown, 3, openC, "c.zip > x.txt"},
-		{tcell.KeyDown, 3, folded, "d.txt"},
-		{tcell.KeyDown, 4, folded, "Repository"},
-		{tcell.KeyDown, 4, folded, "Repository"}, // the end
-		{tcell.KeyUp, 3, folded, "d.txt"},
-		{tcell.KeyUp, 2, openC, "c.zip"}, // from below: the archive, not its last member
-		{tcell.KeyUp, 1, openB, "b.zip"},
-		{tcell.KeyUp, 0, folded, "a.txt"},
-		{tcell.KeyEnd, 4, folded, "Repository"},
-		{tcell.KeyHome, 0, folded, "a.txt"},
-	}
-	if got := strings.Join(listRows(app), "\n"); got != folded {
-		t.Fatalf("list of a new report:\n%s\nwant:\n%s", got, folded)
+		{tcell.KeyHome, 0, 0, folded, "a.txt"},
+		{tcell.KeyRune, ' ', 0, folded, "a.txt"},
+		{tcell.KeyDown, 0, 1, folded, "b.zip"},
+		{tcell.KeyDown, 0, 2, folded, "c.zip"},
+		{tcell.KeyRune, ' ', 2, a + b + cOpen + d + e + r, "c.zip"},
+		{tcell.KeyUp, 0, 1, a + b + cOpen + d + e + r, "b.zip"},
+		{tcell.KeyRune, ' ', 1, a + bOpen + cOpen + d + e + r, "b.zip"},
+		{tcell.KeyEnd, 0, 8, a + bOpen + cOpen + d + e + r, "Repository"},
+		{tcell.KeyRune, ' ', 8, a + bOpen + cOpen + d + e + r, "Repository"},
+		{tcell.KeyUp, 0, 7, a + bOpen + cOpen + d + e + r, "e.zip"},
+		{tcell.KeyRune, ' ', 7, all, "e.zip"},
+		{tcell.KeyTab, 0, 7, all, "e.zip"},
+		{tcell.KeyRune, ' ', 7, all, "e.zip"}, // in the details
+		{tcell.KeyTab, 0, 7, all, "e.zip"},
+		{tcell.KeyDown, 0, 8, all, "e.zip > y.txt"},
+		{tcell.KeyDown, 0, 9, all, "Repository"},
+		{tcell.KeyUp, 0, 8, all, "e.zip > y.txt"},
+		{tcell.KeyUp, 0, 7, all, "e.zip"},
+		{tcell.KeyUp, 0, 6, all, "d.txt"},
+		{tcell.KeyUp, 0, 5, all, "c.zip > x.txt"},
+		{tcell.KeyUp, 0, 4, all, "c.zip"},
+		{tcell.KeyUp, 0, 3, all, "b.zip > in/two.pdf"},
+		{tcell.KeyRune, 'c', 0, "", ""}, // the Checks tab: Space on its second row
+		{tcell.KeyDown, 0, 0, "", ""},
+		{tcell.KeyRune, ' ', 0, "", ""},
+		{tcell.KeyRune, 'f', 3, all, "b.zip > in/two.pdf"},
+		{tcell.KeyRune, ' ', 1, a + b + cOpen + d + eOpen + r, "b.zip"},
+		{tcell.KeyDown, 0, 2, a + b + cOpen + d + eOpen + r, "c.zip"},
+		{tcell.KeyRune, ' ', 2, a + b + c + d + eOpen + r, "c.zip"},
 	}
 	for i, step := range steps {
-		press(app, step.key, 0)
+		press(app, step.key, step.r)
+		want := "" // the Space hint, none on a row where Space does nothing
+		if app.tab == tabFiles && !app.inDetails {
+			switch label := strings.Split(step.list, "\n")[step.row]; {
+			case strings.HasPrefix(label, "▸"):
+				want = "Space unfold"
+			case strings.HasPrefix(label, "▾"), strings.HasPrefix(label, "  └"):
+				want = "Space fold"
+			}
+		}
+		if hints := app.keys.GetText(true); want == "" && strings.Contains(hints, "Space") || !strings.Contains(hints, want) {
+			t.Fatalf("step %d: the key hints %q, want %q", i, hints, want)
+		}
+		if app.tab != tabFiles {
+			continue
+		}
 		list := strings.Join(listRows(app), "\n")
 		heading, _, _ := strings.Cut(app.details.GetText(true), "\n")
 		if app.sel[tabFiles] != step.row || list != step.list || heading != step.details {
@@ -77,20 +109,26 @@ func TestFilesListUnfoldsTheArchiveUnderTheCursor(t *testing.T) {
 			t.Fatalf("step %d: the table's cursor is on row %d, want %d", i, row, step.row)
 		}
 	}
-	if bar := app.tabBar.GetText(true); !strings.HasPrefix(bar, "Files 7 ") {
+	if bar := app.tabBar.GetText(true); !strings.HasPrefix(bar, "Files 8 ") {
 		t.Errorf("the tab bar does not count the files and members with findings and the repository: %q", bar)
+	}
+	press(app, tcell.KeyRune, ' ')
+	app.showReport(overviewReport())
+	if got := strings.Join(listRows(app), "\n"); got != folded {
+		t.Errorf("list of a new report:\n%s\nwant:\n%s", got, folded)
 	}
 }
 
 func TestListCounts(t *testing.T) {
 	app := newTestApp(overviewReport())
-	for range 2 { // folded, then under the cursor
+	press(app, tcell.KeyDown, 0)
+	for range 2 { // folded, then unfolded
 		if cell := (rows{a: app}).GetCell(1, 1); cell.Text != "3" || cellColor(cell) != tcell.ColorRed {
 			t.Errorf("the archive's count cell %q in %v, want 3 in red", cell.Text, cellColor(cell))
 		}
-		press(app, tcell.KeyDown, 0)
+		press(app, tcell.KeyRune, ' ')
 	}
-	app.list.Select(4, 0) // c.zip, under the unfolded b.zip
+	app.list.Select(2, 0) // c.zip
 	want := "c.zip\n\nFindings (0)\n\nMembers with findings or notes (1)\n\n1. x.txt  1 finding\n"
 	if got := app.details.GetText(true); got != want {
 		t.Errorf("an archive with no finding of its own:\n%s\nwant:\n%s", got, want)
@@ -99,7 +137,9 @@ func TestListCounts(t *testing.T) {
 	// An archive whose member was only scanned in part says so too.
 	zip := localFile("p.zip")
 	part := model.Message{Kind: model.Warning, Content: "cut", Source: memberOf(zip, "x.pdf"), Check: "IsFreeOfKeywords"}
-	if got, want := strings.Join(listRows(newTestApp(buildReport([]model.Message{part}, zip))), "\n"), "▾ p.zip: part\n  └ x.pdf: part"; got != want {
+	partApp := newTestApp(buildReport([]model.Message{part}, zip))
+	press(partApp, tcell.KeyRune, ' ')
+	if got, want := strings.Join(listRows(partApp), "\n"), "▾ p.zip: part\n  └ x.pdf: part"; got != want {
 		t.Errorf("list:\n%s\nwant:\n%s", got, want)
 	}
 
@@ -117,6 +157,11 @@ func TestArchiveDetailsListTheFirstMembers(t *testing.T) {
 		msgs[i] = found(memberOf(zip, fmt.Sprintf("m%03d.txt", i)), "IsValidName", "bad name")
 	}
 	app := newTestApp(buildReport(msgs, zip))
+	draw(t, app, 80, 24) // the folded list fits: the table follows its end
+	press(app, tcell.KeyRune, ' ')
+	if lines := draw(t, app, 80, 24); lineWith(lines, "▾ big.zip") == "" {
+		t.Errorf("the unfolded archive's row is off screen:\n%s", strings.Join(lines, "\n"))
+	}
 	if got, want := (rows{a: app}).GetRowCount(), n+1; got != want {
 		t.Fatalf("the unfolded archive has %d rows, want %d", got, want)
 	}
@@ -127,6 +172,12 @@ func TestArchiveDetailsListTheFirstMembers(t *testing.T) {
 	press(app, tcell.KeyRune, 'a')
 	if got := app.details.GetText(true); strings.Contains(got, left) || !strings.Contains(got, "250. m249.txt  1 finding\n") {
 		t.Errorf("A does not list every member:\n%s", got[max(0, len(got)-200):])
+	}
+	press(app, tcell.KeyEnd, 0)
+	draw(t, app, 80, 24)
+	press(app, tcell.KeyRune, ' ')
+	if lines := draw(t, app, 80, 24); lineWith(lines, "▸ big.zip") == "" {
+		t.Errorf("the archive folded from its last member is off screen:\n%s", strings.Join(lines, "\n"))
 	}
 }
 
@@ -151,6 +202,7 @@ func TestFilesListAtEverySize(t *testing.T) {
 	}
 	msgs = append(msgs, skipped(localFile("b.pdf"), "IsFreeOfKeywords", "no text"))
 	app := newTestApp(buildReport(msgs))
+	press(app, tcell.KeyRune, ' ')
 
 	for _, size := range []struct {
 		w, h   int
@@ -185,43 +237,6 @@ func TestRepositoryCountHasRoom(t *testing.T) {
 		if !endsInCount(listRow(lines, label), count) {
 			t.Errorf("the row %q does not end in %q:\n%s", label, count, strings.Join(lines, "\n"))
 		}
-	}
-}
-
-func TestFoldingKeepsTheCursorInPlace(t *testing.T) {
-	const before, members, after = 30, 100, 30
-	zip := localFile("m.zip")
-	var msgs []model.Message
-	for i := range before {
-		msgs = append(msgs, found(localFile(fmt.Sprintf("a%02d.txt", i)), "IsValidName", "bad name"))
-	}
-	for i := range members {
-		msgs = append(msgs, found(memberOf(zip, fmt.Sprintf("m%03d.txt", i)), "IsValidName", "bad name"))
-	}
-	for i := range after {
-		msgs = append(msgs, found(localFile(fmt.Sprintf("z%02d.txt", i)), "IsValidName", "bad name"))
-	}
-	app := newTestApp(buildReport(msgs, zip))
-
-	// place is the cursor's row on screen, from the list's first.
-	place := func() int {
-		draw(t, app, 80, 24)
-		offset, _ := app.list.GetOffset()
-		return app.sel[tabFiles] - offset
-	}
-	for range before + members {
-		press(app, tcell.KeyDown, 0)
-		place() // the list scrolls when it is drawn
-	}
-	_, _, _, height := app.list.GetInnerRect()
-	if got := place(); app.sel[tabFiles] != before+members || got != height-1 {
-		t.Fatalf("on the last member: row %d at place %d of %d", app.sel[tabFiles], got, height)
-	}
-	press(app, tcell.KeyDown, 0)
-	got := place()
-	if heading, _, _ := strings.Cut(app.details.GetText(true), "\n"); heading != "z00.txt" || app.sel[tabFiles] != before+1 || got != height-1 {
-		t.Errorf("after the archive: %q in row %d at place %d, want z00.txt in row %d at place %d",
-			heading, app.sel[tabFiles], got, before+1, height-1)
 	}
 }
 

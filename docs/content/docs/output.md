@@ -183,7 +183,7 @@ The blocks, from top to bottom:
 
 [![Recording of the pc terminal view on the demo package: a scan runs; the Files list shows each file with its number of findings; the cursor moves onto an archive and its members unfold; then the details, the checks and rules views and the summary.](../../img/tui.gif)](../../img/tui.gif)
 
-The recording above is the demo package; the screen below is the same result as text.
+The recording above is the demo package; the screen below is the same result as text, with `raw.zip` unfolded.
 
 ```text
 ┌ pc: demo-package ────────────────────────────────────────────────────────────┐
@@ -209,7 +209,7 @@ Warnings 0  Errors 0
 ║                              ║│                                              │
 ╚══════════════════════════════╝└──────────────────────────────────────────────┘
 Scan complete: 9 files
-Tab pane  Enter details  ←→ view  ↑↓ move  F files  C checks  X summary  Q quit
+Tab pane  Enter details  Space fold  ←→ view  ↑↓ move  X summary  Q quit
 ```
 
 The view is laid out like the [HTML report](#html-report):
@@ -217,7 +217,7 @@ The view is laid out like the [HTML report](#html-report):
 - **The box at the top** counts the findings per priority and shows the same counts as the report's tiles.
 - **The tab bar** names the views, each with its number of entries: Files, Checks, Rules, Metadata, Skipped, Scanned in part, PDFs, Warnings and Errors.
 - **Files** is the overview and the first view. It lists every file with a finding, a skip or a part scan, then the repository. The number at the right is the file's number of findings, in the colour of the most urgent one; `skip` marks a file that was only skipped, `part` one that was only scanned in part. A list of 40 columns or more writes `2 findings`, `skipped` and `in part`. The details show the file's findings with their priority, then its skips and part scans.
-- **Archives** in the Files list are one row, marked `▸`. The number counts the findings of the archive and of its members. Move the cursor onto the archive: its members with a finding, a skip or a part scan unfold under it (`▾`), each with its own number. `↓` goes on into the members. The archive folds again when the cursor leaves it and its members. The details of the archive list its own findings, skips and part scans, then the members. Two CKAN resources of the same name that are both archives can share one row, with the members of both.
+- **Archives** in the Files list are one row, marked `▸`. The number counts the findings of the archive and of its members. Press `Space` on the archive: its members with a finding, a skip or a part scan unfold under it (`▾`), each with its own number. `Space` again, on the archive or on one of its members, folds it. Several archives can be unfolded at once. The view starts with all archives folded. The details of the archive list its own findings, skips and part scans, then the members. Two CKAN resources of the same name that are both archives can share one row, with the members of both.
 - **Checks** lists the checks; the details show a check's findings over all files.
 - **The other views** have no list. Their text takes the full width.
 
@@ -227,6 +227,7 @@ The details list the first 200 entries of a long view and say how many are left 
 |---|---|
 | `←` `→` | Change the view. |
 | `↑` `↓` | Move in the list, or scroll the details. |
+| `Space` | Unfold or fold the selected archive in the list of files. |
 | `Tab` | Switch between the list and the details. |
 | `Enter`, `D` | Go to the details of the selected entry. |
 | `F`, `S` | Go to the list of files. |

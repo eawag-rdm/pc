@@ -72,6 +72,7 @@ func benchmarkReport(b *testing.B, r *report.Report) {
 	for b.Loop() {
 		a := NewScanningApp()
 		a.showReport(r)
+		press(a, tcell.KeyRune, ' ') // unfolds the first row's archive
 		a.resize(160, 48)
 		a.root.SetRect(0, 0, 160, 48)
 		a.root.Draw(scr)

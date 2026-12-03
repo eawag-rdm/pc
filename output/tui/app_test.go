@@ -204,8 +204,8 @@ func TestShowReportSelectsTheFirstFile(t *testing.T) {
 		found(localFile("a.txt"), "IsValidName", "first"),
 		found(localFile("b.txt"), "IsValidName", "second"),
 	}))
-	if a.tab != tabFiles || a.inDetails || a.row() != 0 || !strings.Contains(a.details.GetText(true), "first") {
-		t.Errorf("tab %d, in details %v, row %d, details:\n%s", a.tab, a.inDetails, a.row(), a.details.GetText(true))
+	if a.tab != tabFiles || a.inDetails || a.row() != 0 || !strings.Contains(a.details.GetText(true), "first") || strings.Contains(a.keys.GetText(true), "Space") {
+		t.Errorf("tab %d, in details %v, row %d, hints %q, details:\n%s", a.tab, a.inDetails, a.row(), a.keys.GetText(true), a.details.GetText(true))
 	}
 }
 
@@ -223,6 +223,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 		{Level: model.DiagWarning, Message: taggedName, Timestamp: testStamp},
 	}
 	app := newTestApp(report.Build(msgs, diags, []model.File{archive, localFile("x" + taggedName)}, []model.File{member}, nil, testTime))
+	press(app, tcell.KeyRune, ' ')
 	app.list.Select(1, 0) // the member, under its archive
 
 	for name, want := range map[string]int{ // occurrences of taggedName on screen
@@ -307,7 +308,7 @@ func TestLayoutSizes(t *testing.T) {
 
 	t.Run("59 columns: one pane, the focused one", func(t *testing.T) {
 		lines := draw(t, a, 59, 24)
-		if panes := lineWith(lines, "╔ Files "); panes == "" || strings.Contains(panes, " Details ") || lineWith(lines, "▾ a/data.zip") == "" {
+		if panes := lineWith(lines, "╔ Files "); panes == "" || strings.Contains(panes, " Details ") || lineWith(lines, "▸ a/data.zip") == "" {
 			t.Errorf("want the list alone, with its selected row:\n%s", strings.Join(lines, "\n"))
 		}
 		a.focus(true)
@@ -316,8 +317,8 @@ func TestLayoutSizes(t *testing.T) {
 		if lineWith(lines, " Files ─") != "" || !strings.HasPrefix(lineWith(lines, " Details "), "╔ Details ") {
 			t.Errorf("want the details alone:\n%s", strings.Join(lines, "\n"))
 		}
-		if !strings.Contains(lineWith(lines, "↑↓"), "↑↓ scroll") || lineWith(lines, "A all") == "" {
-			t.Errorf("the hints do not say the arrows scroll and A shows all:\n%s", strings.Join(lines, "\n"))
+		if !strings.Contains(lineWith(lines, "↑↓"), "↑↓ scroll") {
+			t.Errorf("the hints do not say the arrows scroll:\n%s", strings.Join(lines, "\n"))
 		}
 	})
 
@@ -359,9 +360,15 @@ func TestLayoutSizes(t *testing.T) {
 }
 
 func TestScreenGolden(t *testing.T) {
-	for _, size := range []struct{ w, h int }{{80, 24}, {160, 48}} {
+	for _, size := range []struct {
+		w, h     int
+		unfolded bool
+	}{{80, 24, false}, {160, 48, true}} {
 		a := newTestApp(fixtureReport())
 		a.SetLocation("/scan")
+		if size.unfolded {
+			press(a, tcell.KeyRune, ' ')
+		}
 		text := strings.Join(draw(t, a, size.w, size.h), "\n") + "\n"
 		testkit.Golden(t, fmt.Sprintf("testdata/screen-%dx%d.golden", size.w, size.h), text, nil)
 	}

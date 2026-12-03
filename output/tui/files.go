@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -98,30 +99,87 @@ func (a *App) top(g int) (file *report.Subject, members []report.Subject) {
 	return &members[0], members[1:]
 }
 
+// fold is an unfolded archive of the Files list.
+type fold struct {
+	top     int32 // its index into tops
+	before  int32 // the member rows of the unfolded archives above it
+	members int32 // its member rows
+}
+
+func (f fold) row() int { return int(f.top + f.before) }
+
 // locate is the top-level row a list row belongs to, and which of its
 // members the row is: -1 for the top-level row itself.
 func (a *App) locate(row int) (g, member int) {
-	switch {
-	case a.archive < 0 || row <= a.archive:
-		return row, -1
-	case row <= a.archive+a.members:
-		return a.archive, row - a.archive - 1
-	default:
-		return row - a.members, -1
+	i, found := slices.BinarySearchFunc(a.folds, row, func(f fold, row int) int { return cmp.Compare(f.row(), row) })
+	if !found {
+		i--
 	}
+	if i < 0 {
+		return row, -1
+	}
+	f := a.folds[i]
+	if row <= f.row()+int(f.members) {
+		return int(f.top), row - f.row() - 1
+	}
+	return row - int(f.before+f.members), -1
 }
 
-// unfold moves the cursor to row: the archive the row belongs to is unfolded,
-// the one unfolded before is folded. It returns where the row is afterwards.
-func (a *App) unfold(row int) int {
-	g, member := a.locate(row)
-	a.archive, a.members = -1, 0
-	if g < len(a.tops) {
-		if _, members := a.top(g); len(members) > 0 {
-			a.archive, a.members = g, len(members)
-		}
+func (a *App) unfolded(g int) bool {
+	_, found := a.findFold(g)
+	return found
+}
+
+func (a *App) findFold(g int) (int, bool) {
+	return slices.BinarySearchFunc(a.folds, g, func(f fold, g int) int { return cmp.Compare(int(f.top), g) })
+}
+
+// spaceDoes is what Space does on the selected row of the Files list:
+// "unfold", "fold", or "" where it does nothing.
+func (a *App) spaceDoes() string {
+	row := a.row()
+	if a.tab != tabFiles || row < 0 {
+		return ""
 	}
-	return g + member + 1
+	g, _ := a.locate(row)
+	switch {
+	case g == len(a.tops):
+		return ""
+	case a.unfolded(g):
+		return "fold"
+	}
+	if _, members := a.top(g); len(members) > 0 {
+		return "unfold"
+	}
+	return ""
+}
+
+// toggle folds or unfolds the archive that row belongs to and returns the
+// archive's row; any other row is left as it is and returned.
+func (a *App) toggle(row int) int {
+	g, member := a.locate(row)
+	if g == len(a.tops) {
+		return row
+	}
+	_, members := a.top(g)
+	i, found := a.findFold(g)
+	switch {
+	case found:
+		a.folds = slices.Delete(a.folds, i, i+1)
+	case len(members) > 0:
+		a.folds = slices.Insert(a.folds, i, fold{top: int32(g), members: int32(len(members))})
+	default:
+		return row
+	}
+	var before int32
+	if i > 0 {
+		before = a.folds[i-1].before + a.folds[i-1].members
+	}
+	for j := i; j < len(a.folds); j++ {
+		a.folds[j].before = before
+		before += a.folds[j].members
+	}
+	return row - member - 1
 }
 
 // fileRow is a row of the Files list: a file, an archive, a member or the
@@ -148,9 +206,9 @@ func (a *App) fileRow(row int) fileRow {
 		return fileRow{label: report.Label(file.Archive, file.Path), file: file, findings: file.Findings, skips: file.Skipped, partial: file.Incomplete}
 	}
 	if file == nil {
-		return fileRow{label: members[0].Archive, members: members, unfolded: g == a.archive}
+		return fileRow{label: members[0].Archive, members: members, unfolded: a.unfolded(g)}
 	}
-	return fileRow{label: file.Path, file: file, findings: file.Findings, skips: file.Skipped, partial: file.Incomplete, members: members, unfolded: g == a.archive}
+	return fileRow{label: file.Path, file: file, findings: file.Findings, skips: file.Skipped, partial: file.Incomplete, members: members, unfolded: len(members) > 0 && a.unfolded(g)}
 }
 
 // listLabel is the row's label in the list: an archive with the mark of its
@@ -216,7 +274,11 @@ func (r rows) GetRowCount() int {
 	if r.a.tab == tabChecks {
 		return len(r.a.data.Checks)
 	}
-	return len(r.a.tops) + r.a.members + r.a.repositoryRows()
+	n := len(r.a.tops) + r.a.repositoryRows()
+	if folds := r.a.folds; len(folds) > 0 {
+		n += int(folds[len(folds)-1].before + folds[len(folds)-1].members) // the member rows
+	}
+	return n
 }
 
 func (r rows) GetColumnCount() int { return 2 }

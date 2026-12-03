@@ -27,11 +27,10 @@ type App struct {
 	data *report.Report
 
 	// The Files list (files.go): the top-level rows, each where its file
-	// starts in data.Files, and the archive the cursor has unfolded.
-	tops    []topRow
-	archive int    // the unfolded archive, an index into tops; -1 without one
-	members int    // the number of its member rows
-	digits  [2]int // the digits of the largest count in the Files and the Checks list
+	// starts in data.Files, and the archives Space has unfolded.
+	tops   []topRow
+	folds  []fold // the unfolded archives, in list order
+	digits [2]int // the digits of the largest count in the Files and the Checks list
 
 	// The widgets, top to bottom.
 	root        *tview.Flex
@@ -48,6 +47,8 @@ type App struct {
 	sel       [2]int // the selected row of the Files and of the Checks tab
 	inDetails bool   // the details have the focus, not the list
 	all       bool   // the details list every entry, not the first config.DetailEntries
+	cut       bool   // the details leave entries out: A would show them
+	space     string // what Space does on the selected row: "unfold", "fold" or ""
 
 	startup func() // called when Run starts
 
@@ -82,7 +83,6 @@ func NewScanningApp() *App {
 	a := &App{
 		app:     tview.NewApplication(),
 		data:    &report.Report{}, // its zero timestamp reads "Scanning..."
-		archive: -1,
 		w:       80,
 		h:       24,
 		copy:    copyText,
@@ -97,19 +97,9 @@ func NewScanningApp() *App {
 		if row == a.sel[a.tab] {
 			return
 		}
-		if a.tab == tabFiles {
-			asked := row
-			if row = a.unfold(asked); row != asked {
-				// An archive has folded above the row: the row keeps its
-				// place on screen.
-				offset, _ := a.list.GetOffset()
-				a.list.SetOffset(max(0, offset-(asked-row)), 0)
-			}
-		}
 		a.sel[a.tab] = row
 		a.all = false
 		a.show()
-		a.list.Select(row, 0) // where folding has moved the row
 	})
 	a.list.SetBorder(true).SetTitleAlign(tview.AlignLeft)
 	a.details = tview.NewTextView().SetDynamicColors(true)
@@ -193,7 +183,7 @@ func (a *App) layout() {
 			a.body.AddItem(a.list, 0, 1, false)
 		}
 	}
-	if !a.listed() || twoPanes || a.inDetails {
+	if a.detailsShown() {
 		a.body.AddItem(a.details, 0, 1, false)
 	}
 	a.list.SetTitle(" " + tabs[a.tab].name + " ")
@@ -204,10 +194,20 @@ func (a *App) layout() {
 	a.root.AddItem(a.progressBar, 1, 0, false)
 
 	if a.h >= roomyHeight {
-		text, n := flow(a.keyParts(), a.w)
-		a.keys.SetText(text)
-		a.root.AddItem(a.keys, n, 0, false)
+		a.root.AddItem(a.keys, 0, 0, false)
+		a.setKeys()
 	}
+}
+
+func (a *App) detailsShown() bool {
+	return !a.listed() || a.w >= twoPaneWidth || a.inDetails
+}
+
+// setKeys writes the key hints and gives them the lines they need.
+func (a *App) setKeys() {
+	text, n := flow(a.keyParts(), a.w)
+	a.keys.SetText(text)
+	a.root.ResizeItem(a.keys, n, 0)
 }
 
 // refocus gives the focus to the pane inDetails names. It is not part of
@@ -312,7 +312,8 @@ func (a *App) tabParts() []string {
 	return parts
 }
 
-// keyParts is the key hints for the open tab and the focus.
+// keyParts is the key hints for the open tab, the focus, the selected row
+// and, with details on screen, whether they leave entries out.
 func (a *App) keyParts() []string {
 	hint := func(key, does string) string { return "[yellow]" + key + "[-] " + does }
 	var parts []string
@@ -320,11 +321,18 @@ func (a *App) keyParts() []string {
 		parts = append(parts, hint("Tab", "pane"))
 	}
 	if a.inDetails {
-		parts = append(parts, hint("←→", "view"), hint("↑↓", "scroll"), hint("A", "all"))
+		parts = append(parts, hint("←→", "view"), hint("↑↓", "scroll"))
 	} else {
-		parts = append(parts, hint("Enter", "details"), hint("←→", "view"), hint("↑↓", "move"))
+		parts = append(parts, hint("Enter", "details"))
+		if a.space != "" {
+			parts = append(parts, hint("Space", a.space))
+		}
+		parts = append(parts, hint("←→", "view"), hint("↑↓", "move"))
 	}
-	return append(parts, hint("F", "files"), hint("C", "checks"), hint("X", "summary"), hint("Q", "quit"))
+	if a.cut && a.detailsShown() {
+		parts = append(parts, hint("A", "all"))
+	}
+	return append(parts, hint("X", "summary"), hint("Q", "quit"))
 }
 
 // key handles the keys of the whole view; the focused widget gets the rest.
@@ -370,6 +378,12 @@ func (a *App) key(event *tcell.EventKey) *tcell.EventKey {
 			a.details.ScrollTo(row, column)
 		case 'x':
 			a.showSummary()
+		case ' ':
+			if row := a.row(); a.tab == tabFiles && !a.inDetails && row >= 0 {
+				a.list.SetOffset(a.list.GetOffset()) // unpins the table from its end, as in reveal
+				a.list.Select(a.toggle(row), 0)
+				a.updateHints(a.cut)
+			}
 		default:
 			return event
 		}
@@ -423,10 +437,21 @@ func (a *App) show() {
 		p.max = math.MaxInt
 	}
 	tabs[a.tab].write(a, &p)
-	if p.n > p.max {
+	cut := p.n > p.max
+	if cut {
 		fmt.Fprintf(&p, "\n[yellow]%d more.[-] Press [yellow]A[-] to show all %d.\n", p.n-p.max, p.n)
 	}
 	a.details.SetText(p.String()).ScrollToBeginning()
+	a.updateHints(cut)
+}
+
+// updateHints keeps the key hints in step with what A and Space would do,
+// writing them again only when that changes.
+func (a *App) updateHints(cut bool) {
+	if space := a.spaceDoes(); cut != a.cut || space != a.space {
+		a.cut, a.space = cut, space
+		a.setKeys()
+	}
 }
 
 // UpdateData shows a finished report, from any goroutine.
@@ -443,8 +468,8 @@ func (a *App) showReport(r *report.Report) {
 	a.progressBar.SetText("[green]Scan complete:[-] " + report.Plural(r.Summary.Files, "file"))
 
 	a.indexLists()
+	a.folds = a.folds[:0]
 	a.sel = [2]int{}
-	a.unfold(0)
 	a.open(tabFiles)
 }
 

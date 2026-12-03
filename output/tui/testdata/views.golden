@@ -8,12 +8,9 @@ Metadata findings [::b]2[::-]  Skipped files [::b]4[::-]  Scanned in part [::b]1
 [::r]Files 15[::-]  [::-]Checks 4[::-]  [::-]Rules 5[::-]  [::-]Metadata 2[::-]  [::-]Skipped 4[::-]  [::-]Scanned in part 1[::-]  [::-]PDFs 2[::-]
 [::-]Warnings 3[::-]  [::-]Errors 2[::-]
 == keys ==
-[yellow]Tab[-] pane  [yellow]Enter[-] details  [yellow]←→[-] view  [yellow]↑↓[-] move  [yellow]F[-] files  [yellow]C[-] checks  [yellow]X[-] summary  [yellow]Q[-] quit
+[yellow]Tab[-] pane  [yellow]Enter[-] details  [yellow]Space[-] unfold  [yellow]←→[-] view  [yellow]↑↓[-] move  [yellow]X[-] summary  [yellow]Q[-] quit
 == list Files ==
-▾ a/data.zip: 2
-  └ docs/guide.pdf: part
-  └ readme.txt: 1
-  └ secret.txt: skip
+▸ a/data.zip: 2
 a/notes.txt: 2
 ▸ b/data.zip: 3
 b/notes.txt: 1

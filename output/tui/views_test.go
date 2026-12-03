@@ -80,10 +80,12 @@ func TestViewsGolden(t *testing.T) {
 			continue
 		}
 		section("list "+name, strings.Join(listRows(a), "\n"))
-		// Down the list: the Files list unfolds each archive the walk comes
-		// to and folds the one it leaves.
+		// Down the list, unfolding each archive on the way.
 		for i, row := 0, -1; row != a.sel[tab]; i++ {
 			row = a.sel[tab]
+			if strings.HasPrefix(listRows(a)[row], "▸") {
+				press(a, tcell.KeyRune, ' ')
+			}
 			section(fmt.Sprintf("%s %d: %s", name, i, listRows(a)[row]), a.details.GetText(false))
 			press(a, tcell.KeyDown, 0)
 		}
@@ -125,6 +127,9 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 			!strings.Contains(got, fmt.Sprintf("\n%d. ", config.DetailEntries)) {
 			t.Errorf("%s: want capped %v; the details end:\n%s", view, capped, got[max(0, len(got)-200):])
 		}
+		if hint := strings.Contains(app.keys.GetText(true), "A all"); hint != capped {
+			t.Errorf("%s: the hint for A is shown %v, want %v", view, hint, capped)
+		}
 	}
 	for tab := range tabs {
 		name := tabs[tab].name
@@ -140,6 +145,9 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 		check(name+" after A", false)
 		if app.listed() {
 			press(app, tcell.KeyUp, 0)
+			if tab == tabFiles && strings.Contains(app.keys.GetText(true), "A all") {
+				t.Error("the hint for A stays on a file whose details are whole")
+			}
 			press(app, tcell.KeyDown, 0)
 			check(name+" selected again", true)
 		}
@@ -148,4 +156,8 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 	press(app, tcell.KeyLeft, 0)
 	press(app, tcell.KeyRight, 0)
 	check("a tab opened again", true)
+	app.open(tabFiles)
+	if lines := draw(t, app, 59, 24); lineWith(lines, "A all") != "" {
+		t.Errorf("A is offered for details not on screen:\n%s", strings.Join(lines, "\n"))
+	}
 }
