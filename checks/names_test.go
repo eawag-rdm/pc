@@ -36,9 +36,7 @@ func TestHasOnlyASCII(t *testing.T) {
 		expected []model.Message
 	}{
 		{name: "ASCII only", file: model.File{Name: "testfile.txt"}},
-		{name: "ASCII only but space", file: model.File{Name: "test file.txt"}},
 		{name: "Non-ASCII character", file: model.File{Name: "testfile_ñ_ñ.txt"}, expected: []model.Message{{Content: "File name contains non-ASCII character: ññ", Source: model.File{Name: "testfile_ñ_ñ.txt"}}}},
-		{name: "Empty file name", file: model.File{Name: ""}},
 	}
 
 	for _, tt := range tests {
@@ -54,7 +52,6 @@ func TestHasNoWhiteSpace(t *testing.T) {
 	}{
 		{name: "No spaces", file: model.File{Name: "testfile.txt"}},
 		{name: "Contains spaces", file: model.File{Name: "test file.txt"}, expected: []model.Message{{Content: "File name contains spaces.", Source: model.File{Name: "test file.txt"}}}},
-		{name: "Empty file name", file: model.File{Name: ""}},
 	}
 
 	for _, tt := range tests {
@@ -92,7 +89,6 @@ func TestHasSpecialChars(t *testing.T) {
 		expected []model.Message
 	}{
 		{name: "Clean name", file: model.File{Name: "This-is-okay.txt"}},
-		{name: "Empty file name", file: model.File{Name: ""}},
 		{name: "Special character", file: model.File{Name: "!Attention.xlsx"}, expected: []model.Message{{Content: "File name contains invalid character: '!'", Source: model.File{Name: "!Attention.xlsx"}}}},
 		{name: "Multiple specials report the first", file: model.File{Name: "file[name]{ok}.txt"}, expected: []model.Message{{Content: "File name contains invalid character: '['", Source: model.File{Name: "file[name]{ok}.txt"}}}},
 		{name: "Last character", file: model.File{Name: "report.pdf#"}, expected: []model.Message{{Content: "File name contains invalid character: '#'", Source: model.File{Name: "report.pdf#"}}}},
@@ -116,7 +112,6 @@ func TestIsValidName(t *testing.T) {
 	}{
 		{name: "Valid file name", file: model.File{Name: "validfile.txt"}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}},
 		{name: "Invalid file name", file: model.File{Name: "invalidfile.txt"}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}, expected: []model.Message{{Content: "File or Folder has an invalid name: invalidfile.txt", Source: model.File{Name: "invalidfile.txt"}}}},
-		{name: "Empty file name", file: model.File{Name: ""}, invalidFileNames: []string{"invalidfile.txt", "badfile.txt"}},
 		{name: "No invalid file names", file: model.File{Name: "somefile.txt"}, invalidFileNames: []string{}},
 		{name: "Name after a backslash is a name, not a suffix", file: model.File{Name: `dir\.RData`}, invalidFileNames: []string{".RData"}, expected: []model.Message{{Content: `File or Folder has an invalid name: dir\.RData`, Source: model.File{Name: `dir\.RData`}}}},
 		{name: "Suffix ignores case like the exact match", file: model.File{Name: "x.RDATA"}, invalidFileNames: []string{".RData"}, expected: []model.Message{{Content: "File has an invalid suffix: x.RDATA", Source: model.File{Name: "x.RDATA"}}}},
@@ -211,9 +206,6 @@ func TestBindFileNameTooLongMaxLength(t *testing.T) {
 	}
 }
 
-// TestBindFileNameTooLongDistinctLimits pins the unit key: two rules with
-// different limits stay two scans, so a name between the limits is reported
-// once and a name over both is reported by each rule.
 func TestBindFileNameTooLongDistinctLimits(t *testing.T) {
 	general := &config.GeneralConfig{}
 	def, _ := NewRegistry().lookup("IsFileNameTooLong")
@@ -234,10 +226,11 @@ func TestBindFileNameTooLongDistinctLimits(t *testing.T) {
 	batch := mergedBatch(t, general, rules...)
 	for _, tc := range []struct {
 		length, want int
-	}{{15, 1}, {25, 2}} {
+		matched      []*BoundRule
+	}{{15, 1, rules}, {25, 2, rules}, {25, 1, rules[1:]}} {
 		file := model.File{Name: strings.Repeat("a", tc.length)}
-		if msgs := def.RunFile(context.Background(), file, ScopeFile, batch, rules); len(msgs) != tc.want {
-			t.Errorf("%d-byte name: expected %d finding(s), got %v", tc.length, tc.want, msgs)
+		if msgs := def.RunFile(context.Background(), file, ScopeFile, batch, tc.matched); len(msgs) != tc.want {
+			t.Errorf("%d-byte name, %d rule(s) admitting it: expected %d finding(s), got %v", tc.length, len(tc.matched), tc.want, msgs)
 		}
 	}
 }

@@ -32,9 +32,7 @@ func TestReadPDFTextCapPerPage(t *testing.T) {
 	assert.Contains(t, string(pages[2]), "secret on page three", "the pages after a cut one are read")
 }
 
-// TestExtractTextReserves: a top-level container holds its 3.2 amount until the
-// caller releases it (a PDF its full need first, then only its text's copies);
-// one that fails after its reservation holds nothing.
+// A PDF holds its full need first, then only its text's copies; a failed one holds nothing.
 func TestExtractTextReserves(t *testing.T) {
 	docx, pdf := testkit.DOCXBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`), testkit.PDF("pdf text")
 	for _, c := range []struct {
@@ -79,8 +77,6 @@ func TestExtractTextPDFOverReaderInput(t *testing.T) {
 	assert.Equal(t, []model.Cause{{Reason: model.ReasonPDFInputMax, Limit: 512 << 20}}, skips)
 }
 
-// TestExtractTextCauses pins the causes of a top-level container that no
-// other test reaches at file level.
 func TestExtractTextCauses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "dir.pdf")
 	require.NoError(t, os.Mkdir(dir, 0o700))

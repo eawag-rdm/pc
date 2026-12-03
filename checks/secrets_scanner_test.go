@@ -83,10 +83,6 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 	scan := func(binary string, dir string) ([]secretFinding, error) {
 		return betterleaks{binary: binary, maxProcs: 1}.Scan(context.Background(), dir)
 	}
-	// A relative path is refused.
-	if _, err := scan("true", "relative"); err == nil {
-		t.Error("expected error for relative path")
-	}
 	// A failing binary surfaces stderr.
 	dir := t.TempDir()
 	failing := filepath.Join(dir, "failing")

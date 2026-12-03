@@ -50,8 +50,6 @@ type secretStage struct {
 	// stand for its own.
 	wantsAllMembers bool
 
-	onMember func() // a test hook: run before each member a shared walk stages
-
 	mu       sync.Mutex
 	files    map[string]*stagedFile // top-level files whose text was staged
 	archives map[string]*stagedFile // archives whose members were staged
@@ -207,9 +205,6 @@ func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
 func (a *archiveStage) add(ctx context.Context, m parsers.Member) {
 	if a == nil || a.stopped {
 		return
-	}
-	if hook := a.run.stage.onMember; hook != nil {
-		hook()
 	}
 	p, err := a.run.spool.write(ctx, scanFileName(m.Name, m.Extracted), [][]byte{m.Content}, a.rec.wants)
 	if err != nil {
@@ -401,8 +396,7 @@ func (in *scanInput) linkFailed(i int, err error) {
 // Where the run's folder puts its inputs. Package variables, so a test can
 // take the other branch of each.
 var (
-	removeCopy = os.Remove
-	hardLink   = os.Link
+	hardLink = os.Link
 	// linkInPlace links a file scanned where it is into the run's folder: a
 	// symlink, which the scanner follows (--follow-symlinks).
 	linkInPlace = func() func(target, link string) error {

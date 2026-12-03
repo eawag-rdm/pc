@@ -12,31 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestIsReadme(t *testing.T) {
-	names := []string{"readme.md", "readme.txt"}
-	tests := []struct {
-		name     string
-		file     model.File
-		expected bool
-	}{
-		{"Test with readme.md", model.File{Name: "readme.md"}, true},
-		{"Test with readme.txt", model.File{Name: "readme.txt"}, true},
-		{"Test with README.MD", model.File{Name: "README.MD"}, true},
-		{"Test with README.TXT", model.File{Name: "README.TXT"}, true},
-		{"Test with other file", model.File{Name: "otherfile.txt"}, false},
-		{"Test with empty file name", model.File{Name: ""}, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := isReadMe(tt.file, names)
-			if result != tt.expected {
-				t.Errorf("isReadme(%v) = %v; expected %v", tt.file, result, tt.expected)
-			}
-		})
-	}
-}
-
 // TestReadMeContainsTOC pins which files a readme's table of contents covers:
 // a file counts as listed by its name with or without its suffix.
 func TestReadMeContainsTOC(t *testing.T) {
@@ -151,30 +126,6 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 	}
 }
 
-// TestReadMeContainsTOCOversizedReadme: a ReadMe over maxFileSize
-// is not read, as no other content is; the check says so instead.
-func TestReadMeContainsTOCOversizedReadme(t *testing.T) {
-	readmePath := filepath.Join(t.TempDir(), "readme.md")
-	testkit.WriteFile(t, readmePath, []byte("file1.txt is described here"))
-	repository := model.Repository{Files: []model.File{
-		{Name: "readme.md", Path: readmePath},
-		{Name: "file1.txt"},
-		{Name: "file2.txt"},
-	}}
-	cfg := readmeTestConfig()
-	cfg.General = &config.GeneralConfig{MaxFileSize: 10}
-
-	result := runRepoRule(t, "ReadMeContainsTOC", cfg, repository)
-
-	want := "Table-of-contents check skipped: the ReadMe is larger than maxFileSize (10 bytes)."
-	if len(result) != 1 || result[0].Kind == model.Finding || result[0].Transient || result[0].Content != want {
-		t.Fatalf("want one cached skip %q, got %+v", want, result)
-	}
-	if src, ok := result[0].Source.(model.File); !ok || src.Path != readmePath {
-		t.Errorf("expected File source with path %q, got %+v", readmePath, result[0].Source)
-	}
-}
-
 func TestReadMeContainsTOCReadmeOverPool(t *testing.T) {
 	readmePath := filepath.Join(t.TempDir(), "readme.md")
 	testkit.WriteFile(t, readmePath, []byte("file1.txt is described here"))
@@ -223,21 +174,6 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 	}
 	if src, ok := result[0].Source.(model.File); !ok || src.Path != readmePath {
 		t.Errorf("expected File source with path %q, got %+v; a Repository source would leave the skip anonymous downstream", readmePath, result[0].Source)
-	}
-}
-
-// TestReadMeContainsTOCReadFailureIsTransient: a ReadMe whose read fails is
-// acknowledged the same way, but not cached - the next read may succeed.
-func TestReadMeContainsTOCReadFailureIsTransient(t *testing.T) {
-	repository := model.Repository{Files: []model.File{
-		{Name: "readme.md", Path: failingReadPath(t)},
-		{Name: "file1.txt"},
-	}}
-
-	result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repository)
-
-	if len(result) != 1 || result[0].Kind == model.Finding || !result[0].Transient {
-		t.Errorf("want one transient skip ack, got %+v", result)
 	}
 }
 

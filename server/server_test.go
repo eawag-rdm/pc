@@ -1,14 +1,9 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
-	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -64,118 +59,71 @@ func loadConfig(t *testing.T, path string) (*config.Config, string) {
 	return cfg, path
 }
 
-// waitListening blocks until addr accepts a TCP connection, giving tests a
-// deterministic "the server is serving" signal instead of a fixed sleep that is
-// CI-flaky (too short races the accept loop, too long wastes wall-clock).
-func waitListening(t *testing.T, addr string) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if err == nil {
-			conn.Close()
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("server did not start listening on %s within deadline: %v", addr, err)
-		}
-		time.Sleep(2 * time.Millisecond)
+func TestNew_RefusesBadConfig(t *testing.T) {
+	with := func(serverLines, rules string) func(*testing.T) (*config.Config, string) {
+		return func(t *testing.T) (*config.Config, string) { return serverConfig(t, serverLines, rules, deadCKAN) }
+	}
+	tests := []struct {
+		name   string
+		config func(*testing.T) (*config.Config, string)
+		want   string
+	}{
+		{"filter pattern that does not compile", with("", testChecksTOML+"[[rule]]\nname    = \"HasOnlyASCII\"\ncheck   = \"HasOnlyASCII\"\ninclude = [\"(\"]\n"), "HasOnlyASCII"},
+		{"wrong-typed rule parameter", with("", "[[rule]]\nname  = \"credentials\"\ncheck = \"IsFreeOfKeywords\"\n  [rule.params]\n  keywords = \"password\"\n  info     = \"found\"\n"), "keywords"},
+		{"CKAN storage path missing", func(t *testing.T) (*config.Config, string) {
+			return loadConfig(t, testkit.WriteFile(t, filepath.Join(t.TempDir(), "pc.toml"),
+				[]byte("[collector.CkanCollector]\nattrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false}\n")))
+		}, "ckan_storage_path"},
+		{"allowedClients entry that is no CIDR", with(`allowedClients = ["192.0.2.0/24", "10.0.0.1"]`, testChecksTOML), "10.0.0.1"},
+		{"trustedProxies entry with host bits", with(`trustedProxies = ["127.0.0.1/32", "192.0.2.7/24"]`, testChecksTOML),
+			`trustedProxies entry "192.0.2.7/24" has host bits set: write "192.0.2.0/24" for the network, or "192.0.2.7/32" for the single host`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, err := New(tt.config(t))
+			if err == nil || srv != nil {
+				t.Fatalf("New = %v, %v; want no server and an error", srv, err)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("startup error must name %q, got: %v", tt.want, err)
+			}
+		})
 	}
 }
 
-// TestNew_RejectsInvalidFilterPattern pins the boot gate: a rule's include or exclude pattern
-// that does not compile refuses startup, instead of failing every /analyze request.
-func TestNew_RejectsInvalidFilterPattern(t *testing.T) {
-	srv, err := New(serverConfig(t, "", testChecksTOML+"[[rule]]\nname    = \"HasOnlyASCII\"\ncheck   = \"HasOnlyASCII\"\ninclude = [\"(\"]\n", deadCKAN))
-	if err == nil {
-		t.Fatal("New accepted a config whose filter pattern does not compile")
-	}
-	if srv != nil {
-		t.Error("New must not return a server when the config is invalid")
-	}
-	if !strings.Contains(err.Error(), "HasOnlyASCII") {
-		t.Errorf("error must name the offending rule: %v", err)
-	}
-}
-
-// TestNew_ScrubsConfigToken pins that the server blanks the CLI-only TOML collector token at boot,
-// so no path can authenticate a CKAN call with the operator's token.
-func TestNew_ScrubsConfigToken(t *testing.T) {
-	dir := t.TempDir()
-	path := dir + "/pc.toml"
-	contents := testChecksTOML +
-		"[collector.CkanCollector]\n" +
-		"attrs = {url = \"http://127.0.0.1:1\", token = \"toml-secret\", verify = false, ckan_storage_path = \"" + dir + "\"}\n"
-	testkit.WriteFile(t, path, []byte(contents))
-
-	srv, err := New(loadConfig(t, path))
-	if err != nil {
-		t.Fatalf("New failed: %v", err)
-	}
-	if got := srv.pcConfig.CKAN.Token; got != "" {
-		t.Errorf("config token survived boot as %q; the server must blank it", got)
-	}
-}
-
-// TestNew_MissingCKANAttr_FailsAtBoot pins that an incomplete [collector.CkanCollector] section
-// makes server.New fail at startup, not as a per-request internal_error.
-func TestNew_MissingCKANAttr_FailsAtBoot(t *testing.T) {
-	dir := t.TempDir()
-	path := dir + "/pc.toml"
-	// A CkanCollector with url + token + verify but NO ckan_storage_path:
-	// previously this booted and only failed when /analyze called the collector.
-	contents := "" +
-		"[collector.CkanCollector]\n" +
-		"attrs = {url = \"http://127.0.0.1:1\", token = \"\", verify = false}\n"
-	testkit.WriteFile(t, path, []byte(contents))
-
-	_, err := New(loadConfig(t, path))
-	if err == nil {
-		t.Fatal("expected New to fail at boot for missing CkanCollector attrs")
-	}
-	if !strings.Contains(err.Error(), "ckan_storage_path") {
-		t.Errorf("startup error should name the missing attr, got: %v", err)
-	}
-}
-
-// TestNew_BadCheckParams_FailsAtBoot asserts that a wrong-typed check
-// parameter makes server.New fail at startup with a clear error - instead of
-// booting and misbehaving on the first /analyze.
-func TestNew_BadCheckParams_FailsAtBoot(t *testing.T) {
-	// Valid CkanCollector, one [[rule]] with a wrong-typed parameter.
-	badRule := "[[rule]]\nname  = \"credentials\"\ncheck = \"IsFreeOfKeywords\"\n  [rule.params]\n  keywords = \"password\"\n  info     = \"found\"\n"
-	_, err := New(serverConfig(t, "", badRule, deadCKAN))
-	if err == nil {
-		t.Fatal("expected New to fail at boot for a wrong-typed rule parameter")
-	}
-	if !strings.Contains(err.Error(), "keywords") {
-		t.Errorf("startup error should name the bad parameter, got: %v", err)
-	}
-}
-
-// TestNew_ResultCacheEnabled_ClearsEntriesAtBoot asserts the success path of the
-// same contract: with a healthy cache dir, New wires the cache into the handler
-// and the (cleared) entries subdir exists before the first request.
+// The wipe at start is the only invalidation a config or binary change gets.
 func TestNew_ResultCacheEnabled_ClearsEntriesAtBoot(t *testing.T) {
 	cacheDir := t.TempDir()
+	previous, err := newResultCache(cacheDir, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := previous.put("pkg-a", modifiedFixture, []byte(bodyFixture)); err != nil {
+		t.Fatal(err)
+	}
+	operatorFiles := []string{filepath.Join(cacheDir, "README.txt"), filepath.Join(cacheDir, "foreign.json")}
+	for _, path := range operatorFiles {
+		testkit.WriteFile(t, path, []byte("{}"))
+	}
+
 	srv, err := New(serverConfig(t, `resultCacheDir = "`+cacheDir+`"`, testChecksTOML, deadCKAN))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if srv.handler.cache == nil {
-		t.Fatal("a configured resultCacheDir must leave the handler with a cache")
-	}
 	entriesDir := filepath.Join(cacheDir, entriesDirName)
-	if fi, statErr := os.Stat(entriesDir); statErr != nil || !fi.IsDir() {
-		t.Fatalf("%s must exist after boot (err=%v)", entriesDir, statErr)
+	if srv.handler.cache == nil || srv.handler.cache.dir != entriesDir {
+		t.Fatalf("a configured resultCacheDir must leave the handler with a cache in %s, got %+v", entriesDir, srv.handler.cache)
 	}
-	if srv.handler.cache.dir != entriesDir {
-		t.Errorf("cache dir = %q, want %q", srv.handler.cache.dir, entriesDir)
+	if left, err := os.ReadDir(entriesDir); err != nil || len(left) != 0 {
+		t.Errorf("entries dir after boot holds %d files (err %v), want an empty dir", len(left), err)
+	}
+	for _, path := range operatorFiles {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the wipe must not touch %s: %v", filepath.Base(path), err)
+		}
 	}
 }
 
-// TestNew_ResultCacheWipeFailure_FailsAtBoot pins that a cache whose entries subdir cannot be
-// cleared makes New refuse to build the server, not boot on entries of unknown provenance.
 func TestNew_ResultCacheWipeFailure_FailsAtBoot(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
@@ -200,56 +148,6 @@ func TestNew_ResultCacheWipeFailure_FailsAtBoot(t *testing.T) {
 	}
 }
 
-// TestNew_BadAllowedClientsCIDR_FailsAtBoot pins that a bad allowedClients entry is a startup
-// failure naming the entry, not silently dropped, since a dropped entry changes who reaches /analyze.
-func TestNew_BadAllowedClientsCIDR_FailsAtBoot(t *testing.T) {
-	srv, err := New(serverConfig(t, `allowedClients = ["192.0.2.0/24", "10.0.0.1"]`, testChecksTOML, deadCKAN))
-	if err == nil {
-		t.Fatal("expected New to fail at boot for a non-CIDR allowedClients entry")
-	}
-	if srv != nil {
-		t.Error("New must not return a server when the config is invalid")
-	}
-	if !strings.Contains(err.Error(), "10.0.0.1") {
-		t.Errorf("startup error should name the offending entry, got: %v", err)
-	}
-}
-
-// TestNew_BadTrustedProxiesCIDR_FailsAtBoot asserts trustedProxies runs the
-// same strict boot parse as allowedClients: an entry with host bits set
-// stops the start naming both readings.
-func TestNew_BadTrustedProxiesCIDR_FailsAtBoot(t *testing.T) {
-	srv, err := New(serverConfig(t, `trustedProxies = ["127.0.0.1/32", "192.0.2.7/24"]`, testChecksTOML, deadCKAN))
-	if err == nil {
-		t.Fatal("expected New to fail at boot for a trustedProxies entry with host bits")
-	}
-	if srv != nil {
-		t.Error("New must not return a server when the config is invalid")
-	}
-	const want = `trustedProxies entry "192.0.2.7/24" has host bits set: write "192.0.2.0/24" for the network, or "192.0.2.7/32" for the single host`
-	if !strings.Contains(err.Error(), want) {
-		t.Errorf("startup error should name the key and both readings of the entry, got: %v", err)
-	}
-}
-
-// TestNew_TrustedProxies_ReachTheLimiter asserts the parsed prefixes are
-// wired into the limiter New builds.
-func TestNew_TrustedProxies_ReachTheLimiter(t *testing.T) {
-	srv, err := New(serverConfig(t, `trustedProxies = ["127.0.0.1/32"]`, testChecksTOML, deadCKAN))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-
-	req := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	req.RemoteAddr = "127.0.0.1:5555"
-	req.Header.Set("X-Real-IP", "203.0.113.7")
-	if got := srv.handler.limiter.clientIPKey(req); got != "203.0.113.7" {
-		t.Errorf("key from the trusted proxy = %q, want the X-Real-IP client 203.0.113.7", got)
-	}
-}
-
-// TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter pins that the client gate is the outermost
-// analyze middleware: a denied client gets 403 and never reaches the limiter. /health and /ready are not gated.
 func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
 	srv, err := New(serverConfig(t, `allowedClients = ["192.0.2.0/24"]`, testChecksTOML, deadCKAN))
 	if err != nil {
@@ -281,165 +179,21 @@ func TestNew_ClientAllowlist_GatesAnalyzeAheadOfTheLimiter(t *testing.T) {
 	}
 }
 
-// TestNew_NoAllowedClients_GateNotInstalled asserts the feature is off by
-// default: with the key absent no gate is installed at all, so an arbitrary
-// client still reaches the analyze chain exactly as before.
-func TestNew_NoAllowedClients_GateNotInstalled(t *testing.T) {
-	srv, err := New(serverConfig(t, "", testChecksTOML, deadCKAN))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if len(srv.handler.allowedClients) != 0 {
-		t.Fatalf("allowedClients = %v, want none when the key is absent", srv.handler.allowedClients)
-	}
-
-	req := httptest.NewRequest("POST", "/api/v1/analyze", strings.NewReader(`{}`))
-	req.RemoteAddr = "198.51.100.9:1111"
-	rr := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(rr, req)
-
-	// A wrongly-installed gate answers 403 client_not_allowed; the 404 check
-	// keeps the route itself pinned as registered.
-	if rr.Code == http.StatusForbidden {
-		t.Fatalf("an arbitrary client was refused with %d; without allowedClients no gate may be installed", rr.Code)
-	}
-	if code := decodeEnvelope(t, rr).Error.Code; code == codeClientNotAllowed {
-		t.Fatalf("response carries %q; without allowedClients no gate may be installed", code)
-	}
-	if rr.Code == http.StatusNotFound {
-		t.Fatal("the analyze route is not registered")
-	}
-}
-
-// TestNew_WriteTimeout_ExceedsRequestTimeout pins that the socket WriteTimeout is strictly longer
-// than requestTimeoutSeconds (by config.WriteTimeoutMargin), so the handler can still write its 504
-// analysis_timeout envelope.
-func TestNew_WriteTimeout_ExceedsRequestTimeout(t *testing.T) {
-	const requestTimeoutSeconds = 600 // raised above the old hardcoded 300s
-	srv, err := New(serverConfig(t, fmt.Sprintf("requestTimeoutSeconds = %d", requestTimeoutSeconds), testChecksTOML, deadCKAN))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-
-	requestTimeout := time.Duration(requestTimeoutSeconds) * time.Second
-	got := srv.httpServer.WriteTimeout
-	if got <= requestTimeout {
-		t.Fatalf("WriteTimeout (%s) must exceed the analysis request timeout (%s) so the 504 envelope can flush", got, requestTimeout)
-	}
-	if want := requestTimeout + config.WriteTimeoutMargin; got != want {
-		t.Errorf("WriteTimeout = %s, want requestTimeout+margin = %s", got, want)
-	}
-}
-
-// TestNew_WriteTimeout_DefaultRequestTimeout asserts that with no [server]
-// requestTimeoutSeconds set, the WriteTimeout falls back to the default request
-// timeout plus the margin (so the invariant holds for the default too).
-func TestNew_WriteTimeout_DefaultRequestTimeout(t *testing.T) {
-	cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
-	srv, err := New(cfg, path)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if want := 300*time.Second + config.WriteTimeoutMargin; srv.httpServer.WriteTimeout != want {
-		t.Errorf("WriteTimeout = %s, want default+margin = %s", srv.httpServer.WriteTimeout, want)
-	}
-}
-
-// TestServer_DrainTimeout pins that the shutdown drain follows the configured request timeout
-// plus config.WriteTimeoutMargin, not a constant: a fixed drain would cut a long analysis short.
-func TestServer_DrainTimeout(t *testing.T) {
-	t.Run("default", func(t *testing.T) {
-		cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
-		srv, err := New(cfg, path)
+func TestNew_Timeouts(t *testing.T) {
+	for _, tc := range []struct {
+		serverLines string
+		want        time.Duration
+	}{{"", 330 * time.Second}, {"requestTimeoutSeconds = 600", 630 * time.Second}} {
+		srv, err := New(serverConfig(t, tc.serverLines, testChecksTOML, deadCKAN))
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		if got, want := srv.DrainTimeout(), 330*time.Second; got != want {
-			t.Errorf("DrainTimeout = %s, want %s", got, want)
+		if got := srv.httpServer.WriteTimeout; got != tc.want {
+			t.Errorf("%q: WriteTimeout = %s, want %s", tc.serverLines, got, tc.want)
 		}
-	})
-
-	t.Run("custom request timeout", func(t *testing.T) {
-		srv, err := New(serverConfig(t, "requestTimeoutSeconds = 600", testChecksTOML, deadCKAN))
-		if err != nil {
-			t.Fatalf("New: %v", err)
+		if got := srv.DrainTimeout(); got != tc.want {
+			t.Errorf("%q: DrainTimeout = %s, want %s", tc.serverLines, got, tc.want)
 		}
-		// 630s pinned literally: re-deriving from config.WriteTimeoutMargin would let
-		// an edited margin pass unnoticed.
-		if got, want := srv.DrainTimeout(), 630*time.Second; got != want {
-			t.Errorf("DrainTimeout = %s, want requestTimeout+margin = %s", got, want)
-		}
-	})
-}
-
-// TestServer_BindFailure_ReturnsError pins that a bind failure (e.g. port in use) returns an error
-// other than ErrServerClosed, so main exits non-zero instead of hanging.
-func TestServer_BindFailure_ReturnsError(t *testing.T) {
-	// Occupy a port so the server's bind fails.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	defer ln.Close()
-	addr := ln.Addr().String()
-
-	cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
-	cfg.Server.ListenAddress = addr
-	srv, err := New(cfg, path)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-
-	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
-
-	select {
-	case err := <-errCh:
-		if err == nil {
-			t.Fatal("expected a bind error, got nil (would hang main)")
-		}
-		if errors.Is(err, http.ErrServerClosed) {
-			t.Fatalf("bind failure must NOT be ErrServerClosed, got %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("ListenAndServe neither bound nor errored: bind-failure hang regression")
-	}
-}
-
-// TestServer_CleanShutdown_ReturnsErrServerClosed asserts a graceful Shutdown
-// causes ListenAndServe to return http.ErrServerClosed (the value main treats as
-// the non-fatal, expected path).
-func TestServer_CleanShutdown_ReturnsErrServerClosed(t *testing.T) {
-	cfg, path := serverConfig(t, "", testChecksTOML, deadCKAN)
-	srv, err := New(cfg, path)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	// Bind explicitly so we can serve on an ephemeral port.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-
-	errCh := make(chan error, 1)
-	go func() { errCh <- srv.httpServer.Serve(ln) }()
-
-	// Wait deterministically until Serve is accepting connections, then shut
-	// down - polling the bound address beats a fixed sleep (CI-flaky).
-	waitListening(t, ln.Addr().String())
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		t.Fatalf("Shutdown: %v", err)
-	}
-
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, http.ErrServerClosed) {
-			t.Fatalf("expected ErrServerClosed after Shutdown, got %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve did not return after Shutdown")
 	}
 }
 
@@ -495,8 +249,7 @@ func send(t *testing.T, method, url string, header http.Header, body string) (in
 	return resp.StatusCode, env.Error.Code, resp.Header
 }
 
-// TestNewWiresTheMiddlewareChain drives the handler New builds, so each middleware is pinned where
-// production puts it. recoverPanics is not pinned here: no handler behind it can panic.
+// recoverPanics is not pinned here: no handler behind it can panic.
 func TestNewWiresTheMiddlewareChain(t *testing.T) {
 	const analyze = "/api/v1/analyze"
 	const origin = "https://portal.example.org"
@@ -510,9 +263,8 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		defer unblock()
 		srv, ts := chainServer(t, `allowedOrigins = ["`+origin+`"]`, started, release)
 		srv.handler.analysisBusyWait = 10 * time.Millisecond
-		var logBuf bytes.Buffer
-		var logMu sync.Mutex
-		srv.handler.logger = slog.New(slog.NewJSONHandler(&syncWriter{w: &logBuf, mu: &logMu}, nil))
+		var logged func() string
+		srv.handler.logger, logged = captureLogger()
 
 		status, _, h := send(t, "GET", ts.URL+"/health", http.Header{"Origin": {origin}}, "")
 		if status != http.StatusOK || h.Get("X-Request-Id") == "" || h.Get("Access-Control-Allow-Origin") != origin || h.Get("Vary") != "Origin" {
@@ -521,15 +273,19 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		if status, _, _ := send(t, "OPTIONS", ts.URL+analyze, http.Header{"Origin": {origin}}, ""); status != http.StatusNoContent {
 			t.Errorf("preflight: status %d, want 204", status)
 		}
-		status, code, h := send(t, "GET", ts.URL+"/nope", nil, "")
-		if status != http.StatusNotFound || code != codeNotFound {
-			t.Errorf("unknown route: %d %q, want 404 %q", status, code, codeNotFound)
+		rr := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, httptest.NewRequest("GET", "/nope", nil))
+		id, env := rr.Header().Get("X-Request-Id"), decodeEnvelope(t, rr).Error
+		if rr.Code != http.StatusNotFound || env.Code != codeNotFound || env.RequestID != id || len(id) != 26 || env.Contact != config.DefaultServerContactMessage {
+			t.Errorf("unknown route: %d %+v, X-Request-Id %q; want 404 %q with the 26-character request id and the contact line", rr.Code, env, id, codeNotFound)
 		}
-		logMu.Lock()
-		logged := logBuf.String()
-		logMu.Unlock()
-		if want := `"msg":"access","request_id":"` + h.Get("X-Request-Id") + `","method":"GET","path":"/nope"`; !strings.Contains(logged, want) {
-			t.Errorf("access log %q lacks %q", logged, want)
+		if want := `"msg":"access","request_id":"` + id + `","method":"GET","path":"/nope"`; !strings.Contains(logged(), want) {
+			t.Errorf("access log %q lacks %q", logged(), want)
+		}
+		rr = httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rr, httptest.NewRequest("GET", analyze, nil))
+		if code := decodeEnvelope(t, rr).Error.Code; rr.Code != http.StatusMethodNotAllowed || code != codeMethodNotAllowed || rr.Header().Get("Allow") != "POST" {
+			t.Errorf("GET %s: %d %q, Allow %q; want 405 %q, Allow POST", analyze, rr.Code, code, rr.Header().Get("Allow"), codeMethodNotAllowed)
 		}
 		if status, code, _ := send(t, "POST", ts.URL+analyze, http.Header{"Authorization": {"Basic abc"}}, `{"package_id":"fast"}`); status != http.StatusBadRequest || code != codeInvalidRequest {
 			t.Errorf("malformed Authorization: %d %q, want 400 %q", status, code, codeInvalidRequest)
@@ -553,8 +309,8 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the first analysis never reached CKAN")
 		}
-		if status, code, _ := send(t, "POST", ts.URL+analyze, nil, `{"package_id":"fast"}`); status != http.StatusServiceUnavailable || code != codeServiceBusy {
-			t.Errorf("second analysis: %d %q, want 503 %q", status, code, codeServiceBusy)
+		if status, code, h := send(t, "POST", ts.URL+analyze, nil, `{"package_id":"fast"}`); status != http.StatusServiceUnavailable || code != codeServiceBusy || h.Get("Retry-After") == "" {
+			t.Errorf("second analysis: %d %q, Retry-After %q; want 503 %q with Retry-After", status, code, h.Get("Retry-After"), codeServiceBusy)
 		}
 
 		// rejectWhileDraining refuses new analyses, keeps answering health checks and

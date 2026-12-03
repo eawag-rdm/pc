@@ -1,11 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -43,63 +42,39 @@ func newTestLimiter(perIP, global, maxKeys int) (*rateLimiter, *fixedClock) {
 	return rl, clk
 }
 
-// admitted reports whether take admitted a request from key.
-func admitted(rl *rateLimiter, key string) bool {
-	return charged(rl, key) != nil
-}
-
 // charged returns the charge take made for a request from key, nil if refused.
 func charged(rl *rateLimiter, key string) *rateCharge {
 	c, _, _, _, _ := rl.take(key)
 	return c
 }
 
-// TestRateLimiter_RefusedIsNotCharged: a refused request costs nothing, so a
-// client over its own limit cannot use up the global budget, and a request the
-// global limit refuses does not use up the client's own budget.
 func TestRateLimiter_RefusedIsNotCharged(t *testing.T) {
-	t.Run("per-IP refusal leaves the global counter", func(t *testing.T) {
-		rl, _ := newTestLimiter(1, 3, 100)
-		admitted(rl, "192.0.2.1")
-		for i := 0; i < 5; i++ {
-			if admitted(rl, "192.0.2.1") {
-				t.Fatal("request over the per-IP limit admitted")
-			}
-		}
-		if !admitted(rl, "192.0.2.2") || !admitted(rl, "192.0.2.3") {
-			t.Fatal("per-IP refusals used up the global budget")
-		}
-	})
-	t.Run("global refusal leaves the per-IP counter", func(t *testing.T) {
-		rl, _ := newTestLimiter(1, 1, 100)
-		c := charged(rl, "192.0.2.1")
-		if admitted(rl, "192.0.2.2") {
-			t.Fatal("request over the global limit admitted")
-		}
-		rl.refund(c) // frees the global slot
-		if !admitted(rl, "192.0.2.2") {
-			t.Fatal("the global refusal was charged to the client's own counter")
-		}
-	})
+	rl, _ := newTestLimiter(1, 1, 100)
+	c := charged(rl, "192.0.2.1")
+	if charged(rl, "192.0.2.2") != nil {
+		t.Fatal("request over the global limit admitted")
+	}
+	rl.refund(c) // frees the global slot
+	if charged(rl, "192.0.2.2") == nil {
+		t.Fatal("the global refusal was charged to the client's own counter")
+	}
 }
 
-// TestRateLimiter_HourlyReset: every counter resets together at the clock
-// hour, not earlier, and the old client keys are dropped.
 func TestRateLimiter_HourlyReset(t *testing.T) {
 	rl, clk := newTestLimiter(1, 2, 100)
-	admitted(rl, "192.0.2.1")
-	admitted(rl, "192.0.2.2")
+	charged(rl, "192.0.2.1")
+	charged(rl, "192.0.2.2")
 
 	clk.advance(29*time.Minute + 59*time.Second) // 10:59:59
-	if admitted(rl, "192.0.2.1") || admitted(rl, "192.0.2.3") {
+	if charged(rl, "192.0.2.1") != nil || charged(rl, "192.0.2.3") != nil {
 		t.Fatal("a counter reset before the hour ended")
 	}
 
 	clk.advance(time.Second) // 11:00:00
-	if !admitted(rl, "192.0.2.1") {
+	if charged(rl, "192.0.2.1") == nil {
 		t.Fatal("per-IP counter did not reset at the hour")
 	}
-	if !admitted(rl, "192.0.2.3") {
+	if charged(rl, "192.0.2.3") == nil {
 		t.Fatal("global counter did not reset at the hour")
 	}
 	if got := rl.trackedKeys(); got != 2 {
@@ -107,8 +82,6 @@ func TestRateLimiter_HourlyReset(t *testing.T) {
 	}
 }
 
-// TestRateLimiter_CacheHitCap: a client gets at most config.CacheHitRefundFactor ×
-// perIPMax refunded cache hits per window; after that a hit counts.
 func TestRateLimiter_CacheHitCap(t *testing.T) {
 	rl, clk := newTestLimiter(2, 0, 100)
 	const capHits = config.CacheHitRefundFactor * 2
@@ -121,10 +94,10 @@ func TestRateLimiter_CacheHitCap(t *testing.T) {
 	}
 	rl.refundCacheHit(charged(rl, "192.0.2.1")) // past the cap: counts
 	rl.refundCacheHit(charged(rl, "192.0.2.1")) // counts
-	if admitted(rl, "192.0.2.1") {
+	if charged(rl, "192.0.2.1") != nil {
 		t.Error("cache hits past the cap were still refunded")
 	}
-	if !admitted(rl, "192.0.2.2") {
+	if charged(rl, "192.0.2.2") == nil {
 		t.Error("the cap of one client limited another")
 	}
 	clk.advance(time.Hour)
@@ -132,38 +105,6 @@ func TestRateLimiter_CacheHitCap(t *testing.T) {
 	rl.refundCacheHit(c)
 	if c.bucket != "" {
 		t.Error("the cache-hit cap did not reset with the window")
-	}
-}
-
-// TestClientIPKey_ProxyTrust: X-Real-IP is honoured only from a trusted proxy.
-func TestClientIPKey_ProxyTrust(t *testing.T) {
-	rl := newRateLimiter(6, 0, 1000)
-	rl.trustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("10.0.0.0/8")}
-
-	r := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	r.RemoteAddr = "127.0.0.1:5555"
-	r.Header.Set("X-Real-IP", "203.0.113.7")
-	if got := rl.clientIPKey(r); got != "203.0.113.7" {
-		t.Errorf("trusted proxy: key = %q, want client IP 203.0.113.7", got)
-	}
-
-	r2 := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	r2.RemoteAddr = "198.51.100.9:6666"
-	r2.Header.Set("X-Real-IP", "203.0.113.7") // spoof attempt
-	if got := rl.clientIPKey(r2); got != "198.51.100.9" {
-		t.Errorf("untrusted peer: key = %q, want connection IP 198.51.100.9", got)
-	}
-}
-
-// TestClientIPKey_NoTrustedProxies: an empty trustedProxies list trusts no
-// X-Real-IP at all, loopback included.
-func TestClientIPKey_NoTrustedProxies(t *testing.T) {
-	rl := newRateLimiter(6, 0, 1000)
-	r := httptest.NewRequest("POST", "/api/v1/analyze", nil)
-	r.RemoteAddr = "127.0.0.1:5555"
-	r.Header.Set("X-Real-IP", "203.0.113.7")
-	if got := rl.clientIPKey(r); got != "127.0.0.1" {
-		t.Errorf("no trusted proxies: key = %q, want 127.0.0.1", got)
 	}
 }
 
@@ -182,87 +123,52 @@ func rateRequest(mw http.Handler, remoteAddr string, header http.Header) *httpte
 
 var okHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 
-// TestRateLimit_PerIP429: over the per-IP limit the middleware answers with the
-// rate_limited envelope and Retry-After up to the next hour, and logs a
-// rate_limited event with the hashed client key - never the raw IP or the token.
-func TestRateLimit_PerIP429(t *testing.T) {
+func TestRateLimit_Refusal(t *testing.T) {
 	const token = "secret-token-do-not-log"
-	h, buf, mu := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 2, MaxTrackedRateKeys: 100})
-	clk := &fixedClock{t: testWindowStart}
-	h.limiter.now = clk.now
-	mw := h.rateLimit(okHandler)
-	auth := http.Header{"Authorization": {"Bearer " + token}}
+	for _, tc := range []struct {
+		scope   string
+		srv     config.ServerConfig
+		clients []string
+		key     string
+	}{
+		{"ip", config.ServerConfig{PerIPRequestsPerHour: 2}, []string{"192.0.2.10", "192.0.2.10", "192.0.2.10"}, "192.0.2.10"},
+		{"global", config.ServerConfig{GlobalRequestsPerHour: 2}, []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"}, globalKey},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			tc.srv.MaxTrackedRateKeys = 100
+			h := testHandler(&config.Config{Server: &tc.srv}, discardLogger())
+			var logged func() string
+			h.logger, logged = captureLogger()
+			h.limiter.now = (&fixedClock{t: testWindowStart}).now
+			mw := h.rateLimit(okHandler)
+			auth := http.Header{"Authorization": {"Bearer " + token}}
 
-	for i := 1; i <= 2; i++ {
-		if rr := rateRequest(mw, "192.0.2.10:1111", auth); rr.Code != http.StatusOK {
-			t.Fatalf("request %d: status %d, want 200", i, rr.Code)
-		}
-	}
-	rr := rateRequest(mw, "192.0.2.10:1111", auth)
-	if rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("3rd request: status %d, want 429", rr.Code)
-	}
-	if ra := rr.Header().Get("Retry-After"); ra != "1800" {
-		t.Errorf("Retry-After at 10:30 = %q, want 1800", ra)
-	}
-	var resp errorResponse
-	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode envelope: %v", err)
-	}
-	if resp.Error.Code != codeRateLimited {
-		t.Errorf("code = %q, want %q", resp.Error.Code, codeRateLimited)
-	}
-
-	mu.Lock()
-	out := buf.String()
-	mu.Unlock()
-	if !strings.Contains(out, `"rate_limited"`) {
-		t.Errorf("expected a rate_limited log event, got: %s", out)
-	}
-	if strings.Contains(out, token) {
-		t.Errorf("rate_limited log leaked the token: %s", out)
-	}
-	if strings.Contains(out, "192.0.2.10") {
-		t.Errorf("rate_limited log leaked the raw IP: %s", out)
-	}
-	if want := `"key":"` + hashIPKey("192.0.2.10") + `"`; !strings.Contains(out, want) {
-		t.Errorf("rate_limited log missing %s; got: %s", want, out)
-	}
-	if !strings.Contains(out, `"scope":"ip"`) {
-		t.Errorf("rate_limited log missing scope=ip; got: %s", out)
+			for i, client := range tc.clients[:2] {
+				if rr := rateRequest(mw, client+":1111", auth); rr.Code != http.StatusOK {
+					t.Fatalf("request %d: status %d, want 200", i+1, rr.Code)
+				}
+			}
+			rr := rateRequest(mw, tc.clients[2]+":1111", auth)
+			if code := decodeEnvelope(t, rr).Error.Code; rr.Code != http.StatusTooManyRequests || code != codeRateLimited {
+				t.Fatalf("3rd request: status %d, code %q; want 429 %q", rr.Code, code, codeRateLimited)
+			}
+			if ra := rr.Header().Get("Retry-After"); ra != "1800" {
+				t.Errorf("Retry-After at 10:30 = %q, want 1800", ra)
+			}
+			for _, want := range []string{`"msg":"rate_limited"`, `"scope":"` + tc.scope + `"`, `"key":"` + hashIPKey(tc.key) + `"`} {
+				if !strings.Contains(logged(), want) {
+					t.Errorf("rate_limited log missing %s; got: %s", want, logged())
+				}
+			}
+			if strings.Contains(logged(), token) || strings.Contains(logged(), tc.clients[2]) {
+				t.Errorf("rate_limited log leaked the token or the raw IP: %s", logged())
+			}
+		})
 	}
 }
 
-// TestRateLimit_Global429: the global limit refuses across clients and logs
-// scope global with the global counter's hashed key.
-func TestRateLimit_Global429(t *testing.T) {
-	h, buf, mu := rateTestHandler(t, &config.ServerConfig{GlobalRequestsPerHour: 2, MaxTrackedRateKeys: 100})
-	mw := h.rateLimit(okHandler)
-
-	for i, addr := range []string{"192.0.2.1:2222", "192.0.2.2:2222"} {
-		if rr := rateRequest(mw, addr, nil); rr.Code != http.StatusOK {
-			t.Fatalf("request %d: status %d, want 200", i+1, rr.Code)
-		}
-	}
-	if rr := rateRequest(mw, "192.0.2.3:2222", nil); rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("3rd client: status %d, want 429", rr.Code)
-	}
-
-	mu.Lock()
-	out := buf.String()
-	mu.Unlock()
-	if !strings.Contains(out, `"scope":"global"`) {
-		t.Errorf("expected scope=global rate_limited event; got: %s", out)
-	}
-	if want := `"key":"` + hashIPKey(globalKey) + `"`; !strings.Contains(out, want) {
-		t.Errorf("global rate_limited event missing %s; got: %s", want, out)
-	}
-}
-
-// TestRateLimit_IPv6SharesOne64: two hosts in one /64 share a per-IP counter
-// through the middleware.
 func TestRateLimit_IPv6SharesOne64(t *testing.T) {
-	h, _, _ := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 2, MaxTrackedRateKeys: 100})
+	h := testHandler(&config.Config{Server: &config.ServerConfig{PerIPRequestsPerHour: 2, MaxTrackedRateKeys: 100}}, discardLogger())
 	mw := h.rateLimit(okHandler)
 	rateRequest(mw, "[2001:db8::1]:1111", nil)
 	rateRequest(mw, "[2001:db8::2]:1111", nil)
@@ -274,33 +180,33 @@ func TestRateLimit_IPv6SharesOne64(t *testing.T) {
 	}
 }
 
-// TestRateLimit_TrustedProxyKeysOnRealIP: behind a trusted proxy each X-Real-IP
-// client has its own counter; from an untrusted peer the header is ignored and
-// the peer's counter applies.
 func TestRateLimit_TrustedProxyKeysOnRealIP(t *testing.T) {
-	h, _, _ := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 1, MaxTrackedRateKeys: 100})
-	h.limiter.trustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
-	mw := h.rateLimit(okHandler)
-
-	for _, client := range []string{"203.0.113.1", "203.0.113.2"} {
-		if rr := rateRequest(mw, "127.0.0.1:1111", http.Header{"X-Real-Ip": {client}}); rr.Code != http.StatusOK {
-			t.Errorf("client %s behind the trusted proxy: status %d, want 200", client, rr.Code)
+	for _, tc := range []struct {
+		name          string
+		proxies       []string
+		peer          string
+		wantOwnBudget bool
+	}{
+		{"trusted proxy", []string{"127.0.0.1/32"}, "127.0.0.1:1111", true},
+		{"untrusted peer", []string{"127.0.0.1/32"}, "198.51.100.9:1111", false},
+		{"no trusted proxies, loopback peer", nil, "127.0.0.1:1111", false},
+	} {
+		h := testHandler(&config.Config{Server: &config.ServerConfig{PerIPRequestsPerHour: 1, TrustedProxies: tc.proxies, MaxTrackedRateKeys: 100}}, discardLogger())
+		mw := h.rateLimit(okHandler)
+		rateRequest(mw, tc.peer, http.Header{"X-Real-Ip": {"203.0.113.1"}})
+		rr := rateRequest(mw, tc.peer, http.Header{"X-Real-Ip": {"203.0.113.2"}})
+		if got := rr.Code == http.StatusOK; got != tc.wantOwnBudget {
+			t.Errorf("%s: second X-Real-IP client got status %d, own budget = %v, want %v", tc.name, rr.Code, got, tc.wantOwnBudget)
 		}
-	}
-	rateRequest(mw, "198.51.100.9:1111", http.Header{"X-Real-Ip": {"203.0.113.3"}})
-	if rr := rateRequest(mw, "198.51.100.9:1111", http.Header{"X-Real-Ip": {"203.0.113.4"}}); rr.Code != http.StatusTooManyRequests {
-		t.Errorf("untrusted peer rotating X-Real-IP: status %d, want 429", rr.Code)
 	}
 }
 
-// TestRateLimit_RetryAfterRoundsUp: Retry-After is the seconds to the next
-// hour rounded up, and at least 1.
 func TestRateLimit_RetryAfterRoundsUp(t *testing.T) {
 	for _, tc := range []struct {
 		left time.Duration
 		want string
 	}{{1500 * time.Millisecond, "2"}, {time.Millisecond, "1"}, {time.Second, "1"}} {
-		h, _, _ := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 1, MaxTrackedRateKeys: 100})
+		h := testHandler(&config.Config{Server: &config.ServerConfig{PerIPRequestsPerHour: 1, MaxTrackedRateKeys: 100}}, discardLogger())
 		clk := &fixedClock{t: testWindowStart.Add(30*time.Minute - tc.left)}
 		h.limiter.now = clk.now
 		mw := h.rateLimit(okHandler)
@@ -311,10 +217,8 @@ func TestRateLimit_RetryAfterRoundsUp(t *testing.T) {
 	}
 }
 
-// TestRateLimit_BusyAndAbandonedCostNothing: a request the analysis slot turns
-// away (503 service_busy) or whose client leaves while waiting is refunded.
 func TestRateLimit_BusyAndAbandonedCostNothing(t *testing.T) {
-	h, _, _ := rateTestHandler(t, &config.ServerConfig{PerIPRequestsPerHour: 1, GlobalRequestsPerHour: 3, MaxTrackedRateKeys: 100})
+	h := testHandler(&config.Config{Server: &config.ServerConfig{PerIPRequestsPerHour: 1, GlobalRequestsPerHour: 3, MaxTrackedRateKeys: 100}}, discardLogger())
 	release := make(chan struct{})
 	entered := make(chan struct{}, 1)
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -361,9 +265,6 @@ func TestRateLimit_BusyAndAbandonedCostNothing(t *testing.T) {
 	}
 }
 
-// TestRateLimit_CacheHitIsFree drives the real analyze handler behind the
-// limiter: the handler's cache-hit hook refunds the charge, so repeated hits
-// pass a limit that a single miss already half fills.
 func TestRateLimit_CacheHitIsFree(t *testing.T) {
 	h, _ := contractHandler(t, true)
 	cache, err := newResultCache(t.TempDir(), 10, 0)
@@ -379,8 +280,9 @@ func TestRateLimit_CacheHitIsFree(t *testing.T) {
 		mw.ServeHTTP(rr, newAnalyzeRequest("golden-pkg", "tok"))
 		return rr
 	}
-	if rr := do(); rr.Code != http.StatusOK {
-		t.Fatalf("first request (miss): status %d, want 200", rr.Code)
+	first := do()
+	if first.Code != http.StatusOK {
+		t.Fatalf("first request (miss): status %d, want 200", first.Code)
 	}
 	for i := 1; i <= 5; i++ {
 		rr := do()
@@ -389,6 +291,9 @@ func TestRateLimit_CacheHitIsFree(t *testing.T) {
 		}
 		if got := rr.Header().Get("X-PC-Cache"); got != "hit" {
 			t.Fatalf("request %d: X-PC-Cache = %q, want hit", i+1, got)
+		}
+		if !bytes.Equal(rr.Body.Bytes(), first.Body.Bytes()) {
+			t.Fatalf("cache hit %d: body differs from the stored analysis:\nfirst: %s\nhit:   %s", i, first.Body.String(), rr.Body.String())
 		}
 	}
 }

@@ -81,11 +81,6 @@ type handler struct {
 	// alerter emails the admin list when the server returns a server-fault
 	// response (internal_error, a recovered panic, or resource_unreadable).
 	alerter *alerter
-
-	// afterChecks is a test-only seam (nil in production) run immediately after
-	// the checks phase; formatting and diagnostics conversion still follow. It
-	// must not call back into the handler.
-	afterChecks func()
 }
 
 // newHandler builds the handler from a validated PC config. plan is required.
@@ -385,10 +380,6 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// whole-analysis deadline.
 	res := checks.Run(ctx, scanLog, h.plan, files, metadata.FromCKAN(pkg), nil)
 	messages := append(res.Messages, notes...)
-
-	if h.afterChecks != nil {
-		h.afterChecks()
-	}
 
 	// Server responses carry no internal paths and no raw diagnostics: convert
 	// them first.

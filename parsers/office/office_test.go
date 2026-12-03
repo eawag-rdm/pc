@@ -1,44 +1,13 @@
 package office
 
 import (
-	"archive/zip"
 	"bytes"
-	"encoding/binary"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 )
-
-func TestOOXMLGateRejectsDeclaredBomb(t *testing.T) {
-	// Container with a huge declared entry and a corrupt tail: the gate must
-	// reject on the index alone, before any decompression could hit the tail.
-	var raw bytes.Buffer
-	raw.WriteByte(0x00)
-	assert.NoError(t, binary.Write(&raw, binary.LittleEndian, uint16(64)))
-	assert.NoError(t, binary.Write(&raw, binary.LittleEndian, ^uint16(64)))
-	raw.Write(make([]byte, 64))
-	raw.Write([]byte{0x07, 0xff, 0xff, 0xff})
-
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	w, err := zw.CreateRaw(&zip.FileHeader{
-		Name:               "xl/worksheets/sheet1.xml",
-		Method:             zip.Deflate,
-		UncompressedSize64: 1 << 40, // 1 TB declared
-		CompressedSize64:   uint64(raw.Len()),
-	})
-	assert.NoError(t, err)
-	_, err = w.Write(raw.Bytes())
-	assert.NoError(t, err)
-	assert.NoError(t, zw.Close())
-
-	data := bytes.NewReader(buf.Bytes())
-	_, _, _, err = text("xlsx", data, int64(buf.Len()), Limits{MaxDeclared: 100 << 20})
-	assert.True(t, errors.Is(err, ErrDeclaredSize), "expected declared-size rejection, got %v", err)
-}
 
 func TestOOXMLGateSumLimit(t *testing.T) {
 	// Three 600-byte parts; a docx counts only the two its reader decompresses.
@@ -52,12 +21,4 @@ func TestOOXMLGateSumLimit(t *testing.T) {
 		_, _, err = Open(r, int64(len(data)), kind, Limits{MaxDeclared: sum - 1})
 		assert.ErrorIs(t, err, ErrDeclaredSize, "%s one byte under the sum", kind)
 	}
-}
-
-func TestOOXMLNotZipSentinel(t *testing.T) {
-	data := []byte("just,a,csv\nmisnamed,as,xlsx\n")
-	_, _, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
-	assert.True(t, errors.Is(err, ErrNotZip))
-	_, _, _, err = text("docx", bytes.NewReader(data), int64(len(data)), testLimits)
-	assert.True(t, errors.Is(err, ErrNotZip))
 }

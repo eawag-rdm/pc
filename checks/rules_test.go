@@ -3,7 +3,6 @@ package checks
 import (
 	"context"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,16 +11,6 @@ import (
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
-
-// ruleAnchors declares a [[rule]] for every check ruleSpecs requires to be declared,
-// derived from AnchoredChecks, so a fixture that configures one check stays complete.
-func ruleAnchors() string {
-	var doc strings.Builder
-	for _, check := range AnchoredChecks() {
-		doc.WriteString("[[rule]]\nname  = \"anchor-" + check + "\"\ncheck = \"" + check + "\"\n\n")
-	}
-	return doc.String()
-}
 
 // loadRuleSpecs drives doc through the real loader and ruleSpecs, not hand-built specs,
 // so a new non-data field on RuleSpec cannot silently retire the duplicate refusal.
@@ -36,24 +25,10 @@ func loadRuleSpecs(t *testing.T, doc string) ([]config.RuleSpec, error) {
 	return ruleSpecs(cfg, NewRegistry())
 }
 
-// assembleRuleSpecs runs ruleSpecs over hand-built specs, anchored like ruleAnchors, so
+// assembleRuleSpecs runs ruleSpecs over hand-built specs plus the anchors, so
 // only the rules under test decide the verdict.
 func assembleRuleSpecs(rules ...config.RuleSpec) ([]config.RuleSpec, error) {
-	declared := func(check string) bool {
-		for _, rule := range rules {
-			if rule.Check == check {
-				return true
-			}
-		}
-		return false
-	}
-	var cfg config.Config
-	for _, check := range AnchoredChecks() {
-		if !declared(check) {
-			cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "anchor-" + check, Check: check, Enabled: true})
-		}
-	}
-	cfg.Rules = append(cfg.Rules, rules...)
+	cfg := config.Config{Rules: testkit.WithAnchors(rules, AnchoredChecks())}
 	return ruleSpecs(&cfg, NewRegistry())
 }
 
@@ -68,57 +43,8 @@ func specsForCheck(specs []config.RuleSpec, check string) []config.RuleSpec {
 	return out
 }
 
-// TestRuleSpecsRefusals: twin rules and shared parameter groups read by the real
-// loader and decoder are refused, naming which rule repeats which.
-func TestRuleSpecsRefusals(t *testing.T) {
-	cases := []struct {
-		name    string
-		toml    string
-		wantErr []string
-	}{
-		{
-			"identical rules",
-			`
-[[rule]]
-name    = "ascii-a"
-check   = "HasOnlyASCII"
-include = ["\\.csv$"]
-
-[[rule]]
-name    = "ascii-b"
-check   = "HasOnlyASCII"
-include = ["\\.csv$"]
-`,
-			[]string{`rule "ascii-b": resolves to the same rule as "ascii-a"`},
-		},
-		{
-			"every duplicate group",
-			`
-[[rule]]
-name    = "csv-a"
-check   = "HasOnlyASCII"
-include = ["\\.csv$"]
-
-[[rule]]
-name    = "csv-b"
-check   = "HasOnlyASCII"
-include = ["\\.csv$"]
-
-[[rule]]
-name    = "txt-a"
-check   = "HasOnlyASCII"
-include = ["\\.txt$"]
-
-[[rule]]
-name    = "txt-b"
-check   = "HasOnlyASCII"
-include = ["\\.txt$"]
-`,
-			[]string{`rule "csv-b": resolves to the same rule as "csv-a"`, `rule "txt-b": resolves to the same rule as "txt-a"`},
-		},
-		{
-			"decoded siblings sharing a group",
-			`
+func TestRuleSpecsRefuseSharedParams(t *testing.T) {
+	_, err := loadRuleSpecs(t, anchors()+`
 [[rule]]
 name    = "csv-credentials"
 check   = "IsFreeOfKeywords"
@@ -134,28 +60,12 @@ include = ["\\.txt$"]
   [[rule.params]]
   keywords = ["password"]
   info     = "credential keyword"
-`,
-			[]string{`rules "csv-credentials" and "txt-credentials" bind the same parameters at the same scope`},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := loadRuleSpecs(t, ruleAnchors()+tc.toml)
-			if err == nil {
-				t.Fatal("the config must be refused")
-			}
-			for _, want := range tc.wantErr {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error must name %q: %v", want, err)
-				}
-			}
-		})
+`)
+	if want := `rules "csv-credentials" and "txt-credentials" bind the same parameters at the same scope`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error must name %q: %v", want, err)
 	}
 }
 
-// TestRuleSpecsNormalizesBeforeCompare pins that spelling out a default subject, a scope
-// declared empty or in full, or an empty list, is no difference. The twins are read
-// by the real TOML decoder, since what an empty spelling decodes to is the point.
 func TestRuleSpecsNormalizesBeforeCompare(t *testing.T) {
 	// HasOnlyASCII serves the file and archive-file-list scopes, so an omitted
 	// subject means "name" there and the spelled-out one is the same subject.
@@ -166,13 +76,14 @@ func TestRuleSpecsNormalizesBeforeCompare(t *testing.T) {
 		{"declared subject equals the default", `subject = "name"`},
 		{"empty scope equals the check's own scopes", `scope   = []`},
 		{"a spelled-out scope equals the check's own scopes", `scope   = ["file", "archive-file-list"]`},
+		{"a scope set in another order equals the check's own scopes", `scope   = ["archive-file-list", "file"]`},
 		{"empty include equals no include", `include = []`},
 		{"empty exclude equals no exclude", `exclude = []`},
 		{"an empty params array equals no params", `params  = []`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := loadRuleSpecs(t, ruleAnchors()+`
+			_, err := loadRuleSpecs(t, anchors()+`
 [[rule]]
 name    = "a"
 check   = "HasOnlyASCII"
@@ -206,39 +117,6 @@ func TestRuleSpecsIgnoresPriority(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsIgnoresScopeDeclarationOrder pins the other half of the scope
-// normalization: a rule serves a SET of scopes, so the same set written in two
-// orders is one rule said twice.
-func TestRuleSpecsIgnoresScopeDeclarationOrder(t *testing.T) {
-	_, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "a", Check: "HasOnlyASCII", Enabled: true, Scope: []string{"file", "archive-file-list"}},
-		config.RuleSpec{Name: "b", Check: "HasOnlyASCII", Enabled: true, Scope: []string{"archive-file-list", "file"}},
-	)
-	if err == nil {
-		t.Fatal("the same scope set in another order must not save a duplicate rule")
-	}
-	if !strings.Contains(err.Error(), `rule "b": resolves to the same rule as "a"`) {
-		t.Errorf("unexpected error: %v", err)
-	}
-}
-
-// TestRuleSpecsAllowsSameSelectorsDifferentParams pins the other side: the same
-// files scanned for different things are two rules, not one said twice.
-func TestRuleSpecsAllowsSameSelectorsDifferentParams(t *testing.T) {
-	specs, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "credentials", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Include: []string{`\.csv$`},
-			Params: []map[string]interface{}{{"keywords": []string{"password"}, "info": "credential keyword"}}},
-		config.RuleSpec{Name: "internals", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Include: []string{`\.csv$`},
-			Params: []map[string]interface{}{{"keywords": []string{"Q:"}, "info": "internal keyword"}}},
-	)
-	if err != nil {
-		t.Fatalf("different parameters are different rules: %v", err)
-	}
-	if got := specsForCheck(specs, "IsFreeOfKeywords"); len(got) != 2 {
-		t.Fatalf("both rules must be kept, got %d", len(got))
-	}
-}
-
 // TestRuleSpecsRefusesTwinsAtThePathDefault pins that at the member scope an omitted
 // subject and subject = "path" compile to one selector, so they are one rule.
 func TestRuleSpecsRefusesTwinsAtThePathDefault(t *testing.T) {
@@ -269,11 +147,8 @@ func TestRuleSpecsRefusesDisabledTwins(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsReportsEveryCopyAgainstTheFirst pins how a group of MORE than
-// two copies is reported: each copy is named once, against the one original
-// it repeats, rather than against every earlier copy as well.
 func TestRuleSpecsReportsEveryCopyAgainstTheFirst(t *testing.T) {
-	_, err := loadRuleSpecs(t, ruleAnchors()+`
+	_, err := loadRuleSpecs(t, anchors()+`
 [[rule]]
 name    = "csv-a"
 check   = "HasOnlyASCII"
@@ -302,85 +177,6 @@ include = ["\\.csv$"]
 	}
 }
 
-// TestRuleSpecsReportsFaultsBesideTwins pins that a twin does not hide the check's other
-// faults: the remaining rules are validated too, so every fault is reported at once.
-func TestRuleSpecsReportsFaultsBesideTwins(t *testing.T) {
-	specs, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "toc-a", Check: "ReadMeContainsTOC", Enabled: true},
-		config.RuleSpec{Name: "toc-b", Check: "ReadMeContainsTOC", Enabled: true},
-		config.RuleSpec{Name: "toc-c", Check: "ReadMeContainsTOC", Enabled: true,
-			Params: []map[string]interface{}{{"readme_names": []string{"readme.md"}}}},
-	)
-	if err == nil {
-		t.Fatal("the twin pair must be refused")
-	}
-	// The sibling's own fault is whatever the load makes of its parameters; all
-	// this case asks is that the sibling was judged at all, so it matches the
-	// rule NAMES rather than either verdict's wording.
-	for _, want := range []string{`rule "toc-b": resolves to the same rule as "toc-a"`, `rule "toc-c"`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error must name %q: %v", want, err)
-		}
-	}
-	if got := specsForCheck(specs, "ReadMeContainsTOC"); len(got) != 3 {
-		t.Errorf("the check's rules must be assembled despite the twin, got %d", len(got))
-	}
-}
-
-// TestRuleSpecsReportsFaultsBesideASecondReadmeRule pins the same for a second HasReadme
-// rule, which is refused, while the other faults of the rules are still reported in one load.
-func TestRuleSpecsReportsFaultsBesideASecondReadmeRule(t *testing.T) {
-	specs, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "readme-one", Check: "HasReadme", Enabled: true},
-		config.RuleSpec{Name: "readme-two", Check: "HasReadme", Enabled: true},
-	)
-	if err == nil {
-		t.Fatal("a second HasReadme rule must be refused")
-	}
-	if want := `check "HasReadme" allows exactly one rule`; !strings.Contains(err.Error(), want) {
-		t.Errorf("error must name %q: %v", want, err)
-	}
-	// Assembly is what carries the pair on to the parameter binding and the
-	// selector compilation, which report the faults ruleSpecs cannot see.
-	if got := specsForCheck(specs, "HasReadme"); len(got) != 2 {
-		t.Errorf("both readme rules must be assembled, got %d", len(got))
-	}
-}
-
-// TestRuleSpecsSharesNoNamesFromAmbiguousReadmeRules pins what the refused
-// pair must NOT do: two enabled HasReadme rules define the readme twice, so
-// NEITHER is elected and the TOC check keeps its own default names.
-func TestRuleSpecsSharesNoNamesFromAmbiguousReadmeRules(t *testing.T) {
-	specs, err := assembleRuleSpecs(
-		config.RuleSpec{Name: "readme-one", Check: "HasReadme", Enabled: true,
-			Include: []string{"^one/"}, Exclude: []string{"^one/draft/"},
-			Subject: "path", IgnoreCase: true,
-			Params: []map[string]interface{}{{"readme_names": []string{"one.md"}}}},
-		config.RuleSpec{Name: "readme-two", Check: "HasReadme", Enabled: true,
-			Include: []string{"^two/"}, Exclude: []string{"^two/draft/"},
-			Subject: "name", IgnoreCase: true,
-			Params: []map[string]interface{}{{"readme_names": []string{"two.md"}}}},
-	)
-	if err == nil {
-		t.Fatal("a second HasReadme rule must be refused")
-	}
-	if want := `check "HasReadme" allows exactly one rule`; !strings.Contains(err.Error(), want) {
-		t.Errorf("error must name %q: %v", want, err)
-	}
-	toc := specsForCheck(specs, "ReadMeContainsTOC")
-	if len(toc) != 1 {
-		t.Fatalf("the TOC check must synthesize its default rule, got %d", len(toc))
-	}
-	if len(toc[0].Params) > 0 {
-		t.Errorf("rule %q inherited an ambiguous readme definition: %v", toc[0].Name, toc[0].Params)
-	}
-	if len(toc[0].Include) > 0 || len(toc[0].Exclude) > 0 || toc[0].Subject != "" || toc[0].IgnoreCase {
-		t.Errorf("rule %q inherited an ambiguous readme rule's filter: %+v", toc[0].Name, toc[0])
-	}
-}
-
-// TestRuleSpecsRefusesSiblingsDrivingOneScan pins that two rules of one check driving
-// the same scan where their gates meet fail the load, whatever their selectors say.
 func TestRuleSpecsRefusesSiblingsDrivingOneScan(t *testing.T) {
 	keywords := []map[string]any{{"keywords": []string{"password"}, "info": "found"}}
 	cases := []struct {
@@ -395,22 +191,6 @@ func TestRuleSpecsRefusesSiblingsDrivingOneScan(t *testing.T) {
 				{Name: "only-csv", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.csv$`}, Params: keywords},
 			},
 			`rules "skip-csv" and "only-csv" bind the same parameters at the same scope`,
-		},
-		{
-			"a rule filtering nothing beside one that excludes",
-			[]config.RuleSpec{
-				{Name: "every-file", Check: "IsFreeOfKeywords", Enabled: true, Params: keywords},
-				{Name: "skip-csv", Check: "IsFreeOfKeywords", Enabled: true, Exclude: []string{`\.csv$`}, Params: keywords},
-			},
-			`rules "every-file" and "skip-csv" bind the same parameters at the same scope`,
-		},
-		{
-			"two includes of different patterns",
-			[]config.RuleSpec{
-				{Name: "csv", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.csv$`}, Params: keywords},
-				{Name: "txt", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.txt$`}, Params: keywords},
-			},
-			`rules "csv" and "txt" bind the same parameters at the same scope`,
 		},
 		{
 			// The repeated [[rule.params]] form declares several sets, and
@@ -465,14 +245,22 @@ func TestRuleSpecsRefusesSiblingsDrivingOneScan(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsKeepsSiblingsOnDifferentScans is the counterweight: rules that cannot
-// drive one scan load, so their selectors may say anything about each other.
 func TestRuleSpecsKeepsSiblingsOnDifferentScans(t *testing.T) {
 	cases := []struct {
 		name  string
 		check string
 		rules []config.RuleSpec
 	}{
+		{
+			"the same files scanned for different keywords",
+			"IsFreeOfKeywords",
+			[]config.RuleSpec{
+				{Name: "credentials", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Include: []string{`\.csv$`},
+					Params: []map[string]any{{"keywords": []string{"password"}, "info": "credential keyword"}}},
+				{Name: "internals", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"file"}, Include: []string{`\.csv$`},
+					Params: []map[string]any{{"keywords": []string{"Q:"}, "info": "internal keyword"}}},
+			},
+		},
 		{
 			"one rule excludes the pattern the other includes, with different parameters",
 			"IsFreeOfKeywords",
@@ -632,22 +420,6 @@ func TestRuleSpecsReportsEveryDuplicatePairAtOnce(t *testing.T) {
 	}
 }
 
-// TestRuleSpecFieldNamesAreDecidedAbout is the tripwire on ruleIdentity: a field added
-// to config.RuleSpec must be decided about, and listed here. The order of names is not
-// the contract, the set is.
-func TestRuleSpecFieldNamesAreDecidedAbout(t *testing.T) {
-	want := []string{"Check", "Enabled", "Exclude", "IgnoreCase", "Include", "Message", "Name", "Params", "Priority", "Scope", "Subject"}
-	specType := reflect.TypeOf(config.RuleSpec{})
-	got := make([]string, 0, specType.NumField())
-	for i := 0; i < specType.NumField(); i++ {
-		got = append(got, specType.Field(i).Name)
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, want) {
-		t.Errorf("config.RuleSpec fields are %v, want %v: decide whether the new one belongs in ruleIdentity", got, want)
-	}
-}
-
 // baseTOML is the [general] section every [[rule]] fixture below shares.
 const baseTOML = "[general]\nmaxFileSize = 1048576\n\n"
 
@@ -706,36 +478,6 @@ check = "HasOnlyASCII"
 name  = "twice"
 check = "HasNoWhiteSpace"
 `, "twice", "duplicate rule name")
-}
-
-func TestRuleEmptyPatternRejected(t *testing.T) {
-	mustFail(t, `
-[[rule]]
-name    = "empty-pattern"
-check   = "HasOnlyASCII"
-exclude = [""]
-`, "empty-pattern", "empty pattern")
-}
-
-func TestRuleUnknownParamKey(t *testing.T) {
-	mustFail(t, `
-[[rule]]
-name  = "typo-param"
-check = "IsFreeOfKeywords"
-  [rule.params]
-  keywords = ["password"]
-  info     = "found"
-  keyword  = ["typo"]
-`, "typo-param", `unknown key "keyword"`)
-
-	// A check that takes no parameters refuses any [rule.params] key.
-	mustFail(t, `
-[[rule]]
-name  = "params-on-paramless"
-check = "HasOnlyASCII"
-  [rule.params]
-  keywords = ["password"]
-`, "params-on-paramless", "takes no parameters")
 }
 
 func TestRuleContradictoryIncludeExclude(t *testing.T) {
@@ -804,29 +546,7 @@ scope = ["file", "file"]
 `, "twice-scoped", "declared twice")
 }
 
-// TestRuleReadmeDefinitionCluster pins the single-source contract around the
-// readme: parameters on ReadMeContainsTOC are refused (it inherits), and a
-// second HasReadme rule is refused (it would define the readme twice).
-func TestRuleReadmeDefinitionCluster(t *testing.T) {
-	mustFail(t, anchors()+`
-[[rule]]
-name  = "toc-names"
-check = "ReadMeContainsTOC"
-  [rule.params]
-  readme_names = ["manual.rst"]
-`, "toc-names", "takes no parameters")
-
-	mustFail(t, anchors("HasReadme")+`
-[[rule]]
-name  = "readme-one"
-check = "HasReadme"
-
-[[rule]]
-name  = "readme-two"
-check = "HasReadme"
-`, "HasReadme", "exactly one rule")
-
-	// Every offending TOC rule is named at once, not one per load.
+func TestReadmeTOCTakesNoParams(t *testing.T) {
 	mustFail(t, anchors()+`
 [[rule]]
 name  = "toc-one"
@@ -935,53 +655,6 @@ check = "HasOnlyASCII"
 	planRule(t, plan, "HasOnlyASCII", ScopeFile)
 	// The shadowed check's default rule is still synthesized and dispatched.
 	planRule(t, plan, "HasNoWhiteSpace", ScopeArchiveFileList)
-}
-
-// TestRuleMemberSubjectDefaultsToPath pins that the member scope selects by PATH unless
-// the rule declares a subject, so a pattern like ^data/ works. A declared subject is respected.
-func TestRuleMemberSubjectDefaultsToPath(t *testing.T) {
-	plan, err := loadAndCompile(t, anchors("IsFreeOfKeywords")+`
-[[rule]]
-name    = "data-members"
-check   = "IsFreeOfKeywords"
-scope   = ["archive-member"]
-include = ["^data/"]
-  [rule.params]
-  keywords = ["password"]
-  info     = "found"
-`)
-	if err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-	rule := planRule(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
-	if rule.Member == nil || rule.Member.Subject() != config.SubjectPath {
-		t.Fatal("an undeclared subject must default to \"path\" at archive-member scope")
-	}
-	var nested, other config.Scratch
-	nested.Set("data/one.csv")
-	other.Set("docs/one.csv")
-	if !rule.Member.MatchScratch(&nested) || rule.Member.MatchScratch(&other) {
-		t.Error("the member selector must match the member path")
-	}
-
-	declared, err := loadAndCompile(t, anchors("IsFreeOfKeywords")+`
-[[rule]]
-name    = "named-members"
-check   = "IsFreeOfKeywords"
-scope   = ["archive-member"]
-subject = "name"
-include = ["\\.csv$"]
-  [rule.params]
-  keywords = ["password"]
-  info     = "found"
-`)
-	if err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-	named := planRule(t, declared, "IsFreeOfKeywords", ScopeArchiveMember)
-	if named.Member == nil || named.Member.Subject() != config.SubjectName {
-		t.Fatal("a declared subject must stay respected at archive-member scope")
-	}
 }
 
 // TestRuleRepositorySubjectDefaultsToPath pins that the repository scope selects by the

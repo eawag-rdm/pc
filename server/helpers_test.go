@@ -21,38 +21,26 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// newTestAlerter builds an alerter with the worker started and a caller-supplied send wired
-// before the worker can read it. A non-nil clock replaces the wall clock for the cooldown gate,
-// so a window can be crossed without sleeping.
-func newTestAlerter(t *testing.T, send func(alertPayload) error, clock *time.Time) *alerter {
+// newRecordingAlerter builds a running alerter whose deliveries go to the returned channel
+// instead of a mail relay. A non-nil clock replaces the wall clock for the cooldown gate.
+func newRecordingAlerter(t *testing.T, clock *time.Time) (*alerter, <-chan alertPayload) {
 	t.Helper()
+	got := make(chan alertPayload, 8)
 	a := &alerter{
-		from:   "alerts@example.org",
-		to:     []string{"admin@example.org"},
-		addr:   "smtp.example.org:25",
 		logger: discardLogger(),
-		send:   send,
-		queue:  make(chan alertPayload, config.AlertQueue),
-		stop:   make(chan struct{}),
-		done:   make(chan struct{}),
+		send: func(p alertPayload) error {
+			got <- p
+			return nil
+		},
+		queue: make(chan alertPayload, config.AlertQueue),
+		stop:  make(chan struct{}),
+		done:  make(chan struct{}),
 	}
 	if clock != nil {
 		a.dedup.now = func() time.Time { return *clock }
 	}
 	go a.worker()
 	t.Cleanup(a.Close)
-	return a
-}
-
-// newRecordingAlerter is newTestAlerter with a send that records every delivered
-// payload to the returned channel instead of mailing it.
-func newRecordingAlerter(t *testing.T, clock *time.Time) (*alerter, <-chan alertPayload) {
-	t.Helper()
-	got := make(chan alertPayload, 8)
-	a := newTestAlerter(t, func(p alertPayload) error {
-		got <- p
-		return nil
-	}, clock)
 	return a, got
 }
 
@@ -256,22 +244,21 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	return s.w.Write(p)
 }
 
+func captureLogger() (*slog.Logger, func() string) {
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	return slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil)), func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.String()
+	}
+}
+
 // trackedKeys returns the number of per-client counters (test helper).
 func (rl *rateLimiter) trackedKeys() int {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	return len(rl.perIP)
-}
-
-// rateTestHandler builds a handler whose limiter/semaphore come from the given
-// [server] config, with a capturing JSON logger.
-func rateTestHandler(t *testing.T, srv *config.ServerConfig) (*handler, *bytes.Buffer, *sync.Mutex) {
-	t.Helper()
-	var buf bytes.Buffer
-	var mu sync.Mutex
-	logger := slog.New(slog.NewJSONHandler(&syncWriter{w: &buf, mu: &mu}, nil))
-	h := testHandler(&config.Config{Server: srv}, logger)
-	return h, &buf, &mu
 }
 
 // inAnalysisSlot runs inner in the analysis slot, the way analyze runs an

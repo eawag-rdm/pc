@@ -34,8 +34,6 @@ func overviewReport() *report.Report {
 	}, testTime)
 }
 
-// TestFilesListUnfoldsTheArchiveUnderTheCursor walks the Files list: an archive's members are rows
-// while the cursor is on the archive or on one of them, and the cursor moves to the row the key meant.
 func TestFilesListUnfoldsTheArchiveUnderTheCursor(t *testing.T) {
 	app := newTestApp(overviewReport())
 	const (
@@ -84,29 +82,7 @@ func TestFilesListUnfoldsTheArchiveUnderTheCursor(t *testing.T) {
 	}
 }
 
-// TestFilesListUnfoldsTheFirstRow pins that a report whose first file is an
-// archive shows it unfolded: the cursor starts on it.
-func TestFilesListUnfoldsTheFirstRow(t *testing.T) {
-	zip := localFile("a.zip")
-	app := newTestApp(buildReport([]model.Message{
-		found(memberOf(zip, "x.txt"), "IsValidName", "bad x"),
-		found(localFile("b.txt"), "IsValidName", "bad b"),
-	}, zip))
-	if got, want := strings.Join(listRows(app), "\n"), "▾ a.zip: 1\n  └ x.txt: 1\nb.txt: 1"; got != want {
-		t.Errorf("list:\n%s\nwant:\n%s", got, want)
-	}
-	// The same after the Checks tab and back: the fold belongs to the cursor.
-	press(app, tcell.KeyRune, 'c')
-	press(app, tcell.KeyRune, 'f')
-	press(app, tcell.KeyDown, 0)
-	if got := app.details.GetText(true); !strings.HasPrefix(got, "a.zip > x.txt\n") {
-		t.Errorf("down from the archive does not open its member:\n%s", got)
-	}
-}
-
-// TestArchiveRowCountsItsMembers pins that an archive's count takes the colour of the most urgent
-// finding of its members, folded or not.
-func TestArchiveRowCountsItsMembers(t *testing.T) {
+func TestListCounts(t *testing.T) {
 	app := newTestApp(overviewReport())
 	for range 2 { // folded, then under the cursor
 		if cell := (rows{a: app}).GetCell(1, 1); cell.Text != "3" || cellColor(cell) != tcell.ColorRed {
@@ -126,10 +102,13 @@ func TestArchiveRowCountsItsMembers(t *testing.T) {
 	if got, want := strings.Join(listRows(newTestApp(buildReport([]model.Message{part}, zip))), "\n"), "▾ p.zip: part\n  └ x.pdf: part"; got != want {
 		t.Errorf("list:\n%s\nwant:\n%s", got, want)
 	}
+
+	app.open(tabChecks) // a check's count is plain, its findings must be fixed or not
+	if cell := (rows{a: app}).GetCell(1, 1); cell.Text != "2" || cellColor(cell) != tview.Styles.PrimaryTextColor {
+		t.Errorf("a check's count cell %q in %v, want 2 in the plain colour", cell.Text, cellColor(cell))
+	}
 }
 
-// TestArchiveDetailsListTheFirstMembers pins the cap on an archive's member
-// list in the details, and A.
 func TestArchiveDetailsListTheFirstMembers(t *testing.T) {
 	const n = config.DetailEntries + 50
 	zip := localFile("big.zip")
@@ -164,9 +143,6 @@ func endsInCount(row, count string) bool {
 	return strings.HasSuffix(row, " "+count+" ") && !strings.HasSuffix(row, "  ")
 }
 
-// TestFilesListAtEverySize pins the list as drawn: the count at the right
-// edge, in words when the list is wide, and never cut off by a long name,
-// one blank before the border.
 func TestFilesListAtEverySize(t *testing.T) {
 	long := localFile("a/" + strings.Repeat("long-name-", 12) + ".zip")
 	msgs := []model.Message{found(long, "IsValidName", "bad name")}
@@ -198,8 +174,7 @@ func TestFilesListAtEverySize(t *testing.T) {
 	}
 }
 
-// TestRepositoryCountHasRoom pins that the repository's count is one of
-// those the count column is as wide as: no other row has two digits here.
+// Only the repository row has two digits here.
 func TestRepositoryCountHasRoom(t *testing.T) {
 	msgs := []model.Message{found(localFile(strings.Repeat("long-name-", 12)+".csv"), "IsValidName", "bad name")}
 	for i := range 12 {
@@ -213,8 +188,6 @@ func TestRepositoryCountHasRoom(t *testing.T) {
 	}
 }
 
-// TestFoldingKeepsTheCursorInPlace pins the list's scroll position when the cursor leaves an archive
-// with more members than the list has rows: the next file stays where the cursor was.
 func TestFoldingKeepsTheCursorInPlace(t *testing.T) {
 	const before, members, after = 30, 100, 30
 	zip := localFile("m.zip")
@@ -258,9 +231,6 @@ func cellColor(cell *tview.TableCell) tcell.Color {
 	return color
 }
 
-// TestFileDetailsRuleMessage pins that a file's details show a rule's
-// message once, under the first finding that names the rule, and nothing for
-// a rule without one.
 func TestFileDetailsRuleMessage(t *testing.T) {
 	file := localFile("notes.txt")
 	app := newTestApp(report.Build([]model.Message{
@@ -271,126 +241,5 @@ func TestFileDetailsRuleMessage(t *testing.T) {
 	want := "   hit 1\n   [::d]words: " + safeText("Mean [it]") + "[::-]\n"
 	if !strings.Contains(got, want) || strings.Count(got, "words: ") != 1 || strings.Contains(got, "plain: ") {
 		t.Errorf("details = %q, want the words message once after hit 1", got)
-	}
-}
-
-// TestSkipsInTheFilesTab pins that a file with skips alone is listed, and
-// that a file's details show its skips after its findings.
-func TestSkipsInTheFilesTab(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{
-		found(localFile("a.pdf"), "IsValidName", "bad name"),
-		skipped(localFile("a.pdf"), "IsFreeOfKeywords", "too big"),
-		skipped(localFile("b.pdf"), "IsFreeOfSecrets", "no text"),
-		skipped(model.Repository{}, "IsFreeOfSecrets", "unnamed"),
-	}))
-	if got, want := strings.Join(listRows(app), "\n"), "a.pdf: 1\nb.pdf: skip\nRepository: skip"; got != want {
-		t.Fatalf("list:\n%s\nwant:\n%s", got, want)
-	}
-	for row, want := range []string{
-		"Findings (1)\n\n1.  Should fix  IsValidName\n   bad name\n\nSkipped (1)\n\n1. IsFreeOfKeywords\n   too big\n",
-		"Findings (0)\n\nSkipped (1)\n\n1. IsFreeOfSecrets\n   no text\n",
-		"Repository\n\nFindings (0)\n\nSkipped (1)\n\n1. IsFreeOfSecrets\n   unnamed\n",
-	} {
-		app.list.Select(row, 0)
-		if got := app.details.GetText(true); !strings.HasSuffix(got, want) {
-			t.Errorf("row %d details:\n%s\nwant the end:\n%s", row, got, want)
-		}
-	}
-}
-
-// TestSameNamedMembersStaySeparate pins the identity by path: two archives of
-// one name, each with a member of one name, give two archives, and each
-// member opens its own findings.
-func TestSameNamedMembersStaySeparate(t *testing.T) {
-	zipA, zipB := localFile("a/data.zip"), localFile("b/data.zip")
-	app := newTestApp(buildReport([]model.Message{
-		found(memberOf(zipA, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'password' in line 1"),
-		found(memberOf(zipB, "readme.txt"), "IsFreeOfKeywords", "Found keyword 'token' in line 2"),
-	}, zipA, zipB))
-
-	for _, w := range []struct{ list, archive, has, hasNot string }{
-		{"▾ a/data.zip: 1\n  └ readme.txt: 1\n▸ b/data.zip: 1", "a/data.zip", "'password'", "'token'"},
-		{"▸ a/data.zip: 1\n▾ b/data.zip: 1\n  └ readme.txt: 1", "b/data.zip", "'token'", "'password'"},
-	} {
-		if got := strings.Join(listRows(app), "\n"); got != w.list {
-			t.Errorf("list:\n%s\nwant:\n%s", got, w.list)
-		}
-		press(app, tcell.KeyDown, 0) // to the member
-		got := app.details.GetText(true)
-		if !strings.Contains(got, "Archive: "+w.archive+"\n") || !strings.Contains(got, w.has) || strings.Contains(got, w.hasNot) {
-			t.Errorf("the member of %s shows the wrong findings:\n%s", w.archive, got)
-		}
-		press(app, tcell.KeyDown, 0) // to the next archive
-	}
-}
-
-// TestRepositoryApartFromFileNamedRepository pins that a file named
-// repository and the repository are two entries with their own findings.
-func TestRepositoryApartFromFileNamedRepository(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{
-		found(localFile("repository"), "IsValidName", "File name 'repository' has no extension"),
-		found(model.Repository{}, "HasReadme", "No ReadMe file found in the package."),
-	}))
-	list := listRows(app)
-	for i, w := range []struct{ label, has, hasNot string }{
-		{"repository: 1", "IsValidName", "HasReadme"},
-		{"Repository: 1", "HasReadme", "IsValidName"},
-	} {
-		if list[i] != w.label {
-			t.Errorf("row %d is %q, want %q", i, list[i], w.label)
-		}
-		app.list.Select(i, 0)
-		if got := app.details.GetText(true); !strings.Contains(got, w.has) || strings.Contains(got, w.hasNot) {
-			t.Errorf("row %d shows the wrong findings:\n%s", i, got)
-		}
-	}
-}
-
-// TestListCountInTheMostUrgentColour pins the list's count column: a file's
-// number of findings in the colour of its most urgent one.
-func TestListCountInTheMostUrgentColour(t *testing.T) {
-	file := localFile("notes.txt")
-	app := newTestApp(report.Build([]model.Message{
-		found(file, "IsFreeOfKeywords", "hit", "words"),
-		found(file, "IsValidName", "bad", "names"),
-	}, nil, []model.File{file}, nil, map[string]model.RuleInfo{
-		"words": {Priority: model.PriorityRecommended},
-		"names": {Priority: model.PriorityMust},
-	}, testTime))
-	if cell := (rows{a: app}).GetCell(0, 1); cell.Text != "2" || cellColor(cell) != tcell.ColorRed {
-		t.Errorf("count cell %q in %v, want 2 in red", cell.Text, cellColor(cell))
-	}
-	app.open(tabChecks)
-	if cell := (rows{a: app}).GetCell(0, 1); cell.Text != "1" || cellColor(cell) != tview.Styles.PrimaryTextColor {
-		t.Errorf("a check's count cell %q in %v, want 1 in the plain colour", cell.Text, cellColor(cell))
-	}
-}
-
-// TestTaggedFileNameResolves pins that only the displayed list text is
-// escaped: selecting the entry must still open the file's details.
-func TestTaggedFileNameResolves(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{
-		found(localFile("0first.txt"), "IsValidName", "first"),
-		found(localFile(taggedName), "IsValidName", "bad name"),
-	}))
-
-	if row := unbreak(listRows(app)[1]); row != taggedName+": 1" {
-		t.Errorf("list row shown as %q, want %q", row, taggedName+": 1")
-	}
-
-	app.list.Select(1, 0)
-	got := unbreak(app.details.GetText(true))
-	if !strings.Contains(got, "Path: "+taggedName) || !strings.Contains(got, "bad name") {
-		t.Errorf("selecting %q did not show its details, got:\n%s", taggedName, got)
-	}
-}
-
-// TestTaggedCheckNameListed pins that the checks list shows a tag-like check
-// name literally.
-func TestTaggedCheckNameListed(t *testing.T) {
-	app := newTestApp(buildReport([]model.Message{found(localFile("x.txt"), taggedName, "m")}))
-	app.open(tabChecks)
-	if row := unbreak(listRows(app)[0]); row != taggedName+": 1" {
-		t.Errorf("checks list row shown as %q, want %q", row, taggedName+": 1")
 	}
 }

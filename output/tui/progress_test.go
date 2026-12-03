@@ -35,9 +35,7 @@ func TestProgressLine(t *testing.T) {
 	}
 }
 
-// TestProgressReportsDoNotDraw pins the redraw policy: a report is stored,
-// not drawn. No event loop runs here, so a report that queued a redraw would
-// never return.
+// No event loop runs here: a report that queued a redraw would block.
 func TestProgressReportsDoNotDraw(t *testing.T) {
 	a := NewScanningApp()
 	before := a.progressBar.GetText(false)
@@ -53,62 +51,27 @@ func TestProgressReportsDoNotDraw(t *testing.T) {
 	}
 }
 
-// TestFrameAfterTheScanChangesNothing pins that a frame queued before the
-// scan ended does not draw over its result.
-func TestFrameAfterTheScanChangesNothing(t *testing.T) {
+func TestScanFailed(t *testing.T) {
 	a := NewScanningApp()
-	a.showReport(buildReport(nil, localFile("only.txt")))
-	want := a.progressBar.GetText(false)
-	a.frame()
-	if got := a.progressBar.GetText(false); got != want {
-		t.Errorf("progress line = %q, want %q", got, want)
-	}
-}
-
-// TestAnimationDrawsPerFrame runs the event loop on a simulation screen
-// under a flood of progress reports and counts the draws: one per frame at
-// most (and the first draw), never one per report.
-func TestAnimationDrawsPerFrame(t *testing.T) {
-	a := NewScanningApp()
-	screen := tcell.NewSimulationScreen("UTF-8")
-	a.app.SetScreen(screen)
-	var draws atomic.Int64
-	a.app.SetAfterDrawFunc(func(tcell.Screen) { draws.Add(1) })
-
+	a.app.SetScreen(tcell.NewSimulationScreen("UTF-8"))
 	runErr := make(chan error, 1)
 	go func() { runErr <- a.Run() }()
-
-	const reports = 200_000
-	start := time.Now()
-	for i := range reports {
-		a.UpdateScanProgress(model.Progress{Phase: model.PhaseFileChecks, Current: i, Total: reports})
-	}
-	time.Sleep(3 * frameTime)
 	a.ScanFailed(errors.New("disk [gone]"))
-	frames := int64(time.Since(start)/frameTime) + 1
-
 	var line string
-	a.app.QueueUpdate(func() { line = a.progressBar.GetText(true) })
+	var scanning bool
+	a.app.QueueUpdate(func() { line, scanning = a.progressBar.GetText(true), a.scanning() })
 	a.app.Stop()
 	if err := <-runErr; err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-
-	// The first draw, one per frame and the failure.
-	if n := draws.Load(); n < 2 || n > frames+2 {
-		t.Errorf("%d draws for %d reports in %d frames", n, reports, frames)
-	}
 	if want := "Scan failed: disk [" + tagBreak + "gone]"; line != want {
 		t.Errorf("progress line = %q, want %q", line, want)
 	}
-	if a.scanning() {
+	if scanning {
 		t.Error("the animation runs after the scan failed")
 	}
 }
 
-// TestProgressLabelWordsEveryPhase pins the progress line's wording byte for byte: this mapping is
-// the only place the engine's phases and counters become words. A zero-valued or unknown phase
-// must still leave the line labelled rather than blank.
 func TestProgressLabelWordsEveryPhase(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -143,19 +106,16 @@ func TestProgressLabelWordsEveryPhase(t *testing.T) {
 	}
 }
 
-// TestShowReportEndsTheProgressBar pins that the finished report replaces the
-// last progress text: without it the line stays on "Finalizing results...".
 func TestShowReportEndsTheProgressBar(t *testing.T) {
 	a := NewScanningApp()
 	a.progressBar.SetText("Finalizing results...")
 	a.showReport(buildReport(nil, localFile("only.txt")))
+	a.frame() // queued before the scan ended
 	if got, want := a.progressBar.GetText(false), "[green]Scan complete:[-] 1 file"; got != want {
 		t.Errorf("progress line = %q, want %q", got, want)
 	}
 }
 
-// TestLayoutWhileScanning pins the view before the report: the wait
-// animation in the progress line and what the details say.
 func TestLayoutWhileScanning(t *testing.T) {
 	a := NewScanningApp()
 	a.UpdateScanProgress(model.Progress{Phase: model.PhaseFileChecks, Current: 3, Total: 12})
@@ -165,7 +125,28 @@ func TestLayoutWhileScanning(t *testing.T) {
 	if want := "⠹ " + strings.Repeat("█", 7) + strings.Repeat("░", 23) + " 3/12  25%  Running file tests...  0:00"; lines[22] != want {
 		t.Errorf("progress line %q, want %q", lines[22], want)
 	}
-	if lineWith(lines, "No results yet.") == "" || lineWith(lines, "Scanning...") == "" {
-		t.Errorf("the view does not say that the scan runs:\n%s", strings.Join(lines, "\n"))
+}
+
+func TestAnimationDrawsPerFrame(t *testing.T) {
+	a := NewScanningApp()
+	a.app.SetScreen(tcell.NewSimulationScreen("UTF-8"))
+	var draws atomic.Int64
+	a.app.SetAfterDrawFunc(func(tcell.Screen) { draws.Add(1) })
+	runErr := make(chan error, 1)
+	go func() { runErr <- a.Run() }()
+
+	const reports = 200_000
+	start := time.Now()
+	for i := range reports {
+		a.UpdateScanProgress(model.Progress{Phase: model.PhaseFileChecks, Current: i, Total: reports})
+	}
+	time.Sleep(3 * frameTime)
+	frames := int64(time.Since(start)/frameTime) + 1
+	a.app.Stop()
+	if err := <-runErr; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := draws.Load(); n < 2 || n > frames+2 {
+		t.Errorf("%d draws for %d reports in %d frames", n, reports, frames)
 	}
 }

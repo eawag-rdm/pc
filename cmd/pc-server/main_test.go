@@ -46,10 +46,10 @@ func TestForceExitRemovesScanTempDirs(t *testing.T) {
 	}
 }
 
-// TestPositionalArguments pins that a positional argument is refused like an
+// TestCommandLine pins that a positional argument is refused like an
 // unknown flag: exit 2, the reason and the usage on stderr, nothing on
 // stdout.
-func TestPositionalArguments(t *testing.T) {
+func TestCommandLine(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "pc-server")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)

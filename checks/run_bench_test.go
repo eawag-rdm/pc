@@ -32,7 +32,7 @@ const benchContentScanCap = 64 * 1024
 // are declared here, the registry's remaining ones enter as synthesized
 // default rules (6 file checks in the compiled plan).
 func benchPipelineConfig() config.Config {
-	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{
+	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true},
 		{Name: "IsFreeOfKeywords", Check: "IsFreeOfKeywords", Enabled: true, Params: []map[string]interface{}{
 			{"keywords": []string{"password"}, "info": "Possible credentials in file"},
@@ -40,7 +40,7 @@ func benchPipelineConfig() config.Config {
 		{Name: "IsValidName", Check: "IsValidName", Enabled: true, Params: []map[string]interface{}{
 			{"disallowed_names": []string{".Rhistory", "__pycache__"}},
 		}},
-	}))
+	})
 	cfg.General.MaxFileSize = benchContentScanCap
 	return cfg
 }

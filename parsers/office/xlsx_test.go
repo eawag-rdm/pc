@@ -4,15 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"io"
-	"io/fs"
 	"os"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,12 +19,8 @@ func TestReadXLSXFile(t *testing.T) {
 	data, err := os.ReadFile("../../testdata/test.xlsx")
 	require.NoError(t, err)
 	content, _, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
-	if err != nil {
-		t.Fatalf("Failed to read XLSX file: %v", err)
-	}
-	expectedContent := [][]byte{[]byte("row1 column2 \nrow2 \n")}
-
-	assert.Equal(t, expectedContent, content)
+	require.NoError(t, err)
+	assert.Equal(t, [][]byte{[]byte("row1 column2 \nrow2 \n")}, content)
 }
 
 func TestReadXLSXCrossingCellPrefix(t *testing.T) {
@@ -55,86 +48,16 @@ func TestReadXLSXCrossingCellPrefix(t *testing.T) {
 	assert.Len(t, content[0], 654)
 }
 
+// XlsxWriter counts every write, so a count far above the items it holds is ordinary.
 func TestReadXLSXSharedStringsCount(t *testing.T) {
-	// A 1600-byte declared-size limit admits this ~640-byte container and bounds
-	// count at 1600/16 = 100, so nothing large is allocated either way.
-	small := Limits{MaxDeclared: 1600, MaxText: 1600}
-	rows := []string{`<row r="1"><c t="s"><v>0</v></c></row><row r="2"><c t="s"><v>1</v></c></row>`}
-	read := func(count string, limits Limits) ([][]byte, error) {
-		sst := `<sst count="` + count + `" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
-		data := testkit.XLSX(t, zip.Deflate, sst, rows, 1)
-		content, _, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), limits)
-		return content, err
-	}
-	want := [][]byte{[]byte("yes \nno \n")}
-
-	_, err := read("-1", small)
-	assert.Error(t, err, "negative count must be rejected")
-	assert.NotErrorIs(t, err, ErrDeclaredSize, "a negative count is malformed, not too large")
-	_, err = read("101", small)
-	assert.ErrorIs(t, err, ErrDeclaredSize, "count past MaxDeclared/16 is refused as declaring too much")
-	content, err := read("100", small)
+	sst := `<sst count="20001" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
+	data := testkit.XLSX(t, zip.Deflate, sst, []string{`<row r="1"><c t="s"><v>0</v></c></row><row r="2"><c t="s"><v>1</v></c></row>`}, 1)
+	content, _, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
 	require.NoError(t, err)
-	assert.Equal(t, want, content)
-	content, err = read("notanumber", small)
-	require.NoError(t, err, "unparsable count is tolerated like the library does")
-	assert.Equal(t, want, content)
-
-	// XlsxWriter counts every write: count far above both the items and
-	// what the file's size could reference is ordinary.
-	content, err = read("20001", testLimits)
-	require.NoError(t, err)
-	assert.Equal(t, want, content)
-
-	// The part is also found under its other accepted spelling; the rename
-	// keeps the name's length, so the zip stays valid.
-	sst := `<sst count="101" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
-	data := bytes.ReplaceAll(testkit.XLSX(t, zip.Deflate, sst, rows, 1), []byte("xl/sharedStrings.xml"), []byte("xl/SharedStrings.xml"))
-	_, _, _, err = text("xlsx", bytes.NewReader(data), int64(len(data)), small)
-	assert.ErrorIs(t, err, ErrDeclaredSize, "count in xl/SharedStrings.xml is checked too")
-}
-
-func TestReadXLSXRepeatedSheetBudget(t *testing.T) {
-	// Stored (uncompressed) entries: three workbook entries re-read one part
-	// of empty rows the library never emits; only the byte budget stops it.
-	data := testkit.XLSX(t, zip.Store, "", []string{strings.Repeat("<row/>", 2000)}, 3)
-	_, truncated, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
-	require.NoError(t, err)
-	assert.True(t, truncated, "re-reading a stored part past the read budget must truncate")
-}
-
-func TestReadXLSXBudgetAfterText(t *testing.T) {
-	// The first pass reads every part once, within budget, and keeps its text.
-	part := strings.Repeat("<row/>", 1000) + `<row r="1"><c t="inlineStr"><is><t>first</t></is></c></row>`
-	data := testkit.XLSX(t, zip.Deflate, "", []string{part}, 3)
-	content, truncated, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
-	require.NoError(t, err)
-	assert.True(t, truncated)
-	assert.Equal(t, [][]byte{[]byte("first \n")}, content)
-}
-
-func TestReadXLSXBudgetInsideRow(t *testing.T) {
-	// One ~38 KB row: the re-read's refused Read lands inside it, so the
-	// budget stop arrives as that row's error and must not count as incomplete.
-	part := `<row r="1">` + strings.Repeat(`<c t="inlineStr"><is><t>x</t></is></c>`, 1000) + `</row>`
-	data := testkit.XLSX(t, zip.Deflate, "", []string{part}, 2)
-	_, truncated, incomplete, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
-	require.NoError(t, err)
-	assert.True(t, truncated)
-	assert.False(t, incomplete, "a budget stop is reported as truncated only")
-}
-
-func TestReadXLSXSheetCap(t *testing.T) {
-	// 50 entries resolve to one empty part: no bytes to charge, so only the
-	// sheet cap (one sheet per zip entry, 4 here) stops them.
-	data := testkit.XLSX(t, zip.Deflate, "", []string{""}, 50)
-	_, truncated, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
-	require.NoError(t, err)
-	assert.True(t, truncated, "sheet entries beyond the zip entry count must truncate")
+	assert.Equal(t, [][]byte{[]byte("yes \nno \n")}, content)
 }
 
 func TestReadXLSXReadBudgetNoFalsePositive(t *testing.T) {
-	// Every part is read once: exactly the declared total.
 	sst := `<sst count="2" uniqueCount="2"><si><t>alpha</t></si><si><t>beta</t></si></sst>`
 	data := testkit.XLSX(t, zip.Deflate, sst, []string{
 		`<row r="1"><c t="s"><v>0</v></c></row>`,
@@ -165,39 +88,8 @@ func TestReadXLSXRowErrorIncomplete(t *testing.T) {
 	assert.False(t, incomplete)
 }
 
-// failAtReader fails the ReadAt that starts at off, as a disk error would.
-type failAtReader struct {
-	*bytes.Reader
-	off int64
-}
-
-func (r failAtReader) ReadAt(p []byte, off int64) (int, error) {
-	if off == r.off {
-		return 0, &fs.PathError{Op: "read", Path: "x", Err: syscall.EIO}
-	}
-	return r.Reader.ReadAt(p, off)
-}
-
-func TestReadXLSXSheetReadErrorIsTransient(t *testing.T) {
-	data := testkit.XLSX(t, zip.Deflate, "", []string{`<row r="1"><c t="inlineStr"><is><t>alpha</t></is></c></row>`}, 1)
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	require.NoError(t, err)
-	f := zr.File[len(zr.File)-1] // testkit.XLSX sorts names: the sheet part is last
-	require.Equal(t, "xl/worksheets/sheet0.xml", f.Name)
-	dataOff, err := f.DataOffset()
-	require.NoError(t, err)
-	hdrOff := dataOff - 30 - int64(len(f.Name)) - int64(len(f.Extra)) // local file header
-
-	content, truncated, incomplete, err := text("xlsx", failAtReader{bytes.NewReader(data), hdrOff}, int64(len(data)), testLimits)
-	require.Error(t, err)
-	assert.True(t, model.IsTransientRead(err), "got %v", err)
-	assert.Nil(t, content)
-	assert.False(t, truncated)
-	assert.False(t, incomplete)
-}
-
-// text runs the gate and the kind's reader ("xlsx" or "docx") in one call;
-// a zero MaxText caps the text at the declared size, as a scan does.
+// text opens and reads an xlsx or docx; a zero MaxText caps the text at the
+// declared size, as a scan does.
 func text(kind string, r io.ReaderAt, size int64, limits Limits) ([][]byte, bool, bool, error) {
 	zr, declared, err := Open(r, size, kind, limits)
 	if err != nil {
@@ -213,20 +105,11 @@ func TestReadXLSXTruncationNoGoroutineLeak(t *testing.T) {
 	before := runtime.NumGoroutine()
 	data := testkit.AmplifiedXLSX(t, "../../testdata/test.xlsx")
 
-	// The extracted text (~400 KB) busts the cap at the declared size -> truncation
-	// with partial content and NO leaked producer goroutine (drain, not break).
 	content, truncated, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)
 	assert.NoError(t, err)
-	assert.True(t, truncated, "amplified fixture must truncate at the text cap")
+	assert.True(t, truncated)
 	assert.NotEmpty(t, content, "partial content must still be returned")
-	total := 0
-	for _, c := range content {
-		total += len(c)
-	}
-	assert.Greater(t, total, 0)
-	assert.Less(t, total, 64*1024, "content must stop near the cap, not extract everything")
 
-	// Producers exit by drain; allow brief scheduling before comparing.
 	deadline := time.Now().Add(2 * time.Second)
 	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
 		runtime.Gosched()

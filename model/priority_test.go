@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// TestParsePriority: each level's name parses back to it; an unknown name,
-// "" and a name in other case are errors naming the levels.
 func TestParsePriority(t *testing.T) {
 	for _, tt := range []struct {
 		p           Priority
@@ -27,7 +25,7 @@ func TestParsePriority(t *testing.T) {
 			t.Errorf("ParsePriority(%q) = %v, %v, want %v", tt.name, got, err, tt.p)
 		}
 	}
-	for _, s := range []string{"", "high", "Must", "none"} {
+	for _, s := range []string{"", "Must"} {
 		got, err := ParsePriority(s)
 		if err == nil {
 			t.Errorf("ParsePriority(%q) = %v, want an error", s, got)

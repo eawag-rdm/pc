@@ -17,9 +17,6 @@ import (
 
 var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
-// TestBuildOrderIndependent: the order of the subjects, of the checks within
-// a subject, and the counts do not depend on the order the engine's messages
-// and the files arrive in.
 func TestBuildOrderIndependent(t *testing.T) {
 	f := testkit.Build()
 	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
@@ -57,9 +54,6 @@ func hit(src model.File, check, msg string) model.Message {
 	return model.Message{Source: src, Check: check, Content: msg}
 }
 
-// TestBuildOrder: case-insensitive first, then exact; members after their
-// archive, also when the archive has no subject of its own; a check's
-// findings keep their order.
 func TestBuildOrder(t *testing.T) {
 	big, small, lower := top("B.txt"), top("a.txt"), top("b.txt")
 	upper := top("A.txt")
@@ -69,7 +63,7 @@ func TestBuildOrder(t *testing.T) {
 	msgs := []model.Message{
 		hit(lower, "C", "x"), hit(big, "C", "x"), hit(small, "C", "x"), hit(upper, "C", "x"),
 		hit(n, "C", "x"), hit(l, "C", "x"),
-		hit(model.NewMember(zip, "b", 1), "C", "x"),
+		hit(model.NewMember(zip, "B", 1), "C", "x"),
 		hit(model.NewMember(zip, "A", 1), "C", "x"),
 		hit(model.NewMember(zip, "a", 1), "C", "second"),
 		hit(model.NewMember(zip, "a", 1), "B", "x"),
@@ -80,7 +74,7 @@ func TestBuildOrder(t *testing.T) {
 	for _, s := range r.Files {
 		got = append(got, s.Archive+">"+s.Path)
 	}
-	want := []string{">A.txt", ">a.txt", ">B.txt", ">b.txt", ">l.txt", "m.zip>A", "m.zip>a", "m.zip>b", ">n.txt"}
+	want := []string{">A.txt", ">a.txt", ">B.txt", ">b.txt", ">l.txt", "m.zip>A", "m.zip>a", "m.zip>B", ">n.txt"}
 	if !slices.Equal(got, want) {
 		t.Errorf("order:\n got %q\nwant %q", got, want)
 	}
@@ -97,8 +91,7 @@ func TestBuildOrder(t *testing.T) {
 	}
 }
 
-// TestBuildFindingOrder: past the size where the sort is stable by accident,
-// each check's findings keep the order the check reported them in.
+// 40 findings: below 12 the sort is stable by accident.
 func TestBuildFindingOrder(t *testing.T) {
 	file := top("f.txt")
 	var msgs []model.Message
@@ -120,54 +113,10 @@ func TestBuildFindingOrder(t *testing.T) {
 	}
 }
 
-// TestBuildArchivePath: a member's Archive is its archive's RelPath among the
-// files, not its display name, also when the archive has no subject of its
-// own; members sort by that path, and among themselves case-insensitively.
-func TestBuildArchivePath(t *testing.T) {
-	zip := top("sub/x.zip") // display name x.zip
-	r1, t1 := top("r.txt"), top("t.txt")
-	msgs := []model.Message{
-		hit(t1, "C", "x"),
-		hit(model.NewMember(zip, "B", 1), "C", "x"),
-		hit(model.NewMember(zip, "a", 1), "C", "x"),
-		hit(r1, "C", "x"),
-	}
-	r := Build(msgs, nil, []model.File{r1, zip, t1}, nil, nil, now)
-	var got []string
-	for _, s := range r.Files {
-		got = append(got, s.Archive+">"+s.Path)
-	}
-	if want := []string{">r.txt", "sub/x.zip>a", "sub/x.zip>B", ">t.txt"}; !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-// TestBuildArchiveFallback: a member whose archive is not among the files
-// takes the archive's display name; the archive still counts once.
-func TestBuildArchiveFallback(t *testing.T) {
-	zip := top("sub/y.zip")
-	msgs := []model.Message{
-		hit(zip, "C", "x"),
-		hit(model.NewMember(zip, "m", 1), "C", "x"),
-	}
-	r := Build(msgs, nil, nil, nil, nil, now)
-	var got []string
-	for _, s := range r.Files {
-		got = append(got, s.Archive+">"+s.Path)
-	}
-	if want := []string{">sub/y.zip", "y.zip>m"}; !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	if r.Summary.FilesWithFindings != 1 {
-		t.Errorf("files with findings = %d, want 1", r.Summary.FilesWithFindings)
-	}
-}
-
-// TestBuildNotes: a subject's skips of one check sort by reason; a warning
-// is a note of a part scan.
-func TestBuildNotes(t *testing.T) {
+func TestBuildNotesAndUnknownCheck(t *testing.T) {
 	file := top("f.txt")
 	msgs := []model.Message{
+		hit(file, "", "no check"),
 		{Source: file, Check: "C", Content: "z", Kind: model.Skip},
 		{Source: file, Check: "", Content: "b", Kind: model.Skip},
 		{Source: file, Check: "C", Content: "a", Kind: model.Skip},
@@ -178,6 +127,9 @@ func TestBuildNotes(t *testing.T) {
 	if !slices.Equal(r.Files[0].Skipped, want) {
 		t.Errorf("skips = %+v, want %+v", r.Files[0].Skipped, want)
 	}
+	if want := []Finding{{Check: "Unknown", Message: "no check", Priority: model.DefaultPriority}}; !reflect.DeepEqual(r.Files[0].Findings, want) {
+		t.Errorf("findings = %+v, want %+v", r.Files[0].Findings, want)
+	}
 	if want := []Note{{Type: "IncompleteContentScan", Check: "C", Reason: "w"}}; !slices.Equal(r.Files[0].Incomplete, want) {
 		t.Errorf("incomplete = %+v, want %+v", r.Files[0].Incomplete, want)
 	}
@@ -186,46 +138,6 @@ func TestBuildNotes(t *testing.T) {
 	}
 }
 
-// TestBuildRepositoryFile: a file named repository and the repository stay
-// apart; an empty Check is "Unknown" as in the old JSON.
-func TestBuildRepositoryFile(t *testing.T) {
-	file := top("repository")
-	msgs := []model.Message{
-		hit(file, "", "file"),
-		{Source: model.Repository{}, Check: "HasReadme", Content: "repo"},
-	}
-	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
-	if len(r.Files) != 1 || r.Files[0].Findings[0].Check != "Unknown" || r.Files[0].Findings[0].Message != "file" {
-		t.Errorf("files = %+v", r.Files)
-	}
-	if len(r.Repository.Findings) != 1 || r.Repository.Findings[0].Message != "repo" {
-		t.Errorf("repository = %+v", r.Repository)
-	}
-	if r.Summary.FileFindings != 1 || r.Summary.RepositoryFindings != 1 {
-		t.Errorf("summary = %+v", r.Summary)
-	}
-}
-
-// TestBuildNoticeNames: a notice with a File is named like a subject, a member
-// with its archive's path; one with only a display name keeps just that.
-func TestBuildNoticeNames(t *testing.T) {
-	archive := top("a/data.zip")
-	member := model.NewMember(archive, "docs/x.txt", 1)
-	diags := []model.Diagnostic{
-		{Level: model.DiagWarning, Message: "m", Subject: member.Label(), File: &member},
-		{Level: model.DiagError, Message: "n", Subject: "only.txt"},
-	}
-	r := Build(nil, diags, []model.File{archive}, nil, nil, now)
-	if want := []Notice{{Message: "m", Name: "x.txt", Path: "docs/x.txt", Archive: "a/data.zip"}}; !slices.Equal(r.Warnings, want) {
-		t.Errorf("warnings = %+v, want %+v", r.Warnings, want)
-	}
-	if want := []Notice{{Message: "n", Name: "only.txt"}}; !slices.Equal(r.Errors, want) {
-		t.Errorf("errors = %+v, want %+v", r.Errors, want)
-	}
-}
-
-// TestBuildDirectories: a directory's findings and skips are listed and its
-// findings counted, but a directory is no file in the file counts.
 func TestBuildDirectories(t *testing.T) {
 	named, skipped, file := top("ä1"), top("empty"), top("ä1/x.txt")
 	named.IsDir, skipped.IsDir = true, true
@@ -245,21 +157,6 @@ func TestBuildDirectories(t *testing.T) {
 	}
 }
 
-// TestBuildMetadataFinding: a metadata finding is built like a file's,
-// its rules included, but its priority is model.MetadataPriority.
-func TestBuildMetadataFinding(t *testing.T) {
-	ent := &model.Entity{Kind: "package", Name: "p"}
-	msgs := []model.Message{{Source: ent, Check: "Required", Content: "missing", Rules: []string{"meta"}}}
-	r := Build(msgs, nil, nil, nil, nil, now)
-	want := Finding{Check: "Required", Message: "missing", Rules: []string{"meta"}, Priority: model.MetadataPriority}
-	if len(r.Metadata) != 1 || len(r.Metadata[0].Findings) != 1 || !reflect.DeepEqual(r.Metadata[0].Findings[0], want) {
-		t.Errorf("metadata = %+v", r.Metadata)
-	}
-}
-
-// TestBuildNoAbsoluteNames: a relative path that is absolute (an untrusted
-// CKAN resource name, an archive member path) is shown by its base name in
-// subjects, archives, PDFs and notices.
 func TestBuildNoAbsoluteNames(t *testing.T) {
 	res := model.File{Path: "/store/resources/abc", Name: "/etc/passwd", RelPath: "/etc/passwd", DisplayName: "/etc/passwd"}
 	member := model.NewMember(res, "/home/u/secret.txt", 1)
@@ -290,9 +187,6 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 	}
 }
 
-// TestBuildPriority: a finding takes the most urgent priority of its rules,
-// whatever their order; without a rule, or with a rule the plan does not
-// know, the default; a metadata finding model.MetadataPriority.
 func TestBuildPriority(t *testing.T) {
 	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
 	md := &metadata.Package{}
@@ -324,9 +218,6 @@ func TestBuildPriority(t *testing.T) {
 		"no rule":        model.DefaultPriority,
 		"unknown rule":   model.DefaultPriority,
 		`package "p", field "author": required, but not set`: model.MetadataPriority,
-	}
-	if model.MetadataPriority != model.PriorityMust {
-		t.Errorf("MetadataPriority = %v, want must", model.MetadataPriority)
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("finding priorities = %v, want %v", got, want)

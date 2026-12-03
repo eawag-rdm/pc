@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// TestMembersAndFilesAreTextAlike pins the one text rule: a top-level file
-// (IsText on its first bytes) and an archive member (the walk's sniff) with
-// the same name and bytes are text or binary alike.
 func TestMembersAndFilesAreTextAlike(t *testing.T) {
 	utf16 := append([]byte{0xff, 0xfe}, []byte("h\x00i\x00\n\x00")...)
 	tests := []struct {
@@ -44,16 +41,13 @@ func TestMembersAndFilesAreTextAlike(t *testing.T) {
 		})
 	}
 
-	// A PDF without its extension: text by its printable share at the top
-	// level, extracted as a PDF in an archive.
+	// A PDF without its extension: text by its printable share at the top level, a PDF in an archive.
 	pdf := []byte("%PDF-1.4\n" + strings.Repeat("1 0 obj << /Type /Page >> endobj\n", 10))
 	if member, _, _, _ := w.sniffThenRead(bytes.NewReader(pdf), "attachment", int64(len(pdf))); member {
 		t.Error("a member holding a PDF must not be read as text")
 	}
 }
 
-// TestIsTextReadsOnlyWhenTheNameDoesNotDecide: a text name decides without the
-// sample, so a top-level text file is not opened to classify it.
 func TestIsTextReadsOnlyWhenTheNameDoesNotDecide(t *testing.T) {
 	read := false
 	sample := func() ([]byte, error) { read = true; return nil, nil }

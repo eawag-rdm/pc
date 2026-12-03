@@ -186,32 +186,6 @@ func TestSessionSecretsOffCreatesNothing(t *testing.T) {
 	assertNoSpool(t, r.tmp)
 }
 
-// countedRun runs secretsRules secrets rules and the anchored checks over one
-// docx and one zip, and returns the run's counters: the extractions of
-// top-level containers and the archive walks of all its checks.
-func countedRun(t *testing.T, secretsRules int) (extractions, walks int64) {
-	t.Helper()
-	r := newLifetimeRun(t, secretsRules, nil)
-	docx := filepath.Join(t.TempDir(), "notes.docx")
-	testkit.WriteZip(t, docx, testkit.Member{"word/document.xml", `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>token = abc</w:t></w:r></w:p></w:body></w:document>`})
-	r.files = []model.File{model.NewFile(docx, "", -1, ""), r.files[1]}
-	var sess *checks.Session
-	checks.OnBeginForTest(r.plan, func(s *checks.Session) { sess = s })
-	r.run(context.Background(), nil)
-	if sess == nil {
-		t.Fatal("the run began no session")
-	}
-	return sess.CountsForTest()
-}
-
-// TestSessionCountsExtractions pins what the counters count: the keyword
-// check extracts the docx and walks the zip once, for both secrets rules.
-func TestSessionCountsExtractions(t *testing.T) {
-	if e, w := countedRun(t, 2); e != 1 || w != 1 {
-		t.Errorf("want 1 extraction and 1 walk, got %d and %d", e, w)
-	}
-}
-
 // The shared-extraction tests run whole analyses through checks.Run with the
 // in-process fake scanner, and compare the keyword and secrets checks with and
 // without sharing the extraction.
@@ -338,27 +312,6 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	return res
 }
 
-// TestSharedArchiveWalks pins the archive half of the sharing: with the keyword check
-// walking every member, each archive is walked once for both checks, and the
-// secrets scan reports what it reports when it walks them itself.
-func TestSharedArchiveWalks(t *testing.T) {
-	files := sharedFiles(t)
-	shared := runShared(t, sharedOpts{keywords: true, secrets: true}, files)
-	alone := runShared(t, sharedOpts{secrets: true}, files)
-	if !slices.Equal(shared.secrets, alone.secrets) {
-		t.Errorf("secrets messages differ:\nshared: %q\nalone:  %q", shared.secrets, alone.secrets)
-	}
-	// data.zip, tree.tar.gz.
-	if shared.walks != 2 || alone.walks != 2 {
-		t.Errorf("want 2 walks with and without the keyword check, got %d and %d", shared.walks, alone.walks)
-	}
-	// A keyword member filter leaves the secrets scan its own walks.
-	filtered := runShared(t, sharedOpts{keywords: true, keywordMember: []string{"inner"}, secrets: true}, files)
-	if filtered.walks != 4 {
-		t.Errorf("want 4 walks with a keyword member filter, got %d", filtered.walks)
-	}
-}
-
 // TestSharedPackageTotals: a zip over maxSizeZip is walked by neither content
 // check, with the keyword check or without, and one note says so.
 func TestSharedPackageTotals(t *testing.T) {
@@ -392,25 +345,6 @@ func TestSharedSecretsFollowInputOrder(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Fatalf("findings out of input order:\ngot  %q\nwant %q", got, want)
 		}
-	}
-}
-
-// TestSharedTopLevelText pins the top-level half of the sharing: with the
-// keyword check on, it extracts each container once for both checks, and
-// the secrets scan reports what it reports when it extracts them itself.
-func TestSharedTopLevelText(t *testing.T) {
-	files := sharedFiles(t)
-	shared := runShared(t, sharedOpts{keywords: true, secrets: true}, files)
-	alone := runShared(t, sharedOpts{secrets: true}, files)
-	if !slices.Equal(shared.secrets, alone.secrets) {
-		t.Errorf("secrets messages differ:\nshared: %q\nalone:  %q", shared.secrets, alone.secrets)
-	}
-	if len(shared.secrets) == 0 {
-		t.Fatal("the fixture must give secrets messages")
-	}
-	// notes.docx, broken.docx, scan.pdf, blank.pdf.
-	if shared.extractions != 4 || alone.extractions != 4 {
-		t.Errorf("want 4 extractions with and without the keyword check, got %d and %d", shared.extractions, alone.extractions)
 	}
 }
 

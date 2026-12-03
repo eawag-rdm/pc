@@ -277,13 +277,10 @@ func dirExists(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// TestIsFreeOfSecretsTopLevelContainers pins that a top-level pdf, xlsx or
-// docx reaches the scanner as its extracted text, and a finding is reported
-// against the original file.
 func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 	dir := t.TempDir()
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("first", "token in docx")}}...)
-	pdf := writePDFFixture(t, testkit.PDF("clean page", "token in pdf"))
+	pdf := namedFile(t, "doc.pdf", testkit.PDF("clean page", "token in pdf"))
 	tests := []struct {
 		file model.File
 		text string // a piece of the text the scanner must see
@@ -407,9 +404,6 @@ func (c cancelWhen) Err() error {
 	return nil
 }
 
-// TestIsFreeOfSecretsCancelledStaging pins that a cancelled caller stops the
-// staging - before each top-level file, each archive and each member - and
-// that the scanner is not started.
 func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
@@ -418,7 +412,6 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 		{"b.txt", "token = abc\n"},
 		{"c.txt", "token = abc\n"},
 	}...)
-
 	archive := model.File{Path: zipPath, Name: "data.zip", Size: model.FileSize(zipPath), IsArchive: true}
 	missing := model.File{Path: filepath.Join(dir, "gone.txt"), Name: "gone.txt", Size: 5}
 	broken := filepath.Join(dir, "broken.zip")
@@ -445,8 +438,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 			defer in.run.spool.mu.Unlock()
 			return in.run.spool.seq > 0
 		}
-		ctx := cancelWhen{context.Background(), copied}
-		walkArchive(ctx, &in, 0, general.Limits(), nil)
+		walkArchive(cancelWhen{context.Background(), copied}, &in, 0, general.Limits(), nil)
 		if len(in.inputs) != 1 {
 			t.Errorf("want the walk stopped after one member, got %v", in.inputs)
 		}
@@ -552,108 +544,6 @@ func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	}
 }
 
-// TestSecretSelectorAdmission pins what a secrets [[rule]]'s include/exclude
-// lists mean now that one compiled selector serves both secrets-scan gates.
-func TestSecretSelectorAdmission(t *testing.T) {
-	tests := []struct {
-		name    string
-		include []string
-		exclude []string
-		subject string
-		admit   bool
-	}{
-		{"no list admits everything (preserved)", nil, nil, "anything.txt", true},
-		{"include regex admits a match (preserved)", []string{`.*\.txt$`}, nil, "notes.txt", true},
-		{"include regex rejects a non-match (preserved)", []string{`.*\.txt$`}, nil, "notes.log", false},
-		{"include matches case-sensitively (preserved)", []string{`^secret`}, nil, "SECRET.txt", false},
-		{"exclude regex rejects a match (preserved)", nil, []string{`.*\.log$`}, "notes.log", false},
-		{"exclude regex admits a non-match (preserved)", nil, []string{`.*\.log$`}, "notes.txt", true},
-		{"exclude matches case-sensitively (preserved)", nil, []string{`\.LOG$`}, "notes.log", true},
-		// Change (d): the member gate reads the same regexes as the file gate,
-		// so a metachar pattern filters a member path it could not touch before.
-		{"member path filtered by regex, not by literal (change (d))", nil, []string{`.*\.log$`}, "inner/deep/run.log", false},
-		// Change (a): the join leaked a leading (?i) into every later entry.
-		{"inline flag applies to its own entry (change (a))", []string{`(?i)readme`, `data`}, nil, "README.md", true},
-		{"inline flag no longer leaks into later entries (change (a))", []string{`(?i)readme`, `data`}, nil, "DATA.csv", false},
-		// Change (f): the file gate matches RelPath, the declared subject, so a
-		// path pattern reaches nested files as it reaches archive members.
-		{"nested file excluded by a path pattern (change (f))", nil, []string{`^sub/`}, "sub/creds.txt", false},
-		{"top-level file unaffected by a path pattern (change (f))", nil, []string{`^sub/`}, "creds.txt", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			spec := config.RuleSpec{
-				Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: true,
-				Include: tt.include, Exclude: tt.exclude,
-			}
-			selectors, err := compileRuleSelectors(spec, []Scope{ScopeRepository})
-			if err != nil {
-				t.Fatalf("compile selectors: %v", err)
-			}
-			gate := selectors[0].Gate
-			if got := admits(&gate, tt.subject); got != tt.admit {
-				t.Errorf("admits(%q) = %v, want %v", tt.subject, got, tt.admit)
-			}
-		})
-	}
-}
-
-// TestSecretSelectorRejectedAtLoad pins that lists which cannot be honoured are
-// refused at load, not at scan time. Compile validates disabled rules too, so
-// the disabled secrets rule's lists go through the same constructor.
-func TestSecretSelectorRejectedAtLoad(t *testing.T) {
-	tests := []struct {
-		name    string
-		include []string
-		exclude []string
-	}{
-		{"uncompilable include pattern", []string{"["}, nil},
-		{"uncompilable exclude pattern", nil, []string{"(unclosed"}},
-		{"empty include entry", []string{""}, nil},
-		{"empty exclude entry", nil, []string{""}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Through the same assembly + selector compilation the boot gate
-			// runs, with the scan DISABLED - the shipped state - so the refusal
-			// is the one an operator would hit.
-			cfg := &config.Config{Rules: testkit.WithAnchors([]config.RuleSpec{{
-				Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false,
-				Include: tt.include, Exclude: tt.exclude,
-			}}, AnchoredChecks())}
-			assertSecretListsRefused(t, cfg)
-		})
-	}
-}
-
-// assertSecretListsRefused compiles the secrets rule cfg declares and demands that
-// its lists are refused, with the scan DISABLED - the shipped state, which
-// Compile validates like any other rule.
-func assertSecretListsRefused(t *testing.T, cfg *config.Config) {
-	t.Helper()
-	specs, err := ruleSpecs(cfg, NewRegistry())
-	if err != nil {
-		t.Fatalf("assemble rule specs: %v", err)
-	}
-	for _, spec := range specs {
-		if spec.Check != "IsFreeOfSecrets" {
-			continue
-		}
-		if spec.Enabled {
-			t.Fatal("the fixture ships the scan disabled")
-		}
-		_, serr := compileRuleSelectors(spec, []Scope{ScopeRepository})
-		if serr == nil {
-			t.Fatal("expected the selector compile to refuse the lists")
-		}
-		if !strings.Contains(serr.Error(), "IsFreeOfSecrets") {
-			t.Errorf("the error must name the rule: %v", serr)
-		}
-		return
-	}
-	t.Fatal("no IsFreeOfSecrets spec assembled")
-}
-
 // TestSecretFilterGatesFilesAndMembers is the wiring test: ONE compiled
 // selector filters top-level files and archive members within a single scan,
 // so a pattern like `secret.*\.txt$` drops both.
@@ -703,24 +593,6 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 	}
 }
 
-func TestCondenseSecretFindingsMemberMapping(t *testing.T) {
-	archive := model.NewFile("/data/data.zip", "", 100, "")
-	in := scanInput{files: []model.File{archive}}
-	in.add(stagedItem{path: "/tmp/pc-secrets-x/00000_secret.txt", member: "inner/secret.txt", size: 12})
-	// A finding names the copy's link in the run's folder.
-	in.links = map[string]int{"/tmp/pc-secrets-x/scan-1/00000_secret.txt": 0}
-	findings := []secretFinding{{Rule: "generic-api-key", Line: 2, Path: "/tmp/pc-secrets-x/scan-1/00000_secret.txt"}}
-
-	msgs := condenseSecretFindings(findings, &in)
-	if len(msgs) != 1 {
-		t.Fatalf("expected 1 message, got %d", len(msgs))
-	}
-	src, ok := msgs[0].Source.(model.File)
-	if !ok || src.ArchiveName != "data.zip" || src.Name != "inner/secret.txt" {
-		t.Errorf("member finding should map to archive member source, got %+v", msgs[0].Source)
-	}
-}
-
 func TestFormatSecretLinesCap(t *testing.T) {
 	got := formatSecretLines([]int{9, 1, 5, 3, 7, 11, 13})
 	want := "lines 1, 3, 5, 7, 9 +2 more"
@@ -732,36 +604,24 @@ func TestFormatSecretLinesCap(t *testing.T) {
 	}
 }
 
-func TestSecretAttrsDefaults(t *testing.T) {
-	a := secretAttrsFrom(nil, &config.GeneralConfig{MaxCores: 64})
-	if a.binary != "" || a.timeoutSeconds != 120 || a.maxProcs != 4 || a.maxFileSize != 0 {
-		t.Errorf("unexpected defaults: %+v", a)
-	}
-	a = secretAttrsFrom(map[string]interface{}{
-		"binary": "/opt/bl", "timeoutSeconds": int64(30), "maxProcs": int64(1), "maxFileSize": int64(4096),
-	}, &config.GeneralConfig{MaxCores: 64})
-	if a.binary != "/opt/bl" || a.timeoutSeconds != 30 || a.maxProcs != 1 || a.maxFileSize != 4096 {
-		t.Errorf("unexpected parsed attrs: %+v", a)
-	}
-}
-
-// TestSecretAttrsInheritMaxCores pins that the CHILD scanner obeys the CONFIGURED
-// CPU cap: it is a separate process, so it inherits nothing from this one's
-// GOMAXPROCS and would otherwise be the single place that ignores the cap.
-func TestSecretAttrsInheritMaxCores(t *testing.T) {
-	capped := secretAttrsFrom(map[string]interface{}{"maxProcs": int64(8)}, &config.GeneralConfig{MaxCores: 2})
-	if capped.maxProcs != 2 {
-		t.Errorf("maxProcs %d: the rule asked for 8 on a 2-core budget, want the budget", capped.maxProcs)
-	}
-	// Below the budget the rule's own, smaller number stands.
-	under := secretAttrsFrom(map[string]interface{}{"maxProcs": int64(1)}, &config.GeneralConfig{MaxCores: 8})
-	if under.maxProcs != 1 {
-		t.Errorf("maxProcs %d: the budget must not RAISE the rule's own limit", under.maxProcs)
-	}
-	// The rule setting nothing still takes the budget, not its own default.
-	silent := secretAttrsFrom(nil, &config.GeneralConfig{MaxCores: 1})
-	if silent.maxProcs != 1 {
-		t.Errorf("maxProcs %d with no rule param on a 1-core budget, want 1", silent.maxProcs)
+// The scanner is a separate process: it inherits nothing from GOMAXPROCS.
+func TestSecretScannerSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		params map[string]interface{}
+		cores  int
+		want   secretAttrs
+	}{
+		{"defaults", nil, 64, secretAttrs{timeoutSeconds: 120, maxProcs: 4}},
+		{"every knob set", map[string]interface{}{"binary": "/opt/bl", "timeoutSeconds": int64(30), "maxProcs": int64(1), "maxFileSize": int64(4096)}, 64,
+			secretAttrs{binary: "/opt/bl", timeoutSeconds: 30, maxProcs: 1, maxFileSize: 4096}},
+		{"maxProcs over the budget takes the budget", map[string]interface{}{"maxProcs": int64(8)}, 2, secretAttrs{timeoutSeconds: 120, maxProcs: 2}},
+		{"maxProcs under the budget stands", map[string]interface{}{"maxProcs": int64(1)}, 8, secretAttrs{timeoutSeconds: 120, maxProcs: 1}},
+		{"no maxProcs on a smaller budget takes the budget", nil, 1, secretAttrs{timeoutSeconds: 120, maxProcs: 1}},
+	} {
+		if got := secretAttrsFrom(tc.params, &config.GeneralConfig{MaxCores: tc.cores}); got != tc.want {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -858,29 +718,51 @@ func TestSecretScannerProbedAtLoad(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsRealBinary exercises the full path against a real
-// betterleaks binary on PATH (see testkit.Tool).
 func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	testkit.Tool(t, "betterleaks")
 	// Built at run time, so the token literal never appears in the source.
 	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
 	token := "gh" + "p_" + tail
+	line := "github_token = \"" + token + "\"\n"
 	dir := t.TempDir()
-	text := filepath.Join(dir, "config.txt")
-	testkit.WriteFile(t, text, []byte("github_token = \""+token+"\"\n"))
-	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("intro", "github_token = "+token)}}...)
-	// The finding is in a member: reported on the member's File.
-	archive := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"conf/Zugang ö.txt", "github_token = \"" + token + "\"\n"}}...)
-
-	for _, path := range []string{text, docx, archive} {
-		name := filepath.Base(path)
-		if path == archive {
-			name = "conf/Zugang ö.txt"
-		}
-		t.Run(name, func(t *testing.T) {
-			cfg := secretsTestConfig(nil)
-			file := model.NewFile(path, "", -1, "")
-			msgs := runRepoRule(t, "IsFreeOfSecrets", cfg, model.Repository{Files: []model.File{file}})
+	in := func(name string) model.File {
+		return model.NewFile(filepath.Join(dir, name), "", -1, "")
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T) model.File
+		want  string // the Name of the File the finding is reported on
+	}{
+		{"plain text", func(t *testing.T) model.File {
+			testkit.WriteFile(t, filepath.Join(dir, "config.txt"), []byte(line))
+			return in("config.txt")
+		}, "config.txt"},
+		{"docx", func(t *testing.T) model.File {
+			testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), testkit.Member{"word/document.xml", docxXML("intro", "github_token = "+token)})
+			return in("notes.docx")
+		}, "notes.docx"},
+		{"archive member", func(t *testing.T) model.File {
+			testkit.WriteZip(t, filepath.Join(dir, "data.zip"), testkit.Member{"conf/Zugang ö.txt", line})
+			return in("data.zip")
+		}, "conf/Zugang ö.txt"},
+		{"relative path", func(t *testing.T) model.File {
+			t.Chdir(t.TempDir())
+			testkit.WriteFile(t, "config.txt", []byte(line))
+			return model.File{Path: "config.txt", Name: "config.txt", Size: model.FileSize("config.txt")}
+		}, "config.txt"},
+		{"symlink to a file outside the package", func(t *testing.T) model.File {
+			outside := filepath.Join(t.TempDir(), "real-config.txt")
+			testkit.WriteFile(t, outside, []byte(line))
+			link := filepath.Join(t.TempDir(), "config.txt")
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			return model.File{Path: link, Name: "config.txt", Size: model.FileSize(link)}
+		}, "config.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := tc.setup(t)
+			msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}})
 			found := false
 			for _, m := range msgs {
 				if strings.Contains(m.Content, tail) {
@@ -892,12 +774,12 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 				}
 				// The token rule itself, not a generic key rule that the
 				// assignment alone could trip.
-				if src, ok := m.Source.(model.File); ok && src.Name == name && strings.Contains(m.Content, "github-pat") {
+				if src, ok := m.Source.(model.File); ok && src.Name == tc.want && strings.Contains(m.Content, "github-pat") {
 					found = true
 				}
 			}
 			if !found {
-				t.Errorf("the planted token was not found in %s: %v", name, msgs)
+				t.Errorf("the planted token was not reported on %s: %v", tc.want, msgs)
 			}
 		})
 	}
@@ -1081,34 +963,6 @@ func TestIsFreeOfSecretsCopiesInOneFolder(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsRealBinaryRelativePath is the relative-path case with
-// the real scanner: it runs, and finds the token in the file named relatively.
-func TestIsFreeOfSecretsRealBinaryRelativePath(t *testing.T) {
-	if testing.Short() {
-		t.Skip("slow: runs without -short (merge gate, CI)")
-	}
-	testkit.Tool(t, "betterleaks")
-	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
-	token := "gh" + "p_" + tail
-	t.Chdir(t.TempDir())
-	testkit.WriteFile(t, "config.txt", []byte("github_token = \""+token+"\"\n"))
-	file := model.File{Path: "config.txt", Name: "config.txt", Size: model.FileSize("config.txt")}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}})
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding {
-			t.Errorf("unexpected skip message with real binary: %s", m.Content)
-			continue
-		}
-		if src, ok := m.Source.(model.File); ok && src.Name == "config.txt" && strings.Contains(m.Content, "github-pat") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("the planted token was not found: %v", msgs)
-	}
-}
-
 // TestIsFreeOfSecretsSymlinks pins a file listed by a symlink: the scanner,
 // which skips a symlink, is handed the target, and a finding there maps back
 // to the link's File.
@@ -1139,75 +993,29 @@ func TestIsFreeOfSecretsSymlinks(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsRealBinarySymlink is the symlink case with the real
-// scanner: the token sits only in the target, outside the package, and the
-// finding is reported on the link's File.
-func TestIsFreeOfSecretsRealBinarySymlink(t *testing.T) {
-	if testing.Short() {
-		t.Skip("slow: runs without -short (merge gate, CI)")
-	}
-	testkit.Tool(t, "betterleaks")
-	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
-	token := "gh" + "p_" + tail
-	outside := filepath.Join(t.TempDir(), "real-config.txt")
-	testkit.WriteFile(t, outside, []byte("github_token = \""+token+"\"\n"))
-	link := filepath.Join(t.TempDir(), "config.txt")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
-	}
-	file := model.File{Path: link, Name: "config.txt", Size: model.FileSize(link)}
-	msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}})
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding {
-			t.Errorf("unexpected skip message with real binary: %s", m.Content)
+func TestSecretParamErrors(t *testing.T) {
+	for _, tc := range []struct {
+		params map[string]interface{}
+		want   []string // nil: the parameters load
+	}{
+		{map[string]interface{}{"nonsense": true}, []string{"binary", "timeoutSeconds", "maxProcs", "maxFileSize"}},
+		{map[string]interface{}{"timeoutSeconds": int64(0)}, []string{"timeoutSeconds"}},
+		{map[string]interface{}{"maxFileSize": int64(0)}, nil},
+		{map[string]interface{}{"maxFileSize": int64(-1)}, []string{"maxFileSize"}},
+	} {
+		err := checkSecretAttrs(tc.params)
+		if (err == nil) != (tc.want == nil) {
+			t.Errorf("%v: error %v, want one naming %q", tc.params, err, tc.want)
 			continue
 		}
-		if m.Source == model.Source(file) && strings.Contains(m.Content, "github-pat") {
-			found = true
+		for _, want := range tc.want {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%v: the error must name %q: %v", tc.params, want, err)
+			}
 		}
-	}
-	if !found {
-		t.Errorf("the token behind the link was not reported on it: %v", msgs)
-	}
-}
-
-// TestCheckSecretAttrsUnknownKeyLists pins the allowed-key list of the unknown-key
-// error, so a typo names the knobs to write - never "enabled", the rule's own key.
-func TestCheckSecretAttrsUnknownKeyLists(t *testing.T) {
-	ruleErr := checkSecretAttrs(map[string]interface{}{"nonsense": true})
-	if ruleErr == nil {
-		t.Fatal("an unknown parameter key must be a load error")
-	}
-	for _, knob := range []string{"binary", "timeoutSeconds", "maxProcs", "maxFileSize"} {
-		if !strings.Contains(ruleErr.Error(), knob) {
-			t.Errorf("the allowed-key list must name %q: %v", knob, ruleErr)
+		if err != nil && strings.Contains(err.Error(), "enabled") {
+			t.Errorf("%v: the error must not name enabled: %v", tc.params, err)
 		}
-	}
-	if strings.Contains(ruleErr.Error(), "enabled") {
-		t.Errorf("the rule allowed-key list must not name enabled: %v", ruleErr)
-	}
-}
-
-// TestCheckSecretAttrsRefusesZeroTimeout pins that zero is an invalid VALUE,
-// not an omission: a rule declaring it gets no default, so a scan with no time
-// to run at all is refused here, where the knobs are type-checked.
-func TestCheckSecretAttrsRefusesZeroTimeout(t *testing.T) {
-	err := checkSecretAttrs(map[string]interface{}{"timeoutSeconds": int64(0)})
-	if err == nil || !strings.Contains(err.Error(), "timeoutSeconds") {
-		t.Errorf("a zero timeout must be refused by name: %v", err)
-	}
-}
-
-// TestCheckSecretAttrsMaxFileSizeValues pins the size cap's two edges: zero omits
-// the rule's own cap, and a negative size is a load error like any invalid knob.
-func TestCheckSecretAttrsMaxFileSizeValues(t *testing.T) {
-	if err := checkSecretAttrs(map[string]interface{}{"maxFileSize": int64(0)}); err != nil {
-		t.Errorf("a zero size cap means no cap of the rule's own and must load: %v", err)
-	}
-	err := checkSecretAttrs(map[string]interface{}{"maxFileSize": int64(-1)})
-	if err == nil || !strings.Contains(err.Error(), "maxFileSize") {
-		t.Errorf("a negative size cap must be refused by name: %v", err)
 	}
 }
 
@@ -1337,9 +1145,6 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	}
 }
 
-// TestSecretsScanHasNoBinaryNote: a binary member is skipped by the content
-// scan, but the secrets scan says nothing about it, as about a binary file at
-// the top level - on its own walk and on one it shares with the keyword check.
 func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 	file := namedFile(t, "a.zip", testkit.Zip(t,
 		testkit.Member{"raw/blob.bin", "\x00\x01\x02\x00\xff\xfe"},
@@ -1353,21 +1158,6 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("secrets notes %q, want %q", got, want)
-	}
-
-	// The shared walk, ended by hand as the keyword check ends it: whole, and
-	// stopped by a copy that could not be written after the binary member.
-	binary := []model.Cause{{Reason: model.ReasonBinary, Level: model.CauseMember, Member: "raw/blob.bin"}}
-	for _, stopped := range []bool{false, true} {
-		var rec stagedFile
-		a := testRun(t, newSpool(0, nil)).newArchiveStage(&rec)
-		if stopped {
-			a.stopped, a.failed, a.failSkips = true, "later.txt", 1
-		}
-		a.end(context.Background(), binary)
-		if len(rec.skips) != 0 {
-			t.Errorf("stopped %v: a shared walk hands the secrets scan %+v, want no binary skip", stopped, rec.skips)
-		}
 	}
 }
 

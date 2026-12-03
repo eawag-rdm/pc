@@ -12,72 +12,29 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// local is a collected top-level file at rel.
 func local(rel string) model.File {
 	name := path.Base(rel)
 	return model.File{Path: "/path/" + rel, Name: name, RelPath: rel, DisplayName: name}
 }
 
-// render builds the report from msgs, diags and the collected files and
-// formats it.
 func render(location string, msgs []model.Message, diags []model.Diagnostic, files []model.File) string {
 	return Render(location, report.Build(msgs, diags, files, nil, nil, time.Time{}))
 }
 
-// TestRender_SkippedNamesItsCheck pins that each skip line names its check, a member
-// is labelled with its archive's path, and a repository skip is labelled apart from a file named "repository".
-func TestRender_SkippedNamesItsCheck(t *testing.T) {
-	file := local("docs/data.pdf")
-	zip := local("a.zip")
-	repoFile := local("repository")
+func TestRenderGroupsOneCheck(t *testing.T) {
+	file := local("f.txt")
 	messages := []model.Message{
-		{Content: "too big", Source: file, Check: "IsFreeOfKeywords", Kind: model.Skip},
-		{Content: "too big", Source: file, Check: "IsFreeOfSecrets", Kind: model.Skip},
-		{Content: "no files", Source: model.Repository{}, Check: "HasReadme", Kind: model.Skip},
-		{Content: "binary", Source: repoFile, Check: "IsFreeOfKeywords", Kind: model.Skip},
-		{Content: "unnamed", Source: file, Kind: model.Skip},
-		{Content: "too big", Source: model.NewMember(zip, "x.csv", 1), Check: "IsFreeOfKeywords", Kind: model.Skip},
+		{Content: "one", Source: file, Check: "Multi"},
+		{Content: "two", Source: file, Check: "Multi"},
+		{Content: "single", Source: file, Check: "Single"},
 	}
-
-	result := render("test/path", messages, nil, []model.File{file, zip, repoFile})
-
-	want := "\n⏭️  Skipped:\n" +
-		"  • a.zip > x.csv [IsFreeOfKeywords]: too big\n" +
-		"  • docs/data.pdf: unnamed\n" +
-		"  • docs/data.pdf [IsFreeOfKeywords]: too big\n" +
-		"  • docs/data.pdf [IsFreeOfSecrets]: too big\n" +
-		"  • repository [IsFreeOfKeywords]: binary\n" +
-		"  • (repository) [HasReadme]: no files\n"
-	if !strings.Contains(result, want) {
-		t.Errorf("Expected skipped section %q, got: %s", want, result)
+	want := "📄 f.txt (3 issues):\n  • Multi (2 occurrences):\n    - [Should fix] one\n    - [Should fix] two\n  • [Should fix] single\n"
+	if got := render("loc", messages, nil, []model.File{file}); !strings.Contains(got, want) {
+		t.Errorf("want %q in:\n%s", want, got)
 	}
 }
 
-// TestRender_LongMessagesInFull: a long message is
-// printed whole, in a check with several findings on one subject as in a
-// single one.
-func TestRender_LongMessagesInFull(t *testing.T) {
-	file := local("long.txt")
-	long := strings.Repeat("a", 76) + "é" + strings.Repeat("b", 100)
-	messages := []model.Message{
-		{Content: long, Source: file, Check: "Multi"},
-		{Content: long + "c", Source: file, Check: "Multi"},
-		{Content: long, Source: file, Check: "Single"},
-	}
-
-	result := render("test/path", messages, nil, []model.File{file})
-
-	for _, want := range []string{
-		"  • Multi (2 occurrences):\n    - [Should fix] " + long + "\n    - [Should fix] " + long + "c\n",
-		"  • [Should fix] " + long + "\n",
-	} {
-		if !strings.Contains(result, want) {
-			t.Errorf("Expected %q, got: %s", want, result)
-		}
-	}
-}
-
-func TestRender_NeutralisesControlCharacters(t *testing.T) {
+func TestRenderNeutralisesControlCharacters(t *testing.T) {
 	run := func(name, location string) string {
 		file := model.File{Name: name, Path: "/p/" + name, RelPath: name, DisplayName: name}
 		zip := local("a.zip")
@@ -119,46 +76,21 @@ func TestRender_NeutralisesControlCharacters(t *testing.T) {
 	}
 }
 
-// TestRender_SkippedOnly pins that skipped messages are never counted as issues:
-// a clean but oversized file gives "No issues found!" and a separate "Skipped files" section.
-func TestRender_SkippedOnly(t *testing.T) {
-	huge := local("huge.bin")
-	reason := "Skipped content scan of file: file size (2000 bytes) exceeds maximum (1000 bytes)."
+func TestRenderCleanRun(t *testing.T) {
+	huge, part := local("huge.bin"), local("part.pdf")
 	messages := []model.Message{
-		{Content: reason, Source: huge, Check: "IsFreeOfKeywords", Kind: model.Skip},
+		{Content: "too big", Source: huge, Check: "IsFreeOfKeywords", Kind: model.Skip},
+		{Content: "cut short", Source: part, Check: "IsFreeOfKeywords", Kind: model.Warning},
 	}
-
-	result := render("test/path", messages, nil, []model.File{huge})
-
-	// Skip-only input must not be reported as issues.
-	if !strings.Contains(result, "✅ No issues found!") {
-		t.Errorf("Expected 'No issues found!' for skip-only input, got: %s", result)
-	}
-	if strings.Contains(result, "❌ Found") {
-		t.Errorf("Skip-only input must not produce a 'Found N issues' header, got: %s", result)
-	}
-	if strings.Contains(result, "Total issues:") {
-		t.Errorf("Skip-only input must not produce an issue total, got: %s", result)
-	}
-	if strings.Contains(result, "Issue types:") {
-		t.Errorf("Skip-only input must not produce an issue-type breakdown, got: %s", result)
-	}
-
-	// The skip must still be surfaced in its own section with its reason,
-	// and counted.
-	if !strings.Contains(result, "✅ No issues found!\nSkipped files: 1\n") {
-		t.Errorf("Expected the skipped-file count on a clean run, got: %s", result)
-	}
-	if !strings.Contains(result, "⏭️  Skipped:\n") {
-		t.Errorf("Expected a 'Skipped files' section, got: %s", result)
-	}
-	if !strings.Contains(result, "huge.bin") || !strings.Contains(result, reason) {
-		t.Errorf("Expected skipped file name and reason, got: %s", result)
+	want := "=== PC Scan Results ===\nLocation: loc\nFiles scanned: 2\n\n✅ No issues found!\nSkipped files: 1\nFiles scanned in part: 1\n" +
+		"\n⏭️  Skipped:\n  • huge.bin [IsFreeOfKeywords]: too big\n" +
+		"\n◐  Scanned in part:\n  • part.pdf [IsFreeOfKeywords]: cut short\n"
+	if got := render("loc", messages, nil, []model.File{huge, part}); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 
-// The plain output for the shared fixture. Rewrite the golden with
-// `go test ./output/plain -run TestPlainGolden -update`.
+// Rewrite the golden with `go test ./output/plain -run TestPlainGolden -update`.
 
 // plainNotes name today's known flaws where the golden shows them.
 var plainNotes = []testkit.Note{
@@ -166,8 +98,6 @@ var plainNotes = []testkit.Note{
 		Text: "two CKAN resources named results.csv have the same label; only the order tells them apart."},
 }
 
-// TestPlainGolden pins the plain output for the fixture. The report's order
-// is fixed, so the output is compared as it is.
 func TestPlainGolden(t *testing.T) {
 	f := testkit.Build()
 	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})

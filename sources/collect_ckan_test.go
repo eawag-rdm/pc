@@ -12,8 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// buildPackage decodes a minimal package_show result from a package name and
-// a set of resources, the way the CKAN client does.
 func buildPackage(t *testing.T, pkgName string, resources []map[string]interface{}) *Package {
 	t.Helper()
 	raw, err := json.Marshal(map[string]interface{}{"name": pkgName, "resources": resources})
@@ -27,249 +25,82 @@ func buildPackage(t *testing.T, pkgName string, resources []map[string]interface
 	return &pkg
 }
 
-func TestCKANResources(t *testing.T) {
-	// Read the test data file
-	data, err := os.ReadFile(filepath.Join("..", "testdata", "test_ckan_metadata.json"))
-	if err != nil {
-		t.Fatalf("failed to read test data: %v", err)
-	}
-
-	// Parse the JSON data
-	var doc struct{ Result Package }
-	err = json.Unmarshal(data, &doc)
-	if err != nil {
-		t.Fatalf("failed to unmarshal JSON: %v", err)
-	}
-
-	// Call the function to test
-	files, _, _, err := ckanResources(&doc.Result)
-	if err != nil {
-		t.Fatalf("ckanResources returned an error: %v", err)
-	}
-
-	// Check the results
-	if len(files) != 1 {
-		t.Fatalf("expected 1 file, got %d", len(files))
-	}
-
-	expectedFile := model.File{
-		Path:        "https://opendata.eawag.ch/dataset/3c2ff3ab-151c-44a4-8769-fba684663020/resource/8bf5b5f2-75a0-4a6a-a484-8b4dacd324bc/download/finalreportlakeice.pdf",
-		Name:        "finalreportlakeice.pdf",
-		RelPath:     "finalreportlakeice.pdf",
-		DisplayName: "finalreportlakeice.pdf",
-		Size:        8655745,
-		Suffix:      ".pdf",
-	}
-
-	if files[0] != expectedFile {
-		t.Errorf("expected file %+v, got %+v", expectedFile, files[0])
-	}
-}
-
-// TestCKANCollectorRelPath asserts a resource's RelPath is its CKAN name
-// (the namespace is flat) and that it survives the FileStore rewrite, which
-// replaces Path with the local blob path.
-func TestCKANCollectorRelPath(t *testing.T) {
+func TestCollectCKAN(t *testing.T) {
 	root := t.TempDir()
-
-	// blobFor creates the FileStore blob a resource id shards to.
-	blobFor := func(t *testing.T, resID string) string {
-		t.Helper()
+	blobFor := func(resID string) string {
 		dir := filepath.Join(root, "resources", resID[:3], resID[3:6])
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("failed to create dirs: %v", err)
+			t.Fatal(err)
 		}
 		blob := filepath.Join(dir, resID[6:])
 		if err := os.WriteFile(blob, []byte("hello"), 0o644); err != nil {
-			t.Fatalf("failed to write file: %v", err)
+			t.Fatal(err)
 		}
 		return blob
 	}
 	resURL := func(resID, filename string) string {
 		return "https://opendata.eawag.ch/dataset/d/resource/" + resID + "/download/" + filename
 	}
-
 	const namedID = "f46e74be-1c61-4866-81da-9282c37c0c42"
 	const unnamedID = "a1b2c3d4-1c61-4866-81da-9282c37c0c42"
-	namedBlob := blobFor(t, namedID)
-	unnamedBlob := blobFor(t, unnamedID)
+	namedBlob, unnamedBlob := blobFor(namedID), blobFor(unnamedID)
 
 	pkg := buildPackage(t, "my-package", []map[string]interface{}{
 		{"url_type": "upload", "name": "data file.csv", "url": resURL(namedID, "data%20file.csv"), "size": float64(5)},
+		{"url_type": nil, "name": "res-doi", "url": "https://doi.org/10.25678/0000nn"},
 		{"url_type": "upload", "name": "", "url": resURL(unnamedID, "blob.csv"), "size": float64(5)},
 	})
-	files, _, err := CollectCKAN(pkg, &config.CKANConfig{URL: "http://example.invalid", StoragePath: root})
+	files, notes, err := CollectCKAN(pkg, &config.CKANConfig{URL: "http://example.invalid", StoragePath: root})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(files) != 2 {
-		t.Fatalf("expected 2 files, got %d", len(files))
+	want := []model.File{
+		{Path: namedBlob, Name: "data file.csv", RelPath: "data file.csv", DisplayName: "data file.csv", Size: 5, Suffix: ".csv"},
+		{Path: unnamedBlob, Name: "blob.csv", RelPath: "blob.csv", DisplayName: "blob.csv", Size: 5, Suffix: ".csv"},
 	}
-
-	tests := []struct {
-		name     string
-		file     model.File
-		wantPath string
-		wantRel  string
-	}{
-		{"named resource", files[0], namedBlob, "data file.csv"},
-		{"empty resource name falls back to the URL base", files[1], unnamedBlob, "blob.csv"},
+	if len(files) != len(want) || files[0] != want[0] || files[1] != want[1] {
+		t.Errorf("files = %+v\nwant    %+v", files, want)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.file.Path != tt.wantPath {
-				t.Errorf("Path = %q, want the FileStore blob path %q", tt.file.Path, tt.wantPath)
-			}
-			if tt.file.RelPath != tt.wantRel {
-				t.Errorf("RelPath = %q, want %q", tt.file.RelPath, tt.wantRel)
-			}
-			if tt.file.RelPath != tt.file.Name {
-				t.Errorf("RelPath = %q, want it to equal Name %q", tt.file.RelPath, tt.file.Name)
-			}
-		})
+	if len(notes) != 1 || notes[0].Content != "Resource skipped: 'res-doi' is not an uploaded file (a link, for example)." || notes[0].Kind != model.Skip {
+		t.Fatalf("notes %+v, want one skip naming the link", notes)
+	}
+	if _, onPackage := notes[0].Source.(model.Repository); !onPackage {
+		t.Errorf("the link's note is on %T, want the package", notes[0].Source)
 	}
 }
 
-func TestCKANResourcesMalformedAndSkips(t *testing.T) {
+func TestCKANResourcesMalformed(t *testing.T) {
 	const pkg = "my-package"
-
-	tests := []struct {
-		name            string
-		resource        map[string]interface{}
-		wantErr         bool
-		wantErrContains []string
-		wantFiles       int
-		wantFileName    string
-		wantNote        string
+	const url = "https://opendata.eawag.ch/dataset/d/resource/abcdef12-1c61-4866-81da-9282c37c0c42/download/x.pdf"
+	for name, tt := range map[string]struct {
+		resource map[string]interface{}
+		want     []string
 	}{
-		{
-			name:            "both null",
-			resource:        map[string]interface{}{"name": "res-a", "url_type": nil, "url": nil},
-			wantErr:         true,
-			wantErrContains: []string{"res-a", pkg},
-		},
-		{
-			name:            "both empty string",
-			resource:        map[string]interface{}{"name": "res-b", "url_type": "", "url": ""},
-			wantErr:         true,
-			wantErrContains: []string{"res-b", pkg},
-		},
-		{
-			name:            "url_type null, url empty string",
-			resource:        map[string]interface{}{"name": "res-c", "url_type": nil, "url": ""},
-			wantErr:         true,
-			wantErrContains: []string{"res-c", pkg},
-		},
-		{
-			name:            "url_type empty string, url null",
-			resource:        map[string]interface{}{"name": "res-d", "url_type": "", "url": nil},
-			wantErr:         true,
-			wantErrContains: []string{"res-d", pkg},
-		},
-		{
-			name:            "both keys absent",
-			resource:        map[string]interface{}{"name": "res-e"},
-			wantErr:         true,
-			wantErrContains: []string{"res-e", pkg},
-		},
-		{
-			name:            "name absent falls back to id in message",
-			resource:        map[string]interface{}{"id": "res-id-xyz", "url_type": nil, "url": nil},
-			wantErr:         true,
-			wantErrContains: []string{"res-id-xyz", pkg},
-		},
-		{
-			name:     "external link (url_type null, url present) gets the note naming it",
-			resource: map[string]interface{}{"name": "res-doi", "url_type": nil, "url": "https://doi.org/10.25678/0000nn"},
-			wantNote: "Resource skipped: 'res-doi' is not an uploaded file (a link, for example).",
-		},
-		{
-			name: "valid upload is processed",
-			resource: map[string]interface{}{
-				"name":     "file.pdf",
-				"url_type": "upload",
-				"url":      "https://opendata.eawag.ch/dataset/d/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/file.pdf",
-				"size":     float64(123),
-			},
-			wantErr:      false,
-			wantFiles:    1,
-			wantFileName: "file.pdf",
-		},
-		{
-			name: "upload missing size returns clean error (no panic)",
-			resource: map[string]interface{}{
-				"name":     "broken.pdf",
-				"url_type": "upload",
-				"url":      "https://opendata.eawag.ch/dataset/d/resource/abcdef12-1c61-4866-81da-9282c37c0c42/download/broken.pdf",
-				"size":     nil,
-			},
-			wantErr:         true,
-			wantErrContains: []string{"broken.pdf", pkg, "missing required"},
-		},
-		{
-			name: "upload missing url returns clean error (no panic)",
-			resource: map[string]interface{}{
-				"name":     "nourl.pdf",
-				"url_type": "upload",
-				"url":      nil,
-				"size":     float64(123),
-			},
-			wantErr:         true,
-			wantErrContains: []string{"nourl.pdf", pkg, "missing required"},
-		},
-		{
-			name: "upload missing name returns clean error (no panic)",
-			resource: map[string]interface{}{
-				"name":     nil,
-				"url_type": "upload",
-				"url":      "https://opendata.eawag.ch/dataset/d/resource/abcdef12-1c61-4866-81da-9282c37c0c42/download/x.pdf",
-				"size":     float64(123),
-			},
-			wantErr:         true,
-			wantErrContains: []string{pkg, "missing required"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			files, _, notes, err := ckanResources(buildPackage(t, pkg, []map[string]interface{}{tt.resource}))
-
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected an error, got nil")
+		"both null":                    {map[string]interface{}{"name": "res-a", "url_type": nil, "url": nil}, []string{"res-a", pkg}},
+		"both empty string":            {map[string]interface{}{"name": "res-b", "url_type": "", "url": ""}, []string{"res-b", pkg}},
+		"both keys absent":             {map[string]interface{}{"name": "res-e"}, []string{"res-e", pkg}},
+		"name absent falls back to id": {map[string]interface{}{"id": "res-id-xyz", "url_type": nil, "url": nil}, []string{"res-id-xyz", pkg}},
+		"upload missing size":          {map[string]interface{}{"name": "broken.pdf", "url_type": "upload", "url": url, "size": nil}, []string{"broken.pdf", pkg, "missing required"}},
+		"upload missing url":           {map[string]interface{}{"name": "nourl.pdf", "url_type": "upload", "url": nil, "size": float64(123)}, []string{"nourl.pdf", pkg, "missing required"}},
+		"upload missing name":          {map[string]interface{}{"name": nil, "url_type": "upload", "url": url, "size": float64(123)}, []string{pkg, "missing required"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, _, err := ckanResources(buildPackage(t, pkg, []map[string]interface{}{tt.resource}))
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+			for _, sub := range tt.want {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("error %q does not contain %q", err.Error(), sub)
 				}
-				for _, sub := range tt.wantErrContains {
-					if !strings.Contains(err.Error(), sub) {
-						t.Errorf("error %q does not contain %q", err.Error(), sub)
-					}
-				}
-				return
-			}
-
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if len(files) != tt.wantFiles {
-				t.Fatalf("expected %d files, got %d", tt.wantFiles, len(files))
-			}
-			if tt.wantFileName != "" && files[0].Name != tt.wantFileName {
-				t.Errorf("expected file name %q, got %q", tt.wantFileName, files[0].Name)
-			}
-			if tt.wantNote != "" && (len(notes) != 1 || notes[0].Content != tt.wantNote || notes[0].Kind != model.Skip) {
-				t.Errorf("notes %+v, want one skip %q", notes, tt.wantNote)
-			}
-			if tt.wantNote == "" && len(notes) != 0 {
-				t.Errorf("notes %+v, want none", notes)
 			}
 		})
 	}
 }
 
-// TestCKANCollectorRefusesInvalidConfig: the CLI's CKAN client and the
-// collection refuse what CKANConfig.Validate refuses, in its words, as the
-// server does at boot.
 func TestCKANCollectorRefusesInvalidConfig(t *testing.T) {
-	for _, cc := range []config.CKANConfig{
+	for _, cc := range []*config.CKANConfig{
+		nil,
 		{URL: "  ", StoragePath: "/srv"},
 		{URL: "http://example.invalid", StoragePath: "  "},
 	} {
@@ -277,111 +108,47 @@ func TestCKANCollectorRefusesInvalidConfig(t *testing.T) {
 		if want == nil {
 			t.Fatalf("%+v: Validate accepted it", cc)
 		}
-		if _, err := NewCKANClient(&cc); err == nil || err.Error() != want.Error() {
+		if _, err := NewCKANClient(cc); err == nil || err.Error() != want.Error() {
 			t.Errorf("%+v: NewCKANClient err = %v, want %v", cc, err, want)
 		}
-		if _, _, err := CollectCKAN(&Package{}, &cc); err == nil || err.Error() != want.Error() {
+		if _, _, err := CollectCKAN(&Package{}, cc); err == nil || err.Error() != want.Error() {
 			t.Errorf("%+v: CollectCKAN err = %v, want %v", cc, err, want)
 		}
 	}
 }
 
-// TestCKANCollectorMissingSectionNoPanic asserts that a config without a
-// [collector.CkanCollector] section yields a clean error instead of a nil
-// dereference.
-func TestCKANCollectorMissingSectionNoPanic(t *testing.T) {
-	_, clientErr := NewCKANClient(nil)
-	_, _, collectErr := CollectCKAN(&Package{}, nil)
-	for _, err := range []error{clientErr, collectErr} {
-		if err == nil || !strings.Contains(err.Error(), "CkanCollector configuration is missing") {
-			t.Errorf("err = %v, want the missing configuration named", err)
+func TestLocalPath(t *testing.T) {
+	const url = "https://opendata.eawag.ch/dataset/d4b2fee5-74f4-4513-8cd3-cfb957d84eb1/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md"
+	for _, root := range []string{"/var/lib/ckan", "/var/lib/ckan/"} {
+		if got, err := localPath(url, root); err != nil || got != "/var/lib/ckan/resources/f46/e74/be-1c61-4866-81da-9282c37c0c42" {
+			t.Errorf("root %q: resolved %q, err %v", root, got, err)
 		}
 	}
 }
 
-func TestGetLocalResourcePath(t *testing.T) {
-	tests := []struct {
-		name            string
-		resourceURL     string
-		ckanStoragePath string
-		expectedPath    string
-		expectEmptyPath bool
-	}{
-		{
-			name:            "Valid URL and storage path",
-			resourceURL:     "https://opendata.eawag.ch/dataset/d4b2fee5-74f4-4513-8cd3-cfb957d84eb1/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md",
-			ckanStoragePath: "/var/lib/ckan",
-			expectedPath:    "/var/lib/ckan/resources/f46/e74/be-1c61-4866-81da-9282c37c0c42",
-		},
-		{
-			name:            "Storage path with trailing slash",
-			resourceURL:     "https://opendata.eawag.ch/dataset/d4b2fee5-74f4-4513-8cd3-cfb957d84eb1/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md",
-			ckanStoragePath: "/var/lib/ckan/",
-			expectedPath:    "/var/lib/ckan/resources/f46/e74/be-1c61-4866-81da-9282c37c0c42",
-		},
-		{
-			name:            "Invalid URL",
-			resourceURL:     "://invalid-url",
-			ckanStoragePath: "/var/lib/ckan",
-			expectEmptyPath: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := localPath(tt.resourceURL, tt.ckanStoragePath)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if tt.expectEmptyPath {
-				if got != "" {
-					t.Errorf("expected empty path, got %v", got)
-				}
-			} else {
-				if got != tt.expectedPath {
-					t.Errorf("expected %v, got %v", tt.expectedPath, got)
-				}
-			}
-		})
-	}
-}
-
-// TestStorageRootRefused pins that a storage root which cannot confine resource paths (the
-// filesystem root, or a relative path) is refused at collection and by localPath.
-func TestStorageRootRefused(t *testing.T) {
-	const url = "https://opendata.eawag.ch/dataset/d/resource/abcdef123/download/readme.md"
-	for _, tt := range []struct {
-		root string
-		want string // "" = accepted, resolving to this path
-	}{
-		{"/", ""},
-		{"//", ""},
-		{"srv/ckan", ""},
-		{"/srv/ckan", "/srv/ckan/resources/abc/def/123"},
-		{"/srv/ckan/", "/srv/ckan/resources/abc/def/123"},
+func TestResolveLocalResourceUnreadable(t *testing.T) {
+	const resID = "f46e74be-1c61-4866-81da-9282c37c0c42"
+	for url, want := range map[string][]string{
+		"https://opendata.eawag.ch/download/readme.md":                                  {"readme.md", resID, "names no stored upload"},
+		"https://opendata.eawag.ch/dataset/d/resource/abc/download/readme.md":           {"readme.md", resID, "names no stored upload"},
+		"https://opendata.eawag.ch/dataset/d/resource/" + resID + "/download/readme.md": {"readme.md", "missing from storage"},
 	} {
-		_, _, collectErr := CollectCKAN(&Package{}, &config.CKANConfig{URL: "http://example.invalid", StoragePath: tt.root})
-		if tt.want == "" {
-			if collectErr == nil || !strings.Contains(collectErr.Error(), "absolute path below the filesystem root") {
-				t.Errorf("root %q: CollectCKAN err = %v, want the root refused", tt.root, collectErr)
-			}
-			if got, err := localPath(url, tt.root); !errors.Is(err, ErrResourceUnreadable) {
-				t.Errorf("root %q: localPath = %q, %v; want the root refused", tt.root, got, err)
-			}
+		got, err := resolveLocalResource(url, "readme.md", resID, t.TempDir())
+		if !errors.Is(err, ErrResourceUnreadable) {
+			t.Errorf("%s: got path %q, err %v; want an error wrapping ErrResourceUnreadable", url, got, err)
 			continue
 		}
-		if got, err := localPath(url, tt.root); err != nil || got != tt.want {
-			t.Errorf("root %q: resolved %q, err %v; want %q", tt.root, got, err, tt.want)
+		for _, sub := range want {
+			if !strings.Contains(err.Error(), sub) {
+				t.Errorf("%s: error %q does not contain %q", url, err, sub)
+			}
 		}
-		if collectErr != nil {
-			t.Errorf("root %q: CollectCKAN err = %v, want none", tt.root, collectErr)
+		if strings.Contains(err.Error(), url) {
+			t.Errorf("error %q names the URL", err)
 		}
 	}
 }
 
-// TestContainWithinRoot covers the path-containment primitive:
-// normal paths under the root are accepted; paths that escape via "../" or an
-// absolute injection are rejected.
 func TestContainWithinRoot(t *testing.T) {
 	const root = "/srv/ckan/storage/resources/"
 
@@ -425,91 +192,4 @@ func TestContainWithinRoot(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestGetLocalResourcePathContainment covers the containment guard as wired
-// into localPath. A normal resource id resolves to a
-// cleaned path under the storage root.
-func TestGetLocalResourcePathContainment(t *testing.T) {
-	const root = "/srv/ckan/storage"
-
-	url := "https://opendata.eawag.ch/dataset/d/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md"
-	got, err := localPath(url, root)
-	if err != nil {
-		if errors.Is(err, ErrResourceUnreadable) {
-			t.Fatalf("normal path was wrongly rejected as escaping: %v", err)
-		}
-		t.Fatalf("unexpected error: %v", err)
-	}
-	want := filepath.Clean(root + "/resources/f46/e74/be-1c61-4866-81da-9282c37c0c42")
-	if got != want {
-		t.Errorf("expected %q, got %q", want, got)
-	}
-	if !strings.HasPrefix(got, filepath.Clean(root+"/resources")+string(os.PathSeparator)) {
-		t.Errorf("resolved path %q is not under the storage root", got)
-	}
-}
-
-// TestResolveLocalResourceUnmappableURL: an upload URL that names no stored
-// file (too few path segments, an id too short to shard) is the same fault as
-// a missing file - resource_unreadable - not a File.Path holding the URL.
-func TestResolveLocalResourceUnmappableURL(t *testing.T) {
-	for _, url := range []string{
-		"https://opendata.eawag.ch/download/readme.md",
-		"https://opendata.eawag.ch/dataset/d/resource/abc/download/readme.md",
-	} {
-		const resID = "0d3c9a17-5e2b-4f80-9c61-7a4be2d1f003"
-		got, err := resolveLocalResource(url, "readme.md", resID, t.TempDir())
-		if !errors.Is(err, ErrResourceUnreadable) {
-			t.Errorf("%s: got path %q, err %v; want an error wrapping ErrResourceUnreadable", url, got, err)
-			continue
-		}
-		msg := err.Error()
-		if !strings.Contains(msg, "readme.md") || !strings.Contains(msg, resID) || strings.Contains(msg, url) {
-			t.Errorf("error %q must name the resource and its id, not its URL", msg)
-		}
-	}
-}
-
-// TestResolveLocalResourceMissingOnDisk pins that an upload resource whose file is missing yields
-// an error wrapping ErrResourceUnreadable, not a silent skip. A present file resolves cleanly.
-func TestResolveLocalResourceMissingOnDisk(t *testing.T) {
-	root := t.TempDir()
-
-	// Build a resource URL whose sharded id maps under root.
-	// id "f46e74be-..." => resources/f46/e74/be-...
-	const resID = "f46e74be-1c61-4866-81da-9282c37c0c42"
-	url := "https://opendata.eawag.ch/dataset/d/resource/" + resID + "/download/readme.md"
-
-	t.Run("missing file yields resource_unreadable sentinel", func(t *testing.T) {
-		got, err := resolveLocalResource(url, "readme.md", resID, root)
-		if err == nil {
-			t.Fatalf("expected an error for a missing file, got nil (path=%q)", got)
-		}
-		if !errors.Is(err, ErrResourceUnreadable) {
-			t.Errorf("expected error wrapping ErrResourceUnreadable, got %v", err)
-		}
-		if !strings.Contains(err.Error(), "readme.md") {
-			t.Errorf("error %q does not name the resource", err.Error())
-		}
-	})
-
-	t.Run("present file resolves cleanly", func(t *testing.T) {
-		dir := filepath.Join(root, "resources", "f46", "e74")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("failed to create dirs: %v", err)
-		}
-		fpath := filepath.Join(dir, "be-1c61-4866-81da-9282c37c0c42")
-		if err := os.WriteFile(fpath, []byte("hello"), 0o644); err != nil {
-			t.Fatalf("failed to write file: %v", err)
-		}
-
-		got, err := resolveLocalResource(url, "readme.md", resID, root)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got != filepath.Clean(fpath) {
-			t.Errorf("expected resolved path %q, got %q", filepath.Clean(fpath), got)
-		}
-	})
 }

@@ -16,8 +16,7 @@ import (
 
 var benchMemberSink int
 
-// TestMain asserts the lazy-init guarantee before any test runs, so -shuffle and -run cannot
-// hide it: a run that never sees a PDF must never start the wasm runtime.
+// Loading the package must not start the PDF runtime: checked before any test runs.
 func TestMain(m *testing.M) {
 	// The pool starts workers by re-executing this binary: the child must run a worker loop.
 	pdf.RunWorker()
@@ -37,9 +36,7 @@ var testMemberLimits = config.Limits{
 	MaxPDFFileSize:        5 * 1024 * 1024,
 }
 
-// writeFlatePDF builds a single-page PDF whose content stream is
-// FlateDecode-compressed, so the extracted text can vastly exceed the file's
-// declared size (the shape the member text cap exists for).
+// writeFlatePDF builds a one-page PDF with a compressed content stream.
 func writeFlatePDF(t *testing.T, text string) []byte {
 	t.Helper()
 	raw := fmt.Sprintf("BT /F1 12 Tf 72 720 Td (%s) Tj ET", text)
@@ -80,19 +77,16 @@ func densePDF(t *testing.T) []byte {
 	return writeFlatePDF(t, strings.Repeat(strings.Repeat("\xd0", 20000)+") Tj (", 3))
 }
 
-// archiveAt is the archive File a walk test walks: a path and a name.
 func archiveAt(path, name string) model.File {
 	return model.File{Path: path, Name: name}
 }
 
-// testLimits is the generous limit set most walk tests run under, with the
-// member size limit the test varies.
+// testLimits are generous limits with the member size limit the test varies.
 func testLimits(maxMemberSize int64) config.Limits {
 	return config.Limits{MaxFileSize: maxMemberSize, MaxUnpackedSize: 100 * 1024 * 1024, MaxMemory: 1 << 30, MaxArchiveMemberCount: 1000}
 }
 
-// smallLimits are distinct small numbers, so every limit a sentence names
-// shows which field it came from.
+// smallLimits are distinct small numbers, so a note's limit shows which field it came from.
 var smallLimits = config.Limits{
 	MaxFileSize:           1000,
 	MaxUnpackedSize:       3000,

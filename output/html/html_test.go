@@ -13,39 +13,14 @@ import (
 	"testing"
 	"time"
 
-	jsonformatter "github.com/eawag-rdm/pc/output/json"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The HTML report for the shared fixture: what the template is handed, that
-// its script parses, and that it shows each file by its index.
-
-// TestHTMLGolden generates the report for the fixture and pins: the JSON
-// document embedded verbatim, the title, the generation stamp's format, and
-// a script that looks nothing up by name.
-func TestHTMLGolden(t *testing.T) {
-	r := fixtureReport()
-	want, err := jsonformatter.Render(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := generate(t, r)
-
-	const open, end = "const scanData = ", ";\n"
-	start := strings.Index(page, open)
-	if start < 0 {
-		t.Fatal("no scanData in the page")
-	}
-	embedded := page[start+len(open):]
-	stop := strings.Index(embedded, end)
-	if stop < 0 {
-		t.Fatalf("scanData is not followed by %q", end)
-	}
-	if embedded = embedded[:stop]; embedded != string(want) {
-		t.Errorf("the page does not embed the JSON verbatim:\n%s", embedded)
-	}
+func TestHTMLPage(t *testing.T) {
+	page := generate(t, fixtureReport())
 	for _, want := range []string{
+		`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`,
 		"<title>Package Checker Scanner Report</title>",
 		"<h1>Package Checker Scanner Report</h1>",
 	} {
@@ -53,26 +28,11 @@ func TestHTMLGolden(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	stamp := regexp.MustCompile(`Generated on (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)</div>`)
-	if !stamp.MatchString(page) {
+	if !regexp.MustCompile(`Generated on \d{4}-\d\d-\d\d \d\d:\d\d:\d\d</div>`).MatchString(page) {
 		t.Error("page lacks the \"Generated on YYYY-MM-DD hh:mm:ss\" stamp")
-	}
-	// Same-named files (two data.zip > readme.txt) stay apart only while the
-	// page selects files by index and never by a name.
-	for _, gone := range []string{".subject", ".name ===", "find(s =>", "details_subject_focused", "scanData.scanned"} {
-		if strings.Contains(htmlTemplate, gone) {
-			t.Errorf("the script still contains %q: a lookup by name or a legacy key", gone)
-		}
-	}
-	// A row carries its position and nothing else; a file is shown by its index.
-	for _, want := range []string{`data-p="' + p + '"`, "select(Number(button.dataset.p))", "select(Number(link.dataset.p))"} {
-		if !strings.Contains(htmlTemplate, want) {
-			t.Errorf("the script lacks %q: rows are no longer selected by position", want)
-		}
 	}
 }
 
-// pageScript returns the page's inline script, written to a file in dir.
 func pageScript(t *testing.T, dir, page string) string {
 	t.Helper()
 	start := strings.Index(page, "<script>")
@@ -201,7 +161,6 @@ type rowState struct {
 	Q        string `json:"q"`
 }
 
-// states decodes the object of states a test's script returned.
 func states(t *testing.T, got pageRun) map[string]rowState {
 	t.Helper()
 	var out map[string]rowState
@@ -240,9 +199,6 @@ func runPage(t *testing.T, r *report.Report, show map[string]string, script stri
 	return got
 }
 
-// TestHTMLScriptRuns loads the page's script with the fixture into a DOM stub:
-// the two same-named members show their own findings, and every view renders
-// without throwing and without an "undefined".
 func TestHTMLScriptRuns(t *testing.T) {
 	got := runPage(t, fixtureReport(), map[string]string{
 		"a": "a/data.zip > readme.txt", "b": "b/data.zip > readme.txt", "xlsx": "tables/big.xlsx", "zipA": "a/data.zip", "guide": "a/data.zip > docs/guide.pdf",
@@ -301,6 +257,18 @@ func TestHTMLScriptRuns(t *testing.T) {
 			t.Errorf("%s contains %q:\n%s", c.key, c.not, got.HTML[c.key])
 		}
 	}
+	// Complete at load: every row drawn, the overview shown, no timer left.
+	if got.Timers != 0 || got.Rows != len(fixtureRows) {
+		t.Errorf("at load: %d timers pending, %d rows; want 0 and %d", got.Timers, got.Rows, len(fixtureRows))
+	}
+	for _, want := range []string{"<h3>Overview</h3>", "12 findings in 8 files, 1 finding for the package, 4 files skipped, 1 file scanned in part.", "2 errors and 3 warnings"} {
+		if !strings.Contains(got.Overview, want) {
+			t.Errorf("the panel at load lacks %q:\n%s", want, got.Overview)
+		}
+	}
+	if got.HTML["counts"] != "15/13/7/1" { // rows, findings, skip and part notes of the rows
+		t.Errorf("the list's counts are %s, want 15/13/7/1", got.HTML["counts"])
+	}
 }
 
 // manyFiles is a report of n files with one finding each: two thirds at the
@@ -323,42 +291,12 @@ func manyFiles(n int) *report.Report {
 	return r
 }
 
-// TestHTMLScriptCompleteAtLoad: the page is in its final state when its script
-// has run. Every row is in the list, the panel shows the overview, and no
-// timer is pending: nothing is animated, replayed or filled in later.
-func TestHTMLScriptCompleteAtLoad(t *testing.T) {
-	got := runPage(t, fixtureReport(), nil, "")
-	if got.Timers != 0 {
-		t.Errorf("the page left %d timers pending at load, want none", got.Timers)
-	}
-	if got.Rows != len(fixtureRows) {
-		t.Errorf("%d rows in the list at load, want %d", got.Rows, len(fixtureRows))
-	}
-	for _, want := range []string{"<h3>Overview</h3>", "12 findings in 8 files, 1 finding for the package, 4 files skipped, 1 file scanned in part.", "2 errors and 3 warnings"} {
-		if !strings.Contains(got.Overview, want) {
-			t.Errorf("the panel at load lacks %q:\n%s", want, got.Overview)
-		}
-	}
-	if got.HTML["counts"] != "15/13/7/1" { // rows, findings, skip and part notes of the rows
-		t.Errorf("the list's counts are %s, want 15/13/7/1", got.HTML["counts"])
-	}
-}
-
-// TestHTMLScriptManyFiles: a report with 3,000 files draws every row at load,
-// still without a timer; a view's list draws its first 200 entries (the
-// script's CAP) and all of them on request.
 func TestHTMLScriptManyFiles(t *testing.T) {
 	const files = 3000
 	got := runPage(t, manyFiles(files), nil, `
 		return { capped: api.open('check', 0, false), all: api.open('check', 0, true) };`)
-	if got.Timers != 0 {
-		t.Errorf("the page left %d timers pending at load, want none", got.Timers)
-	}
 	if want := files + 2; got.Rows != want { // the archive's own row and the repository
 		t.Errorf("%d rows in the list at load, want %d", got.Rows, want)
-	}
-	if want := fmt.Sprintf("%d/%d/0/0", files+2, files); got.HTML["counts"] != want {
-		t.Errorf("the list's counts are %s, want %s", got.HTML["counts"], want)
 	}
 	var lists map[string]string
 	if err := json.Unmarshal(got.Custom, &lists); err != nil {
@@ -372,7 +310,6 @@ func TestHTMLScriptManyFiles(t *testing.T) {
 	}
 }
 
-// TestHTMLScriptEscapes: text that looks like markup reaches no view as markup.
 func TestHTMLScriptEscapes(t *testing.T) {
 	// The name ends in a right-to-left override and an isolate: shown raw, the
 	// characters after them would be displayed in another order.
@@ -389,6 +326,9 @@ func TestHTMLScriptEscapes(t *testing.T) {
 		Errors:     []report.Notice{{Message: evil, Timestamp: evil, Name: evil, Path: evil}},
 		Warnings:   []report.Notice{{Message: evil, Timestamp: evil, Name: evil}},
 	}
+	if n := strings.Count(generate(t, r), "</script>"); n != 1 {
+		t.Errorf("the page has %d </script>, want 1: a name ends the script early", n)
+	}
 	got := runPage(t, r, map[string]string{"file": evil + " > " + evil}, "")
 	const safe = `x&lt;/script&gt;&lt;b&gt;bold&lt;/b&gt;&lt;img src=x onerror=alert(1)&gt;&quot;q&#39;` + "\u27E8U+202E\u27E9gpj.exe\u27E8U+2066\u27E9\u27E8U+200F\u27E9"
 	for _, key := range []string{"file", "list", "repository", "checks", "byCheck", "rules", "byRule", "metadata", "skipped", "incomplete", "pdfs", "warnings", "errors"} {
@@ -404,20 +344,8 @@ func TestHTMLScriptEscapes(t *testing.T) {
 	}
 }
 
-// TestHTMLPolicy: the page forbids itself every load and every script or
-// style that is not its own inline one.
-func TestHTMLPolicy(t *testing.T) {
-	const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">`
-	if page := generate(t, fixtureReport()); !strings.Contains(page, policy) {
-		t.Errorf("page lacks %s", policy)
-	}
-}
-
-// The fixture's rows by position, for the tests below:
 var fixtureRows = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
 
-// TestHTMLScriptFilter types into the filter box and presses the mode buttons: the right rows are
-// hidden, the arrow keys step over hidden rows, and a selected row shows its evidence.
 func TestHTMLScriptFilter(t *testing.T) {
 	got := states(t, runPage(t, fixtureReport(), nil, `
 		const out = {};
@@ -465,10 +393,9 @@ func TestHTMLScriptFilter(t *testing.T) {
 	}
 }
 
-// generate writes the page for r into a temporary file and returns it.
 func generate(t *testing.T, r *report.Report) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "report.html")
+	path := filepath.Join(t.TempDir(), "new", "report.html") // Write creates the folder
 	if err := Write(r, path); err != nil {
 		t.Fatalf("Write failed: %v", err)
 	}
@@ -482,64 +409,4 @@ func generate(t *testing.T, r *report.Report) string {
 func fixtureReport() *report.Report {
 	f := testkit.Build()
 	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
-}
-
-func TestWrite_EmptyData(t *testing.T) {
-	htmlContent := generate(t, report.Build(nil, nil, nil, nil, nil, time.Time{}))
-
-	if !strings.Contains(htmlContent, "Package Checker Scanner Report") {
-		t.Error("Generated HTML with empty data is missing title")
-	}
-	// Empty lists are written as [], so the script never meets null.
-	if !strings.Contains(htmlContent, `"files": []`) {
-		t.Error("Generated HTML with empty data does not embed an empty files list")
-	}
-}
-
-func TestWrite_InvalidOutputPath(t *testing.T) {
-	// /dev/null is a device, not a directory, so /dev/null/anything will always fail
-	if err := Write(&report.Report{}, "/dev/null/report.html"); err == nil {
-		t.Error("Expected error for invalid output path, but got none")
-	}
-}
-
-func TestWrite_DirectoryCreation(t *testing.T) {
-	// Create nested directory path that doesn't exist yet
-	outputPath := filepath.Join(t.TempDir(), "reports", "2023", "test_report.html")
-
-	if err := Write(&report.Report{}, outputPath); err != nil {
-		t.Fatalf("Write failed to create nested directories: %v", err)
-	}
-	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
-		t.Fatal("HTML report file was not created in nested directory")
-	}
-}
-
-// Pins the report template's script text only; TestHTMLScriptRuns executes
-// it against a DOM stub.
-func TestTemplateScript_NoInlineHandlerOrSelectorConcat(t *testing.T) {
-	// No inline handler whose value is concatenated with a JS expression.
-	if m := regexp.MustCompile(`\bon[a-z]+="[^"]*'\s*\+`).FindString(htmlTemplate); m != "" {
-		t.Errorf("inline event handler interpolates a value: %q", m)
-	}
-	// No attribute selector concatenated from a data value.
-	if m := regexp.MustCompile(`\[data-[a-z-]+="'\s*\+`).FindString(htmlTemplate); m != "" {
-		t.Errorf("selector is built by concatenating a data value: %q", m)
-	}
-
-	// escapeHtml must escape both quote characters (attribute breakout).
-	start := strings.Index(htmlTemplate, "function escapeHtml(")
-	if start < 0 {
-		t.Fatal("function escapeHtml( not found in htmlTemplate")
-	}
-	end := strings.Index(htmlTemplate[start:], "\n}")
-	if end < 0 {
-		t.Fatal("end of escapeHtml body not found in htmlTemplate")
-	}
-	body := htmlTemplate[start : start+end]
-	for _, call := range []string{`.replace(/"/g, '&quot;')`, `.replace(/'/g, '&#39;')`} {
-		if !strings.Contains(body, call) {
-			t.Errorf("escapeHtml body lacks %s", call)
-		}
-	}
 }

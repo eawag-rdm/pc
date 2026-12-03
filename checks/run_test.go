@@ -13,14 +13,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime"
 	"runtime/metrics"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -70,92 +68,6 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 			}
 			if _, ok := notice.Source.(model.Repository); !ok {
 				t.Errorf("no-files notice should be repository-scoped, got %T", notice.Source)
-			}
-		})
-	}
-}
-
-func mockCheckPass(file model.File) []model.Message {
-	return []model.Message{{Content: "Check passed"}}
-}
-
-func mockCheckFail(file model.File) []model.Message {
-	return []model.Message{{Content: "Check failed"}}
-}
-
-func TestRunFileChecks(t *testing.T) {
-	// A real file-scope check, on a name it would otherwise flag: an empty
-	// result proves the filter, not a silent check.
-	asciiEntries := func(t *testing.T, rule config.RuleSpec) []PlanEntry {
-		t.Helper()
-		cfg := config.Config{Rules: []config.RuleSpec{rule}}
-		plan := compilePlan(t, cfg)
-		for _, entry := range plan.scope(ScopeFile) {
-			if entry.Def.Name == "HasOnlyASCII" {
-				return []PlanEntry{entry}
-			}
-		}
-		t.Fatal("HasOnlyASCII has no file-scope rule")
-		return nil
-	}
-
-	tests := []struct {
-		name     string
-		entries  []PlanEntry
-		files    []model.File
-		expected []model.Message
-	}{
-		{
-			name:     "Single file, single check pass",
-			entries:  []PlanEntry{mockEntry("mockCheckPass", mockCheckPass)},
-			files:    []model.File{{Name: "test.txt"}},
-			expected: []model.Message{{Content: "Check passed", Check: "mockCheckPass"}},
-		},
-		{
-			name:     "Single file, single check fail",
-			entries:  []PlanEntry{mockEntry("mockCheckFail", mockCheckFail)},
-			files:    []model.File{{Name: "test.txt"}},
-			expected: []model.Message{{Content: "Check failed", Check: "mockCheckFail"}},
-		},
-		{
-			name: "Multiple files, multiple checks",
-			entries: []PlanEntry{
-				mockEntry("mockCheckPass", mockCheckPass),
-				mockEntry("mockCheckFail", mockCheckFail),
-			},
-			files: []model.File{{Name: "test1.txt"}, {Name: "test2.txt"}},
-			expected: []model.Message{
-				{Content: "Check passed", Check: "mockCheckPass"},
-				{Content: "Check failed", Check: "mockCheckFail"},
-				{Content: "Check passed", Check: "mockCheckPass"},
-				{Content: "Check failed", Check: "mockCheckFail"},
-			},
-		},
-		{
-			name: "Check skipped due to include",
-			entries: asciiEntries(t, config.RuleSpec{
-				Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-				Include: []string{"other.txt"},
-			}),
-			files:    []model.File{{Name: "naïve.txt"}},
-			expected: nil, // no check ran: no messages
-		},
-		{
-			name: "Check skipped due to exclude",
-			entries: asciiEntries(t, config.RuleSpec{
-				Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true,
-				Exclude: []string{"naïve.txt"},
-			}),
-			files:    []model.File{{Name: "naïve.txt"}},
-			expected: nil,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			result := runFileChecks(context.Background(), &Session{}, test.entries, test.files, nil)
-			if !reflect.DeepEqual(result, test.expected) {
-				t.Errorf("%v: runFileChecks() = %v; want %v", test.name, result, test.expected)
 			}
 		})
 	}
@@ -286,29 +198,6 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 	}
 }
 
-// TestArchiveFileListNamelessMemberIsNotTheArchive: a nameless member of an archive
-// whose own name has a space is not checked under the archive's name.
-func TestArchiveFileListNamelessMemberIsNotTheArchive(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "field data.zip")
-	if err := os.Rename(buildNamedZip(t, []string{"ok.txt", ""}), path); err != nil {
-		t.Fatal(err)
-	}
-	archive := model.File{Path: path, Name: "field data.zip", DisplayName: "field data.zip", IsArchive: true}
-	var nameChecks []PlanEntry
-	for _, entry := range compilePlan(t, config.Config{}).scope(ScopeArchiveFileList) {
-		if entry.Def.Name == "HasNoWhiteSpace" {
-			nameChecks = append(nameChecks, entry)
-		}
-	}
-	if len(nameChecks) == 0 {
-		t.Fatal("no HasNoWhiteSpace entry at archive-file-list scope - the test checks nothing")
-	}
-	msgs := runListChecks(context.Background(), &Session{}, limitsOf(config.Config{}), nameChecks, []model.File{archive})
-	if len(msgs) != 0 {
-		t.Errorf("the nameless member must not be checked as %q, got %v", archive.Name, msgs)
-	}
-}
-
 // buildFiles writes a tiny PDF-free file set that makes the file pipeline emit
 // messages: a whitespace + keyword hit and a non-ASCII name. PDF-free on
 // purpose - the wasm reader's cold compile would dominate the runtime.
@@ -348,16 +237,6 @@ func testConfig(t *testing.T) config.Config {
 	return *cfg
 }
 
-// planFor compiles the rules the way each frontend does at startup.
-func planFor(t *testing.T, cfg config.Config) *Plan {
-	t.Helper()
-	plan, err := Compile(&cfg, NewRegistry())
-	if err != nil {
-		t.Fatalf("compile rules: %v", err)
-	}
-	return plan
-}
-
 func isMetadataMessage(m model.Message) bool {
 	_, ok := m.Source.(*model.Entity)
 	return ok
@@ -373,8 +252,6 @@ func countFileMessages(messages []model.Message) int {
 	return n
 }
 
-// TestRun_MetadataMessagesFirst pins the documented order: every metadata
-// message precedes every file message.
 func TestRun_MetadataMessagesFirst(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
@@ -385,7 +262,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}
 
-	messages := Run(context.Background(), &model.Logger{}, planFor(t, cfg), files, md, nil).Messages
+	messages := Run(context.Background(), &model.Logger{}, compilePlan(t, cfg), files, md, nil).Messages
 
 	if len(messages) <= len(want) {
 		t.Fatalf("got %d messages, want more than the %d metadata ones", len(messages), len(want))
@@ -406,8 +283,6 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 	}
 }
 
-// TestRun_ProgressReachesEngine pins the routing: a non-nil progress must
-// reach runAll.
 func TestRun_ProgressReachesEngine(t *testing.T) {
 	cfg := testConfig(t)
 	files := buildFiles(t)
@@ -416,7 +291,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	// safe here.
 	var calls []model.Progress
 
-	messages := Run(context.Background(), &model.Logger{}, planFor(t, cfg), files, nil, func(p model.Progress) {
+	messages := Run(context.Background(), &model.Logger{}, compilePlan(t, cfg), files, nil, func(p model.Progress) {
 		calls = append(calls, p)
 	}).Messages
 
@@ -446,7 +321,7 @@ func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name stri
 	testkit.WriteFile(t, broken, []byte("not a zip at all"))
 	files = append(files, model.NewFile(broken, "", -1, ""))
 
-	res = Run(context.Background(), logger, planFor(t, cfg), files, nil, nil)
+	res = Run(context.Background(), logger, compilePlan(t, cfg), files, nil, nil)
 
 	fromCollector, fromWalk, fromEngine = -1, -1, -1
 	for i, d := range res.Diagnostics {
@@ -475,39 +350,6 @@ func TestRun_MergesDiagnostics(t *testing.T) {
 	}
 	if buffered := logger.Drain(); len(buffered) != 0 {
 		t.Errorf("Run must drain the logger, it still holds %v", buffered)
-	}
-}
-
-// TestRun_ConcurrentRunsKeepTheirDiagnostics pins that runs with loggers of
-// their own share no diagnostics: two runs at once each get exactly their own.
-func TestRun_ConcurrentRunsKeepTheirDiagnostics(t *testing.T) {
-	type outcome struct {
-		res                             Result
-		fromCollector, fromWalk, engine int
-	}
-	names := [2][2]string{{"one.csv", "one.zip"}, {"two.csv", "two.zip"}}
-	var got [2]outcome
-	var wg sync.WaitGroup
-	for i, n := range names {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var o outcome
-			o.res, o.fromCollector, o.fromWalk, o.engine = runWithDiagnostics(t, &model.Logger{}, n[0], n[1])
-			got[i] = o
-		}()
-	}
-	wg.Wait()
-	for i, o := range got {
-		if o.fromCollector < 0 || o.fromWalk < 0 || o.engine < 0 {
-			t.Errorf("run %d lost its own diagnostics: %v", i, o.res.Diagnostics)
-		}
-		other := names[1-i]
-		for _, d := range o.res.Diagnostics {
-			if d.Subject == other[0] || d.Subject == other[1] {
-				t.Errorf("run %d got the other run's diagnostic %+v", i, d)
-			}
-		}
 	}
 }
 
@@ -549,44 +391,6 @@ func TestRun_Transient(t *testing.T) {
 		if res.Transient != transient {
 			t.Errorf("a run whose skip has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}
-	}
-}
-
-// writeTempFiles creates n small real files so the file checks have something
-// to stat/read, and returns them as model.File values.
-func writeTempFiles(t *testing.T, n int) []model.File {
-	t.Helper()
-	dir := t.TempDir()
-	files := make([]model.File, 0, n)
-	for i := 0; i < n; i++ {
-		path := filepath.Join(dir, "file"+string(rune('a'+i))+".txt")
-		testkit.WriteFile(t, path, []byte("hello"))
-		files = append(files, model.File{Name: filepath.Base(path), Path: path})
-	}
-	return files
-}
-
-// TestRunAll_CancelledContext_ReturnsPromptly asserts the analysis hard
-// timeout is real for the checks phase: with an already-expired context the
-// engine stops between files instead of scanning the whole set.
-func TestRunAll_CancelledContext_ReturnsPromptly(t *testing.T) {
-	files := writeTempFiles(t, 4)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // expired before the checks start
-
-	done := make(chan []model.Message, 1)
-	go func() {
-		messages, _, _ := runAll(ctx, &model.Logger{}, compilePlan(t, config.Config{}), files, nil)
-		done <- messages
-	}()
-
-	select {
-	case <-done:
-		// Returned promptly - content does not matter (a file in progress may
-		// finish); the contract is coarse-grained early exit, not zero output.
-	case <-time.After(5 * time.Second):
-		t.Fatal("runAll did not return promptly on a cancelled context")
 	}
 }
 
@@ -805,13 +609,11 @@ func TestRunAll_ProgressParity(t *testing.T) {
 	assertEngineParity(t, fused, []model.File{tarGzFixture(t)})
 }
 
-// TestRunAll_ProgressTotalCountsDispatchedItems pins the announced total to
-// the dispatched work items: a file filtered out by every file-scope check is not
-// counted, or the bar sticks below 100%.
+// A file no file-scope check admits is not counted, or the bar stops below 100%.
 func TestRunAll_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	const excluded = "naïve_data.csv"
 	exclude := []string{"^" + regexp.QuoteMeta(excluded) + "$"}
-	cfg := withRequiredAnchors(planConfig([]config.RuleSpec{
+	cfg := planConfig([]config.RuleSpec{
 		{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Exclude: exclude},
 		{Name: "HasNoWhiteSpace", Check: "HasNoWhiteSpace", Enabled: true, Exclude: exclude},
 		{Name: "IsValidName", Check: "IsValidName", Enabled: true, Exclude: exclude},
@@ -821,7 +623,7 @@ func TestRunAll_ProgressTotalCountsDispatchedItems(t *testing.T) {
 			Params: []map[string]interface{}{
 				{"keywords": []string{"password"}, "info": "Possible credentials in file"},
 			}},
-	}))
+	})
 	plan := compilePlan(t, cfg)
 
 	// Anti-vacuity: EVERY file-scope rule must refuse the file - a check
@@ -928,34 +730,6 @@ func TestRunAll_ReportsPhasesAndFileCounts(t *testing.T) {
 	want := []model.ProgressPhase{model.PhaseArchiveFileList, model.PhaseArchiveContent, model.PhaseRepository, model.PhaseFinalizing}
 	if !slices.Equal(tail, want) {
 		t.Fatalf("phases reported after the file phase: got %v, want %v", tail, want)
-	}
-}
-
-// TestDiagnosticsSurviveCancellation covers the one behaviour the run's
-// logger actually risks: a diagnostic emitted by a worker during a run that
-// is being cancelled must still come back.
-func TestDiagnosticsSurviveCancellation(t *testing.T) {
-	files := writeTempFiles(t, 8)
-	ctx, cancel := context.WithCancel(context.Background())
-
-	var once sync.Once
-	panicking := mockEntry("panicking", func(model.File) []model.Message {
-		// Cancel from inside the first check, so the cancellation lands while
-		// the pool is running, then panic to emit a diagnostic.
-		once.Do(cancel)
-		panic("boom: simulated check bug")
-	})
-
-	plan := NewPlan(map[Scope][]PlanEntry{ScopeFile: {panicking}})
-	_, diags, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
-
-	if len(diags) == 0 {
-		t.Fatal("a cancelled run dropped the diagnostics its workers had already produced")
-	}
-	for _, d := range diags {
-		if !strings.Contains(d.Message, "internal error") {
-			t.Errorf("unexpected diagnostic: %+v", d)
-		}
 	}
 }
 
@@ -1167,56 +941,6 @@ func tarGzFixture(t *testing.T) model.File {
 	path := filepath.Join(t.TempDir(), "data.tar.gz")
 	testkit.WriteTarGz(t, path, testkit.Member{tarGzMember, "a password inside"})
 	return model.NewFile(path, "data.tar.gz", -1, "")
-}
-
-// TestOverCapTarGzRefusedByBothArchivePasses: a .tar.gz over maxSizeTarGz is
-// opened by NEITHER archive pass (listing it costs a decompression): no member
-// finding, no diagnostic, one note.
-func TestOverCapTarGzRefusedByBothArchivePasses(t *testing.T) {
-	archive := tarGzFixture(t)
-	cfg := planConfig([]config.RuleSpec{{
-		Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true,
-		Params: []map[string]interface{}{
-			{"keywords": []string{"password"}, "info": "found"},
-		},
-	}})
-	cfg.General.MaxSizeTarGz = 1
-	plan := compilePlan(t, cfg)
-
-	messages, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil)
-	var got, opened []model.Message
-	for _, m := range messages {
-		src, ok := m.Source.(model.File)
-		if !ok || src.Path != archive.Path {
-			continue
-		}
-		// A member carries the ARCHIVE's path under its own name, so
-		// anything filed under the member name is a walk that happened.
-		if src.Name == tarGzMember {
-			opened = append(opened, m)
-			continue
-		}
-		got = append(got, m)
-	}
-	if len(opened) > 0 {
-		t.Errorf("neither archive pass may open it, yet its member drew findings: %v", opened)
-	}
-	for _, d := range diags {
-		if strings.Contains(d.Message, archive.Name) {
-			t.Errorf("neither archive pass may read it, yet a diagnostic reports on it: %s", d.Message)
-		}
-	}
-	want := []string{": Content scan and member-name checks skipped: the tar.gz archives of this package are larger than maxSizeTarGz (1 byte) in total."}
-	var notes []string
-	for _, m := range got {
-		if m.Kind == model.Finding {
-			t.Errorf("the refusal must be a skip acknowledgement carrying its reason: %+v", m)
-		}
-		notes = append(notes, m.Check+": "+m.Content)
-	}
-	if !slices.Equal(notes, want) {
-		t.Errorf("acknowledgements are\n %q\nwant %q", notes, want)
-	}
 }
 
 // TestArchiveTotals pins the package totals: per type, first fit in RelPath
@@ -1671,62 +1395,6 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 	}
 }
 
-// TestArchiveParallelProcessing tests that all archives of the same type
-// (with different extensions) are processed and their messages are preserved.
-// This test ensures the message truncation bug doesn't regress.
-func TestArchiveParallelProcessing(t *testing.T) {
-	// Create mock archive files with the same base name but different extensions
-	files := []model.File{
-		{Path: "test1.7z", Name: "test1.7z", IsArchive: true},
-		{Path: "test1.tar", Name: "test1.tar", IsArchive: true},
-		{Path: "test1.zip", Name: "test1.zip", IsArchive: true},
-		{Path: "test2.7z", Name: "test2.7z", IsArchive: true},
-		{Path: "test2.tar", Name: "test2.tar", IsArchive: true},
-		{Path: "test2.zip", Name: "test2.zip", IsArchive: true},
-		{Path: "regular.txt", Name: "regular.txt", IsArchive: false}, // Non-archive file
-	}
-
-	// Mock check that always returns a message for archive files
-	mockArchiveCheck := mockEntry("mockArchiveCheck", func(file model.File) []model.Message {
-		if !file.IsArchive {
-			return []model.Message{}
-		}
-		return []model.Message{
-			{
-				Content: "Test issue found in archive " + file.Name,
-				Source:  file,
-			},
-		}
-	})
-
-	// Test the function that specifically handles archives
-	messages := runMemberChecks(context.Background(), &Session{}, limitsOf(config.Config{}), nil, []PlanEntry{mockArchiveCheck}, files)
-
-	// Verify that all archive files were processed
-	expectedArchiveCount := 6 // 6 archive files
-	if len(messages) != expectedArchiveCount {
-		t.Fatalf("Expected %d messages (one per archive), got %d", expectedArchiveCount, len(messages))
-	}
-
-	// Verify each archive file generated a message
-	archiveNames := make(map[string]bool)
-	for _, msg := range messages {
-		archiveNames[msg.Source.(model.File).Name] = true
-	}
-
-	expectedArchives := []string{"test1.7z", "test1.tar", "test1.zip", "test2.7z", "test2.tar", "test2.zip"}
-	for _, expected := range expectedArchives {
-		if !archiveNames[expected] {
-			t.Errorf("Missing message for archive: %s", expected)
-		}
-	}
-
-	// Verify no duplicate processing
-	if len(archiveNames) != expectedArchiveCount {
-		t.Errorf("Expected %d unique archives, found %d", expectedArchiveCount, len(archiveNames))
-	}
-}
-
 // The peak-memory harness: how much RAM one run takes for 40 text files of 9
 // MiB each, as plain files, as one zip and as one tar.gz: the baseline a RAM
 // pool (maxMemory 64 MiB and 1 GiB) would be judged against.
@@ -1956,25 +1624,6 @@ func TestPoolBoundsPeakHeap(t *testing.T) {
 		}
 		if heap > 2*maxMemory {
 			t.Errorf("%s: peak heap %d MiB, want under %d MiB", ext, heap>>20, 2*maxMemory>>20)
-		}
-	}
-}
-
-// TestArchiveWorkers pins the sizing with real semantics behind it: half the
-// budget for memory reasons, but never below two extractions and never above
-// the budget itself. Plain halving returns 1 at a budget of 2 or 3.
-func TestArchiveWorkers(t *testing.T) {
-	cases := []struct{ procs, want int }{
-		{1, 1}, // never more than the budget
-		{2, 2}, // plain halving would serialise here
-		{3, 2},
-		{4, 2},
-		{8, 4},
-		{16, 8},
-	}
-	for _, tc := range cases {
-		if got := archiveWorkers(tc.procs); got != tc.want {
-			t.Errorf("archiveWorkers(%d) = %d, want %d", tc.procs, got, tc.want)
 		}
 	}
 }

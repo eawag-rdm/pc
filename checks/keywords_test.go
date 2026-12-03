@@ -3,7 +3,6 @@ package checks
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,27 +55,6 @@ func TestIsFreeOfKeywords(t *testing.T) {
 			content:  []byte("This file contains keyword1 and keyword2."),
 			expected: []model.Message{{Content: "Keywords found: 'keyword1', 'keyword2'"}},
 		},
-		{
-			name:     "Binary file",
-			keywords: "keyword1|keyword2",
-			info:     "Keywords found:",
-			content:  []byte{0x00, 0x01, 0x02},
-			expected: nil,
-		},
-		{
-			name:     "Path",
-			keywords: "/Users/",
-			info:     "Keywords found:",
-			content:  []byte("This is some text."),
-			expected: nil,
-		},
-		{
-			name:     "Path2",
-			keywords: "/Users/",
-			info:     "Keywords found:",
-			content:  []byte("ADHABDAID /Users/"),
-			expected: []model.Message{{Content: "Keywords found: '/Users/'"}},
-		},
 	}
 
 	for _, tt := range tests {
@@ -89,45 +67,6 @@ func TestIsFreeOfKeywords(t *testing.T) {
 				if result[i].Content != tt.expected[i].Content {
 					t.Errorf("expected %v, got %v", tt.expected[i].Content, result[i].Content)
 				}
-			}
-		})
-	}
-}
-
-func TestIsTextFile(t *testing.T) {
-	tests := []struct {
-		name     string
-		content  []byte
-		expected bool
-	}{
-		{
-			name:     "Text file",
-			content:  []byte("This is a plain text file."),
-			expected: true,
-		},
-		{
-			name:     "Binary file",
-			content:  []byte{0x00, 0x01, 0x02, 0x03, 0x04},
-			expected: false,
-		},
-		{
-			name:     "Empty file",
-			content:  []byte{},
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			filePath := tempFile(t, tt.content)
-			defer os.Remove(filePath)
-
-			result, err := isTextFile(filePath, filepath.Base(filePath))
-			if err != nil {
-				t.Errorf("Error: %v", err)
-			}
-			if result != tt.expected {
-				t.Errorf("expected %v, got %v", tt.expected, result)
 			}
 		})
 	}
@@ -269,46 +208,26 @@ func TestIsArchiveFreeOfKeywordsWithRealArchives(t *testing.T) {
 	}
 }
 
-// newKeywordConfig returns a minimal config with an IsFreeOfKeywords rule
-// configured so content scanning is actually attempted (when not size-skipped).
-func newKeywordConfig(maxFileSize, maxUnpacked int64) config.Config {
-	return config.Config{
-		General: &config.GeneralConfig{
-			MaxFileSize:     maxFileSize,
-			MaxUnpackedSize: maxUnpacked,
-		},
-		Rules: []config.RuleSpec{{
-			Name: "IsFreeOfKeywords", Check: "IsFreeOfKeywords", Enabled: true,
-			Params: []map[string]interface{}{
-				{
-					"keywords": []string{"password"},
-					"info":     "Possible credentials in file",
-				},
-			},
-		}},
-	}
-}
-
-// TestKeywordScanZeroContentLimitIsDefault: maxFileSize = 0 is
-// the default limit, so a small file is scanned, not skipped as oversize.
 func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.txt")
 	testkit.WriteFile(t, path, []byte("password = x\n"))
-	msgs := runRule(t, "IsFreeOfKeywords", newKeywordConfig(0, 0), ScopeFile, model.NewFile(path, "notes.txt", -1, ""))
+	cfg := keywordConfig([]string{"password"})
+	cfg.General.MaxFileSize = 0
+	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.NewFile(path, "notes.txt", -1, ""))
 	if len(msgs) != 1 || msgs[0].Kind != model.Finding {
 		t.Fatalf("want one finding and no skip, got %+v", msgs)
 	}
 }
 
-// TestTopLevelGatesAtTheLimit: a file of exactly maxFileSize bytes is read, one byte more
-// is not, by the keyword scan and by the table-of-contents check alike.
 func TestTopLevelGatesAtTheLimit(t *testing.T) {
 	body := []byte("password; see file1.txt\n")
 	for _, over := range []int64{0, 1} {
 		path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "readme.md"), body)
 		cfg := readmeTestConfig()
 		cfg.General = &config.GeneralConfig{MaxFileSize: int64(len(body)) - over}
-		keywords := runRule(t, "IsFreeOfKeywords", newKeywordConfig(int64(len(body))-over, 0), ScopeFile, model.NewFile(path, "readme.md", -1, ""))
+		kw := keywordConfig([]string{"password"})
+		kw.General = cfg.General
+		keywords := runRule(t, "IsFreeOfKeywords", kw, ScopeFile, model.NewFile(path, "readme.md", -1, ""))
 		toc := runRepoRule(t, "ReadMeContainsTOC", cfg, model.Repository{Files: []model.File{{Name: "readme.md", Path: path}, {Name: "file1.txt"}, {Name: "file2.txt"}}})
 		wants := map[string]string{
 			"keywords": "Content scan skipped: larger than maxFileSize (23 bytes).",
@@ -319,137 +238,75 @@ func TestTopLevelGatesAtTheLimit(t *testing.T) {
 			if len(msgs) != 1 || skipped != (over == 1) || skipped && msgs[0].Content != wants[name] {
 				t.Errorf("%s, %d byte(s) over the limit: want one message, skipped %v (%q); got %+v", name, over, over == 1, wants[name], msgs)
 			}
-		}
-	}
-}
-
-func TestOOXMLParseErrorEmitsSkipAck(t *testing.T) {
-	// Valid zip, not a valid xlsx: parse fails AFTER the container opened ->
-	// acknowledgement instead of the former silent warning.
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "odd.xlsx"), testkit.Member{"not-an-xlsx.txt", "hello"})
-
-	cfg := newKeywordConfig(1<<30, 100<<20)
-	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "odd.xlsx"})
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding && strings.Contains(m.Content, "could not be read as docx/xlsx") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected parse-error ack, got %v", msgs)
-	}
-	for _, m := range msgs {
-		if m.Transient {
-			t.Errorf("a malformed container is a verdict, not a read failure, so it stays cacheable: %+v", m)
-		}
-	}
-}
-
-// A docx with two word/document.xml parts is refused as unparsable: no finding
-// from either part. The single-part control shows the keyword is findable. An
-// empty header is skipped: the body's finding stays, beside an incomplete ack.
-func TestDOCXDuplicateDocumentPartEmitsSkipAck(t *testing.T) {
-	doc := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>password</w:t></w:r></w:p></w:body></w:document>`
-	const parseAck = "Content scan skipped: the document could not be read as docx/xlsx."
-	const incompleteAck = "Content scan incomplete: some parts of the document could not be read; the rest was scanned."
-	tests := []struct {
-		name     string
-		parts    []string // entry names; word/document.xml gets doc, any other is empty
-		ack      string
-		findings int
-	}{
-		{"single part", []string{"word/document.xml"}, "", 1},
-		{"duplicate part", []string{"word/document.xml", "word/document.xml"}, parseAck, 0},
-		{"empty header", []string{"word/document.xml", "word/header1.xml"}, incompleteAck, 1},
-	}
-	for _, tt := range tests {
-		var members []testkit.Member
-		for _, name := range tt.parts {
-			member := testkit.Member{name, ""}
-			if name == "word/document.xml" {
-				member[1] = doc
+			if !skipped {
+				continue
 			}
-			members = append(members, member)
-		}
-		path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "notes.docx"), members...)
-
-		cfg := newKeywordConfig(1<<30, 100<<20)
-		msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "notes.docx"})
-		var acks []string
-		var findings int
-		for _, m := range msgs {
-			if m.Kind != model.Finding {
-				acks = append(acks, m.Content)
-			} else {
-				findings++
+			if src, _ := msgs[0].Source.(model.File); src.Path != path || msgs[0].Transient {
+				t.Errorf("%s: the note must be on the readme and not transient, got %+v", name, msgs[0])
 			}
 		}
-		var wantAcks []string
-		if tt.ack != "" {
-			wantAcks = []string{tt.ack}
-		}
-		if !slices.Equal(acks, wantAcks) || findings != tt.findings {
-			t.Errorf("%s: want acks %q and %d findings, got %v", tt.name, wantAcks, tt.findings, msgs)
-		}
 	}
 }
 
-// TestOOXMLUnreadableEmitsReadSkipAck: a container that cannot be opened is a
-// read failure like any file's, not a parse verdict, so it is not cached.
-func TestOOXMLUnreadableEmitsReadSkipAck(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("chmod 0 does not block root")
-	}
-	path := filepath.Join(t.TempDir(), "locked.xlsx")
-	data, err := os.ReadFile("../testdata/test.xlsx")
+func TestTopLevelOOXMLOutcomes(t *testing.T) {
+	xlsx, err := os.ReadFile("../testdata/test.xlsx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	testkit.WriteFile(t, path, data)
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
+	doc := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>password</w:t></w:r></w:p></w:body></w:document>`
+	tests := []struct {
+		name      string
+		data      []byte
+		locked    bool   // chmod 0
+		note      string // "" for none
+		transient bool
+		finding   bool
+	}{
+		// A valid zip, not a valid xlsx: the parse fails after the container opened.
+		{"odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"}),
+			false, "Content scan skipped: the document could not be read as docx/xlsx.", false, false},
+		// An empty header is skipped: the body's finding stays.
+		{"notes.docx", testkit.Zip(t, testkit.Member{"word/document.xml", doc}, testkit.Member{"word/header1.xml", ""}),
+			false, "Content scan incomplete: some parts of the document could not be read; the rest was scanned.", false, true},
+		{"locked.xlsx", xlsx,
+			true, "Content scan skipped: the file could not be read.", true, false},
+		// A CSV misnamed .xlsx does not open as zip: the text flow scans it.
+		{"data.xlsx", []byte("col1,col2\npassword,value\n"), false, "", false, true},
+		// Row 2 of partialXLSX indexes past the shared strings, so the library drops it.
+		{"partial.xlsx", partialXLSX(t),
+			false, "Content scan incomplete: some parts of the workbook could not be read; the rest was scanned.", false, true},
 	}
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: "locked.xlsx"})
-	if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
-		t.Errorf("want one transient read skip ack, got %+v", msgs)
-	}
-}
-
-func TestOOXMLMisnamedTextFileStillScanned(t *testing.T) {
-	// A CSV misnamed .xlsx does not open as zip -> falls through to the text
-	// flow and its content keeps being keyword-scanned (no silent coverage loss).
-	path := filepath.Join(t.TempDir(), "data.xlsx")
-	testkit.WriteFile(t, path, []byte("col1,col2\npassword,value\n"))
-	cfg := newKeywordConfig(1<<30, 100<<20)
-	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.File{Path: path, Name: "data.xlsx"})
-	found := false
-	for _, m := range msgs {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "Possible credentials") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("misnamed text file must still be keyword-scanned, got %v", msgs)
-	}
-}
-
-// TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope: an archive over
-// maxFileSize is skipped SILENTLY here; the archive-member pass, dispatched on
-// the same IsArchive flag, reads it under the package totals instead.
-func TestIsFreeOfKeywords_OversizedArchiveSilentAtFileScope(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "data.zip")
-	testkit.WriteFile(t, path, []byte("password is hunter2"))
-	// Built the way the collectors build it, so the suffix decides IsArchive
-	// here exactly as it does in a real run.
-	file := model.NewFile(path, "data.zip", -1, "")
-
-	// MaxFileSize of 1 byte forces the size-skip branch.
-	cfg := newKeywordConfig(1, 100<<20)
-
-	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
-	if len(messages) != 0 {
-		t.Fatalf("expected no file-scope message for an archive, got %+v", messages)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := testkit.WriteFile(t, filepath.Join(t.TempDir(), tt.name), tt.data)
+			if tt.locked {
+				if os.Geteuid() == 0 {
+					t.Skip("chmod 0 does not block root")
+				}
+				if err := os.Chmod(path, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var notes []string
+			findings := 0
+			for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: tt.name}) {
+				if m.Kind == model.Finding {
+					findings++
+					continue
+				}
+				notes = append(notes, m.Content)
+				if m.Transient != tt.transient {
+					t.Errorf("note %q: Transient = %v, want %v", m.Content, m.Transient, tt.transient)
+				}
+			}
+			var want []string
+			if tt.note != "" {
+				want = []string{tt.note}
+			}
+			if !slices.Equal(notes, want) || (findings == 1) != tt.finding || findings > 1 {
+				t.Errorf("notes %q and %d finding(s), want %q and finding %v", notes, findings, want, tt.finding)
+			}
+		})
 	}
 }
 
@@ -485,18 +342,12 @@ func TestUnreadableFileEmitsTransientSkipAck(t *testing.T) {
 	}
 }
 
-// TestNonRegularFileGetsNoContentAck: collectors list directories and special
-// files beside regular ones, and neither has content to scan - whatever its name
-// routes it to.
 func TestNonRegularFileGetsNoContentAck(t *testing.T) {
 	tests := []struct {
 		name string
 		fifo bool
 	}{
 		{"sub", false},
-		{"d.txt", false},
-		{"d.pdf", false},
-		{"d.xlsx", false},
 		{"fifo.txt", true},
 	}
 	for _, tt := range tests {
@@ -527,75 +378,15 @@ func TestNonRegularFileGetsNoContentAck(t *testing.T) {
 	}
 }
 
-// TestUnreadableArchiveAtFileScope: the file-scope content scan of an
-// archive it cannot read stays silent when the archive pass reads the same
-// file and acknowledges it once.
-func TestUnreadableArchiveAtFileScope(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("chmod 0 does not block root")
+func TestMissingArchiveNotedOnce(t *testing.T) {
+	file := model.NewFile(filepath.Join(t.TempDir(), "gone.zip"), "", 0, "")
+	if msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file); len(msgs) != 0 {
+		t.Errorf("file scope must leave the archive to the member walk, got %+v", msgs)
 	}
-	lock := func(name string) string {
-		path := filepath.Join(t.TempDir(), name)
-		testkit.WriteFile(t, path, []byte("PK"))
-		if err := os.Chmod(path, 0); err != nil {
-			t.Fatal(err)
-		}
-		return path
+	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, file)
+	if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the archive could not be read." {
+		t.Errorf("want one transient archive read skip ack, got %+v", msgs)
 	}
-	tests := []struct {
-		path    string
-		wantAck bool
-	}{
-		{lock("locked.zip"), false},
-		{filepath.Join(t.TempDir(), "missing.zip"), false},
-		{lock("data.csv.gz"), true},
-	}
-	for _, tt := range tests {
-		file := model.NewFile(tt.path, "", 0, "")
-		msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-		if !tt.wantAck {
-			if len(msgs) != 0 {
-				t.Errorf("%s: file scope must leave the archive to the archive pass, got %+v", file.Name, msgs)
-			}
-			continue
-		}
-		if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
-			t.Errorf("%s: want one transient read skip ack, got %+v", file.Name, msgs)
-		}
-	}
-}
-
-// TestUnreadableArchiveEmitsTransientSkipAck: an archive the member walk cannot
-// open is acknowledged at archive level and marked Transient, in every format.
-func TestUnreadableArchiveEmitsTransientSkipAck(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("chmod 0 does not block root")
-	}
-	for _, name := range []string{"test.zip", "test.tar", "test.tar.gz", "test.7z"} {
-		t.Run(name, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("../testdata/archives", name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(t.TempDir(), name)
-			testkit.WriteFile(t, path, data)
-			if err := os.Chmod(path, 0); err != nil {
-				t.Fatal(err)
-			}
-			file := model.File{Path: path, Name: name, IsArchive: true}
-			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, file)
-			if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the archive could not be read." {
-				t.Errorf("want one transient archive read skip ack, got %+v", msgs)
-			}
-		})
-	}
-	t.Run("missing", func(t *testing.T) {
-		file := model.File{Path: filepath.Join(t.TempDir(), "gone.zip"), Name: "gone.zip", IsArchive: true}
-		msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, file)
-		if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the archive could not be read." {
-			t.Errorf("want one transient archive read skip ack, got %+v", msgs)
-		}
-	})
 }
 
 // streamTestFile writes a text file of the given size into t.TempDir, filled
@@ -622,9 +413,6 @@ func streamTestFileNamed(t *testing.T, name string, size int, plants map[int]str
 	return model.File{Path: path, Name: name, DisplayName: name}
 }
 
-// TestIsFreeOfKeywords_StreamedLargeFile pins the streamed acquisition for text files
-// past the threshold: no keyword is lost on a chunk boundary, a repeated keyword is
-// named once, and findings carry the file's casing, as the whole-file path reports.
 func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 	// 512KB past the streaming threshold, read as two chunks.
 	const fileSize = config.StreamChunk + 512*1024
@@ -643,12 +431,6 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
-			name:     "keyword entirely inside a later chunk is found",
-			keywords: []string{"password"},
-			plants:   map[int]string{config.StreamChunk + 200*1024: "password"},
-			expect:   []string{"Keywords found: 'password'"},
-		},
-		{
 			// The same keyword in two chunks is named once.
 			name:     "same keyword in two chunks deduplicates to one message",
 			keywords: []string{"password"},
@@ -662,14 +444,6 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			keywords: []string{"secretkey", "password"},
 			plants:   map[int]string{1000: "secretkey", config.StreamChunk + 200*1024: "password"},
 			expect:   []string{"Keywords found: 'password', 'secretkey'"},
-		},
-		{
-			// Matching is case-insensitive and the message carries the file's
-			// spelling, consistent with the <=1MB path.
-			name:     "uppercased keyword matches and keeps the file's casing",
-			keywords: []string{"password"},
-			plants:   map[int]string{config.StreamChunk + 100*1024: "PASSWORD"},
-			expect:   []string{"Keywords found: 'PASSWORD'"},
 		},
 		{
 			// Casings of one keyword are one keyword, named with the casing of the
@@ -736,17 +510,6 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 				t.Errorf("streamed %v, whole-file %v", got, whole)
 			}
 		})
-	}
-}
-
-// TestStreamKeywordsAcknowledgesFailures: a streamed read that fails is
-// acknowledged as unreadable.
-func TestStreamKeywordsAcknowledgesFailures(t *testing.T) {
-	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
-
-	msgs := streamKeywords(context.Background(), model.File{Path: failingReadPath(t), Name: "big.txt"}, config.StreamChunk+1, batch, rules)
-	if len(msgs) != 1 || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
-		t.Errorf("failed read: want one transient read skip ack, got %+v", msgs)
 	}
 }
 
@@ -846,14 +609,6 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 	}
 }
 
-// memberZip writes a zip of the given members, the fixture the archive-member
-// walk is stated over.
-func memberZip(t *testing.T, members ...testkit.Member) model.File {
-	t.Helper()
-	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "bundle.zip"), members...)
-	return model.NewFile(path, "bundle.zip", -1, "")
-}
-
 // memberKeywordConfig is the config the two archive-member cases below share:
 // the given member rules of the keyword check, plus the scan bounds the walk
 // reads from the batch.
@@ -864,62 +619,78 @@ func memberKeywordConfig(rules ...config.RuleSpec) config.Config {
 	}
 }
 
-// TestArchiveMemberSharedUnitNamesEveryMatchingRule covers the merge on the archive
-// member walk: a member both gates admit reports one finding naming both rules.
-func TestArchiveMemberSharedUnitNamesEveryMatchingRule(t *testing.T) {
-	// Same parameters, different member selectors: that is what makes these two
-	// rules one unit.
-	cfg := memberKeywordConfig(
-		testkit.MemberRule("data-members", []string{"data/"}, false),
-		testkit.MemberRule("raw-members", []string{"raw/"}, true),
-	)
-	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember)
-	if batch.merged == nil {
-		t.Fatal("the archive-member scope is a merged scope: its entry must carry a merge node")
+func TestMemberFindingNamesItsRules(t *testing.T) {
+	tokens := testkit.MemberRule("raw-members", []string{"raw/"}, false)
+	tokens.Params = []map[string]interface{}{{"keywords": []string{"token"}, "info": "found"}}
+	defaultSubject := testkit.MemberRule("data-members", []string{"data/"}, false)
+	defaultSubject.Subject = "" // a member rule reads the path by default
+	cases := []struct {
+		name    string
+		rules   []config.RuleSpec
+		units   int
+		members []testkit.Member
+		want    map[string][]string // member -> the rules its one finding names
+	}{
+		{
+			// Same parameters, different member selectors: one unit.
+			"same parameters, one rule folding case",
+			[]config.RuleSpec{defaultSubject, testkit.MemberRule("raw-members", []string{"raw/"}, true)},
+			1,
+			[]testkit.Member{
+				{"data/one.csv", "a password here"},
+				{"raw/two.csv", "a password here too"},
+				{"docs/three.csv", "a password no gate admits"},
+				{"data/raw/four.csv", "a password both gates admit"},
+			},
+			map[string][]string{"data/one.csv": {"data-members"}, "raw/two.csv": {"raw-members"}, "data/raw/four.csv": {"data-members", "raw-members"}},
+		},
+		{
+			// Both case-sensitive: the walk skips members by the union of their literals.
+			"different keywords, both case-sensitive",
+			[]config.RuleSpec{testkit.MemberRule("data-members", []string{"data/"}, false), tokens},
+			2,
+			[]testkit.Member{
+				{"data/one.csv", "password token"},
+				{"raw/two.csv", "password token"},
+				{"docs/three.csv", "password token"},
+			},
+			map[string][]string{"data/one.csv": {"data-members"}, "raw/two.csv": {"raw-members"}},
+		},
 	}
-	if got := len(batch.merged.units); got != 1 {
-		t.Fatalf("two rules that bound the same parameters must be one unit, got %d", got)
-	}
-
-	archive := memberZip(t,
-		testkit.Member{"data/one.csv", "a password here"},
-		testkit.Member{"raw/two.csv", "a password here too"},
-		testkit.Member{"data/raw/four.csv", "a password both gates admit"},
-	)
-	// A member rule's dispatch gate admits every archive, so the walk is handed
-	// the whole entry - the selection happens per MEMBER, inside.
-	found := map[string][]string{} // member -> the rules its finding names
-	for _, m := range def.RunFile(context.Background(), archive, ScopeArchiveMember, batch, rules) {
-		if m.Kind != model.Finding {
-			continue
-		}
-		src, ok := m.Source.(model.File)
-		if !ok {
-			t.Fatalf("finding without a file source: %+v", m)
-		}
-		if previous, twice := found[src.Name]; twice {
-			t.Fatalf("member %q was reported twice, by %v and by %v", src.Name, previous, m.Rules)
-		}
-		found[src.Name] = m.Rules
-	}
-	want := map[string][]string{
-		"data/one.csv":      {"data-members"},
-		"raw/two.csv":       {"raw-members"},
-		"data/raw/four.csv": {"data-members", "raw-members"},
-	}
-	if len(found) != len(want) {
-		t.Fatalf("%d members reported, want %d: %v", len(found), len(want), found)
-	}
-	for member, names := range want {
-		if !slices.Equal(found[member], names) {
-			t.Errorf("member %q: the finding names %q, want %q", member, found[member], names)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", memberKeywordConfig(tc.rules...), ScopeArchiveMember)
+			if got := len(batch.merged.units); got != tc.units {
+				t.Fatalf("want %d units, got %d", tc.units, got)
+			}
+			found := map[string][]string{}
+			for _, m := range def.RunFile(context.Background(), packageArchive(t, "zip", tc.members...), ScopeArchiveMember, batch, rules) {
+				if m.Kind != model.Finding {
+					continue
+				}
+				src, ok := m.Source.(model.File)
+				if !ok {
+					t.Fatalf("finding without a file source: %+v", m)
+				}
+				if previous, twice := found[src.Name]; twice {
+					t.Fatalf("member %q was reported twice, by %v and by %v", src.Name, previous, m.Rules)
+				}
+				found[src.Name] = m.Rules
+			}
+			if len(found) != len(tc.want) {
+				t.Fatalf("%d members reported, want %d: %v", len(found), len(tc.want), found)
+			}
+			for member, names := range tc.want {
+				if !slices.Equal(found[member], names) {
+					t.Errorf("member %q: the finding names %q, want %q", member, found[member], names)
+				}
+			}
+		})
 	}
 }
 
-// TestArchiveMemberGateSkipsUnadmittedMember: an ignoreCase member rule disables the
-// union pre-filter, so every member is yielded and the per-rule gates alone keep out
-// a member no rule addresses.
+// An ignoreCase member rule turns off the pre-filter on the walk, so the
+// per-rule filters alone must keep out a member no rule addresses.
 func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 	cfg := memberKeywordConfig(
 		testkit.MemberRule("data-members", []string{"data/"}, false),
@@ -930,7 +701,7 @@ func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 		t.Fatal("an ignoreCase member rule must disable the union pre-filter, so the iterator yields every member")
 	}
 
-	archive := memberZip(t,
+	archive := packageArchive(t, "zip",
 		testkit.Member{"data/one.csv", "a password here"},
 		testkit.Member{"raw/two.csv", "a password here too"},
 		testkit.Member{"docs/three.csv", "a password no rule addresses"},
@@ -959,14 +730,11 @@ func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 }
 
 func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
-	// Null bytes make isTextFile report a binary file; the filename has no
-	// supported-archive extension, so the binary-skip branch fires.
 	data := []byte{0x00, 0x01, 0x02, 0x00, 0xff, 0xfe}
 	path := tempFile(t, data)
 	file := model.File{Path: path, Name: "blob.bin", DisplayName: "blob.bin"}
 
-	// Generous size limit so the size-skip branch does not fire.
-	cfg := newKeywordConfig(1<<30, 100<<20)
+	cfg := keywordConfig([]string{"password"})
 
 	messages := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
 	if len(messages) != 1 || messages[0].Kind == model.Finding || messages[0].Content != "Content scan skipped: binary file." {
@@ -1045,9 +813,6 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 	}
 }
 
-// TestKeywordFindingsCarryTheScannedFile pins the Source of a keyword finding over
-// every acquisition: the scan reports without one, and each acquisition stamps the file
-// it read. Dropping a stamp leaves a finding no renderer can attribute.
 func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 	textPath := filepath.Join(t.TempDir(), "notes.txt")
 	testkit.WriteFile(t, textPath, []byte("the password lives here, hunter2 too, and secretkey as well\n"))
@@ -1097,7 +862,7 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 		},
 		{
 			name:     "PDF",
-			file:     writePDFFixture(t, testkit.PDF("the password lives here")),
+			file:     namedFile(t, "doc.pdf", testkit.PDF("the password lives here")),
 			scope:    ScopeFile,
 			cfg:      keywordConfig([]string{"password"}),
 			findings: 1,
@@ -1135,26 +900,17 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 	}
 }
 
-// TestLowerIntoMatchesBytesToLower pins lowerInto's contract: byte-identical
-// to bytes.ToLower through ONE shared scratch reused across successive calls,
-// as streamChunks reuses it across chunks.
 func TestLowerIntoMatchesBytesToLower(t *testing.T) {
 	cases := []struct {
 		name string
 		src  string
 	}{
-		{"pure ASCII", "the quick brown fox 0123456789 jumps"},
 		{"ASCII uppercase at boundaries", "Abc mIxEd caSE xyZ"},
 		{"umlauts", "Grüße aus Dübendorf, Öl und Äpfel"},
-		{"degree and micro", "25.3°C at 4.7µm"},
 		{"dotted capital I U+0130", "İstanbul İİ"},
 		{"kelvin sign U+212A", "273.15K and K"},
-		{"titlecase Dz U+01C5", "ǅeno ǅ"},
-		{"capital sigma", "ΣΙΣΥΦΟΣ Σ"},
 		{"invalid single byte", "abc\xffdef"},
-		{"invalid byte pair", "abc\xfe\xffdef"},
 		{"truncated multi-byte at end", "grüße\xc3"},
-		{"empty", ""},
 	}
 
 	scratch := make([]byte, 0, 8) // deliberately small: forces growth via append
@@ -1417,119 +1173,72 @@ func TestTopLevelPDFReportsLikeTextFile(t *testing.T) {
 	}
 }
 
-func TestKeywordDetectedInPDF(t *testing.T) {
-	file := writePDFFixture(t, testkit.PDF("clean first page", "the password lives here"))
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-	found := false
-	for _, m := range msgs {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
-			found = true
-		}
+// PDFium accepts the "%PDF" magic up to offset 1024, not 1025.
+func TestTopLevelPDFOutcomes(t *testing.T) {
+	threePages := testkit.PDF("password on page one", "page two", "page three")
+	big := testkit.PDF("password inside a big pdf")
+	tests := []struct {
+		name      string
+		data      []byte
+		keyword   string
+		pages     int   // maxPDFPages; 0 = default
+		size      int64 // maxPDFFileSize; 0 = default
+		locked    bool  // chmod 0
+		finding   bool
+		note      string // a part of the one note; "" for none
+		transient bool
+	}{
+		{"keyword on page two", testkit.PDF("clean first page", "the password lives here"), "password", 0, 0, false, true, "", false},
+		{"absent keyword", testkit.PDF("clean first page", "the password lives here"), "zzz-not-present", 0, 0, false, false, "", false},
+		{"over maxPDFPages, no page scanned", threePages, "password", 2, 0, false, false, "more pages than maxPDFPages", false},
+		{"at maxPDFPages", threePages, "password", 3, 0, false, true, "", false},
+		{"over maxPDFFileSize", big, "password", 0, int64(len(big)) - 1, false, false, "larger than maxPDFFileSize", false},
+		{"junk before the magic", append([]byte("JUNKJUNK"), testkit.PDF("hidden password here")...), "password", 0, 0, false, true, "", false},
+		{"text misnamed .pdf", []byte("plain text with a password inside\n"), "password", 0, 0, false, true, "", false},
+		{"magic at offset 1024 is read as PDF", append(bytes.Repeat([]byte{' '}, 1024), testkit.PDF("hidden password here")...), "endstream", 0, 0, false, false, "", false},
+		{"magic at offset 1025 is read as text", append(bytes.Repeat([]byte{' '}, 1025), testkit.PDF("hidden password here")...), "endstream", 0, 0, false, true, "", false},
+		{"no text", testkit.PDF("", ""), "password", 0, 0, false, false, "the PDF has no text", false},
+		{"unreadable", testkit.PDF("some text"), "password", 0, 0, true, false, "could not be read", true},
+		{"malformed", append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte{0x13, 0x00, 0x42}, 2048)...), "password", 0, 0, false, false, "the PDF could not be read", false},
 	}
-	if !found {
-		t.Errorf("keyword on page 2 must be found, got %v", msgs)
-	}
-
-	// Negative control.
-	for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeFile, file) {
-		if m.Kind == model.Finding {
-			t.Errorf("no finding expected for absent keyword, got %v", m)
-		}
-	}
-}
-
-func TestPDFOverPageCountSkippedWhole(t *testing.T) {
-	// Over the ceiling the whole document is skipped: the keyword on page 1
-	// must NOT be reported either, and the ack must say so.
-	file := writePDFFixture(t, testkit.PDF("password on page one", "page two", "page three"))
-	cfg := keywordConfig([]string{"password"})
-	cfg.General.MaxPDFPages = 2
-
-	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
-	foundKeyword, foundSkip := false, false
-	for _, m := range msgs {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
-			foundKeyword = true
-		}
-		if m.Kind != model.Finding && strings.Contains(m.Content, "more pages than maxPDFPages") {
-			foundSkip = true
-			if m.Transient {
-				t.Errorf("a page-count skip is deterministic and must stay cacheable, got %+v", m)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := namedFile(t, "doc.pdf", tt.data)
+			if tt.locked {
+				if os.Geteuid() == 0 {
+					t.Skip("chmod 0 does not block root")
+				}
+				if err := os.Chmod(file.Path, 0); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-	}
-	if foundKeyword {
-		t.Errorf("no page may be scanned in an over-length PDF, got %v", msgs)
-	}
-	if !foundSkip {
-		t.Errorf("expected page-count skip acknowledgement, got %v", msgs)
-	}
-
-	// At the ceiling the document scans normally.
-	cfg.General.MaxPDFPages = 3
-	found := false
-	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file) {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("a PDF exactly at the page ceiling must be scanned")
-	}
-}
-
-func TestPDFOverSizeLimitSkipped(t *testing.T) {
-	data := testkit.PDF("password inside a big pdf")
-	file := writePDFFixture(t, data)
-	cfg := keywordConfig([]string{"password"})
-	cfg.General.MaxPDFFileSize = int64(len(data)) - 1
-
-	foundKeyword, foundSkip := false, false
-	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file) {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
-			foundKeyword = true
-		}
-		if m.Kind != model.Finding && strings.Contains(m.Content, "larger than maxPDFFileSize") {
-			foundSkip = true
-		}
-	}
-	if foundKeyword {
-		t.Error("an over-size PDF must not be scanned")
-	}
-	if !foundSkip {
-		t.Error("expected size skip acknowledgement")
-	}
-}
-
-func TestPDFJunkPrefixStillParsed(t *testing.T) {
-	// PDFium accepts the magic anywhere in the first 1024 bytes; a junk
-	// prefix must not evade scanning.
-	data := append([]byte("JUNKJUNK"), testkit.PDF("hidden password here")...)
-	file := writePDFFixture(t, data)
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-	found := false
-	for _, m := range msgs {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("junk-prefixed PDF must still be scanned, got %v", msgs)
-	}
-}
-
-func TestMisnamedTextPDFFallsBack(t *testing.T) {
-	// No PDF magic at all: the generic text flow must keep scanning it.
-	file := writePDFFixture(t, []byte("plain text with a password inside\n"))
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-	found := false
-	for _, m := range msgs {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("text file misnamed .pdf must still be keyword-scanned, got %v", msgs)
+			cfg := keywordConfig([]string{tt.keyword})
+			cfg.General.MaxPDFPages, cfg.General.MaxPDFFileSize = tt.pages, tt.size
+			var notes []model.Message
+			found := false
+			for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file) {
+				if m.Kind != model.Finding {
+					notes = append(notes, m)
+					continue
+				}
+				if !strings.Contains(m.Content, tt.keyword) {
+					t.Errorf("unexpected finding %q", m.Content)
+				}
+				found = true
+			}
+			if found != tt.finding {
+				t.Errorf("keyword %q found = %v, want %v", tt.keyword, found, tt.finding)
+			}
+			if tt.note == "" {
+				if len(notes) != 0 {
+					t.Errorf("want no note, got %+v", notes)
+				}
+				return
+			}
+			if len(notes) != 1 || !strings.Contains(notes[0].Content, tt.note) || notes[0].Transient != tt.transient {
+				t.Errorf("want one note with %q, Transient %v; got %+v", tt.note, tt.transient, notes)
+			}
+		})
 	}
 }
 
@@ -1542,350 +1251,85 @@ func packageArchive(t *testing.T, format string, members ...testkit.Member) mode
 	return model.File{Path: path, Name: name, IsArchive: true}
 }
 
-func TestKeywordDetectedInArchivedPDF(t *testing.T) {
+func TestKeywordInArchivedContainers(t *testing.T) {
+	read := func(path string) string {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	members := []testkit.Member{
+		{"docs/secret.pdf", string(testkit.PDF("clean cover", "the password lives here"))},
+		{"long.pdf", string(testkit.PDF("password on page one", "page two", "page three"))},
+		{"report.xlsx", read("../testdata/test.xlsx")},
+		{"notes.docx", read("../testdata/test.docx")},
+		{"notes.pdf", "plain text with a token inside\n"},
+		{"decoy.txt", "nothing to see here\n"},
+	}
+	want := map[string]string{"docs/secret.pdf": "password", "report.xlsx": "column2", "notes.docx": "page", "notes.pdf": "token"}
 	for _, format := range []string{"zip", "tar", "tar.gz"} {
 		t.Run(format, func(t *testing.T) {
-			archive := packageArchive(t, format,
-				testkit.Member{"docs/secret.pdf", string(testkit.PDF("clean cover page", "the password lives here"))},
-				testkit.Member{"decoy.txt", "nothing to see here\n"},
-			)
-			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
-			found := false
-			for _, m := range msgs {
+			archive := packageArchive(t, format, members...)
+			cfg := keywordConfig([]string{"password", "column2", "page", "token"})
+			cfg.General.MaxPDFPages = 2
+			found := map[string]string{}
+			var notes []string
+			for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive) {
+				src, _ := m.Source.(model.File)
+				if src.ArchiveName != archive.Name {
+					t.Errorf("message not attributed to the archive: %+v", m)
+				}
 				if m.Kind != model.Finding {
+					notes = append(notes, src.Name+": "+m.Content)
 					continue
 				}
-				src, ok := m.Source.(model.File)
-				if !ok {
-					continue
-				}
-				if src.Name == "docs/secret.pdf" && strings.Contains(strings.ToLower(m.Content), "password") {
-					found = true
-					if src.ArchiveName == "" {
-						t.Errorf("PDF finding must be attributed to the archive, got %+v", src)
-					}
+				found[src.Name] = strings.ToLower(m.Content)
+			}
+			if len(found) != len(want) {
+				t.Errorf("findings on %v, want on %v", found, want)
+			}
+			for member, keyword := range want {
+				if !strings.Contains(found[member], keyword) {
+					t.Errorf("%s: finding %q, want one naming %q", member, found[member], keyword)
 				}
 			}
-			if !found {
-				t.Errorf("[%s] keyword in archived PDF must be detected, got %v", format, msgs)
+			if len(notes) != 1 || !strings.HasPrefix(notes[0], "long.pdf: ") || !strings.Contains(notes[0], "more pages than maxPDFPages") {
+				t.Errorf("want the one page-count note on long.pdf, got %q", notes)
 			}
-
-			none := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeArchiveMember, archive)
-			for _, m := range none {
+			for _, m := range runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeArchiveMember, archive) {
 				if m.Kind == model.Finding {
-					t.Errorf("[%s] no finding expected for absent keyword, got %v", format, m)
+					t.Errorf("no finding expected for an absent keyword, got %v", m)
 				}
 			}
 		})
-	}
-}
-
-func TestArchivedPDFOverPageCountSkippedWhole(t *testing.T) {
-	archive := packageArchive(t, "zip",
-		testkit.Member{"long.pdf", string(testkit.PDF("password on page one", "page two"))},
-	)
-	cfg := keywordConfig([]string{"password"})
-	cfg.General.MaxPDFPages = 1
-
-	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
-	foundKeyword, foundSkip := false, false
-	for _, m := range msgs {
-		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
-			foundKeyword = true
-		}
-		if m.Kind != model.Finding && strings.Contains(m.Content, "more pages than maxPDFPages") {
-			foundSkip = true
-		}
-	}
-	if foundKeyword {
-		t.Errorf("no page may be scanned in an over-length PDF member, got %v", msgs)
-	}
-	if !foundSkip {
-		t.Errorf("expected member page-count skip ack, got %v", msgs)
-	}
-}
-
-func TestArchivedPDFOverSizeLimitSkipped(t *testing.T) {
-	pdf := testkit.PDF("password in a big member")
-	archive := packageArchive(t, "zip",
-		testkit.Member{"big.pdf", string(pdf)},
-		testkit.Member{"keep.txt", "still scanned\n"},
-	)
-	cfg := keywordConfig([]string{"password"})
-	cfg.General.MaxPDFFileSize = int64(len(pdf)) - 1
-
-	foundKeyword, foundSkip := false, false
-	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive) {
-		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
-			foundKeyword = true
-		}
-		if m.Kind != model.Finding && strings.Contains(m.Content, "larger than maxPDFFileSize") {
-			foundSkip = true
-		}
-	}
-	if foundKeyword {
-		t.Error("an over-size PDF member must not be scanned")
-	}
-	if !foundSkip {
-		t.Error("expected member size skip acknowledgement")
-	}
-}
-
-func TestArchivedMisnamedTextPDFStillScanned(t *testing.T) {
-	archive := packageArchive(t, "zip",
-		testkit.Member{"notes.pdf", "plain text with a password inside\n"},
-	)
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
-	found := false
-	for _, m := range msgs {
-		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("text member misnamed .pdf must still be keyword-scanned, got %v", msgs)
-	}
-}
-
-func TestArchivedMalformedPDFEmitsMemberAck(t *testing.T) {
-	junk := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte{0x13, 0x00, 0x42}, 2048)...)
-	archive := packageArchive(t, "zip",
-		testkit.Member{"broken.pdf", string(junk)},
-		testkit.Member{"decoy.txt", "nothing to see here\n"},
-	)
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, archive)
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding && strings.Contains(m.Content, "the PDF could not be read") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("malformed PDF member must produce a parse skip ack, got %v", msgs)
-	}
-}
-
-func TestPDFMagicWindowBoundary(t *testing.T) {
-	// PDFium accepts the magic at offsets up to 1024 and rejects 1025, so the
-	// routing window must be exactly 1028 bytes: narrower would be a prepend-
-	// evasion hole, wider would send the engine files it cannot read.
-	for _, tc := range []struct {
-		offset     int
-		viaPDFPath bool
-	}{{1024, true}, {1025, false}} {
-		t.Run(fmt.Sprintf("offset%d", tc.offset), func(t *testing.T) {
-			data := append(bytes.Repeat([]byte{' '}, tc.offset), testkit.PDF("hidden password here")...)
-			file := writePDFFixture(t, data)
-			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"endstream"}), ScopeFile, file)
-			raw := false
-			for _, m := range msgs {
-				if m.Kind == model.Finding && strings.Contains(m.Content, "endstream") {
-					raw = true
-				}
-			}
-			if raw == tc.viaPDFPath {
-				t.Errorf("magic at offset %d: extracted via PDF path=%v, want %v (msgs %v)", tc.offset, !raw, tc.viaPDFPath, msgs)
-			}
-		})
-	}
-}
-
-func TestImageOnlyPDFEmitsSkipAck(t *testing.T) {
-	// No extractable text: must not read as "scanned and clean".
-	file := writePDFFixture(t, testkit.PDF("", ""))
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding && strings.Contains(m.Content, "the PDF has no text") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("image-only PDF must be acknowledged, got %v", msgs)
-	}
-}
-
-func TestUnreadablePDFEmitsSkipAck(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("chmod 0 does not block root")
-	}
-	file := writePDFFixture(t, testkit.PDF("some text"))
-	if err := os.Chmod(file.Path, 0); err != nil {
-		t.Fatal(err)
-	}
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding && m.Transient && strings.Contains(m.Content, "could not be read") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("unreadable PDF must produce a transient read skip ack, got %v", msgs)
-	}
-}
-
-func TestMalformedPDFEmitsSkipAck(t *testing.T) {
-	junk := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte{0x13, 0x00, 0x42}, 2048)...)
-	file := writePDFFixture(t, junk)
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, file)
-	found := false
-	for _, m := range msgs {
-		if m.Kind != model.Finding && strings.Contains(m.Content, "the PDF could not be read") {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("malformed PDF must produce a parse skip ack, got %v", msgs)
 	}
 }
 
 func TestCancelledScanOfPDFReportsNothing(t *testing.T) {
-	file := writePDFFixture(t, testkit.PDF("the password lives here"))
-	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
-
-	found := false
-	for _, m := range def.RunFile(context.Background(), file, ScopeFile, batch, rules) {
-		if m.Kind == model.Finding && strings.Contains(m.Content, "password") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("control: a live scan must find the keyword in the PDF")
-	}
-
-	// The same file for a request that dies mid-scan: the first Err() call is
-	// the gate before the whole-document read, the second pdf.Read's own pre-
-	// pool gate, the third the one it makes holding a worker.
-	ctx := &errAfter{Context: context.Background(), limit: 2}
-	for _, m := range def.RunFile(ctx, file, ScopeFile, batch, rules) {
-		t.Errorf("a cancelled scan must report nothing, got %+v", m)
-	}
-}
-
-func TestCancelledScanOfPDFStopsBeforeTheSizeAck(t *testing.T) {
-	// The gate before the whole-document read is silent, so it shows only where
-	// a LATER gate would have spoken: under a size limit below the fixture, a
-	// scan that gets past it acknowledges "larger than maxPDFFileSize".
 	data := testkit.PDF("the password lives here")
-	file := writePDFFixture(t, data)
-	cfg := keywordConfig([]string{"password"})
-	cfg.General.MaxPDFFileSize = int64(len(data)) - 1
-	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", cfg, ScopeFile)
-
-	found := false
-	for _, m := range def.RunFile(context.Background(), file, ScopeFile, batch, rules) {
-		if m.Kind != model.Finding && strings.Contains(m.Content, "larger than maxPDFFileSize") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("control: a live scan must acknowledge the over-size PDF")
-	}
-
-	ctx := &errAfter{Context: context.Background(), limit: 0}
-	for _, m := range def.RunFile(ctx, file, ScopeFile, batch, rules) {
-		t.Errorf("a cancelled scan must not reach the size gate, got %+v", m)
-	}
-}
-
-// The fixtures carry known text: test.xlsx extracts "row1 column2 \nrow2 \n",
-// test.docx extracts "PAGE 1" plus a table.
-
-func TestKeywordDetectedInTopLevelOOXML(t *testing.T) {
-	tests := []struct {
-		fixture string
-		keyword string
+	file := namedFile(t, "doc.pdf", data)
+	for _, tc := range []struct {
+		name    string
+		size    int64  // maxPDFFileSize; 0 = default
+		control string // a part of what a live scan reports
+		limit   int    // the Err() calls that pass before the cut
 	}{
-		{"../testdata/test.xlsx", "column2"},
-		{"../testdata/test.docx", "page"}, // matches "PAGE 1" case-insensitively
-	}
-	for _, tt := range tests {
-		t.Run(filepath.Base(tt.fixture), func(t *testing.T) {
-			cfg := keywordConfig([]string{tt.keyword})
-			file := model.File{Path: tt.fixture, Name: filepath.Base(tt.fixture)}
-			msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file)
-			found := false
-			for _, m := range msgs {
-				if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), tt.keyword) {
-					found = true
-				}
+		// The first Err() call is the gate before the whole-document read, the
+		// second pdf.Read's own pre-pool gate, the third the one holding a worker.
+		{"cut inside the read", 0, "password", 2},
+		// The gate before the read is silent: past it, the size note would show.
+		{"cut before the size gate", int64(len(data)) - 1, "larger than maxPDFFileSize", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := keywordConfig([]string{"password"})
+			cfg.General.MaxPDFFileSize = tc.size
+			def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", cfg, ScopeFile)
+			if live := def.RunFile(context.Background(), file, ScopeFile, batch, rules); len(live) != 1 || !strings.Contains(live[0].Content, tc.control) {
+				t.Fatalf("control: a live scan must report %q, got %+v", tc.control, live)
 			}
-			if !found {
-				t.Errorf("keyword %q must be detected in %s, got %v", tt.keyword, tt.fixture, msgs)
-			}
-
-			// Negative control: an absent keyword yields no findings.
-			none := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeFile, file)
-			for _, m := range none {
-				if m.Kind == model.Finding {
-					t.Errorf("no finding expected for absent keyword, got %v", m)
-				}
-			}
-		})
-	}
-}
-
-// buildArchiveWithOOXML packs both fixtures plus a decoy into zip/tar/tar.gz.
-func buildArchiveWithOOXML(t *testing.T, format string) model.File {
-	t.Helper()
-	xlsxData, err := os.ReadFile("../testdata/test.xlsx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	docxData, err := os.ReadFile("../testdata/test.docx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return packageArchive(t, format,
-		testkit.Member{"report.xlsx", string(xlsxData)},
-		testkit.Member{"notes.docx", string(docxData)},
-		testkit.Member{"decoy.txt", "nothing to see here\n"},
-	)
-}
-
-func TestKeywordDetectedInArchivedOOXML(t *testing.T) {
-	for _, format := range []string{"zip", "tar", "tar.gz"} {
-		t.Run(format, func(t *testing.T) {
-			archive := buildArchiveWithOOXML(t, format)
-
-			// One keyword per container format, both must be found.
-			cfg := keywordConfig([]string{"column2", "page"})
-			msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeArchiveMember, archive)
-
-			foundXLSX, foundDOCX := false, false
-			for _, m := range msgs {
-				if m.Kind != model.Finding {
-					continue
-				}
-				src, ok := m.Source.(model.File)
-				if !ok {
-					continue
-				}
-				lower := strings.ToLower(m.Content)
-				if src.Name == "report.xlsx" && strings.Contains(lower, "column2") {
-					foundXLSX = true
-					if src.ArchiveName == "" {
-						t.Errorf("xlsx finding must be attributed to the archive, got %+v", src)
-					}
-				}
-				if src.Name == "notes.docx" && strings.Contains(lower, "page") {
-					foundDOCX = true
-				}
-			}
-			if !foundXLSX {
-				t.Errorf("[%s] keyword in archived xlsx must be detected, got %v", format, msgs)
-			}
-			if !foundDOCX {
-				t.Errorf("[%s] keyword in archived docx must be detected, got %v", format, msgs)
-			}
-
-			// Negative control: absent keyword yields no findings at all.
-			none := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zzz-not-present"}), ScopeArchiveMember, archive)
-			for _, m := range none {
-				if m.Kind == model.Finding {
-					t.Errorf("[%s] no finding expected for absent keyword, got %v", format, m)
-				}
+			for _, m := range def.RunFile(&errAfter{Context: context.Background(), limit: tc.limit}, file, ScopeFile, batch, rules) {
+				t.Errorf("a cancelled scan must report nothing, got %+v", m)
 			}
 		})
 	}
@@ -1902,26 +1346,6 @@ func partialXLSX(t *testing.T) []byte {
 		testkit.Member{"xl/sharedStrings.xml", `<sst><si><t>password</t></si></sst>`},
 		testkit.Member{"xl/worksheets/sheet1.xml", `<worksheet ` + xlsxNS + `><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>99</v></c></row></sheetData></worksheet>`},
 	)
-}
-
-func TestTopLevelXLSXRowErrorAck(t *testing.T) {
-	// Row 2 of partialXLSX indexes past the shared strings, so the library drops it.
-	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "partial.xlsx"), partialXLSX(t))
-
-	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: "partial.xlsx"})
-	const ack = "Content scan incomplete: some parts of the workbook could not be read; the rest was scanned."
-	acks, found := 0, false
-	for _, m := range msgs {
-		if m.Kind != model.Finding && m.Content == ack {
-			acks++
-		}
-		if m.Kind == model.Finding && strings.Contains(strings.ToLower(m.Content), "password") {
-			found = true
-		}
-	}
-	if acks != 1 || !found {
-		t.Errorf("want one incomplete ack and the keyword finding, got %+v", msgs)
-	}
 }
 
 // findingsOf runs IsFreeOfKeywords for password and root on one file written

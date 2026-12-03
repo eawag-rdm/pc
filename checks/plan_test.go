@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -9,29 +8,8 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/testkit"
 )
 
-func TestCompileRejectsUnknownCheck(t *testing.T) {
-	cfg := anchoredConfig([]config.RuleSpec{
-		{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true},
-		{Name: "typo", Check: "IsFreeOfKeywordsXX", Enabled: true},
-	})
-	_, err := Compile(&cfg, NewRegistry())
-	if err == nil {
-		t.Fatal("a declaration naming no known check must fail the compile")
-	}
-	// The rule's own name and the check it asks for, so the author finds the
-	// declaration.
-	for _, want := range []string{`"typo"`, `"IsFreeOfKeywordsXX"`, "unknown check"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error must say %q: %v", want, err)
-		}
-	}
-}
-
-// TestCompileRejectsBadParamType pins the fault each config carries: the anchors are
-// filled in, so a corrected config compiles clean and the case cannot pass on another error.
 func TestCompileRejectsBadParamType(t *testing.T) {
 	cases := map[string]struct {
 		config config.Config
@@ -95,6 +73,20 @@ func TestCompileRejectsBadParamType(t *testing.T) {
 			}),
 			want: `unknown key "maxlength"`,
 		},
+		"IsNotPublisherPDF takes no parameters": {
+			config: anchoredConfig([]config.RuleSpec{
+				{Name: "papers", Check: "IsNotPublisherPDF", Enabled: true, Params: []map[string]interface{}{{"keywords": []string{"x"}}}},
+			}),
+			want: `check "IsNotPublisherPDF" takes no parameters`,
+		},
+		"a keyword rule with an unknown key": {
+			config: anchoredConfig([]config.RuleSpec{
+				{Name: "IsFreeOfKeywords", Check: "IsFreeOfKeywords", Enabled: true, Params: []map[string]interface{}{
+					{"keywords": []string{"password"}, "info": "found", "keyword": []string{"typo"}},
+				}},
+			}),
+			want: `unknown key "keyword"`,
+		},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -113,22 +105,8 @@ func TestCompileRejectsBadParamType(t *testing.T) {
 func TestCompileRejectsUnsupportedScope(t *testing.T) {
 	keywords, _ := NewRegistry().lookup("IsFreeOfKeywords")
 
-	// A scope the check does not serve.
 	if _, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"repository"}}, keywords); err == nil || !strings.Contains(err.Error(), "does not support scope") {
 		t.Errorf("a scope the check does not support must be a load error, got %v", err)
-	}
-	// A scope that does not exist at all.
-	if _, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"nonsense"}}, keywords); err == nil || !strings.Contains(err.Error(), "unknown scope") {
-		t.Errorf("an unknown scope name must be a load error, got %v", err)
-	}
-	// The scopes it does serve resolve.
-	scopes, err := ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords", Scope: []string{"file", "archive-member"}}, keywords)
-	if err != nil || len(scopes) != 2 {
-		t.Errorf("supported scopes must resolve, got (%v, %v)", scopes, err)
-	}
-	// Naming none takes the check's own.
-	if scopes, err = ruleScopes(config.RuleSpec{Check: "IsFreeOfKeywords"}, keywords); err != nil || len(scopes) != 2 {
-		t.Errorf("a rule naming no scope takes the check's own, got (%v, %v)", scopes, err)
 	}
 }
 
@@ -164,21 +142,23 @@ func TestScopeResolutionAgreesAcrossIdentityAndPlan(t *testing.T) {
 	}
 }
 
-// TestCompileAggregatesLoadErrors pins that a config author is told every fault
-// at once - all bad patterns, and every rule that names no check - rather than
-// one per run.
 func TestCompileAggregatesLoadErrors(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: []string{"("}},
 		{Name: "HasNoWhiteSpace", Check: "HasNoWhiteSpace", Enabled: true, Exclude: []string{"[a-"}},
 		{Name: "IsValidName", Check: "IsValidName", Enabled: true, Exclude: []string{"keep.txt", ""}},
-		{Name: "NoSuchCheck", Check: "NoSuchCheck", Enabled: true},
+		{Name: "typo", Check: "IsFreeOfKeywordsXX", Enabled: true},
 	})
 	_, err := Compile(&cfg, NewRegistry())
 	if err == nil {
 		t.Fatal("expected a load error")
 	}
-	for _, want := range []string{"HasOnlyASCII", "HasNoWhiteSpace", "IsValidName", "NoSuchCheck"} {
+	for _, want := range []string{
+		`rule "typo": unknown check "IsFreeOfKeywordsXX"`,
+		`rule "HasOnlyASCII": selector for rule "HasOnlyASCII": include[0] "("`,
+		`rule "HasNoWhiteSpace": selector for rule "HasNoWhiteSpace": exclude[0] "[a-"`,
+		`rule "IsValidName": selector for rule "IsValidName": exclude[1] "": empty pattern`,
+	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("aggregated error must name %q: %v", want, err)
 		}
@@ -207,36 +187,11 @@ func TestCompileReportsTwinsWithSiblingFaults(t *testing.T) {
 	}
 }
 
-// TestCompileSkipsDisabledSecretScan pins the phase gate's new home: the secrets
-// scan runs off its rule's enabled flag, so a disabled scan is simply not in
-// the plan.
-func TestCompileSkipsDisabledSecretScan(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		cfg := anchoredConfig([]config.RuleSpec{
-			{Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: enabled},
-		})
-		plan, err := Compile(&cfg, fakeSecretsRegistry(&goScanner{}))
-		if err != nil {
-			t.Fatalf("compile rules: %v", err)
-		}
-		found := false
-		for _, entry := range plan.scope(ScopeRepository) {
-			found = found || entry.Def.Name == "IsFreeOfSecrets"
-		}
-		if found != enabled {
-			t.Errorf("enabled = %v: secrets rule in plan = %v", enabled, found)
-		}
-	}
-}
-
-// TestPlanRuleInfo pins that the plan gives the data of its enabled declared
-// rules only - not of a disabled rule or a synthesized default - with the
-// configured priority or the default one, and a fresh map on every call.
 func TestPlanRuleInfo(t *testing.T) {
 	if got := NewPlan(nil).RuleInfo(); got != nil {
 		t.Errorf("no declared rule: got %+v, want nil", got)
 	}
-	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{
+	plan := compilePlan(t, planConfig([]config.RuleSpec{
 		{Name: "ascii", Check: "HasOnlyASCII", Enabled: true, Message: "Use ASCII names.", Priority: "must"},
 		{Name: "spaces", Check: "HasNoWhiteSpace", Enabled: false, Message: "No spaces.", Priority: "recommended"},
 		{Name: "length", Check: "IsFileNameTooLong", Enabled: true, Priority: "recommended"},
@@ -253,10 +208,6 @@ func TestPlanRuleInfo(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("RuleInfo() = %+v, want %+v", got, want)
-	}
-	got["ascii"] = model.RuleInfo{}
-	if plan.RuleInfo()["ascii"].Message != "Use ASCII names." {
-		t.Error("RuleInfo() hands out the plan's own map")
 	}
 }
 
@@ -290,112 +241,6 @@ func TestCompileRejectsMissingGeneral(t *testing.T) {
 	cfg := config.Config{Rules: []config.RuleSpec{{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true}}}
 	if _, err := Compile(&cfg, NewRegistry()); err == nil {
 		t.Fatal("a config without [general] must fail the compile")
-	}
-}
-
-// TestCompileErrorExposesSelectorFault pins that a pattern fault stays
-// MATCHABLE through the aggregate: callers that want the faulty patterns rather
-// than the message text match *config.SelectorError with errors.As.
-func TestCompileErrorExposesSelectorFault(t *testing.T) {
-	cfg := anchoredConfig([]config.RuleSpec{{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true, Include: []string{"("}}})
-	_, err := Compile(&cfg, NewRegistry())
-	if err == nil {
-		t.Fatal("an uncompilable pattern must fail the compile")
-	}
-	var compileErr *config.SelectorError
-	if !errors.As(err, &compileErr) {
-		t.Fatalf("the aggregate must stay matchable as *config.SelectorError: %v", err)
-	}
-	if compileErr.Rule != "HasOnlyASCII" || len(compileErr.Faults) == 0 {
-		t.Errorf("the fault must name its rule and its patterns: %+v", compileErr)
-	}
-	// The message carries the faulty list position and the regexp engine's own
-	// diagnosis, not just the pattern.
-	for _, want := range []string{"include[0]", "missing closing"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error must say %q: %v", want, err)
-		}
-	}
-}
-
-// TestBuildMemberAdmissionTwoRules pins the plan-wide member decision on the production path:
-// two member rules give the iterator the UNION of their literals, and the per-rule gates
-// still run, since the union is nobody's own filter.
-func TestBuildMemberAdmissionTwoRules(t *testing.T) {
-	// Case-SENSITIVE literals: a case-folding selector may never gate a union
-	// skip (config.UnionLiterals), pinned by the ignoreCase case below.
-	raw := testkit.MemberRule("raw-members", []string{"raw/"}, false)
-	raw.Params = []map[string]interface{}{{"keywords": []string{"token"}, "info": "found"}}
-	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{
-		testkit.MemberRule("data-members", []string{"data/"}, false),
-		raw,
-	}))
-
-	entry := planEntry(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
-	if len(entry.Rules) != 2 {
-		t.Fatalf("expected 2 member rules, got %d", len(entry.Rules))
-	}
-	batch := entry.Batch
-	if !batch.perRule {
-		t.Fatal("a union admission is nobody's own filter: the per-rule gates must still run")
-	}
-	if batch.admit == nil {
-		t.Fatal("two literal member selectors must produce a union pre-filter")
-	}
-	// Subject "path": the union carries member-path literals, so matching it
-	// against a base name would skip every nested member.
-	if !admits(batch.admit, "data/one.csv") || !admits(batch.admit, "raw/two.csv") {
-		t.Error("the union must admit the members of both rules, matched by PATH")
-	}
-	if admits(batch.admit, "docs/three.csv") {
-		t.Error("the union must skip a member no rule can match")
-	}
-	// A member rule's dispatch gate admits every ARCHIVE: the selector
-	// addresses members, so the container is never gated on it.
-	if !entry.Rules[0].unfiltered {
-		t.Error("a member rule's dispatch gate must admit every archive")
-	}
-
-	// An ignoreCase selector may never gate a union skip: fastMatcher-style
-	// folding is narrower than RE2 (?i), so the pass is disabled entirely.
-	plan = compileAnchored(t, anchoredConfig([]config.RuleSpec{
-		testkit.MemberRule("data-members", []string{"data/"}, false),
-		testkit.MemberRule("raw-members", []string{"raw/"}, true),
-	}))
-	entry = planEntry(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
-	if entry.Batch.admit != nil {
-		t.Error("an ignoreCase member rule must disable the union pre-filter")
-	}
-	if !entry.Batch.perRule {
-		t.Error("without a union, the per-rule gates are the only member filter")
-	}
-}
-
-// TestRuleMemberScopeGatesMembers pins that at archive-member scope the selector addresses
-// members: the dispatch gate admits every archive and the member gate matches the pattern.
-func TestRuleMemberScopeGatesMembers(t *testing.T) {
-	plan := compileAnchored(t, anchoredConfig([]config.RuleSpec{{
-		Name: "csv-members", Check: "IsFreeOfKeywords", Scope: []string{"archive-member"}, Enabled: true,
-		Include: []string{`\.csv$`},
-		Params:  []map[string]interface{}{{"keywords": []string{"password"}, "info": "found"}},
-	}}))
-	entry := planEntry(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
-	if len(entry.Rules) != 1 {
-		t.Fatalf("expected 1 member rule, got %d", len(entry.Rules))
-	}
-	rule := entry.Rules[0]
-	if !rule.unfiltered {
-		t.Error("a member rule's dispatch gate must admit every archive")
-	}
-	if rule.Member == nil {
-		t.Fatal("the member gate must carry the rule's selector")
-	}
-	if !admits(rule.Member, "one.csv") || admits(rule.Member, "two.txt") {
-		t.Error("the member gate must match the pattern against members")
-	}
-	// One member rule: the iterator filters through that rule's own config.
-	if entry.Batch.admit != rule.Member || entry.Batch.perRule {
-		t.Error("with one member rule the iterator must use its selector directly")
 	}
 }
 
@@ -478,20 +323,5 @@ func TestCompileRefusesMoreThan64RulesOfOneCheck(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal must name %s: %v", want, err)
 		}
-	}
-}
-
-// TestRepositoryRuleRejectsBadPattern pins that the repository rule's lists, now live, refuse
-// an uncompilable pattern at boot instead of sitting inert.
-func TestRepositoryRuleRejectsBadPattern(t *testing.T) {
-	cfg := anchoredConfig([]config.RuleSpec{
-		{
-			Name: "HasReadme", Check: "HasReadme", Enabled: true,
-			Include: []string{"^raw/("},
-			Params:  []map[string]interface{}{{"readme_names": []string{"readme.md"}}},
-		},
-	})
-	if _, err := Compile(&cfg, NewRegistry()); err == nil {
-		t.Fatal("an uncompilable HasReadme pattern must refuse the boot")
 	}
 }

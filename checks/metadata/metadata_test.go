@@ -34,7 +34,6 @@ func countByTest(msgs []model.Message) map[string]int {
 	return out
 }
 
-// TestPackageFixtures counts the findings per check on two real packages.
 func TestPackageFixtures(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -46,13 +45,13 @@ func TestPackageFixtures(t *testing.T) {
 			// First author without email; usage_contact missing (reviewed_by is set);
 			// status "complete", every resource public; title "Data for: ...".
 			"complete package", "test_ckan_metadata.json", 3,
-			map[string]int{"AuthorFormat": 1, "Required": 1, "Equals": 0, "TitleFormat": 0},
+			map[string]int{"AuthorFormat": 1, "Required": 1, "Equals": 0, "TitleFormat": 0, "DateExpired": 0},
 		},
 		{
 			// Title without "Data for: "; status "incomplete" + 6 resources
 			// "same_organization"; reviewed_by empty; first author well-formed.
 			"incomplete package", "package_show_incomplete.json", 8,
-			map[string]int{"TitleFormat": 1, "Equals": 7, "Required": 1, "AuthorFormat": 0},
+			map[string]int{"TitleFormat": 1, "Equals": 7, "Required": 1, "AuthorFormat": 0, "DateExpired": 0},
 		},
 	}
 	for _, tc := range cases {

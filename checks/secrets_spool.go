@@ -256,9 +256,9 @@ func (s *spool) flushBatch(ctx context.Context) {
 		var freed int64
 		var rerr error
 		for _, c := range copies {
-			err := removeCopy(c.path)
+			err := os.Remove(c.path)
 			if err != nil {
-				err = removeCopy(c.path)
+				err = os.Remove(c.path)
 			}
 			if err == nil {
 				freed += c.size

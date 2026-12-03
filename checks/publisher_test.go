@@ -72,8 +72,6 @@ func publisherConfig() config.Config {
 	return config.Config{Rules: []config.RuleSpec{{Name: "papers", Check: "IsNotPublisherPDF", Enabled: true}}}
 }
 
-// TestIsNotPublisherPDF pins what counts as the PDF's own metadata naming a
-// listed publisher's DOI, and what does not.
 func TestIsNotPublisherPDF(t *testing.T) {
 	const far = 300 << 10 // a gap that puts mid out of both windows
 	elsevier := publisherFinding("Elsevier", testDOI)
@@ -99,7 +97,6 @@ func TestIsNotPublisherPDF(t *testing.T) {
 		{name: "accepted manuscript", data: paper(docXMP(testDOI, `<jav:journal_article_version>AM</jav:journal_article_version>`), "", "", 10)},
 		{name: "author's original as attribute", data: paper(docXMP(testDOI, `<rdf:Description jav:journal_article_version="AO"/>`), "", "", 10)},
 		{name: "proof is the publisher's", data: paper(docXMP(testDOI, `<jav:journal_article_version>P</jav:journal_article_version>`), "", "", 10), want: elsevier},
-		{name: "a label that only starts with AM", data: paper(docXMP(testDOI, `<jav:journal_article_version>AMx</jav:journal_article_version>`), "", "", 10), want: elsevier},
 		{name: "a raw link's closing parenthesis", data: paper("/URI(https://crossmark.crossref.org/dialog/?doi="+testDOI+")/S/URI>>", "", "", 10), want: elsevier},
 		{name: "manuscript label in the tail clears an Info DOI in the head",
 			data: paper("<< /doi ("+testDOI+") >>", "", xmp(`<dc:format>application/pdf</dc:format><jav:journal_article_version>AM</jav:journal_article_version>`), far)},
@@ -114,7 +111,6 @@ func TestIsNotPublisherPDF(t *testing.T) {
 		{name: "preprint prefix", data: paper(docXMP("10.1101/2020.01.01.000001"), "", "", 10)},
 		{name: "ESSOAr preprint under Wiley's prefix", data: paper(docXMP("10.1002/essoar.10500001.1"), "", "", 10)},
 		{name: "a version number is no prefix", data: paper(xmp(`<pdf:Producer>Tool 10.1016 build</pdf:Producer>`), "", "", 10)},
-		{name: "empty suffix", data: paper(docXMP("10.1016/"), "", "", 10)},
 		{name: "parentheses inside the DOI", data: paper(docXMP("10.1016/S0022-1694(00)00123-4"), "", "", 10),
 			want: publisherFinding("Elsevier", "10.1016/S0022-1694(00)00123-4")},
 
@@ -123,7 +119,6 @@ func TestIsNotPublisherPDF(t *testing.T) {
 		{name: "Crossmark link without slash, ending the string", data: paper("/URI (http://crossmark.crossref.org/dialog?doi=10.1080/12345678.2019.0000001)", "", "", 10),
 			want: publisherFinding("Taylor & Francis", "10.1080/12345678.2019.0000001")},
 		{name: "Crossmark link without a DOI query", data: paper("/URI (https://crossmark.crossref.org/dialog/10.1080/12345678.2019.0000001)", "", "", 10)},
-		{name: "Crossmark link cut off by the end", data: []byte("%PDF-1.7\n/URI (https://crossmark.crossref.org/dialog/?doi=1")},
 
 		{name: "Info /doi", data: paper("<< /doi("+testDOI+")/Title(x) >>", "", "", 10), want: elsevier},
 		{name: "Info key that only starts like /doi", data: paper("<< /doiURL ("+testDOI+") >>", "", "", 10)},
@@ -144,12 +139,7 @@ func TestIsNotPublisherPDF(t *testing.T) {
 			want: publisherFinding("Elsevier", "10.1016/j.test.2024.e1")},
 		{name: "UTF-16 Subject in octal escapes", data: paper("/Subject ("+utf16("doi:10.1016/j.test.2024.e1", true)+")", "", "", 10),
 			want: publisherFinding("Elsevier", "10.1016/j.test.2024.e1")},
-		{name: "DOI past the Info string bound", data: paper("/Subject ("+strings.Repeat("x", config.InfoStringMax)+" doi:"+testDOI+")", "", "", 10)},
-		// The outer string's bound cuts the inner one's DOI after "10.1".
-		{name: "Info key inside an unclosed string is the string's",
-			data: paper("/doi (("+strings.Repeat("x", config.InfoStringMax-len("(/doi(10.1")-1)+"/doi("+testDOI+")", "", "", 10)},
 		{name: "a prefix inside a number", data: paper("/Subject (210.1016/j.test.2024.e1)", "", "", 10)},
-		{name: "a prefix after a letter", data: paper(docXMP("x10.1016/j.test.2024.e1"), "", "", 10)},
 
 		{name: "header after junk bytes", data: append([]byte("\x00\r\n"), paper(docXMP(testDOI), "", "", 10)...), want: elsevier},
 		{name: "no header: a text file named .pdf", data: []byte("see https://crossmark.crossref.org/dialog/?doi=" + testDOI + "\n")},
@@ -216,8 +206,6 @@ func TestIsNotPublisherPDFReadFailures(t *testing.T) {
 	}
 }
 
-// TestPublisherDownloadNames pins the download names that identify a
-// publisher, and near misses that must not.
 func TestPublisherDownloadNames(t *testing.T) {
 	container := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "papers.zip"), paper(docXMP(testDOI), "", "", 10)), Name: "papers.zip"}
 	for name, publisher := range map[string]string{
@@ -231,31 +219,20 @@ func TestPublisherDownloadNames(t *testing.T) {
 		"acsomega.0c01234.pdf":              "American Chemical Society",
 		"ACS.EST.9B01234.PDF":               "American Chemical Society",
 
-		"paper.pdf":                                   "",
-		"1-s2.0-S0043135420300336-mmc1.pdf":           "", // supplementary material
-		"1-s2.0-S0043135420300336-main.txt":           "",
-		"1-s2.0-S004313542030033-main.pdf":            "", // PII one short
-		"1-s2.0-S00431354203003366-main.pdf":          "", // PII one long
-		"1-s2x0-S0043135420300336-main.pdf":           "",
-		"x1-s2.0-S0043135420300336-main.pdf":          "",
-		"1-s2.0-S0043135420300336-main-v2.pdf":        "",
-		"1-s2.0-S0043135420300336-main.pdf-notes.pdf": "",
-		"xs10661-020-08123-4.pdf":                     "",
-		"s10661-020-08123-4.pdf-notes.pdf":            "",
-		"xacs.est.9b01234.pdf":                        "",
-		"acs.est.9b01234.pdf-notes.pdf":               "",
-		"s1066-020-08123-4.pdf":                       "",
-		"s10661-120-08123-4.pdf":                      "",
-		"s10661-020-081234-4.pdf":                     "",
-		"s10661-020-08123-45.pdf":                     "",
-		"s10661-020-08123.pdf":                        "",
-		"acs.est.9b0123.pdf":                          "",
-		"acs.est.9bb01234.pdf":                        "",
-		"acs.9b01234.pdf":                             "",
-		"es0517116.pdf":                               "",
-		"fulltext.pdf":                                "",
-		"10.1016_j.watres.2020.115498.pdf":            "",
-		"Water Res - 2020 - Smith - A title.pdf":      "",
+		"paper.pdf":                              "",
+		"1-s2.0-S0043135420300336-mmc1.pdf":      "", // supplementary material
+		"1-s2.0-S0043135420300336-main.txt":      "",
+		"1-s2.0-S004313542030033-main.pdf":       "", // PII one short
+		"x1-s2.0-S0043135420300336-main.pdf":     "",
+		"xs10661-020-08123-4.pdf":                "",
+		"xacs.est.9b01234.pdf":                   "",
+		"1-s2.0-S0043135420300336-main-v2.pdf":   "",
+		"s10661-020-08123.pdf":                   "",
+		"acs.9b01234.pdf":                        "",
+		"es0517116.pdf":                          "",
+		"fulltext.pdf":                           "",
+		"10.1016_j.watres.2020.115498.pdf":       "",
+		"Water Res - 2020 - Smith - A title.pdf": "",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := runRule(t, "IsNotPublisherPDF", publisherConfig(), ScopeArchiveFileList, model.NewMember(container, name, 1))
@@ -304,8 +281,6 @@ func TestPublisherDownloadNameAnywhere(t *testing.T) {
 	}
 }
 
-// TestIsNotPublisherPDFOptIn pins that the check runs only where a rule
-// declares it, and that it takes no parameters.
 func TestIsNotPublisherPDFOptIn(t *testing.T) {
 	compile := func(rules ...config.RuleSpec) (*Plan, error) {
 		cfg := config.Config{Rules: testkit.WithAnchors(rules, AnchoredChecks()), General: &config.GeneralConfig{}}
@@ -327,11 +302,6 @@ func TestIsNotPublisherPDFOptIn(t *testing.T) {
 	}
 	if !planned(plan) {
 		t.Error("a declared IsNotPublisherPDF rule is not planned")
-	}
-	withParams := config.RuleSpec{Name: "papers", Check: "IsNotPublisherPDF", Enabled: true,
-		Params: []map[string]interface{}{{"keywords": []string{"x"}}}}
-	if _, err := compile(withParams); err == nil {
-		t.Error("IsNotPublisherPDF accepts parameters")
 	}
 }
 

@@ -7,9 +7,7 @@ import (
 
 var benchSink int
 
-// benchSubjects builds member-path shaped subjects: nested directories and
-// realistic names, 60-130 bytes, the range archive member paths actually fall
-// in. Short base names flatter every scan; the gate is read from these.
+// 60-130 bytes, as real member paths: short names would flatter every scan.
 func benchSubjects(b *testing.B, n int, forms []string) []string {
 	b.Helper()
 	out := make([]string, n)
@@ -39,8 +37,6 @@ func benchSelector(b *testing.B, spec SelectorSpec) Selector {
 	return sel
 }
 
-// reportPerMatch converts the per-iteration cost into the per-match cost the
-// gate is stated in.
 func reportPerMatch(b *testing.B, matches int) {
 	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(matches), "ns/match")
 }

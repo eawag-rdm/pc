@@ -159,13 +159,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func writePDFFixture(t *testing.T, data []byte) model.File {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "doc.pdf")
-	testkit.WriteFile(t, path, data)
-	return model.File{Path: path, Name: "doc.pdf"}
-}
-
 // keywordConfig builds a config that scans for the given literal keywords.
 func keywordConfig(keywords []string) config.Config {
 	return config.Config{
@@ -206,23 +199,6 @@ func namedFile(t *testing.T, name string, data []byte) model.File {
 	return model.NewFile(path, name, -1, "")
 }
 
-// failingReadPath is a file that opens and stats but fails its first read with
-// EIO: /proc/self/mem at offset 0, unmapped in every process. chmod cannot give
-// that to root.
-func failingReadPath(t *testing.T) string {
-	t.Helper()
-	const path = "/proc/self/mem"
-	f, err := os.Open(path)
-	if err != nil {
-		t.Skipf("no %s: %v", path, err)
-	}
-	defer f.Close()
-	if _, err := f.Read(make([]byte, 1)); !model.IsTransientRead(err) {
-		t.Skipf("%s read = %v, want a read failure", path, err)
-	}
-	return path
-}
-
 // anchoredConfig fills in what every config needs to compile - the [general]
 // section and a [[rule]] for each anchored check - so a test that only cares
 // about its own rules can leave both out.
@@ -231,24 +207,6 @@ func anchoredConfig(rules []config.RuleSpec) config.Config {
 		General: &config.GeneralConfig{},
 		Rules:   testkit.WithAnchors(rules, AnchoredChecks()),
 	}
-}
-
-// compileAnchored compiles an anchoredConfig against the real registry, the way
-// both frontends do at startup.
-// admits runs sel over one subject through a Scratch, as the dispatch does.
-func admits(sel *config.Selector, subject string) bool {
-	var sc config.Scratch
-	sc.Set(subject)
-	return sel.MatchScratch(&sc)
-}
-
-func compileAnchored(t *testing.T, cfg config.Config) *Plan {
-	t.Helper()
-	plan, err := Compile(&cfg, NewRegistry())
-	if err != nil {
-		t.Fatalf("compile rules: %v", err)
-	}
-	return plan
 }
 
 // planEntry returns the entry of one check in one scope of a *Plan or a *Session.

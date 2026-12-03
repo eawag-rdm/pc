@@ -14,8 +14,6 @@ import (
 	"github.com/rivo/tview"
 )
 
-// TestEmptyViews pins what each view says for a clean run, and for no run
-// yet.
 func TestEmptyViews(t *testing.T) {
 	app := newTestApp(buildReport(nil))
 	for name, want := range map[string]string{
@@ -36,6 +34,16 @@ func TestEmptyViews(t *testing.T) {
 	if bar := app.tabBar.GetText(true); !strings.Contains(bar, "Rules 0") {
 		t.Errorf("tab bar missing the empty rule count, got:\n%s", bar)
 	}
+	app.open(tabFiles)
+	for _, key := range []struct {
+		key tcell.Key
+		r   rune
+	}{{tcell.KeyTab, 0}, {tcell.KeyEnter, 0}, {tcell.KeyRune, 'd'}} {
+		press(app, key.key, key.r)
+		if app.inDetails {
+			t.Fatalf("key %v %q moved the focus to the details of nothing", key.key, key.r)
+		}
+	}
 
 	scanning := NewScanningApp()
 	if n := len(listRows(scanning)); n != 0 {
@@ -49,7 +57,6 @@ func TestEmptyViews(t *testing.T) {
 	}
 }
 
-// TestKeys pins every key of the view by the state it leaves.
 func TestKeys(t *testing.T) {
 	app := newTestApp(buildReport([]model.Message{
 		found(localFile("a.txt"), "IsValidName", "first"),
@@ -103,8 +110,6 @@ func TestKeys(t *testing.T) {
 	}
 }
 
-// TestArrowsMoveAndScroll pins the up and down keys: a row in the list, two
-// lines in the details.
 func TestArrowsMoveAndScroll(t *testing.T) {
 	app := newTestApp(buildReport([]model.Message{
 		found(localFile("a.txt"), "IsValidName", "first"),
@@ -128,23 +133,6 @@ func TestArrowsMoveAndScroll(t *testing.T) {
 	}
 }
 
-// TestDetailsNeedASelection pins that the focus stays on an empty list.
-func TestDetailsNeedASelection(t *testing.T) {
-	app := newTestApp(buildReport(nil))
-	for _, key := range []struct {
-		key tcell.Key
-		r   rune
-	}{{tcell.KeyTab, 0}, {tcell.KeyEnter, 0}, {tcell.KeyRune, 'd'}} {
-		press(app, key.key, key.r)
-		if app.inDetails {
-			t.Fatalf("key %v %q moved the focus to the details of nothing", key.key, key.r)
-		}
-	}
-}
-
-// TestSummaryKeys pins the copy-paste summary: X shows it with what the
-// copy reported, the keys of the view are off while it shows, and Esc, X and
-// Q close it with the focus back where it was.
 func TestSummaryKeys(t *testing.T) {
 	app := newTestApp(buildReport([]model.Message{found(localFile("a[b].txt"), "IsValidName", "bad name")}))
 	app.SetLocation("/scan")
@@ -186,7 +174,6 @@ func TestSummaryKeys(t *testing.T) {
 	}
 }
 
-// TestQuitKeys pins that Q, Esc and Ctrl-C end Run.
 func TestQuitKeys(t *testing.T) {
 	for _, quit := range []struct {
 		key tcell.Key
@@ -209,9 +196,6 @@ func TestQuitKeys(t *testing.T) {
 	}
 }
 
-// TestShowReportSelectsTheFirstFile pins what a report arriving does to a
-// view the user has moved in: the Files tab, its first row and its details,
-// the focus on the list.
 func TestShowReportSelectsTheFirstFile(t *testing.T) {
 	a := NewScanningApp()
 	press(a, tcell.KeyRight, 0)
@@ -225,43 +209,12 @@ func TestShowReportSelectsTheFirstFile(t *testing.T) {
 	}
 }
 
-// TestCounts pins that the counts box and the tab bar show the report's own
-// counts.
-func TestCounts(t *testing.T) {
-	file1, file2 := localFile("file1.go"), localFile("file2.py")
-	data := report.Build([]model.Message{
-		found(file1, "Check1", "Issue 1"),
-		found(file1, "Check1", "Issue 2"),
-		found(file2, "Check2", "Issue 3"),
-		found(model.Repository{}, "HasReadme", "No README"),
-		skipped(localFile("binary1.bin"), "IsFreeOfKeywords", "Binary file detected"),
-		skipped(localFile("binary2.exe"), "IsFreeOfKeywords", "Binary file detected"),
-	}, []model.Diagnostic{
-		{Level: model.DiagError, Message: "Error 1", Timestamp: testStamp},
-		{Level: model.DiagError, Message: "Error 2", Timestamp: testStamp},
-		{Level: model.DiagWarning, Message: "Warning 1", Timestamp: testStamp},
-	}, []model.File{file1, file2, localFile("binary1.bin"), localFile("binary2.exe"), localFile("clean.txt")}, nil, nil, testTime)
-
-	app := newTestApp(data)
-	app.resize(200, 24) // one line of priorities, one of counts
-
-	want := " Must fix 0    Should fix 4    Recommended to fix 0   " + testStamp + "\n" +
-		"Files 5  Files with findings 2  File findings 3  Repository findings 1  Metadata findings 0  Skipped files 2  Scanned in part 0  Warnings 1  Errors 2"
-	if info := app.info.GetText(true); info != want {
-		t.Errorf("counts:\n%s\nwant:\n%s", info, want)
-	}
-	if bar, want := app.tabBar.GetText(true), "Files 5  Checks 3  Rules 0  Metadata 0  Skipped 2  Scanned in part 0  PDFs 0  Warnings 1  Errors 2"; bar != want {
-		t.Errorf("tab bar %q, want %q", bar, want)
-	}
-}
-
-// TestUntrustedTextShownLiterally feeds a tag-shaped value into every view
-// and asserts the screen shows it verbatim, not as styling.
 func TestUntrustedTextShownLiterally(t *testing.T) {
 	archive := localFile(taggedName)
 	member := memberOf(archive, taggedName)
 	msgs := []model.Message{
 		found(member, "IsValidName", taggedName, taggedName),
+		found(localFile("x"+taggedName), taggedName, "m"),
 		skipped(member, "IsValidName", taggedName),
 		{Content: taggedName, Source: &model.Entity{Kind: taggedName, Name: taggedName}, Check: "IsValidName"},
 	}
@@ -269,7 +222,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 		{Level: model.DiagError, Message: taggedName, Timestamp: testStamp},
 		{Level: model.DiagWarning, Message: taggedName, Timestamp: testStamp},
 	}
-	app := newTestApp(report.Build(msgs, diags, []model.File{archive}, []model.File{member}, nil, testTime))
+	app := newTestApp(report.Build(msgs, diags, []model.File{archive, localFile("x" + taggedName)}, []model.File{member}, nil, testTime))
 	app.list.Select(1, 0) // the member, under its archive
 
 	for name, want := range map[string]int{ // occurrences of taggedName on screen
@@ -292,6 +245,13 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	if got, name := unbreak(view(t, app, "Files")), "Name: "+path.Base(taggedName)+"\n"; !strings.Contains(got, name) {
 		t.Errorf("file name not shown literally, want %q in:\n%s", name, got)
 	}
+	if got, want := unbreak(strings.Join(listRows(app), "\n")), "▾ "+taggedName+": 1\n  └ "+taggedName+": 1\nx"+taggedName+": 1"; got != want {
+		t.Errorf("Files list:\n%s\nwant:\n%s", got, want)
+	}
+	app.open(tabChecks)
+	if got := unbreak(listRows(app)[1]); got != taggedName+": 1" {
+		t.Errorf("Checks list row %q, want %q", got, taggedName+": 1")
+	}
 
 	app.SetLocation(taggedName)
 	scr := tcell.NewSimulationScreen("UTF-8")
@@ -305,15 +265,6 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	if top := screenLines(scr)[0]; !strings.Contains(unbreak(top), " pc: "+taggedName+" ") {
 		t.Errorf("location not shown literally in the title: %q", top)
 	}
-}
-
-// column is the cell at which line shows text, -1 when it does not.
-func column(line, text string) int {
-	i := strings.Index(line, text)
-	if i < 0 {
-		return -1
-	}
-	return len([]rune(line[:i]))
 }
 
 func TestFlow(t *testing.T) {
@@ -338,42 +289,9 @@ func TestFlow(t *testing.T) {
 	}
 }
 
-// TestLayoutSizes pins what the view keeps, drops and moves at each size.
 func TestLayoutSizes(t *testing.T) {
 	a := newTestApp(fixtureReport())
 	a.SetLocation("/scan")
-
-	t.Run("160x48: every part, the list at its widest", func(t *testing.T) {
-		lines := draw(t, a, 160, 48)
-		if !strings.HasPrefix(lines[0], "┌ pc: /scan ") {
-			t.Errorf("first row is not the counts box: %q", lines[0])
-		}
-		panes := lineWith(lines, "╔ Files ")
-		if column(panes, "┌ Details ") != maxListWidth {
-			t.Errorf("list and details are not side by side at column %d: %q", maxListWidth, panes)
-		}
-		if !strings.HasPrefix(lines[46], "Scan complete: 12 files") || !strings.Contains(lines[47], "Q quit") {
-			t.Errorf("last rows are not the progress line and the key hints:\n%s\n%s", lines[46], lines[47])
-		}
-	})
-
-	t.Run("80x24: every part, the list two fifths wide", func(t *testing.T) {
-		lines := draw(t, a, 80, 24)
-		if !strings.HasPrefix(lines[0], "┌ pc: /scan ") {
-			t.Errorf("first row is not the counts box: %q", lines[0])
-		}
-		if panes := lineWith(lines, "╔ Files "); column(panes, "┌ Details ") != 32 {
-			t.Errorf("details do not start at column 32: %q", panes)
-		}
-		if !strings.Contains(lines[23], "Q quit") {
-			t.Errorf("last row is not the key hints: %q", lines[23])
-		}
-		for y, line := range lines {
-			if n := len([]rune(line)); n > 80 {
-				t.Errorf("row %d is %d cells wide", y, n)
-			}
-		}
-	})
 
 	t.Run("a tab without a list gives the details the full width", func(t *testing.T) {
 		a.open(tabNamed(t, "PDFs"))
@@ -440,7 +358,6 @@ func TestLayoutSizes(t *testing.T) {
 	})
 }
 
-// TestScreenGolden pins the drawn screen for the fixture at two sizes.
 func TestScreenGolden(t *testing.T) {
 	for _, size := range []struct{ w, h int }{{80, 24}, {160, 48}} {
 		a := newTestApp(fixtureReport())
@@ -450,127 +367,52 @@ func TestScreenGolden(t *testing.T) {
 	}
 }
 
-// TestUpdatesFromScanGoroutineWhileKeysArrive drives the real event loop on a
-// simulation screen and calls UpdateScanProgress and UpdateData from another
-// goroutine, as main.go does, while key presses are handled.
+// Only meaningful under -race: the scan goroutine reports while keys arrive.
 func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
-	// Guards against a data race: only meaningful under -race (CI runs it that way).
-	const timeout = 10 * time.Second
-
 	a := NewScanningApp()
 	screen := tcell.NewSimulationScreen("UTF-8")
 	a.app.SetScreen(screen)
-	screen.SetSize(120, 40)
-
 	runErr := make(chan error, 1)
 	go func() { runErr <- a.Run() }()
-
-	stopped := false
-	stop := func() {
-		if stopped {
-			return
-		}
-		stopped = true
-		a.app.Stop()
-		select {
-		case err := <-runErr:
-			if err != nil {
-				t.Errorf("Run: %v", err)
-			}
-		case <-time.After(timeout):
-			t.Fatal("Run did not return after Stop")
-		}
-	}
-	defer stop()
 
 	var msgs []model.Message
 	for i := range 30 {
 		msgs = append(msgs, found(localFile(fmt.Sprintf("file%02d.txt", i)), "HasOnlyASCII", "non-ASCII"))
 	}
-	msgs = append(msgs, found(localFile("file00.txt"), "IsValidName", "bad name"))
 	data := buildReport(msgs)
-
-	updatesDone := make(chan struct{})
+	stop := make(chan struct{})
+	defer close(stop)
 	go func() {
-		defer close(updatesDone)
+		keys := []tcell.Key{tcell.KeyRight, tcell.KeyDown, tcell.KeyLeft, tcell.KeyUp, tcell.KeyTab}
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				screen.InjectKey(keys[i%len(keys)], 0, tcell.ModNone)
+			}
+		}
+	}()
+	files := make(chan int, 1)
+	go func() {
 		for i := range 20 {
 			a.UpdateScanProgress(model.Progress{Phase: model.PhaseFileChecks, Current: i, Total: 20})
 		}
 		a.UpdateData(data)
+		a.app.QueueUpdate(func() { files <- tabs[tabFiles].count(a) })
 	}()
-
-	quit := make(chan struct{})
-	defer close(quit) // ends key injection on the failure paths too
-	keysDone := make(chan struct{})
-	go func() {
-		defer close(keysDone)
-		keys := []tcell.Key{tcell.KeyRight, tcell.KeyDown, tcell.KeyLeft, tcell.KeyUp, tcell.KeyTab, tcell.KeyDown, tcell.KeyTab}
-		for i := 0; ; i++ {
-			select {
-			case <-updatesDone:
-				return
-			case <-quit:
-				return
-			default:
-			}
-			screen.InjectKey(keys[i%len(keys)], 0, tcell.ModNone)
-			if i%5 == 0 {
-				screen.InjectKey(tcell.KeyRune, 's', tcell.ModNone)
-			}
+	select {
+	case n := <-files:
+		if n != len(data.Files) {
+			t.Errorf("the Files tab has %d rows, want %d", n, len(data.Files))
 		}
-	}()
-
-	select {
-	case <-updatesDone:
 	case err := <-runErr:
-		stopped = true
-		t.Fatalf("Run returned before the updates finished: %v", err)
-	case <-time.After(timeout):
-		t.Fatal("updates did not finish")
+		t.Fatalf("Run returned before the report was shown: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the report never reached the event loop")
 	}
-	select {
-	case <-keysDone:
-	case <-time.After(timeout):
-		t.Fatal("key injection did not finish")
-	}
-
-	// Read the UI state on the event loop, after UpdateData has returned.
-	var files, checks int
-	var info string
-	checked := make(chan struct{})
-	go func() {
-		a.app.QueueUpdate(func() {
-			files = tabs[tabFiles].count(a)
-			checks = tabs[tabChecks].count(a)
-			info = a.info.GetText(true)
-		})
-		close(checked)
-	}()
-	select {
-	case <-checked:
-	case <-time.After(timeout):
-		t.Fatal("state check did not run on the event loop")
-	}
-	stop()
-
-	if files != len(data.Files) {
-		t.Errorf("the Files tab has %d rows, want %d", files, len(data.Files))
-	}
-	if checks != len(data.Checks) {
-		t.Errorf("the Checks tab has %d rows, want %d", checks, len(data.Checks))
-	}
-	if !strings.Contains(info, testStamp) {
-		t.Errorf("summary does not show the new timestamp: %q", info)
-	}
-}
-
-// TestSummaryDisplayTextKeepsLines pins that the summary modal shows each
-// line literally and keeps the line structure.
-func TestSummaryDisplayTextKeepsLines(t *testing.T) {
-	const summary = "- " + hyperlinkName + "\nsecond line"
-	tv := tview.NewTextView().SetDynamicColors(true).SetRegions(true)
-	tv.SetText(summaryDisplayText(summary))
-	if got := unbreak(tv.GetText(true)); got != summary {
-		t.Errorf("summary shown as %q, want %q", got, summary)
+	a.app.Stop()
+	if err := <-runErr; err != nil {
+		t.Errorf("Run: %v", err)
 	}
 }

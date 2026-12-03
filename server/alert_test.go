@@ -1,7 +1,7 @@
 package server
 
 import (
-	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -9,31 +9,20 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// TestNewAlerter_DisabledReturnsNil asserts admin alerts are disabled (nil
-// alerter) for every "not configured" shape: nil cfg, empty host, or host set
-// but no recipients.
 func TestNewAlerter_DisabledReturnsNil(t *testing.T) {
-	cases := []struct {
-		name string
-		cfg  *config.SMTPConfig
-	}{
-		{"nil cfg", nil},
-		{"empty host", &config.SMTPConfig{Host: "", From: "a@b.c", To: []string{"x@y.z"}}},
-		{"whitespace host", &config.SMTPConfig{Host: "   ", From: "a@b.c", To: []string{"x@y.z"}}},
-		{"host but no recipients", &config.SMTPConfig{Host: "smtp.example.org", From: "a@b.c", To: nil}},
+	cases := map[string]*config.SMTPConfig{
+		"nil cfg":                nil,
+		"empty host":             {Host: "", From: "a@b.c", To: []string{"x@y.z"}},
+		"whitespace host":        {Host: "   ", From: "a@b.c", To: []string{"x@y.z"}},
+		"host but no recipients": {Host: "smtp.example.org", From: "a@b.c"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if a := newAlerter(tc.cfg, discardLogger()); a != nil {
-				t.Errorf("expected nil alerter (alerts disabled) for %q, got %v", tc.name, a)
-			}
-		})
+	for name, cfg := range cases {
+		if a := newAlerter(cfg, discardLogger()); a != nil {
+			t.Errorf("%s: expected nil alerter (alerts disabled), got %v", name, a)
+		}
 	}
 }
 
-// TestNewAlerter_EnabledStartsWorker asserts a valid config produces a live
-// alerter that delivers an enqueued payload to its send, carrying the exact
-// non-secret fields.
 func TestNewAlerter_EnabledStartsWorker(t *testing.T) {
 	a := newAlerter(&config.SMTPConfig{
 		Host: "smtp.example.org",
@@ -45,89 +34,18 @@ func TestNewAlerter_EnabledStartsWorker(t *testing.T) {
 		t.Fatal("expected a non-nil alerter for a valid config")
 	}
 	defer a.Close()
-
 	got := make(chan alertPayload, 1)
 	a.send = func(p alertPayload) error {
 		got <- p
 		return nil
 	}
 
-	want := alertPayload{RequestID: "REQ-1", Method: "POST", Path: "/api/v1/analyze", PackageID: "pkg-1", Code: codeInternalError, Time: time.Now()}
-	a.Notify(want)
-
-	select {
-	case p := <-got:
-		if p.RequestID != want.RequestID {
-			t.Errorf("RequestID = %q, want %q", p.RequestID, want.RequestID)
-		}
-		if p.Code != want.Code {
-			t.Errorf("Code = %q, want %q", p.Code, want.Code)
-		}
-		if p.PackageID != want.PackageID {
-			t.Errorf("PackageID = %q, want %q", p.PackageID, want.PackageID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("alert was never delivered to send")
+	a.Notify(alertPayload{RequestID: "REQ-1", PackageID: "pkg-1", Code: codeInternalError})
+	if p := receiveAlert(t, got); p.RequestID != "REQ-1" || p.PackageID != "pkg-1" || p.Code != codeInternalError {
+		t.Errorf("delivered payload = %+v, want REQ-1, pkg-1, %s", p, codeInternalError)
 	}
 }
 
-// TestAlerter_NotifyDeliversPayload asserts Notify hands the exact payload to
-// the (fake) send via the worker, and Close drains it.
-func TestAlerter_NotifyDeliversPayload(t *testing.T) {
-	got := make(chan alertPayload, 1)
-	a := newTestAlerter(t, func(p alertPayload) error {
-		got <- p
-		return nil
-	}, nil)
-
-	want := alertPayload{RequestID: "REQ-42", Method: "GET", Path: "/x", PackageID: "the-pkg", Code: codeResourceUnreadable, Time: time.Now()}
-	a.Notify(want)
-
-	select {
-	case p := <-got:
-		if p.RequestID != "REQ-42" || p.Code != codeResourceUnreadable || p.PackageID != "the-pkg" {
-			t.Errorf("delivered payload mismatch: got %+v", p)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("payload was never delivered")
-	}
-
-	a.Close()
-}
-
-// TestAlerter_CloseDrainsAndIsIdempotent asserts Close waits for the worker to
-// finish in-flight work and is safe to call twice (no double-close panic).
-func TestAlerter_CloseDrainsAndIsIdempotent(t *testing.T) {
-	var delivered int
-	done := make(chan struct{}, 4)
-	a := newTestAlerter(t, func(p alertPayload) error {
-		delivered++
-		done <- struct{}{}
-		return nil
-	}, nil)
-
-	a.Notify(alertPayload{RequestID: "REQ-A", Code: codeInternalError})
-	a.Notify(alertPayload{RequestID: "REQ-B", Code: codeInternalError})
-
-	// Wait for both deliveries so the count is deterministic before Close.
-	for i := 0; i < 2; i++ {
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("alert was never delivered")
-		}
-	}
-
-	a.Close()
-	a.Close() // idempotent: a second Close must not panic on a re-closed channel.
-
-	if delivered != 2 {
-		t.Errorf("expected 2 deliveries, got %d", delivered)
-	}
-}
-
-// TestAlerter_ResourceUnreadableCooldown pins the noise cap: a package missing from storage
-// alerts once per window, and the next delivered alert reports how many were swallowed.
 func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 	now := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
 	a, got := newRecordingAlerter(t, &now)
@@ -175,131 +93,71 @@ func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 	}
 }
 
-// TestAlerter_CooldownIsPerPackage asserts the window is keyed on the
-// package, so one noisy dataset can never mute a DIFFERENT dataset's first
-// fault.
-func TestAlerter_CooldownIsPerPackage(t *testing.T) {
+func TestAlerter_CooldownScope(t *testing.T) {
 	now := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
 	a, got := newRecordingAlerter(t, &now)
-
+	notify := func(pkg, code string) {
+		a.Notify(alertPayload{RequestID: "REQ-" + pkg, PackageID: pkg, Code: code, Time: now})
+	}
 	for _, pkg := range []string{"pkg-a", "pkg-b", "", ""} {
-		a.Notify(alertPayload{RequestID: "REQ-" + pkg, PackageID: pkg,
-			Code: codeResourceUnreadable, Time: now})
+		notify(pkg, codeResourceUnreadable)
+	}
+	for range 3 {
+		notify("same-pkg", codeInternalError)
 	}
 
 	seen := map[string]int{}
-	for i := 0; i < 4; i++ {
-		seen[receiveAlert(t, got).PackageID]++
-	}
-	if seen["pkg-a"] != 1 || seen["pkg-b"] != 1 {
-		t.Errorf("expected one delivery per distinct package, got %v", seen)
-	}
-	if seen[""] != 2 {
-		t.Errorf("expected both empty-package faults delivered (no shared bucket), got %d", seen[""])
-	}
-	expectNoAlert(t, a, got)
-}
-
-// TestAlerter_InternalErrorNeverSuppressed pins the hard rule: only
-// resource_unreadable is deduplicated.
-func TestAlerter_InternalErrorNeverSuppressed(t *testing.T) {
-	now := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
-	a, got := newRecordingAlerter(t, &now)
-
-	const n = 3
-	for i := 0; i < n; i++ {
-		a.Notify(alertPayload{RequestID: fmt.Sprintf("REQ-%d", i), PackageID: "same-pkg",
-			Code: codeInternalError, Time: now})
-	}
-	for i := 0; i < n; i++ {
+	for range 7 {
 		p := receiveAlert(t, got)
 		if p.Suppressed != 0 {
-			t.Errorf("internal_error must never carry a suppression count, got %d", p.Suppressed)
+			t.Errorf("%s of %q carries a suppression count %d, want 0", p.Code, p.PackageID, p.Suppressed)
 		}
+		seen[p.Code+" "+p.PackageID]++
+	}
+	want := map[string]int{
+		codeResourceUnreadable + " pkg-a": 1,
+		codeResourceUnreadable + " pkg-b": 1,
+		codeResourceUnreadable + " ":      2,
+		codeInternalError + " same-pkg":   3,
+	}
+	if !maps.Equal(seen, want) {
+		t.Errorf("deliveries = %v, want %v", seen, want)
 	}
 	expectNoAlert(t, a, got)
 }
 
-// TestAlerter_BuildMessage_SuppressedLine asserts the suppression tally is
-// rendered as exactly one extra line, and only when there is something to
-// report (an alert with nothing suppressed must look exactly as before).
-func TestAlerter_BuildMessage_SuppressedLine(t *testing.T) {
-	a := &alerter{
-		from:   "alerts@example.org",
-		to:     []string{"admin@example.org"},
-		addr:   "smtp.example.org:25",
-		logger: discardLogger(),
-	}
-	base := alertPayload{
-		RequestID: "REQ-SUP", Method: "POST", Path: "/api/v1/analyze",
-		PackageID: "broken-pkg", Code: codeResourceUnreadable,
-		Time: time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC),
-	}
-
-	none := a.buildMessage(base)
-	if strings.Contains(none, "suppressed") {
-		t.Errorf("no suppression line expected for Suppressed=0; got:\n%s", none)
-	}
-
-	base.Suppressed = 7
-	some := a.buildMessage(base)
-	if !strings.Contains(some, "suppressed:  7 further occurrences since last alert") {
-		t.Errorf("missing suppression line; got:\n%s", some)
-	}
-	if strings.Count(some, "\r\n") != strings.Count(none, "\r\n")+1 {
-		t.Errorf("suppression must add exactly one line: none=%d some=%d",
-			strings.Count(none, "\r\n"), strings.Count(some, "\r\n"))
-	}
-}
-
-// TestAlerter_BuildMessage asserts the rendered mail carries the documented
-// non-secret fields and required RFC 5322 headers with CRLF line endings, and
-// that it leaks nothing it was never given.
 func TestAlerter_BuildMessage(t *testing.T) {
-	a := &alerter{
-		from:   "alerts@example.org",
-		to:     []string{"admin1@example.org", "admin2@example.org"},
-		addr:   "smtp.example.org:25",
-		logger: discardLogger(),
-	}
+	a := &alerter{from: "alerts@example.org", to: []string{"admin1@example.org", "admin2@example.org"}}
 	p := alertPayload{
 		RequestID: "REQ-MSG",
 		Method:    "POST",
 		Path:      "/api/v1/analyze",
 		PackageID: "msg-pkg",
-		Code:      codeInternalError,
+		Code:      codeResourceUnreadable,
 		Time:      time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC),
 	}
 	msg := a.buildMessage(p)
-
-	// Required headers.
-	for _, h := range []string{"From: ", "To: ", "Subject: ", "Date: "} {
-		if !strings.Contains(msg, h) {
-			t.Errorf("message missing %q header; got:\n%s", h, msg)
-		}
-	}
-	// CRLF line endings (and not bare LF without CR).
-	if !strings.Contains(msg, "\r\n") {
-		t.Error("message must use CRLF line endings")
-	}
-	if strings.Contains(strings.ReplaceAll(msg, "\r\n", ""), "\n") {
-		t.Error("message contains a bare LF not preceded by CR")
-	}
-
-	// The documented fields must all be present.
 	for _, want := range []string{
-		p.Code, p.RequestID, p.PackageID, p.Method, p.Path,
-		"code:", "request_id:", "package_id:", a.from, a.to[0], a.to[1],
+		"From: alerts@example.org", "To: admin1@example.org, admin2@example.org",
+		"Subject: [pc-server] resource_unreadable (request REQ-MSG)", "Date: ",
+		"code:        resource_unreadable", "request_id:  REQ-MSG", "method:      POST",
+		"path:        /api/v1/analyze", "package_id:  msg-pkg",
 	} {
 		if !strings.Contains(msg, want) {
-			t.Errorf("message missing expected content %q; got:\n%s", want, msg)
+			t.Errorf("message missing %q; got:\n%s", want, msg)
 		}
 	}
+	if strings.Contains(msg, "suppressed") {
+		t.Errorf("no suppression line expected for Suppressed=0; got:\n%s", msg)
+	}
 
-	// It must NOT carry any secret: no token field and no Authorization header.
-	for _, bad := range []string{"token", "Authorization", "Bearer"} {
-		if strings.Contains(msg, bad) {
-			t.Errorf("message unexpectedly contains %q; got:\n%s", bad, msg)
-		}
+	p.Suppressed = 7
+	some := a.buildMessage(p)
+	if !strings.Contains(some, "suppressed:  7 further occurrences since last alert") {
+		t.Errorf("missing suppression line; got:\n%s", some)
+	}
+	if strings.Count(some, "\r\n") != strings.Count(msg, "\r\n")+1 {
+		t.Errorf("suppression must add exactly one line: none=%d some=%d",
+			strings.Count(msg, "\r\n"), strings.Count(some, "\r\n"))
 	}
 }

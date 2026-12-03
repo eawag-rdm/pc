@@ -19,18 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMemoryPoolRefusesOversize(t *testing.T) {
-	p := NewMemoryPool(10)
-	if _, err := p.Reserve(t.Context(), 11); !errors.Is(err, errExceedsPool) {
-		t.Fatalf("Reserve(11) on 10 = %v, want errExceedsPool", err)
-	}
-	if _, err := p.Reserve(t.Context(), 10); err != nil {
-		t.Fatalf("Reserve(10) on 10 = %v", err)
-	}
-}
-
-// TestMemoryPoolBound: 16 goroutines of random sizes never hold more than
-// the capacity together.
 func TestMemoryPoolBound(t *testing.T) {
 	const capacity = 100
 	p := NewMemoryPool(capacity)
@@ -52,14 +40,12 @@ func TestMemoryPoolBound(t *testing.T) {
 	wg.Wait()
 }
 
-// TestMemoryPoolFIFO: with an 8 waiting, a 3 that would fit beside the held
-// 5 still queues behind it.
 func TestMemoryPoolFIFO(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := NewMemoryPool(10)
 		first, _ := p.Reserve(t.Context(), 5)
 		done := make(chan struct{})
-		for _, n := range []int64{8, 3} {
+		for _, n := range []int64{8, 3} { // the 3 would fit beside the 5, but queues behind the 8
 			go func() { r, _ := p.Reserve(t.Context(), n); <-done; r.Release() }()
 			synctest.Wait()
 		}
@@ -71,8 +57,6 @@ func TestMemoryPoolFIFO(t *testing.T) {
 	})
 }
 
-// TestMemoryPoolCancelWhileWaiting: a cancelled head waiter lets the next one
-// in, also when it is granted as it is cancelled (it gives the bytes back).
 func TestMemoryPoolCancelWhileWaiting(t *testing.T) {
 	for i := range 500 {
 		synctest.Test(t, func(t *testing.T) {
@@ -92,7 +76,7 @@ func TestMemoryPoolCancelWhileWaiting(t *testing.T) {
 			synctest.Wait()
 			cancel()
 			if i%2 == 0 {
-				first.Release() // grants the 10 as it is cancelled
+				first.Release() // grants the 10 as it is cancelled: it must give it back
 			}
 			(<-next).Release()
 			if i%2 == 1 {

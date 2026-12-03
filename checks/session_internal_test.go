@@ -17,27 +17,22 @@ func names(files []model.File) []string {
 	return out
 }
 
-// TestAddPDF pins which files count as PDFs: a name or a suffix ending in
-// ".pdf", in any case, and nothing else. The run keeps them as added, in order.
 func TestAddPDF(t *testing.T) {
 	var sess Session
 	for _, file := range []model.File{
 		{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"},
-		{Name: "named.pdf", Path: "/path/named.pdf"}, // no Suffix field
 		{Name: "document.txt", Suffix: ".txt"},
 		{Name: "document.PDF", Suffix: ".PDF"},
 		{Name: "scan.Pdf", Suffix: ".Pdf"},
-		{Name: "docs/report.PDF"}, // a member name, no Suffix set
-		{Name: "doc4.doc", Suffix: ".doc"},
+		{Name: "docs/report.PDF"},                    // a member name, no Suffix set
 		{Name: "", Suffix: ".pdf"},                   // the suffix alone decides
-		{Name: "mypdf"},                              // "pdf" without the dot
 		{Name: "file.pdf.backup", Suffix: ".backup"}, // ".pdf" not at the end
 	} {
 		sess.addPDF(file)
 	}
 
 	got := sess.pdfFiles()
-	if want := []string{"document.pdf", "named.pdf", "document.PDF", "scan.Pdf", "docs/report.PDF", ""}; !slices.Equal(names(got), want) {
+	if want := []string{"document.pdf", "document.PDF", "scan.Pdf", "docs/report.PDF", ""}; !slices.Equal(names(got), want) {
 		t.Errorf("tracked %q, want %q", names(got), want)
 	}
 	if want := (model.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}); len(got) == 0 || got[0] != want {

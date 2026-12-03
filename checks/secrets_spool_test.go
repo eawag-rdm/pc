@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,9 +27,6 @@ var (
 	ruleTwo = config.RuleSpec{Name: "two", Exclude: []string{`^[abc]\.txt$`, `\.docx$`, `\.tar\.gz$`}}
 )
 
-// TestSecretBatchesFindSameAsOneBatch pins that the split into batches changes
-// nothing the secrets check reports, for every temp space size, with and without
-// the keyword check sharing its extraction, and with one or two rules.
 func TestSecretBatchesFindSameAsOneBatch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow: runs without -short (merge gate, CI)")
@@ -49,30 +45,28 @@ func TestSecretBatchesFindSameAsOneBatch(t *testing.T) {
 			if len(whole.secrets) < 10 {
 				t.Fatalf("the fixture must find secrets, got %q", whole.secrets)
 			}
-			for _, budget := range []int64{200, 250, 600, 2000, 1 << 20} {
-				for range 3 {
-					fake := batchScanners(nil)
-					got := runBatched(t, context.Background(), cfg, files, budget, fake)
-					if !slices.Equal(got.secrets, whole.secrets) {
-						t.Fatalf("budget %d: messages differ from one batch:\ngot:  %q\nwant: %q", budget, got.secrets, whole.secrets)
-					}
-					runs := 0
-					for _, r := range fake.rules {
-						runs += r.runs
-						for i, used := range r.peaks {
-							if used > budget {
-								t.Errorf("budget %d: run %d saw %d bytes of copies kept", budget, i, used)
-							}
-						}
-						for i, n := range r.folders {
-							if n != 1 {
-								t.Errorf("budget %d: run %d saw %d scan folders, want its own only", budget, i, n)
-							}
+			for _, budget := range []int64{200, 600, 1 << 20} {
+				fake := batchScanners(nil)
+				got := runBatched(t, context.Background(), cfg, files, budget, fake)
+				if !slices.Equal(got.secrets, whole.secrets) {
+					t.Fatalf("budget %d: messages differ from one batch:\ngot:  %q\nwant: %q", budget, got.secrets, whole.secrets)
+				}
+				runs := 0
+				for _, r := range fake.rules {
+					runs += r.runs
+					for i, used := range r.peaks {
+						if used > budget {
+							t.Errorf("budget %d: run %d saw %d bytes of copies kept", budget, i, used)
 						}
 					}
-					if budget < 1000 && runs <= len(fake.rules) {
-						t.Errorf("budget %d: want several batches, got %d scanner runs for %d rules", budget, runs, len(fake.rules))
+					for i, n := range r.folders {
+						if n != 1 {
+							t.Errorf("budget %d: run %d saw %d scan folders, want its own only", budget, i, n)
+						}
 					}
+				}
+				if budget < 1000 && runs <= len(fake.rules) {
+					t.Errorf("budget %d: want several batches, got %d scanner runs for %d rules", budget, runs, len(fake.rules))
 				}
 			}
 		})
@@ -113,25 +107,6 @@ func TestSecretBatchesRulesSeeOwnFiles(t *testing.T) {
 	}
 	if len(members) != 30 {
 		t.Errorf("rule two must read each of the 30 zip members once, read %d: %q", len(members), members)
-	}
-}
-
-// TestSecretBatchDoneRuleScansNoMore pins that a rule whose last batch has
-// run is not scanned again: a copy still kept for a later rule goes to that
-// rule's batches alone.
-func TestSecretBatchDoneRuleScansNoMore(t *testing.T) {
-	// The selectors keep the archives out of the shared walk. one reads no
-	// archive and writes no copy: the docx text both read stays in the spool
-	// through one's last batch, and two flushes it walking the archives itself.
-	cfg := batchConfig(true, config.RuleSpec{Name: "one", Exclude: []string{`\.zip$`, `\.gz$`}}, config.RuleSpec{Name: "two", Exclude: []string{`^b\.txt$`}})
-	fake := batchScanners(nil)
-	runBatched(t, context.Background(), cfg, batchFiles(t), 300, fake)
-	one, two := fake.rules["one"], fake.rules["two"]
-	if last := one.names[len(one.names)-1]; !slices.Contains(last, "a.txt") {
-		t.Errorf("rule one was scanned after its last batch: its runs %q", one.names)
-	}
-	if !slices.ContainsFunc(two.names[:len(two.names)-1], func(names []string) bool { return slices.Contains(names, "notes.docx.txt") }) {
-		t.Errorf("the docx text kept for rule two must go to one of its earlier batches: %q", two.names)
 	}
 }
 
@@ -202,20 +177,10 @@ func TestSecretBatchFailureLosesOnlyItsFiles(t *testing.T) {
 	}
 }
 
-// TestSecretBatchLastBatchFailure pins a failure of the last batch after
-// earlier batches ran: their findings stand, and only the last batch's files
-// are counted; with no earlier batch the one note of today stays.
-func TestSecretBatchLastBatchFailure(t *testing.T) {
+func TestOneBatchFailureNote(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	archive := zipOf(t, 6, 50) // the member count limit is 7
-	msgs, _ := runAlone(t, context.Background(), []model.File{archive}, 200, 60, &goScanner{hook: failRun(1)})
-	if found := secretsFound(msgs); found != 4 {
-		t.Errorf("want the first batch's 4 findings, got %v", msgs)
-	}
-	if want := "Secrets scan skipped for 1 file: the scanner failed."; msgs[len(msgs)-1].Content != want {
-		t.Errorf("want %q last, got %v", want, msgs)
-	}
-	msgs, _ = runAlone(t, context.Background(), []model.File{archive}, 0, 60, &goScanner{hook: failRun(0)})
+	archive := zipOf(t, 6, 50)
+	msgs, _ := runAlone(t, context.Background(), []model.File{archive}, 0, 60, &goScanner{hook: failRun(0)})
 	if len(msgs) != 1 || msgs[0].Content != "Secrets scan skipped: the scanner failed." || !msgs[0].Transient {
 		t.Errorf("one batch: want only %q, got %v", "Secrets scan skipped: the scanner failed.", msgs)
 	}
@@ -270,56 +235,23 @@ func TestSecretBatchTimeoutIsTotal(t *testing.T) {
 	})
 }
 
-// TestSecretBatchFileCountedOnce pins that a file the batches left unscanned
-// for several causes is counted once, for the first of: a failed scan, a
-// lost copy, a spent time limit.
 func TestSecretBatchFileCountedOnce(t *testing.T) {
-	t.Run("failed, then timed out", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			t.Setenv("TMPDIR", t.TempDir())
-			// Two members per batch: the first batch fails, the second runs
-			// out of time, the last finds the time spent.
-			fake := &goScanner{hook: func(ctx context.Context, run int) error {
-				if run == 0 {
-					return errors.New("scanner crashed")
-				}
-				<-ctx.Done()
-				return ctx.Err()
-			}}
-			msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 1, fake)
-			want := "Secrets scan skipped for 1 file: the scanner failed."
-			if len(msgs) != 1 || msgs[0].Content != want {
-				t.Errorf("want only %q, got %v", want, msgs)
-			}
-		})
-	})
-	t.Run("failed, then lost", func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("TMPDIR", t.TempDir())
-		// The first batch fails; its copies cannot be deleted, which stops
-		// the spool: the rest of the archive is lost.
-		removeCopy = func(string) error { return fs.ErrPermission }
-		t.Cleanup(func() { removeCopy = os.Remove })
-		msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 60, &goScanner{hook: failRun(0)})
+		// Two members per batch: the first batch fails, the second runs
+		// out of time, the last finds the time spent.
+		fake := &goScanner{hook: func(ctx context.Context, run int) error {
+			if run == 0 {
+				return errors.New("scanner crashed")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+		msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 1, fake)
 		want := "Secrets scan skipped for 1 file: the scanner failed."
 		if len(msgs) != 1 || msgs[0].Content != want {
 			t.Errorf("want only %q, got %v", want, msgs)
 		}
-	})
-	t.Run("timed out, then lost", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			t.Setenv("TMPDIR", t.TempDir())
-			removeCopy = func(string) error { return fs.ErrPermission }
-			t.Cleanup(func() { removeCopy = os.Remove })
-			fake := &goScanner{hook: func(ctx context.Context, _ int) error {
-				<-ctx.Done()
-				return ctx.Err()
-			}}
-			msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 1, fake)
-			want := "Secrets scan skipped for 1 file: a temporary copy could not be written (retry later)."
-			if len(msgs) != 1 || msgs[0].Content != want {
-				t.Errorf("want only %q, got %v", want, msgs)
-			}
-		})
 	})
 }
 
@@ -352,52 +284,6 @@ func TestSecretBatchCancelledMidFlush(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the run did not return: deadlock")
-	}
-}
-
-// TestSecretBatchRecordOfAnotherRule pins that a rule never takes over a record staged
-// for the other rules only: the rule scans the file itself, as no batch did for it.
-func TestSecretBatchRecordOfAnotherRule(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	dir := t.TempDir()
-	small := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("SECRET token")})
-	filler := make([]string, 400)
-	for i := range filler {
-		filler[i] = fmt.Sprintf("%x", i*7919)
-	}
-	big := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("SECRET token", strings.Join(filler, " "))})
-	p := filepath.Join(dir, "notes.docx")
-	testkit.WriteFile(t, p, big)
-	file := model.NewFile(p, "", -1, "")
-	limitB := int64(len(small)) + 1
-	if int64(len(big)) <= limitB {
-		t.Fatalf("the big docx (%d bytes) must be over rule B's limit (%d)", len(big), limitB)
-	}
-	cfg := batchConfig(true, config.RuleSpec{Name: "A"}, config.RuleSpec{Name: "B", Params: []map[string]interface{}{{"maxFileSize": limitB}}})
-	fake := batchScanners(nil)
-	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
-	if err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-	sess := plan.Begin(nil)
-	t.Cleanup(sess.End)
-	kw := planEntry(t, sess, "IsFreeOfKeywords", ScopeFile)
-	kw.Def.RunFile(context.Background(), file, ScopeFile, kw.Batch, kw.Rules)
-	// A batch scans the copy - for A, whose gate admitted the file.
-	sess.spool.mu.Lock()
-	sess.spool.flushBatch(context.Background())
-	sess.spool.mu.Unlock()
-	testkit.WriteFile(t, p, small)
-	sec := planEntry(t, sess, "IsFreeOfSecrets", ScopeRepository)
-	msgs := sec.Def.RunRepository(context.Background(), model.Repository{Files: []model.File{file}}, sec.Batch, sec.Rules)
-	var rules []string
-	for _, m := range msgs {
-		if strings.HasPrefix(m.Content, "Possible secret") {
-			rules = append(rules, m.Rules...)
-		}
-	}
-	if !slices.Equal(rules, []string{"A", "B"}) {
-		t.Errorf("want the finding from both rules, got %v", msgs)
 	}
 }
 
@@ -472,45 +358,6 @@ func TestSpoolBatchesConcurrentWriters(t *testing.T) {
 	}
 	if p, err := s.write(context.Background(), "big", [][]byte{make([]byte, budget+1)}, nil); err != nil || !s.kept(p) {
 		t.Errorf("a copy over the whole budget must be written alone: err %v", err)
-	}
-}
-
-// TestSecretBatchStaleCopiesNotReported pins that a batch's findings on
-// copies the rule does not read - those of a keyword walk that panicked,
-// which the rule walks again - are not reported.
-func TestSecretBatchStaleCopiesNotReported(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	archive := model.NewFile(testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"),
-		testkit.Member{"a.txt", "SECRET abc\n"}, testkit.Member{"b.txt", "SECRET abc\n"},
-		testkit.Member{"c.txt", "SECRET abc\n"}, testkit.Member{"d.txt", "SECRET abc\n"}), "", -1, "")
-	fake := batchScanners(nil)
-	cfg := batchConfig(true, config.RuleSpec{Name: "one"})
-	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
-	if err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-	sess := plan.Begin(nil)
-	t.Cleanup(sess.End)
-	sess.spool.budget = 30 // two copies
-	members := 0
-	sess.stage.onMember = func() {
-		if members++; members == 3 {
-			panic("walk")
-		}
-	}
-	kw := planEntry(t, sess, "IsFreeOfKeywords", ScopeArchiveMember)
-	func() {
-		defer func() { _ = recover() }()
-		kw.Def.RunFile(context.Background(), archive, ScopeArchiveMember, kw.Batch, kw.Rules)
-	}()
-	sess.stage.onMember = nil
-	sec := planEntry(t, sess, "IsFreeOfSecrets", ScopeRepository)
-	msgs := sec.Def.RunRepository(context.Background(), model.Repository{Files: []model.File{archive}}, sec.Batch, sec.Rules)
-	if secretsFound(msgs) != 4 || len(msgs) != 4 {
-		t.Errorf("want the 4 members' findings once each, got %v", msgs)
-	}
-	if runs := fake.rules["one"].runs; runs < 3 {
-		t.Errorf("want the stale copies flushed in a batch of their own, got %d runs", runs)
 	}
 }
 

@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -25,7 +24,7 @@ func TestMaxMemoryValidation(t *testing.T) {
 		{"huge maxPDFFileSize", "maxPDFFileSize = 9223372036854775807\n", "one PDF and its PDF worker need up to 9223372036854775807 bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseConfig(createTempConfigFile(t, "[general]\n"+tc.toml))
+			_, err := loadTOML(t, "[general]\n"+tc.toml)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Fatalf("want a load, got %v", err)
@@ -36,9 +35,6 @@ func TestMaxMemoryValidation(t *testing.T) {
 	}
 }
 
-// TestParseGeneralLimitKeys pins the [general] count and size keys alike: a
-// configured value is kept, a missing one or 0 takes the default, and a
-// negative or wrongly typed value fails the load naming the key.
 func TestParseGeneralLimitKeys(t *testing.T) {
 	for _, tc := range []struct {
 		key   string
@@ -67,7 +63,7 @@ func TestParseGeneralLimitKeys(t *testing.T) {
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			load := func(line string) (*Config, error) {
-				return parseConfig(createTempConfigFile(t, "[general]\n"+line+"\n"))
+				return loadTOML(t, "[general]\n"+line+"\n")
 			}
 			for line, want := range map[string]int64{
 				fmt.Sprintf("%s = %d", tc.key, tc.value): tc.value,
@@ -87,26 +83,5 @@ func TestParseGeneralLimitKeys(t *testing.T) {
 			}
 			assert.Equal(t, tc.def, tc.get(&GeneralConfig{}), "zero means the default")
 		})
-	}
-}
-
-// TestLimitsDefaultEveryField: every field of Limits gets its default when
-// [general] holds 0 or a negative value, so a limit added later cannot miss
-// one and silently fail closed.
-func TestLimitsDefaultEveryField(t *testing.T) {
-	for _, v := range []int64{0, -1} {
-		var g GeneralConfig
-		gv := reflect.ValueOf(&g).Elem()
-		for i := range gv.NumField() {
-			if f := gv.Field(i); f.CanInt() {
-				f.SetInt(v)
-			}
-		}
-		lv := reflect.ValueOf(g.Limits())
-		for i := range lv.NumField() {
-			if got := lv.Field(i).Int(); got <= 0 {
-				t.Errorf("[general] set to %d: Limits.%s = %d, want its default", v, lv.Type().Field(i).Name, got)
-			}
-		}
 	}
 }

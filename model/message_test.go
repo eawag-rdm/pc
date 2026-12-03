@@ -18,10 +18,18 @@ func TestNoteKindAndType(t *testing.T) {
 	if got := NewFinding(nil, "x").Type(); got != "" {
 		t.Errorf("a finding's Type() = %q", got)
 	}
+	types := map[Subtype]string{
+		ContentScan: "SkippedContentScan", SecretsScan: "SkippedSecretsScan", NameChecks: "SkippedNameChecks",
+		ContentAndNameChecks: "SkippedContentAndNameChecks", TOCCheck: "SkippedTOCCheck", AllChecks: "SkippedAllChecks",
+		SomeChecks: "SkippedSomeChecks", CheckRun: "SkippedCheck", FolderContents: "SkippedFolderContents", Resource: "SkippedResource",
+	}
+	for st := ContentScan; int(st) < len(subtypeNames); st++ {
+		if got := (Message{Kind: Skip, Subtype: st}).Type(); got != types[st] {
+			t.Errorf("subtype %d: Type() = %q, want %q", st, got, types[st])
+		}
+	}
 }
 
-// TestCauseNotesSubject: a member cause is about the member, named as a
-// finding names it; a nameless member stays on the archive.
 func TestCauseNotesSubject(t *testing.T) {
 	archive := File{Path: "/p/a.zip", Name: "a.zip", DisplayName: "Data"}
 	notes := CauseNotes(ContentScan, archive, []Cause{

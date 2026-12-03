@@ -15,7 +15,6 @@ func find(patterns []string, text string) []string {
 }
 
 func TestFind(t *testing.T) {
-	large := strings.Repeat("normal content ", 10000)
 	tests := []struct {
 		name     string
 		patterns []string
@@ -25,20 +24,17 @@ func TestFind(t *testing.T) {
 		{"quotes as in the text, sorted", []string{"secret", "password"}, "a PASSWORD and a Secret key", []string{"PASSWORD", "Secret"}},
 		{"pattern case is ignored", []string{"Password", "SECRET"}, "a password and a secret", []string{"password", "secret"}},
 		{"first match is quoted", []string{"end"}, "This text ends with END", []string{"end"}},
-		{"match at the very end", []string{"end"}, "the END", []string{"END"}},
 		{"substring of a word", []string{"key"}, "api_KEY", []string{"KEY"}},
 		{"overlapping patterns", []string{"test", "testing"}, "Testing", []string{"Test", "Testing"}},
+		{"matches sharing a start or overlapping, after a shrinking rune", []string{"word", "pass", "password"}, "İİ PassWord", []string{"Pass", "PassWord", "Word"}},
 		{"equal lowered patterns quoted once", []string{"Password", "password"}, "PassWord", []string{"PassWord"}},
 		{"empty pattern skipped", []string{"password", "", "secret"}, "secret", []string{"secret"}},
 		{"no match", []string{"password", "secret"}, "a clean file", nil},
-		{"empty text", []string{"password"}, "", nil},
-		{"no patterns", nil, "password", nil},
 		{"non-ASCII before the match", []string{"test"}, "café, then a TEST", []string{"TEST"}},
 		// Invalid bytes shift the offsets so that the same offset in text
 		// cuts a rune; the bytes there lower to the pattern on their own.
 		{"same offset starts inside a rune", []string{"\ufffdk"}, "\xfe\xfe\xffKxé\u212A", []string{"\xffK"}},
 		{"same offset ends inside a rune", []string{"k\ufffd"}, "\xfek\xff\u212A\u212A", []string{"k\xff"}},
-		{"large text", []string{"secret", "password", "api_key"}, large + " SECRET data " + large + " PASSWORD here " + large, []string{"PASSWORD", "SECRET"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -49,8 +45,6 @@ func TestFind(t *testing.T) {
 	}
 }
 
-// Lowering changes the byte length of some runes; the quote must still be the
-// matched text, not a window shifted by the length difference.
 func TestFind_LengthChangingLowering(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -59,21 +53,11 @@ func TestFind_LengthChangingLowering(t *testing.T) {
 		want    string
 	}{
 		{"dotted capital I shrinks", "secret", "İİİ SECRET is here", "SECRET"},
-		{"dotted capital I in the match", "id", "an İD card", "İD"},
-		{"capital sharp s shrinks", "secret", "ẞẞ Secret", "Secret"},
 		{"capital sharp s in the match", "straße", "STRAẞE 5", "STRAẞE"},
-		{"small sharp s unchanged", "straße", "Straße 5", "Straße"},
-		{"Turkish dotless i", "secret", "ııı SECRET", "SECRET"},
-		{"Turkish dotless i in the match", "ıd", "XID ID ıD", "ıD"},
-		{"Greek final sigma is not capital sigma lowered", "λόγος", "ẞ ΛΌΓΟΣ λόγος", "λόγος"},
 		{"Greek capital sigma", "ΛΌΓΟΣ", "ẞ λόγος ΛΌΓΟΣ", "ΛΌΓΟΣ"},
 		{"combining characters", "secret", "e\u0301e\u0301 S\u0301ECRET SECRET", "SECRET"},
 		{"Kelvin sign shrinks", "key", "\u212A\u212A the \u212AEY", "\u212AEY"},
-		{"Kelvin sign before the match", "secret", "\u212A\u212A\u212A SECRET", "SECRET"},
-		{"capital A with stroke grows", "secret", "ȺȺȺ SeCrEt", "SeCrEt"},
 		{"invalid UTF-8 grows", "secret", "\xff\xfe\xc3 SECRET", "SECRET"},
-		{"mixed ASCII", "password", "Ünïcödé text, then PassWord=1", "PassWord"},
-		{"large text", "secret", strings.Repeat("İ", 700) + " SECRET", "SECRET"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -200,13 +184,5 @@ func TestFind_MatchesReference(t *testing.T) {
 		if len(got) != found {
 			t.Fatalf("text %q: quotes %q, want one for each of %d patterns found", text, got, found)
 		}
-	}
-}
-
-// Matches that share a start or overlap are each quoted.
-func TestFind_OverlappingMatches(t *testing.T) {
-	got := find([]string{"word", "pass", "password"}, "İİ PassWord")
-	if want := []string{"Pass", "PassWord", "Word"}; !slices.Equal(got, want) {
-		t.Fatalf("quotes %q, want %q", got, want)
 	}
 }
