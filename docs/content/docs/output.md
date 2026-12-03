@@ -181,7 +181,7 @@ The blocks, from top to bottom:
 
 `pc` without `-plain`, `-json` or `-no-tui` opens an interactive view. While the scan runs, the line under the panes shows a spinner, a progress bar, the tests done of the total, the step and the time so far. The result appears when the scan is done.
 
-[![Recording of the pc terminal view on the demo package: a scan runs; the Files list shows each file with its number of findings; the cursor moves onto an archive and its members unfold; then the details, the checks and rules views and the summary.](../../img/tui.gif)](../../img/tui.gif)
+[![Recording of the pc terminal view on the demo package: a scan runs; the Files list shows each file with its number of findings; the cursor moves onto an archive and Space unfolds its members; then the details, the checks and rules views and the summary.](../../img/tui.gif)](../../img/tui.gif)
 
 The recording above is the demo package; the screen below is the same result as text, with `raw.zip` unfolded.
 
