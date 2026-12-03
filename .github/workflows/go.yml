@@ -1,20 +1,26 @@
+# Tests and cross-builds every push and pull request on main.
+# A tag vX.Y.Z also publishes a GitHub release; a push to main also publishes docs/ with GitHub Pages.
+# Keep the jobs in step with .gitlab-ci.yml (same images, tool versions, build targets and file names).
 name: Go Build and Test
 
 on:
   push:
     branches:
       - main
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   pull_request:
     branches:
       - main
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+jobs:
+  test:
+    runs-on: ubuntu-latest
     container:
       image: golang:1.26.11
-
     env:
       # The HTML-script tests need node, the real-scanner tests betterleaks; with this set they fail instead of skipping.
       PC_REQUIRE_TOOLS: "1"
@@ -23,32 +29,133 @@ jobs:
       # keep in step with the Dockerfile ARG
       BETTERLEAKS_VERSION: "1.10.1"
       BETTERLEAKS_SHA256: c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
-
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v2
+      - name: Checkout code
+        uses: actions/checkout@v7
 
-    - name: Install dependencies
-      run: go mod tidy
+      - name: Install node and betterleaks
+        run: |
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends "nodejs=${NODEJS_VERSION}"
+          curl -fsSL -o /tmp/betterleaks.tar.gz "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${BETTERLEAKS_SHA256}  /tmp/betterleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/betterleaks.tar.gz -C /usr/local/bin betterleaks
 
-    - name: Install node and betterleaks
-      run: |
-        apt-get update -qq && apt-get install -y -qq --no-install-recommends "nodejs=${NODEJS_VERSION}"
-        curl -fsSL -o /tmp/betterleaks.tar.gz "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
-        echo "${BETTERLEAKS_SHA256}  /tmp/betterleaks.tar.gz" | sha256sum -c -
-        tar -xzf /tmp/betterleaks.tar.gz -C /usr/local/bin betterleaks
+      # Root ignores file permissions, so vet and the tests run as an ordinary user that owns the checkout.
+      - name: Create the test user
+        run: useradd --create-home tester && chown -R tester "$GITHUB_WORKSPACE"
 
-    - name: Run tests
-      run: go test ./...
+      - name: Vet
+        run: runuser -u tester -- go vet ./...
 
-    - name: Run race detector (server, sources, tui)
-      run: go test -race ./server/... ./sources/... ./output/tui/...
+      - name: Run tests
+        run: runuser -u tester -- go test ./...
 
-    - name: Build
-      run: go build -ldflags="-s -w -X github.com/eawag-rdm/pc/config.version=$(echo "$GITHUB_SHA" | cut -c1-7)" -buildvcs=false -o pc
+      - name: Run race detector (server, sources, tui)
+        run: runuser -u tester -- go test -race ./server/... ./sources/... ./output/tui/...
 
-    - name: Upload build artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: pc
-        path: ./pc
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: golang:1.26.11
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # The version is the tag on a release, the short commit otherwise.
+      - name: Cross-build pc and pc-server
+        run: |
+          version="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then version=$(echo "$GITHUB_SHA" | cut -c1-7); fi
+          ldflags="-s -w -X github.com/eawag-rdm/pc/config.version=${version}"
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            export GOOS="${target%/*}" GOARCH="${target#*/}"
+            ext=""
+            if [ "$GOOS" = windows ]; then ext=".exe"; fi
+            suffix="${version}_${GOOS}_${GOARCH}${ext}"
+            echo "building $GOOS/$GOARCH"
+            go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "dist/pc_${suffix}" .
+            go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "dist/pc-server_${suffix}" ./cmd/pc-server
+          done
+          cd dist && sha256sum pc* > SHA256SUMS && cat SHA256SUMS
+
+      - name: Upload the binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          retention-days: 28
+
+  # Creates the release with the binaries; fails if a release for this tag already exists.
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download the binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      # Release notes: the annotated tag's message, or a default for a lightweight tag.
+      # The checkout keeps only the tagged commit, so the tag itself is fetched again.
+      - name: Create the release
+        run: |
+          git fetch --quiet --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          if [ "$(git cat-file -t "refs/tags/${TAG}")" = tag ]; then
+            git tag --list --format='%(contents)' "$TAG" > release-notes.md
+          else
+            printf 'pc %s: CLI (pc) and server (pc-server) binaries. Verify downloads with SHA256SUMS.\n' "$TAG" > release-notes.md
+          fi
+          gh release create "$TAG" dist/* --verify-tag --title "pc $TAG" --notes-file release-notes.md
+
+  # Docs site: the demo files under docs/static/demo/ are committed, so this job needs
+  # neither Go nor betterleaks (regenerate them with docs/scripts/make-demo-report.sh).
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Read the Pages address
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Build the docs with Hugo
+        env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          docker run --rm --volume "$PWD:/src" --workdir /src --entrypoint hugo hugomods/hugo:exts-0.131.0 \
+            --source docs --destination /src/public --minify --baseURL "$BASE_URL"
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: public
+
+      - name: Publish the site
+        id: deploy
+        uses: actions/deploy-pages@v5
