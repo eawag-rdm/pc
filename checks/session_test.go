@@ -1,4 +1,4 @@
-package checks_test
+package checks
 
 import (
 	"context"
@@ -11,21 +11,49 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// The lifetime tests run whole analyses through checks.Run with the
+// The lifetime tests run whole analyses through Run with the
 // in-process fake scanner and $TMPDIR in the test's own directory, and assert
 // that no pc-secrets-* directory is left behind, whatever ended the run.
+
+// hookRegistry is the real registry with the secrets scanner replaced by the
+// in-process fake. onScan, when non-nil, runs at the start of every scanner run
+// with the folder handed to it.
+func hookRegistry(onScan func(ctx context.Context, dir string)) Registry {
+	fake := &hookScanner{goScanner: goScanner{report: echoFinding}, onScan: onScan}
+	registry := NewRegistry()
+	i, ok := registry.index["IsFreeOfSecrets"]
+	if !ok {
+		panic("hookRegistry: no IsFreeOfSecrets in the registry")
+	}
+	registry.defs[i].Bind = func(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
+		return bindSecretsWith(spec, general, func(string, int, bool) (secretScanner, error) { return fake, nil })
+	}
+	return registry
+}
+
+// hookScanner is the goScanner with a hook at the start of each run.
+type hookScanner struct {
+	goScanner
+	onScan func(ctx context.Context, dir string)
+}
+
+func (s *hookScanner) Scan(ctx context.Context, dir string) ([]secretFinding, error) {
+	if s.onScan != nil {
+		s.onScan(ctx, dir)
+	}
+	return s.goScanner.Scan(ctx, dir)
+}
 
 // lifetimeRun is one analysis set up for a lifetime test.
 type lifetimeRun struct {
 	tmp   string // $TMPDIR for the run
 	cfg   config.Config
-	plan  *checks.Plan
+	plan  *Plan
 	files []model.File
 }
 
@@ -52,7 +80,7 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 			Params: []map[string]interface{}{{"maxFileSize": int64(1<<20 + i)}},
 		})
 	}
-	for _, name := range checks.AnchoredChecks() {
+	for _, name := range AnchoredChecks() {
 		rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: true})
 	}
 	cfg := config.Config{
@@ -62,7 +90,7 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 		},
 		Rules: rules,
 	}
-	plan, err := checks.Compile(&cfg, checks.SecretsRegistryForTest(onScan))
+	plan, err := Compile(&cfg, hookRegistry(onScan))
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
@@ -73,8 +101,8 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 	return lifetimeRun{tmp: tmp, cfg: cfg, plan: plan, files: files}
 }
 
-func (r lifetimeRun) run(ctx context.Context, progress checks.ProgressFunc) []model.Message {
-	return checks.Run(ctx, &model.Logger{}, r.plan, r.files, nil, progress).Messages
+func (r lifetimeRun) run(ctx context.Context, progress ProgressFunc) []model.Message {
+	return Run(ctx, &model.Logger{}, r.plan, r.files, nil, progress).Messages
 }
 
 // spoolDirs returns the pc-secrets-* directories under tmp.
@@ -186,7 +214,7 @@ func TestSessionSecretsOffCreatesNothing(t *testing.T) {
 	assertNoSpool(t, r.tmp)
 }
 
-// The shared-extraction tests run whole analyses through checks.Run with the
+// The shared-extraction tests run whole analyses through Run with the
 // in-process fake scanner, and compare the keyword and secrets checks with and
 // without sharing the extraction.
 
@@ -286,18 +314,18 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	t.Helper()
 	t.Setenv("TMPDIR", t.TempDir())
 	cfg := sharedConfig(o)
-	plan, err := checks.Compile(&cfg, checks.SecretsRegistryForTest(nil))
+	plan, err := Compile(&cfg, hookRegistry(nil))
 	if err != nil {
 		t.Fatalf("compile %v: %v", o, err)
 	}
 	var res sharedResult
-	var sess *checks.Session
-	checks.OnBeginForTest(plan, func(s *checks.Session) { sess = s })
-	messages := checks.Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+	var sess *Session
+	plan.onBegin = func(s *Session) { sess = s }
+	messages := Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
 	if sess == nil {
 		t.Fatal("the run began no session")
 	}
-	res.extractions, res.walks = sess.CountsForTest()
+	res.extractions, res.walks = sess.extractions.Load(), sess.walks.Load()
 	for _, m := range messages {
 		switch m.Check {
 		case "IsFreeOfKeywords":
@@ -438,14 +466,14 @@ func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 		{Name: "secrets-a", Check: "IsFreeOfSecrets", Enabled: true, Subject: "name", Include: []string{"^a"}, Params: []map[string]interface{}{{"maxFileSize": int64(1 << 20)}}},
 		{Name: "secrets-b", Check: "IsFreeOfSecrets", Enabled: true, Subject: "name", Include: []string{"^b"}, Params: []map[string]interface{}{{"maxFileSize": int64(1<<20 + 1)}}},
 	}}
-	for _, name := range checks.AnchoredChecks() {
+	for _, name := range AnchoredChecks() {
 		cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: name, Check: name})
 	}
 	// The files each run's folder holds, by name: a symlink's target's, a
 	// copy's without its number.
 	var mu sync.Mutex
 	var runs [][]string
-	plan, err := checks.Compile(&cfg, checks.SecretsRegistryForTest(func(_ context.Context, folder string) {
+	plan, err := Compile(&cfg, hookRegistry(func(_ context.Context, folder string) {
 		var names []string
 		err := filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
@@ -472,7 +500,7 @@ func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages := checks.Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+	messages := Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
 
 	slices.SortFunc(runs, slices.Compare)
 	wantRuns := [][]string{{"a-member.txt", "a.docx.txt", "a.txt"}, {"b-member.txt", "b.docx.txt", "b.txt"}}
@@ -502,5 +530,49 @@ func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Errorf("secrets messages of other rules: %v", got)
+	}
+}
+
+func names(files []model.File) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = f.Name
+	}
+	return out
+}
+
+func TestAddPDF(t *testing.T) {
+	var sess Session
+	for _, file := range []model.File{
+		{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"},
+		{Name: "document.txt", Suffix: ".txt"},
+		{Name: "document.PDF", Suffix: ".PDF"},
+		{Name: "scan.Pdf", Suffix: ".Pdf"},
+		{Name: "docs/report.PDF"},                    // a member name, no Suffix set
+		{Name: "", Suffix: ".pdf"},                   // the suffix alone decides
+		{Name: "file.pdf.backup", Suffix: ".backup"}, // ".pdf" not at the end
+	} {
+		sess.addPDF(file)
+	}
+
+	got := sess.pdfFiles()
+	if want := []string{"document.pdf", "document.PDF", "scan.Pdf", "docs/report.PDF", ""}; !slices.Equal(names(got), want) {
+		t.Errorf("tracked %q, want %q", names(got), want)
+	}
+	if want := (model.File{Name: "document.pdf", Path: "/path/document.pdf", Suffix: ".pdf"}); len(got) == 0 || got[0] != want {
+		t.Errorf("the file must be kept as added, got %+v", got)
+	}
+}
+
+// TestAddPDF_Concurrent: archive workers add members at once; the list loses none.
+func TestAddPDF_Concurrent(t *testing.T) {
+	var sess Session
+	var wg sync.WaitGroup
+	for i := range 100 {
+		wg.Go(func() { sess.addPDF(model.File{Name: fmt.Sprintf("doc%d.pdf", i)}) })
+	}
+	wg.Wait()
+	if got := len(sess.pdfFiles()); got != 100 {
+		t.Errorf("got %d PDFs, want 100", got)
 	}
 }

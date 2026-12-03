@@ -61,7 +61,7 @@ type Plan struct {
 	junkFiles, junkMembers *junkTest
 
 	// onBegin, when set, is handed every Session Begin starts: a test seam
-	// (export_test.go), set before the plan's first run.
+	// for tests, set before the plan's first run.
 	onBegin func(*Session)
 }
 

@@ -28,7 +28,7 @@ type Session struct {
 	pdfs  []model.File // the files named like PDFs, in the order added; under pdfMu
 
 	// extractions and walks count the top-level containers the checks extracted
-	// and the archives they walked under a secrets scan (export_test.go reads them).
+	// and the archives they walked under a secrets scan (tests read them).
 	extractions, walks atomic.Int64
 }
 
