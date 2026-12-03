@@ -10,6 +10,7 @@ type MemberList struct {
 	finished  bool
 	truncated bool
 	refused   bool
+	failed    bool
 }
 
 // NewMemberList returns a collector that keeps at most max member
@@ -50,6 +51,16 @@ func (c *MemberList) Note(f File) {
 // error) simply never calls it, so what it collected stays partial.
 func (c *MemberList) Finish() {
 	c.finished = true
+}
+
+// Fail marks a walk that stopped on a read failure, not at a limit.
+func (c *MemberList) Fail() {
+	c.failed = true
+}
+
+// Failed reports whether the walk stopped on a read failure.
+func (c *MemberList) Failed() bool {
+	return c.failed
 }
 
 // Truncated reports whether the walk saw more than max member headers; the

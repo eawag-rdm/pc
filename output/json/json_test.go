@@ -21,7 +21,7 @@ var jsonNotes = []testkit.Note{
 
 func TestJSONGolden(t *testing.T) {
 	f := testkit.Build()
-	out, err := jsonformatter.Render(report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Now()))
+	out, err := jsonformatter.Render(report.Build(f.Messages, f.Files, f.PDFs, f.Rules, time.Now()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestJSONGolden(t *testing.T) {
 
 func TestJSONEmptyRun(t *testing.T) {
 	cet := time.Date(2026, 11, 27, 11, 0, 0, 0, time.FixedZone("CET", 3600))
-	r := report.Build(nil, nil, nil, nil, nil, cet)
+	r := report.Build(nil, nil, nil, nil, cet)
 	out, err := jsonformatter.RenderCompact(r)
 	if err != nil {
 		t.Fatal(err)
@@ -51,10 +51,10 @@ func TestJSONEmptyRun(t *testing.T) {
 		t.Errorf("Render and RenderCompact differ:\n%s\n%s", compacted.String(), out)
 	}
 	const want = `{"timestamp":"2026-11-27T10:00:00Z","summary":{"files":0,"files_with_findings":0,"file_findings":0,` +
-		`"repository_findings":0,"metadata_findings":0,"files_skipped":0,"files_incomplete":0,"by_priority":[` +
+		`"repository_findings":0,"metadata_findings":0,"files_with_warnings":0,"files_with_errors":0,"by_priority":[` +
 		`{"priority":"must","findings":0},{"priority":"should","findings":0},{"priority":"recommended","findings":0}]},` +
-		`"files":[],"repository":{"findings":[],"skipped":[],"incomplete":[]},"metadata":[],"checks":[],"rules":[],` +
-		`"pdf_files":[],"errors":[],"warnings":[]}`
+		`"files":[],"repository":{"findings":[],"warnings":[],"errors":[]},"metadata":[],"checks":[],"rules":[],` +
+		`"pdf_files":[]}`
 	if string(out) != want {
 		t.Errorf("got  %s\nwant %s", out, want)
 	}

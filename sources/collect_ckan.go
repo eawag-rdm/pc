@@ -76,7 +76,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, []model.Message, error
 		}
 
 		if urlType, _ := res.URLType.Str(); urlType != "upload" {
-			notes = append(notes, model.NewSkip(model.Repository{}, model.Resource, model.Cause{Reason: model.ReasonLinkResource, Name: resourceDisplayLabel(res)}))
+			notes = append(notes, model.NewNote(model.Repository{}, model.Resource, model.Cause{Reason: model.ReasonLinkResource, Name: resourceDisplayLabel(res)}))
 		} else {
 			// An "upload" resource must carry name, url and size.
 			name, okName := res.Name.Str()

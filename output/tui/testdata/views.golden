@@ -3,25 +3,24 @@
 == counts ==
 [black:red] Must fix 5 [-:-]  [black:yellow] Should fix 6 [-:-]  [black:aqua] Recommended to fix 4 [-:-]  [::d]2024-01-14T10:30:00Z[::-]
 Files [::b]12[::-]  Files with findings [::b]8[::-]  File findings [::b]12[::-]  Repository findings [::b]1[::-]
-Metadata findings [::b]2[::-]  Skipped files [::b]4[::-]  Scanned in part [::b]1[::-]  Warnings [::b]3[::-]  Errors [::b]2[::-]
+Metadata findings [::b]2[::-]  Files with warnings [::b]3[::-]  Files with errors [::b]3[::-]
 == tabs ==
-[::r]Files 15[::-]  [::-]Checks 4[::-]  [::-]Rules 5[::-]  [::-]Metadata 2[::-]  [::-]Skipped 4[::-]  [::-]Scanned in part 1[::-]  [::-]PDFs 2[::-]
-[::-]Warnings 3[::-]  [::-]Errors 2[::-]
+[::r]Files 15[::-]  [::-]Checks 4[::-]  [::-]Rules 5[::-]  [::-]Metadata 2[::-]  [::-]PDFs 2[::-]  [::-]Warnings 5[::-]  [::-]Errors 4[::-]
 == keys ==
 [yellow]Tab[-] pane  [yellow]Enter[-] details  [yellow]Space[-] unfold  [yellow]←→[-] view  [yellow]↑↓[-] move  [yellow]X[-] summary  [yellow]Q[-] quit
 == list Files ==
-▸ a/data.zip: 2
+▸ a/data.zip: 2 !!
 a/notes.txt: 2
 ▸ b/data.zip: 3
-b/notes.txt: 1
+b/notes.txt: 1 !!
 readme.txt: 1
-repository: 1
+repository: 1 !
 >>> KNOWN FLAW: two CKAN resources named results.csv are two entries with one label: nothing but the order tells them apart. Were both archives, and the second without a finding of its own, its members would be listed under the first: the report names a member's archive by its label.
+results.csv: 1 !
 results.csv: 1
-results.csv: 1
-tables/big.xlsx: skip
-Repository: 1
-== Files 0: ▾ a/data.zip: 2 ==
+tables/big.xlsx: error
+Repository: 1 !
+== Files 0: ▾ a/data.zip: 2 !! ==
 [yellow::b]a/data.zip[-::-]
 Name: data.zip
 Path: a/data.zip
@@ -32,16 +31,16 @@ Path: a/data.zip
    File name 'data.zip' is too generic
    [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
 
-[green]Skipped (1)[-]
+[green]Warnings (1)[-]
 
 [aqua]1.[-] Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed).
 
-[green]Members with findings or notes (3)[-]
+[green]Listed members (3)[-]
 
-[aqua]1.[-] docs/guide.pdf  [::d]scanned in part[::-]
+[aqua]1.[-] docs/guide.pdf  [yellow]1 warning[-]
 [aqua]2.[-] readme.txt  [yellow]1 finding[-]
-[aqua]3.[-] secret.txt  [::d]skipped[::-]
-== Files 1:   └ docs/guide.pdf: part ==
+[aqua]3.[-] secret.txt  [fuchsia]1 error[-]
+== Files 1:   └ docs/guide.pdf: warning ==
 [yellow::b]a/data.zip > docs/guide.pdf[-::-]
 Name: guide.pdf
 Path: docs/guide.pdf
@@ -49,7 +48,7 @@ Archive: a/data.zip
 
 [green]Findings (0)[-]
 
-[green]Scanned in part (1)[-]
+[green]Warnings (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
    Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned.
@@ -64,7 +63,7 @@ Archive: a/data.zip
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'password' in line 1
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
-== Files 3:   └ secret.txt: skip ==
+== Files 3:   └ secret.txt: error ==
 [yellow::b]a/data.zip > secret.txt[-::-]
 Name: secret.txt
 Path: secret.txt
@@ -72,10 +71,10 @@ Archive: a/data.zip
 
 [green]Findings (0)[-]
 
-[green]Skipped (1)[-]
+[green]Errors (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Content scan skipped: the member could not be read.
+   Content scan failed: the member could not be read.
 == Files 4: a/notes.txt: 2 ==
 [yellow::b]a/notes.txt[-::-]
 Name: notes.txt
@@ -101,7 +100,7 @@ Path: b/data.zip
    File name 'data.zip' is too generic
    [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
 
-[green]Members with findings or notes (2)[-]
+[green]Listed members (2)[-]
 
 [aqua]1.[-] config/.env  [red]1 finding[-]
 [aqua]2.[-] readme.txt  [red]1 finding[-]
@@ -127,7 +126,7 @@ Archive: b/data.zip
    Found keyword 'token' in line 2
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
    [::d]keywords-strict: These words must never appear in a published file.[::-]
-== Files 8: b/notes.txt: 1 ==
+== Files 8: b/notes.txt: 1 !! ==
 [yellow::b]b/notes.txt[-::-]
 Name: notes.txt
 Path: b/notes.txt
@@ -138,10 +137,10 @@ Path: b/notes.txt
    Found keyword 'secret' in line 7
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
 
-[green]Skipped (1)[-]
+[green]Errors (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Content scan skipped: the file could not be read.
+   Content scan failed: the file could not be read.
 == Files 9: readme.txt: 1 ==
 [yellow::b]readme.txt[-::-]
 Name: readme.txt
@@ -152,7 +151,7 @@ Path: readme.txt
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'todo' in line 5
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
-== Files 10: repository: 1 ==
+== Files 10: repository: 1 ! ==
 [yellow::b]repository[-::-]
 Name: repository
 Path: repository
@@ -163,11 +162,11 @@ Path: repository
    File name 'repository' has no extension
    [::d]names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.[::-]
 
-[green]Skipped (1)[-]
+[green]Warnings (1)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
    Content scan skipped: binary file.
-== Files 11: results.csv: 1 ==
+== Files 11: results.csv: 1 ! ==
 [yellow::b]results.csv[-::-]
 Name: results.csv
 Path: results.csv
@@ -177,6 +176,11 @@ Path: results.csv
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'confidential' in line 4
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
+
+[green]Warnings (1)[-]
+
+[aqua]1. IsFreeOfSecrets[-]
+   Secrets scan skipped: larger than maxFileSize (1000 bytes).
 == Files 12: results.csv: 1 ==
 [yellow::b]results.csv[-::-]
 Name: results.csv
@@ -187,21 +191,21 @@ Path: results.csv
 [aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]IsFreeOfKeywords[-]
    Found keyword 'internal' in line 9
    [::d]keywords: Sensitive words were found. Remove or anonymise them before you publish.[::-]
-== Files 13: tables/big.xlsx: skip ==
+== Files 13: tables/big.xlsx: error ==
 [yellow::b]tables/big.xlsx[-::-]
 Name: big.xlsx
 Path: tables/big.xlsx
 
 [green]Findings (0)[-]
 
-[green]Skipped (2)[-]
+[green]Errors (2)[-]
 
 [aqua]1. IsFreeOfKeywords[-]
-   Content scan skipped: the document could not be read as docx/xlsx.
+   Content scan failed: the document could not be read as docx/xlsx.
 
 [aqua]2. IsFreeOfSecrets[-]
-   Secrets scan skipped: the document could not be read as docx/xlsx.
-== Files 14: Repository: 1 ==
+   Secrets scan failed: the document could not be read as docx/xlsx.
+== Files 14: Repository: 1 ! ==
 [yellow::b]Repository[-::-]
 
 [green]Findings (1)[-]
@@ -210,10 +214,10 @@ Path: tables/big.xlsx
    No ReadMe file found in the package.
    [::d]readme: Every package needs a readme at the top level that explains its files.[::-]
 
-[green]Skipped (1)[-]
+[green]Warnings (1)[-]
 
 [aqua]1. IsFreeOfSecrets[-]
-   Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
+   Secrets scan skipped for 1 file: the scanner took longer than timeoutSeconds (90 s).
 == list Checks ==
 HasReadme: 1
 IsFreeOfKeywords: 7
@@ -321,54 +325,47 @@ Every package needs a readme at the top level that explains its files.
 
 [aqua]1.[-] [black:red] Must fix [-:-] [aqua]Equals[-]
    resource "results.csv", field "restricted_level": must be "public", got: private
-== tab Skipped ==
-[yellow::b]Skipped files (4)[-::-]
-
-[aqua]1.[-] a/data.zip
-   [::d]Reason: Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed).[::-]
-
-[aqua]2.[-] a/data.zip > secret.txt
-   [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Content scan skipped: the member could not be read.[::-]
-
-[aqua]3.[-] b/notes.txt
-   [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Content scan skipped: the file could not be read.[::-]
-
-[aqua]4.[-] repository
-   [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Content scan skipped: binary file.[::-]
-
-[aqua]5.[-] tables/big.xlsx
-   [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Content scan skipped: the document could not be read as docx/xlsx.[::-]
-
-[aqua]6.[-] tables/big.xlsx
-   [::d]Check: IsFreeOfSecrets[::-]
-   [::d]Reason: Secrets scan skipped: the document could not be read as docx/xlsx.[::-]
-
-[aqua]7.[-] Repository
-   [::d]Check: IsFreeOfSecrets[::-]
-   [::d]Reason: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).[::-]
-== tab Scanned in part ==
-[yellow::b]Files scanned in part (1)[-::-]
-
-[aqua]1.[-] a/data.zip > docs/guide.pdf
-   [::d]Check: IsFreeOfKeywords[::-]
-   [::d]Reason: Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned.[::-]
 == tab PDFs ==
-[yellow::b]PDF files (2)[-::-]
+[yellow::b]PDFs (2)[-::-]
 
 [aqua]1.[-] a/data.zip > docs/guide.pdf
 [aqua]2.[-] manual.pdf
 == tab Warnings ==
-[yellow::b]Warnings (3)[-::-]
+[yellow::b]Warnings (5)[-::-]
 
-[yellow]1.[-] [::d]2026-11-26T10:00:01Z[::-] a/notes.txt: a/notes.txt: invalid UTF-8, scanned as binary
-[yellow]2.[-] [::d]2026-11-26T10:00:02Z[::-] b/notes.txt: b/notes.txt: invalid UTF-8, scanned as binary
-[yellow]3.[-] [::d]2026-11-26T10:00:03Z[::-] CKAN answered slowly
+[aqua]1.[-] a/data.zip
+   [::d]Reason: Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed).[::-]
+
+[aqua]2.[-] a/data.zip > docs/guide.pdf
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned.[::-]
+
+[aqua]3.[-] repository
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Content scan skipped: binary file.[::-]
+
+[aqua]4.[-] results.csv
+   [::d]Check: IsFreeOfSecrets[::-]
+   [::d]Reason: Secrets scan skipped: larger than maxFileSize (1000 bytes).[::-]
+
+[aqua]5.[-] Repository
+   [::d]Check: IsFreeOfSecrets[::-]
+   [::d]Reason: Secrets scan skipped for 1 file: the scanner took longer than timeoutSeconds (90 s).[::-]
 == tab Errors ==
-[yellow::b]Errors (2)[-::-]
+[yellow::b]Errors (4)[-::-]
 
-[red]1.[-] [::d]2026-11-26T10:00:00Z[::-] results.csv: open /store/resources/abc/def/0123456789: permission denied
-[red]2.[-] [::d]2026-11-26T10:00:00Z[::-] Secrets scan could not start the scanner
+[aqua]1.[-] a/data.zip > secret.txt
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Content scan failed: the member could not be read.[::-]
+
+[aqua]2.[-] b/notes.txt
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Content scan failed: the file could not be read.[::-]
+
+[aqua]3.[-] tables/big.xlsx
+   [::d]Check: IsFreeOfKeywords[::-]
+   [::d]Reason: Content scan failed: the document could not be read as docx/xlsx.[::-]
+
+[aqua]4.[-] tables/big.xlsx
+   [::d]Check: IsFreeOfSecrets[::-]
+   [::d]Reason: Secrets scan failed: the document could not be read as docx/xlsx.[::-]

@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -132,12 +133,14 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 }
 
 // TestIsFreeOfSecretsSizeGate pins the two whole-file size caps and how they combine.
-// The lower of the two applies, and the acknowledgement names the one that dropped the file.
+// The lower of the two applies, and each oversized file gets a note naming it.
 func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	small := tempFile(t, []byte("small"))
 	big := tempFile(t, []byte(strings.Repeat("x", 2048)))
+	big2 := tempFile(t, []byte(strings.Repeat("x", 2048)))
 	defer os.Remove(small)
 	defer os.Remove(big)
+	defer os.Remove(big2)
 
 	tests := []struct {
 		name        string
@@ -145,9 +148,9 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 		maxFileSize int64 // 0 = the rule declares no cap of its own
 		wantLimit   string
 	}{
-		{"the global gate binds with no rule cap", 1024, 0, "larger than maxFileSize (1 KiB)"},
-		{"the rule's cap binds below the global gate", 1024 * 1024, 1024, "larger than the rule's maxFileSize (1 KiB)"},
-		{"the global gate still binds under a laxer rule cap", 1024, 1024 * 1024, "larger than maxFileSize (1 KiB)"},
+		{"the global gate binds with no rule cap", 1024, 0, "Secrets scan skipped: larger than maxFileSize (1 KiB)."},
+		{"the rule's cap binds below the global gate", 1024 * 1024, 1024, "Secrets scan skipped: larger than the rule's maxFileSize (1 KiB)."},
+		{"the global gate still binds under a laxer rule cap", 1024, 1024 * 1024, "Secrets scan skipped: larger than maxFileSize (1 KiB)."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -162,15 +165,19 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 			files := []model.File{
 				{Path: small, Name: "small.txt", Size: 5},
 				{Path: big, Name: "big.txt", Size: 2048},
+				{Path: big2, Name: "big2.txt", Size: 2048},
 			}
 			fake := &goScanner{}
 			msgs := runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
 
-			if len(msgs) != 1 || msgs[0].Kind == model.Finding {
-				t.Fatalf("expected exactly one aggregate skip message, got %v", msgs)
+			if len(msgs) != 2 {
+				t.Fatalf("want one warning per oversized file, got %v", msgs)
 			}
-			if !strings.Contains(msgs[0].Content, "for 1 file:") || !strings.Contains(msgs[0].Content, tt.wantLimit) {
-				t.Errorf("skip message should count 1 oversized file against %q: %s", tt.wantLimit, msgs[0].Content)
+			for i, name := range []string{"big.txt", "big2.txt"} {
+				src, onFile := msgs[i].Source.(model.File)
+				if msgs[i].Kind != model.Warning || !onFile || src.Name != name || msgs[i].Content != tt.wantLimit {
+					t.Errorf("want %q on %s, got %v", tt.wantLimit, name, msgs[i])
+				}
 			}
 			if !slices.Equal(fake.paths, []string{small}) {
 				t.Errorf("only the small file may reach the scanner, got %v", fake.paths)
@@ -193,8 +200,8 @@ func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), cfg, model.Repository{Files: files}, fake)
 
-	if len(msgs) != 1 || msgs[0].Kind == model.Finding || !strings.Contains(msgs[0].Content, "for 1 file:") {
-		t.Fatalf("expected one aggregate skip for the oversized file, got %v", msgs)
+	if len(msgs) != 1 || msgs[0].Source != model.Source(files[0]) {
+		t.Fatalf("want one warning on the oversized file, got %v", msgs)
 	}
 	if len(fake.paths) != 0 {
 		t.Errorf("an oversized file reached the scanner: %v", fake.paths)
@@ -245,8 +252,8 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 		t.Fatalf("want the small member, and only it, extracted and scanned, got %v %v", fake.paths, fake.contents)
 	}
 	// The finding in the temp copy is reported against the member, and the
-	// iterator's skip of the oversized member is handed on.
-	foundFinding, foundSkip := false, false
+	// iterator's note on the oversized member is handed on.
+	foundFinding, foundNote := false, false
 	for _, m := range msgs {
 		src, isFile := m.Source.(model.File)
 		if !isFile {
@@ -256,14 +263,14 @@ func TestIsFreeOfSecretsArchiveExtraction(t *testing.T) {
 			foundFinding = true
 		}
 		if m.Kind != model.Finding && strings.Contains(src.Name, "too-big") {
-			foundSkip = true
+			foundNote = true
 		}
 	}
 	if !foundFinding {
 		t.Errorf("expected the finding on the member inner/secret.txt of data.zip, got %v", msgs)
 	}
-	if !foundSkip {
-		t.Errorf("expected a skip acknowledgement for the oversized member, got %v", msgs)
+	if !foundNote {
+		t.Errorf("expected a note for the oversized member, got %v", msgs)
 	}
 	// Temp extraction dir must be gone afterwards.
 	if dir := filepath.Dir(fake.paths[0]); dirExists(dir) {
@@ -319,7 +326,7 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 
 // TestIsFreeOfSecretsTopLevelNonContainers pins the fall-through: a file named
 // like a container that is not one (no zip, no %PDF magic), or a PDF by content
-// that cannot be parsed, reaches the scanner as itself, with no acknowledgement.
+// that cannot be parsed, reaches the scanner as itself, with no note.
 func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	dir := t.TempDir()
 	fakeDOCX := filepath.Join(dir, "fake.docx")
@@ -346,7 +353,7 @@ func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 
 // TestIsFreeOfSecretsHandsOnlyRegularFiles pins what never reaches the scanner:
 // directories, FIFOs and paths that cannot be stat'ed. Only the last is
-// acknowledged, as Transient: a retry may clear the error.
+// noted, as Transient: a retry may clear the error.
 func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
 	dir := t.TempDir()
 	// A folder named like an archive is listed as one too (IsArchive by name);
@@ -381,16 +388,42 @@ func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
 		t.Errorf("only the regular file may reach the scanner, got %v", fake.paths)
 	}
 	if len(msgs) != 2 {
-		t.Fatalf("want one acknowledgement per path that could not be stat'ed, got %v", msgs)
+		t.Fatalf("want one note per path that could not be stat'ed, got %v", msgs)
 	}
 	for i, want := range []struct {
 		file      model.File
 		transient bool
 	}{{missing, true}, {notDir, false}} {
 		m := msgs[i]
-		if m.Kind == model.Finding || m.Content != "Secrets scan skipped: the file could not be read." || m.Transient != want.transient || m.Source != model.Source(want.file) {
-			t.Errorf("acknowledgement %d = %+v, want %q on %s, Transient %v", i, m, "Secrets scan skipped: the file could not be read.", want.file.Name, want.transient)
+		if m.Kind == model.Finding || m.Content != "Secrets scan failed: the file could not be read." || m.Transient != want.transient || m.Source != model.Source(want.file) {
+			t.Errorf("note %d = %+v, want %q on %s, Transient %v", i, m, "Secrets scan failed: the file could not be read.", want.file.Name, want.transient)
 		}
+	}
+}
+
+func TestIsFreeOfSecretsUnreadableTextFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("chmod 0 does not block root")
+	}
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "locked.txt"), []byte("token = abc\n"))
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	file := model.File{Path: path, Name: "locked.txt", Size: 12}
+	fake := &goScanner{}
+	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, fake)
+	if len(fake.paths) != 0 {
+		t.Errorf("an unreadable file must not reach the scanner, got %v", fake.paths)
+	}
+	afterFailedCopy := testInput(t, &spool{err: errors.New("no temp dir")}, file)
+	failed := stageFile(context.Background(), &afterFailedCopy, 0, smallLimits)
+	for _, got := range [][]model.Message{msgs, failed} {
+		if len(got) != 1 || got[0].Kind == model.Finding || got[0].Content != "Secrets scan failed: the file could not be read." || !got[0].Transient || got[0].Source != model.Source(file) {
+			t.Errorf("want one transient read note on %s, got %+v", file.Name, got)
+		}
+	}
+	if len(afterFailedCopy.inputs) != 0 {
+		t.Errorf("after a failed copy, an unreadable file must not reach the scanner, got %v", afterFailedCopy.inputs)
 	}
 }
 
@@ -424,7 +457,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	general := &config.GeneralConfig{MaxFileSize: 1024, MaxUnpackedSize: 1 << 20}
 
 	// Cancelled up front: the missing file is not stat'ed and the broken
-	// archive not opened, so neither is acknowledged, and nothing is scanned.
+	// archive not opened, so neither is noted, and nothing is scanned.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, f := range []model.File{missing, brokenArchive} {
@@ -464,8 +497,8 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	})
 }
 
-// TestIsFreeOfSecretsDamagedContainer pins the acknowledgement: a docx pc cannot
-// parse gives the keyword check's skip reason and is not passed raw, where the
+// TestIsFreeOfSecretsDamagedContainer pins the note: a docx pc cannot
+// parse gives the keyword check's note and is not passed raw, where the
 // scanner would read nothing of it and say nothing.
 func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	dir := t.TempDir()
@@ -484,19 +517,19 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 
-	const parseAck = "Secrets scan skipped: the document could not be read as docx/xlsx."
-	if len(msgs) != 1 || msgs[0].Kind == model.Finding || msgs[0].Content != parseAck {
-		t.Fatalf("want the parse acknowledgement only, got %v", msgs)
+	const parseNote = "Secrets scan failed: the document could not be read as docx/xlsx."
+	if len(msgs) != 1 || msgs[0].Kind == model.Finding || msgs[0].Content != parseNote {
+		t.Fatalf("want the parse note only, got %v", msgs)
 	}
 	if src, ok := msgs[0].Source.(model.File); !ok || src.Name != "notes.docx" {
-		t.Errorf("acknowledgement not on the docx: %+v", msgs[0].Source)
+		t.Errorf("note not on the docx: %+v", msgs[0].Source)
 	}
 	if !slices.Equal(fake.paths, []string{plain}) {
 		t.Errorf("a damaged docx must not reach the scanner, got %v", fake.paths)
 	}
 }
 
-// TestIsFreeOfSecretsTempDirUnavailable pins the one acknowledgement for a
+// TestIsFreeOfSecretsTempDirUnavailable pins the one note for a
 // temp dir that cannot be created: it counts the unscanned files, and the
 // scanner does not run. It is Transient, so a retry is not served the cache.
 func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
@@ -515,36 +548,28 @@ func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	}
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
-	const want = "Secrets scan skipped for 3 files: no temporary directory could be created (retry later)."
+	const want = "Secrets scan failed for 3 files: no temporary directory could be created (retry later)."
 	if len(msgs) != 1 || msgs[0].Kind == model.Finding || msgs[0].Content != want || !msgs[0].Transient {
 		t.Fatalf("want %q only, got %v", want, msgs)
 	}
 	if _, ok := msgs[0].Source.(model.Repository); !ok {
-		t.Errorf("acknowledgement not on the repository: %+v", msgs[0].Source)
+		t.Errorf("note not on the repository: %+v", msgs[0].Source)
 	}
 	if fake.runs != 0 {
 		t.Errorf("the scanner ran without its folder: %v", fake.dirs)
 	}
 }
 
-// TestIsFreeOfSecretsScannerFailureText pins that the scanner's error - which
-// can carry its stderr and name server paths - goes to the log; the fixed
-// note text is pinned in model.
 func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	const serverPath = "/var/lib/ckan/resources/abc/def/0123456789"
 	content := tempFile(t, []byte("nothing\n"))
 	defer os.Remove(content)
 	file := model.File{Path: content, Name: "data.txt", Size: 8}
 	fake := &goScanner{err: fmt.Errorf("betterleaks: exit status 2 (stderr: open %s: permission denied)", serverPath)}
-	var logger model.Logger
-	runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake), "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, &logger)
+	msgs := runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake), "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, &model.Logger{})
 
-	logged := false
-	for _, d := range logger.Drain() {
-		logged = logged || strings.Contains(d.Message, serverPath)
-	}
-	if !logged {
-		t.Error("the scanner's error is not in the log")
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Detail, serverPath) || strings.Contains(msgs[0].Content, serverPath) {
+		t.Errorf("got %+v, want one note with the scanner's error as detail, not in its text", msgs)
 	}
 }
 
@@ -773,7 +798,7 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 					t.Errorf("secret value leaked into message: %s", m.Content)
 				}
 				if m.Kind != model.Finding {
-					t.Errorf("unexpected skip message with real binary: %s", m.Content)
+					t.Errorf("unexpected note with real binary: %s", m.Content)
 					continue
 				}
 				// The token rule itself, not a generic key rule that the
@@ -1055,7 +1080,7 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 }
 
 // TestIsFreeOfSecretsWriteFailure pins a temp dir that takes no write: the files left
-// unscanned are counted in ONE repository-level, Transient acknowledgement, and a
+// unscanned are counted in ONE repository-level, Transient note, and a
 // walk that fails ends there, its archive counting as one.
 func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	dir := t.TempDir()
@@ -1081,10 +1106,10 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	var logger model.Logger
 
 	tests := []struct {
-		name     string
-		files    []model.File
-		lost     string // the files the failure left unscanned, worded
-		keptAcks int    // big.txt's, from a walk
+		name      string
+		files     []model.File
+		lost      string // the files the failure left unscanned, worded
+		keptNotes int    // big.txt's, from a walk
 	}{
 		// report.docx fails: the walk ends, the archive counts as one.
 		{"failure in a walk", []model.File{zipFile}, "1 file", 1},
@@ -1105,14 +1130,14 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 			if fake.runs != 0 {
 				t.Errorf("nothing was staged, yet the scanner ran over %v", fake.dirs)
 			}
-			want := fmt.Sprintf("Secrets scan skipped for %s: a temporary copy could not be written (retry later).", tt.lost)
+			want := fmt.Sprintf("Secrets scan failed for %s: a temporary copy could not be written (retry later).", tt.lost)
 			var lost, kept int
 			for _, m := range msgs {
 				switch {
 				case m.Content == want:
 					lost++
-					if _, onRepo := m.Source.(model.Repository); !onRepo || !m.Transient {
-						t.Errorf("want a Transient acknowledgement on the repository, got %+v", m)
+					if _, onRepo := m.Source.(model.Repository); !onRepo || !m.Transient || m.Detail == "" {
+						t.Errorf("want a Transient note on the repository, with the error as detail, got %+v", m)
 					}
 				case strings.Contains(m.Content, "larger than maxFileSize"):
 					kept++
@@ -1120,22 +1145,10 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 					t.Errorf("unexpected message %+v", m)
 				}
 			}
-			if lost != 1 || kept != tt.keptAcks {
-				t.Errorf("want %q once and %d member acknowledgement(s), got %v", want, tt.keptAcks, msgs)
+			if lost != 1 || kept != tt.keptNotes {
+				t.Errorf("want %q once and %d member note(s), got %v", want, tt.keptNotes, msgs)
 			}
 		})
-	}
-	logged := false
-	for _, d := range logger.Drain() {
-		if strings.Contains(d.Message, "not scanned") {
-			logged = true
-			if d.Subject != "" {
-				t.Errorf("the temp failure is logged with subject %q", d.Subject)
-			}
-		}
-	}
-	if !logged {
-		t.Error("the temp failure is not logged")
 	}
 
 	// A link that could not be made is worded apart from a copy.
@@ -1143,7 +1156,7 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	plain := model.NewFile(write("plain.txt", []byte("token = abc\n")), "", -1, "")
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: []model.File{plain}}, &goScanner{})
-	want := "Secrets scan skipped for 1 file: a temporary link could not be made (retry later)."
+	want := "Secrets scan failed for 1 file: a temporary link could not be made (retry later)."
 	if len(msgs) != 1 || msgs[0].Content != want || !msgs[0].Transient {
 		t.Errorf("want only %q, Transient; got %v", want, msgs)
 	}

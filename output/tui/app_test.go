@@ -17,15 +17,13 @@ import (
 func TestEmptyViews(t *testing.T) {
 	app := newTestApp(buildReport(nil))
 	for name, want := range map[string]string{
-		"Files":           "No file has a finding or a note.",
-		"Checks":          "No check reported a finding.",
-		"Rules":           "No rule findings.",
-		"Metadata":        "No metadata findings.",
-		"Skipped":         "No skipped files.",
-		"Scanned in part": "No file was scanned in part.",
-		"PDFs":            "No PDF files found.",
-		"Warnings":        "No warnings.",
-		"Errors":          "No errors.",
+		"Files":    "No file has a finding, a warning or an error.",
+		"Checks":   "No check reported a finding.",
+		"Rules":    "No rule findings.",
+		"Metadata": "No metadata findings.",
+		"Warnings": "No warnings.",
+		"Errors":   "No errors.",
+		"PDFs":     "No PDF files found.",
 	} {
 		if got := view(t, app, name); got != want {
 			t.Errorf("%s shows %q, want %q", name, got, want)
@@ -215,26 +213,20 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	msgs := []model.Message{
 		found(member, "IsValidName", taggedName, taggedName),
 		found(localFile("x"+taggedName), taggedName, "m"),
-		skipped(member, "IsValidName", taggedName),
+		warned(member, "IsValidName", taggedName),
 		{Content: taggedName, Source: &model.Entity{Kind: taggedName, Name: taggedName}, Check: "IsValidName"},
 	}
-	diags := []model.Diagnostic{
-		{Level: model.DiagError, Message: taggedName, Timestamp: testStamp},
-		{Level: model.DiagWarning, Message: taggedName, Timestamp: testStamp},
-	}
-	app := newTestApp(report.Build(msgs, diags, []model.File{archive, localFile("x" + taggedName)}, []model.File{member}, nil, testTime))
+	app := newTestApp(report.Build(msgs, []model.File{archive, localFile("x" + taggedName)}, []model.File{member}, nil, testTime))
 	press(app, tcell.KeyRune, ' ')
 	app.list.Select(1, 0) // the member, under its archive
 
 	for name, want := range map[string]int{ // occurrences of taggedName on screen
-		"Files":    6, // label, path, archive, message, skip reason
+		"Files":    6, // label, path, archive, message, warning
 		"Checks":   3, // label, message
 		"Rules":    3, // rule, label
 		"Metadata": 3, // kind, name, message
-		"Skipped":  3, // label, reason
+		"Warnings": 3, // label, reason
 		"PDFs":     2,
-		"Errors":   1,
-		"Warnings": 1,
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := unbreak(view(t, app, name))
@@ -246,7 +238,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 	if got, name := unbreak(view(t, app, "Files")), "Name: "+path.Base(taggedName)+"\n"; !strings.Contains(got, name) {
 		t.Errorf("file name not shown literally, want %q in:\n%s", name, got)
 	}
-	if got, want := unbreak(strings.Join(listRows(app), "\n")), "▾ "+taggedName+": 1\n  └ "+taggedName+": 1\nx"+taggedName+": 1"; got != want {
+	if got, want := unbreak(strings.Join(listRows(app), "\n")), "▾ "+taggedName+": 1 !\n  └ "+taggedName+": 1 !\nx"+taggedName+": 1"; got != want {
 		t.Errorf("Files list:\n%s\nwant:\n%s", got, want)
 	}
 	app.open(tabChecks)
@@ -346,14 +338,14 @@ func TestLayoutSizes(t *testing.T) {
 	t.Run("30x10: the tab bar line with the open tab", func(t *testing.T) {
 		a.open(tabNamed(t, "Errors"))
 		defer a.open(tabFiles)
-		if lines := draw(t, a, 30, 10); !strings.Contains(lines[0], "Errors 2") {
+		if lines := draw(t, a, 30, 10); !strings.Contains(lines[0], "Errors 4") {
 			t.Errorf("the open tab is not named:\n%s", strings.Join(lines, "\n"))
 		}
 	})
 
 	t.Run("30 columns: the tab bar wraps", func(t *testing.T) {
 		lines := draw(t, a, 30, 24)
-		if lineWith(lines, "Errors 2") == "" || !strings.HasPrefix(lineWith(lines, " Files "), "╔ Files ") {
+		if lineWith(lines, "Errors 4") == "" || !strings.HasPrefix(lineWith(lines, " Files "), "╔ Files ") {
 			t.Errorf("a tab or the list is missing:\n%s", strings.Join(lines, "\n"))
 		}
 	})

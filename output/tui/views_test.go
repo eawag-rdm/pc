@@ -100,7 +100,6 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 	var (
 		msgs  []model.Message
 		files []model.File
-		diags []model.Diagnostic
 	)
 	for i := range n {
 		file := localFile(fmt.Sprintf("f%03d.pdf", i))
@@ -108,16 +107,12 @@ func TestDetailsListTheFirstEntries(t *testing.T) {
 		msgs = append(msgs,
 			found(one, "IsFreeOfKeywords", fmt.Sprintf("hit %d", i)),
 			found(file, "IsValidName", "bad name", "names"),
-			skipped(file, "IsFreeOfSecrets", "no text"),
-			model.Message{Kind: model.Warning, Content: "in part", Source: file, Check: "IsFreeOfKeywords"},
+			warned(file, "IsFreeOfSecrets", "no text"),
+			model.Message{Kind: model.Error, Content: "failed", Source: file, Check: "IsFreeOfKeywords"},
 			model.Message{Content: "not set", Source: entity, Check: "Required"},
 		)
-		diags = append(diags,
-			model.Diagnostic{Level: model.DiagError, Message: "an error", Timestamp: testStamp},
-			model.Diagnostic{Level: model.DiagWarning, Message: "a warning", Timestamp: testStamp},
-		)
 	}
-	app := newTestApp(report.Build(msgs, diags, append(files, one), files, nil, testTime))
+	app := newTestApp(report.Build(msgs, append(files, one), files, nil, testTime))
 
 	left := fmt.Sprintf("50 more. Press A to show all %d.", n)
 	check := func(view string, capped bool) {

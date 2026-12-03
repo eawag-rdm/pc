@@ -24,12 +24,8 @@ type workItem struct {
 }
 
 // runItems runs one phase's items inline or pooled; none starts once ctx is
-// done, and it returns after every worker exited. tick must not panic; sess
-// must not be nil (a second panic in recover is uncaught).
-func runItems(ctx context.Context, sess *Session, items []workItem, workers int, tick func(int)) []model.Message {
-	if sess == nil {
-		panic("checks: runItems requires a session")
-	}
+// done, and it returns after every worker exited. tick must not panic.
+func runItems(ctx context.Context, items []workItem, workers int, tick func(int)) []model.Message {
 	if len(items) == 0 {
 		return nil
 	}
@@ -41,7 +37,7 @@ func runItems(ctx context.Context, sess *Session, items []workItem, workers int,
 			if ctx.Err() != nil {
 				break
 			}
-			messages = append(messages, runItem(ctx, sess, item)...)
+			messages = append(messages, runItem(ctx, item)...)
 			if tick != nil {
 				tick(i + 1)
 			}
@@ -59,7 +55,7 @@ func runItems(ctx context.Context, sess *Session, items []workItem, workers int,
 				if i >= int64(len(items)) || ctx.Err() != nil {
 					return
 				}
-				results <- runItem(ctx, sess, items[i])
+				results <- runItem(ctx, items[i])
 			}
 		})
 	}
@@ -97,44 +93,43 @@ func runItems(ctx context.Context, sess *Session, items []workItem, workers int,
 // runItem applies all checks to a single file, or runs the item's own routine
 // where it brought one. All checks of one file run in the same goroutine, one
 // after the other, so they never read the same file at once.
-func runItem(ctx context.Context, sess *Session, item workItem) []model.Message {
+func runItem(ctx context.Context, item workItem) []model.Message {
 	if item.Run != nil {
 		return item.Run(ctx, item.File)
 	}
 
 	var allMessages []model.Message
 	for _, entry := range item.Checks {
-		messages, _ := safeRunCheck(ctx, sess, entry, item.File, item.Scope)
+		messages, _ := safeRunCheck(ctx, entry, item.File, item.Scope)
 		allMessages = append(allMessages, messages...)
 	}
 	return allMessages
 }
 
-func logPanic(sess *Session, what string, file *model.File, recovered interface{}) {
+func logPanic(what string, recovered interface{}) {
 	log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
-	sess.logger.Log(model.DiagError, file, "%s failed: internal error", what)
 }
 
 // safeRun is the canonical panic guard around check execution: it runs fn and
 // converts a panic into a logged failure instead of letting it propagate.
-func safeRun(sess *Session, what string, file *model.File, fn func() []model.Message) (messages []model.Message, panicked bool) {
+func safeRun(what string, fn func() []model.Message) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(sess, what, file, r)
+			logPanic(what, r)
 			messages, panicked = nil, true
 		}
 	}()
 	return fn(), false
 }
 
-// panicSkip notes check name as skipped on source after a panic; members
+// panicNote notes that check name failed on source after a panic; members
 // says it panicked on an archive's members. Not Transient: a panic is a verdict.
-func panicSkip(source model.Source, name string, members bool) model.Message {
+func panicNote(source model.Source, name string, members bool) model.Message {
 	c := model.Cause{Reason: model.ReasonInternal, Name: name}
 	if members {
 		c.Level = model.CauseMember
 	}
-	m := model.NewSkip(source, model.CheckRun, c)
+	m := model.NewNote(source, model.CheckRun, c)
 	m.Check = name
 	return m
 }
@@ -150,13 +145,13 @@ func stampCheck(messages []model.Message, name string) []model.Message {
 }
 
 // safeRunCheck runs one check over one file and stamps its name on the
-// messages; a panic yields one skip of the check for the file. Label and skip
+// messages; a panic yields one note of the check for the file. Label and note
 // are built only on panic: up front they would allocate on every check.
-func safeRunCheck(ctx context.Context, sess *Session, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
+func safeRunCheck(ctx context.Context, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(sess, "Check "+entry.Def.Name+" on file '"+file.Name+"'", &file, r)
-			messages = []model.Message{panicSkip(file, entry.Def.Name, scope == ScopeArchiveMember)}
+			logPanic("Check "+entry.Def.Name+" on file '"+file.Name+"'", r)
+			messages = []model.Message{panicNote(file, entry.Def.Name, scope == ScopeArchiveMember)}
 			panicked = true
 		}
 	}()

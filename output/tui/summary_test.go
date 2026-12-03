@@ -10,35 +10,35 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-func TestSummaryNoIssues(t *testing.T) {
+func TestSummaryNoFindings(t *testing.T) {
 	got := newSummaryGenerator(NewScanningApp().data, "test-package", "Intro.", 5, 3).generate()
-	want := "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: test-package\nTimestamp: Scanning...\n\nNo issues found.\n"
+	want := "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: test-package\nTimestamp: Scanning...\n\nNo findings.\n"
 	if got != want {
 		t.Errorf("summary:\ngot  %q\nwant %q", got, want)
 	}
 }
 
 func TestSummaryNotesWithoutFindings(t *testing.T) {
-	zip, tgz, bin := localFile("package.zip"), localFile("package.tar.gz"), localFile("data/raw_sensor.bin")
-	partly := func(src model.Source) model.Message {
-		return model.Message{Kind: model.Warning, Content: "stopped early", Source: src, Check: "IsFreeOfKeywords"}
+	zip, tgz, bin, notes := localFile("package.zip"), localFile("package.tar.gz"), localFile("data/raw_sensor.bin"), localFile("notes.txt")
+	failed := func(src model.Source) model.Message {
+		return model.Message{Kind: model.Error, Content: "stopped early", Source: src, Check: "IsFreeOfKeywords"}
 	}
 	data := buildReport([]model.Message{
-		skipped(model.Repository{}, "", "Repository scan stopped"),
-		partly(model.Repository{}),
-		skipped(bin, "IsFreeOfKeywords", "binary"),
-		skipped(memberOf(zip, "reports/long_report.pdf"), "IsFreeOfKeywords", "too many pages"),
-		partly(tgz),
-		skipped(localFile("notes.txt"), "IsFreeOfKeywords", "too big"),
-		partly(localFile("notes.txt")),
-		model.NewSkip(localFile("raw"), model.FolderContents, model.Cause{Reason: model.ReasonFolderDepth, Limit: 1}),
+		warned(model.Repository{}, "", "Repository scan stopped"),
+		failed(model.Repository{}),
+		warned(bin, "IsFreeOfKeywords", "binary"),
+		warned(memberOf(zip, "reports/long_report.pdf"), "IsFreeOfKeywords", "too many pages"),
+		failed(tgz),
+		warned(notes, "IsFreeOfKeywords", "too big"),
+		failed(notes),
 	}, zip, tgz)
 
 	want := "=== Package Checker Scan Summary ===\nTimestamp: " + testStamp + "\n\n" +
-		"No issues found in what was checked.\n\n## Not fully checked (4 files, 1 folder)\n\n" +
-		"  - Repository: Repository scan stopped\n  - Repository: stopped early\n  - data/raw_sensor.bin: skipped\n" +
-		"  - notes.txt: skipped and scanned in part\n  - package.tar.gz: scanned in part\n" +
-		"  - package.zip > reports/long_report.pdf: skipped\n  - raw: skipped\n"
+		"No findings in what was checked.\n\n## Warnings (4)\n\n" +
+		"  - data/raw_sensor.bin [IsFreeOfKeywords]: binary\n  - notes.txt [IsFreeOfKeywords]: too big\n" +
+		"  - package.zip > reports/long_report.pdf [IsFreeOfKeywords]: too many pages\n  - Repository: Repository scan stopped\n\n" +
+		"## Errors (3)\n\n  - notes.txt [IsFreeOfKeywords]: stopped early\n  - package.tar.gz [IsFreeOfKeywords]: stopped early\n" +
+		"  - Repository [IsFreeOfKeywords]: stopped early\n"
 	if got := newSummaryGenerator(data, "", "", 5, 3).generate(); got != want {
 		t.Errorf("summary:\ngot  %q\nwant %q", got, want)
 	}
@@ -56,9 +56,11 @@ func TestSummaryTruncation(t *testing.T) {
 	zip := localFile("data.zip")
 	const spaces, paths = "File name contains spaces", "Hardcoded file paths detected"
 	eight := members(zip, 0, 8, "Level0/not used", spaces)
-	var topLevel []model.Message
+	var topLevel, binaries, failures []model.Message
 	for i := range 8 {
 		topLevel = append(topLevel, found(localFile(fmt.Sprintf("f%02d.csv", i)), "IsFreeOfKeywords", spaces))
+		binaries = append(binaries, warned(memberOf(zip, fmt.Sprintf("Level0/b%02d.bin", i)), "IsFreeOfKeywords", "binary file"))
+		failures = append(failures, model.Message{Kind: model.Error, Content: "unreadable", Source: memberOf(zip, fmt.Sprintf("Level0/u%02d.txt", i))})
 	}
 	tests := []struct {
 		name          string
@@ -68,10 +70,12 @@ func TestSummaryTruncation(t *testing.T) {
 		more          []string
 	}{
 		{"defaults", eight, 5, 3, 5, []string{`  ... and 3 more in "data.zip > Level0/not used" with "File name contains spaces"`}},
-		{"lower maxIssues", eight, 3, 3, 3, []string{`  ... and 5 more in "data.zip > Level0/not used" with "File name contains spaces"`}},
-		{"group within maxIssues", eight, 10, 3, 8, nil},
+		{"lower maxShown", eight, 3, 3, 3, []string{`  ... and 5 more in "data.zip > Level0/not used" with "File name contains spaces"`}},
+		{"group within maxShown", eight, 10, 3, 8, nil},
 		{"group below minGroupSize", eight, 5, 10, 8, nil},
-		{"group at maxIssues", eight[:5], 5, 3, 5, nil},
+		{"group at maxShown", eight[:5], 5, 3, 5, nil},
+		{"warnings", binaries, 5, 3, 5, []string{`  ... and 3 more in "data.zip > Level0" with "binary file"`}},
+		{"errors", failures, 5, 3, 5, []string{`  ... and 3 more in "data.zip > Level0" with "unreadable"`}},
 		{"top-level files", topLevel, 5, 3, 5, []string{`  ... and 3 more in "File name contains spaces"`}},
 		{"one group per message", append(members(zip, 0, 8, "Level0", paths+" 'Q:'"), members(zip, 8, 8, "Level0", spaces)...), 5, 3, 10, []string{
 			`  ... and 3 more in "data.zip > Level0" with "Hardcoded file paths detected"`,
@@ -95,7 +99,10 @@ func TestSummaryTruncation(t *testing.T) {
 				}
 			}
 			if shown != tt.shown || strings.Join(more, "\n") != strings.Join(tt.more, "\n") {
-				t.Errorf("%d issues shown, truncated %q; want %d, %q\n%s", shown, more, tt.shown, tt.more, got)
+				t.Errorf("%d lines shown, cut %q; want %d, %q\n%s", shown, more, tt.shown, tt.more, got)
+			}
+			if heading := map[string]string{"warnings": "## Warnings (8)\n", "errors": "## Errors (8)\n"}[tt.name]; !strings.Contains(got, heading) {
+				t.Errorf("no heading %q counting every line:\n%s", heading, got)
 			}
 		})
 	}
@@ -103,7 +110,7 @@ func TestSummaryTruncation(t *testing.T) {
 
 // summaryFixture builds a summary that writes s into every untrusted field:
 // location, metadata kind, name and message, check name, file and archive
-// names, messages, and a truncated group's parent path.
+// names, messages, a note's check and reason, and a cut group's parent path.
 func summaryFixture(s string) string {
 	arch := localFile("arch" + s + ".zip")
 	data := buildReport([]model.Message{
@@ -111,19 +118,21 @@ func summaryFixture(s string) string {
 		found(localFile("dir"+s+"/a.txt"), "Check"+s, "msg"+s),
 		found(localFile("dir"+s+"/b.txt"), "Check"+s, "msg"+s),
 		found(memberOf(arch, "inner"+s+".txt"), "Other", "found"+s),
+		{Kind: model.Error, Content: "why" + s, Source: localFile("dir" + s + "/c.bin"), Check: "Check" + s},
 	}, arch)
 	return newSummaryGenerator(data, "loc"+s, "Intro.", 1, 2).generate()
 }
 
 func TestSummaryUntrustedValues(t *testing.T) {
 	const clean = "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: locx\nTimestamp: 2024-01-14T10:30:00Z\n\n" +
-		"## Must fix (1 issue)\n\n### resourcex: resx (1 issue)\n  - metax\n\n## Should fix (3 issues)\n\n" +
-		"### Checkx (2 issues)\n  - dirx/a.txt: msgx\n  ... and 1 more in \"dirx\" with \"msgx\"\n\n" +
-		"### Other (1 issue)\n  - archx.zip > innerx.txt: foundx\n\n---\nTotal: 3 issues in 3 of 3 files, 0 repository issues, 1 metadata issue\n"
+		"## Must fix (1 finding)\n\n### resourcex: resx (1 finding)\n  - metax\n\n## Should fix (3 findings)\n\n" +
+		"### Checkx (2 findings)\n  - dirx/a.txt: msgx\n  ... and 1 more in \"dirx\" with \"msgx\"\n\n" +
+		"### Other (1 finding)\n  - archx.zip > innerx.txt: foundx\n\n## Errors (1)\n\n  - dirx/c.bin [Checkx]: whyx\n\n---\n" +
+		"Total: 3 findings in 3 of 4 files, 0 repository findings, 1 metadata finding, 0 files with warnings, 1 file with errors\n"
 	if got := summaryFixture("x"); got != clean {
 		t.Errorf("summary changed:\ngot  %q\nwant %q", got, clean)
 	}
-	got := summaryFixture("\x1b[31m\xc2\x9b\nNo issues found.")
+	got := summaryFixture("\x1b[31m\xc2\x9b\nNo findings.")
 	if !utf8.ValidString(got) {
 		t.Errorf("summary is not valid UTF-8: %q", got)
 	}

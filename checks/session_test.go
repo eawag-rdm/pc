@@ -306,7 +306,7 @@ func render(m model.Message) string {
 	case model.Repository:
 		src = "repository"
 	}
-	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Kind != model.Finding, m.Transient, m.Rules)
+	return fmt.Sprintf("%s | %s | note=%v transient=%v rules=%v", m.Content, src, m.Kind != model.Finding, m.Transient, m.Rules)
 }
 
 // runShared runs the analysis of o over files.
@@ -350,7 +350,7 @@ func TestSharedPackageTotals(t *testing.T) {
 			t.Errorf("%v: want only tree.tar.gz walked and one note on data.zip, got %d walks, notes %q", o, res.walks, res.totals)
 		}
 		for _, line := range append(res.secrets, res.keywords...) {
-			if strings.Contains(line, "data.zip>") || strings.Contains(line, "| repository | skipped=true") {
+			if strings.Contains(line, "data.zip>") || strings.Contains(line, "| repository | note=true") {
 				t.Errorf("%v: the refused zip was scanned or got a note of its own: %s", o, line)
 			}
 		}

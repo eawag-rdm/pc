@@ -138,16 +138,9 @@ Added to the demo configuration, it reports one more finding:
       "message": "Path outside the package 'data/raw/'"
     }
   ],
-  "skipped": [],
-  "incomplete": []
+  "warnings": [],
+  "errors": []
 }
-```
-
-pc also adds a warning, because both keyword rules now run on the files in `scripts` and look for different words. Here that is intended; see [Warnings about rules](#warnings-about-rules).
-
-```text {title="pc -plain, last lines"}
-=== Diagnostics ===
-  WARNING rules "sensitive-content" and "script-paths" of check IsFreeOfKeywords (scope file) select overlapping files and scan for different things, so a file both admit can be reported twice
 ```
 
 ## Include and exclude
@@ -254,24 +247,6 @@ To test a configuration, run a scan without the terminal view:
 ```bash
 ./pc -config ./pc.toml -location ./my-data -plain
 ```
-
-## Warnings about rules
-
-After a completed scan, the CLI can add two kinds of warnings about the rules themselves. They appear in `warnings` of the JSON, in the HTML report, in the terminal view, and in a `=== Diagnostics ===` block of `-plain`. The server writes them to its log and not into the response.
-
-- **A rule matched no file.** Often this is a typing error in a pattern, or a rule that is left over from an earlier version of the file.
-- **Two rules of one check ran on the same file and look for different things.** The file can then be reported by both. Often this is intended. Change the patterns if one of the rules was meant for other files.
-
-Both warnings are given for the scopes `file` and `archive-file-list` only.
-
-This is the warning for a rule whose pattern `^notebooks/` matches nothing in the demo package:
-
-```text {title="pc -plain, last lines"}
-=== Diagnostics ===
-  WARNING rule "notebook-todos" of check IsFreeOfKeywords (scope file) matched no file this run
-```
-
-A scan that was stopped early, for example by the time limit of the server, gives neither warning: it says nothing about the configuration.
 
 ## Converting an old configuration
 

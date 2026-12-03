@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -52,7 +53,7 @@ func TestCollectLocalFolderDepth(t *testing.T) {
 		{0, []string{"f0.txt"}, []string{"d1: Folder contents skipped: deeper than maxFolderDepth (0)."}},
 		{1, []string{"d1/", "d1/d2/", "d1/f1.txt", "f0.txt"}, []string{"d1/d2: Folder contents skipped: deeper than maxFolderDepth (1)."}},
 	} {
-		files, notes, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: tc.depth}, nil, nil)
+		files, notes, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: tc.depth}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +64,7 @@ func TestCollectLocalFolderDepth(t *testing.T) {
 		for _, n := range notes {
 			got = append(got, n.Source.(model.File).RelPath+": "+n.Content)
 		}
-		if !slices.Equal(got, tc.notes) || len(notes) > 0 && (notes[0].Kind != model.Skip || !notes[0].Source.(model.File).IsDir) {
+		if !slices.Equal(got, tc.notes) || len(notes) > 0 && (notes[0].Kind != model.Warning || notes[0].Partial || !notes[0].Source.(model.File).IsDir) {
 			t.Errorf("depth %d: notes %q, want folder skips %q", tc.depth, got, tc.notes)
 		}
 	}
@@ -75,7 +76,7 @@ func TestCollectLocalRelativeRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	files, _, err := CollectLocal(".", config.LocalConfig{}, nil, nil)
+	files, _, err := CollectLocal(".", config.LocalConfig{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,28 +86,78 @@ func TestCollectLocalRelativeRoot(t *testing.T) {
 }
 
 func TestCollectLocalMaxFileCount(t *testing.T) {
-	root := depthTestTree(t)
-	files, _, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, nil, nil)
-	if err != nil {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "z"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 2 {
-		t.Errorf("expected exactly 2 collected entries, got %q", entries(t, files))
+	for _, p := range []string{"a.txt", "b.txt", "z/c.txt"} {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(p)), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		depth       int
+		limit       int64
+		collected   int
+		leftSomeOut bool
+	}{
+		{-1, 4, 4, false}, // exactly at the limit
+		{-1, 3, 3, true},  // one over
+		{0, 2, 2, false},  // the folder after the limit is not listed at depth 0
+	} {
+		files, notes, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: tc.depth, MaxFileCount: tc.limit}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("All checks incomplete: more files than maxFileCount (%d); the remaining files were not checked.", tc.limit)
+		noted := slices.ContainsFunc(notes, func(m model.Message) bool {
+			_, onPackage := m.Source.(model.Repository)
+			return m.Content == want && onPackage
+		})
+		if len(files) != tc.collected || noted != tc.leftSomeOut {
+			t.Errorf("depth %d, limit %d: collected %q, notes %v; want %d entries, package note %v", tc.depth, tc.limit, entries(t, files), notes, tc.collected, tc.leftSomeOut)
+		}
+	}
+}
+
+func TestCollectLocalUnreadableFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	root := depthTestTree(t)
+	for _, tc := range []struct{ dir, on string }{{"d1/d2", "d1/d2"}, {".", ""}} {
+		dir := filepath.Join(root, filepath.FromSlash(tc.dir))
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		_, notes, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1}, nil)
+		os.Chmod(dir, 0o755)
+		if err != nil {
+			t.Fatal(err)
+		}
+		on := ""
+		if len(notes) == 1 {
+			if f, ok := notes[0].Source.(model.File); ok {
+				on = f.RelPath
+			}
+		}
+		if len(notes) != 1 || on != tc.on || notes[0].Content != "Folder contents failed: the folder could not be read." || notes[0].Detail == "" {
+			t.Errorf("%s: notes %+v, want one failed note on %q with the error as detail", tc.dir, notes, tc.on)
+		}
 	}
 }
 
 func TestCollectLocalJunk(t *testing.T) {
 	root := depthTestTree(t)
 	junk := func(f model.File) bool { return f.IsDir && f.Name == "d1" && f.RelPath == "d1" }
-	logger := &model.Logger{}
-	files, _, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, junk, logger)
+	files, notes, err := CollectLocal(root, config.LocalConfig{MaxFolderDepth: -1, MaxFileCount: 2}, junk)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := entries(t, files); !slices.Equal(got, []string{"d1/", "f0.txt"}) {
 		t.Errorf("collected %v, want [d1/ f0.txt]: a junk folder is listed, not entered, and its files do not count", got)
 	}
-	if d := logger.Drain(); len(d) != 0 {
-		t.Errorf("diagnostics %v, want none", d)
+	if len(notes) != 0 {
+		t.Errorf("notes %v, want none", notes)
 	}
 }

@@ -31,9 +31,9 @@ type Member struct {
 	// PDF member - a PDF found by its content included - rather than the
 	// member's own bytes.
 	Extracted bool
-	// Skips is how many skips the walk had recorded when it handed this member
-	// over, the member's own included.
-	Skips int
+	// Causes is how many causes the walk had recorded when it handed this
+	// member over, the member's own included.
+	Causes int
 }
 
 var errUnpackLimit = errors.New("archive unpack limit exceeded")
@@ -111,14 +111,14 @@ type WalkRequest struct {
 func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, req WalkRequest, yield func(Member) bool) []model.Cause {
 	w := newWalker(ctx, logger, archive, req)
 	w.walk(req.Names, yield)
-	return w.skips
+	return w.causes
 }
 
 // walker is one walk over one archive, on one goroutine.
 type walker struct {
 	ctx     context.Context
 	logger  *model.Logger // the run's diagnostics
-	archive model.File    // as collected; the walk's diagnostics name it
+	archive model.File    // as collected
 	lim     config.Limits
 	yield   func(Member) bool
 	stop    bool // yield returned false, a cancelled ctx was seen, or unpacked is spent
@@ -145,14 +145,14 @@ type walker struct {
 
 	// PDF members: the per-archive wall-clock budget spent so far, which
 	// bounds crafted many-PDF archives (the per-member timeout alone would
-	// amplify to hours), and whether its one archive-level ack is out.
-	pdfTime time.Duration
-	pdfAck  bool
+	// amplify to hours), and whether its one archive-level note is out.
+	pdfTime  time.Duration
+	pdfNoted bool
 
 	counter *countingReader   // tar.gz: counts the gzip stream into unpacked; nil otherwise
 	member  countingReader    // the member being read, reused: one per walk, not per member
 	names   *model.MemberList // a claimed fill, open until the end of the archive; nil otherwise
-	skips   []model.Cause
+	causes  []model.Cause
 
 	// sniff is per-member scratch for content-type detection; sniffLen is how
 	// much of it the last sniff filled, so those bytes are reused instead of
@@ -177,7 +177,7 @@ func (w *walker) walk(names *model.MemberList, yield func(Member) bool) {
 	case model.ArchiveZip:
 		r, err := zip.OpenReader(w.archive.Path)
 		if err != nil {
-			w.openFailed("opening zip file", err)
+			w.recordUnreadableArchive(err)
 			return
 		}
 		defer r.Close()
@@ -185,39 +185,21 @@ func (w *walker) walk(names *model.MemberList, yield func(Member) bool) {
 	case model.Archive7z:
 		r, err := open7z(w.archive.Path)
 		if err != nil {
-			w.openFailed("opening 7z file", err)
+			w.recordUnreadableArchive(err)
 			return
 		}
 		defer r.Close()
 		walkIndexed(w, r.File, config.SevenZipIndexEntry, sevenZipMeta, func(f *sevenzip.File) int { return f.Stream })
 	case model.ArchiveTar, model.ArchiveTarGz:
 		w.tar(kind == model.ArchiveTarGz, names)
-	default:
-		w.warn("Unsupported archive type '%s'", w.archive.Name)
 	}
 }
 
-// warn reports a diagnostic about the archive.
-func (w *walker) warn(format string, args ...interface{}) {
-	w.logger.WarnFile(w.archive, format, args...)
-}
-
-// warnMember reports a diagnostic about the archive's member name.
-func (w *walker) warnMember(name string, size int64, format string, args ...interface{}) {
-	w.logger.WarnFile(model.NewMember(w.archive, name, size), format, args...)
-}
-
-// openFailed reports and records an archive that could not be opened.
-func (w *walker) openFailed(what string, err error) {
-	w.warn("Error (archive content checks) %s '%s' -> %v", what, w.archive.Name, err)
-	w.recordUnreadableArchive(err)
-}
-
-// skipArchive records that the archive as a whole was not content-scanned in
-// full; the caller sets any further field on the Cause it returns.
-func (w *walker) skipArchive(kind model.Reason, limit int64) *model.Cause {
-	w.skips = append(w.skips, model.Cause{Reason: kind, Level: model.CauseArchive, Limit: limit})
-	return &w.skips[len(w.skips)-1]
+// addArchiveCause records that the archive as a whole was not content-scanned
+// in full; the caller sets any further field on the Cause it returns.
+func (w *walker) addArchiveCause(kind model.Reason, limit int64) *model.Cause {
+	w.causes = append(w.causes, model.Cause{Reason: kind, Level: model.CauseArchive, Limit: limit})
+	return &w.causes[len(w.causes)-1]
 }
 
 // unpack counts n bytes of unpacked data. When they would pass
@@ -244,15 +226,8 @@ func (w *walker) room(n int64) error {
 // stopUnpacking records that the archive passed lim.MaxUnpackedSize and ends
 // the walk.
 func (w *walker) stopUnpacking() {
-	w.skipArchive(model.ReasonUnpackLimit, w.unpacked.limit)
+	w.addArchiveCause(model.ReasonUnpackLimit, w.unpacked.limit)
 	w.stop = true
-}
-
-// skipMember records that one member was not content-scanned in full; the
-// caller sets any further field on the Cause it returns.
-func (w *walker) skipMember(kind model.Reason, name string, size, limit int64) *model.Cause {
-	w.skips = append(w.skips, model.Cause{Reason: kind, Level: model.CauseMember, Member: name, Size: size, Limit: limit})
-	return &w.skips[len(w.skips)-1]
 }
 
 // errNotHeld: the member got no reservation; hold has recorded why (or the
@@ -263,12 +238,12 @@ var errNotHeld = errors.New("archive member not held in the memory pool")
 // before it is read. A member that could never fit is skipped (ReasonPool); a
 // cancelled walk stops.
 func (w *walker) hold(name string, declared, n int64) bool {
-	r, skips, ok := ReserveFile(w.ctx, w.pool, n+w.index)
+	r, causes, ok := ReserveFile(w.ctx, w.pool, n+w.index)
 	switch {
 	case ok:
 		w.held = r
-	case len(skips) > 0:
-		w.addMemberSkip(skips[0], name, declared)
+	case len(causes) > 0:
+		w.addMemberCause(causes[0], name, declared)
 	default:
 		w.stop = true
 	}
@@ -281,7 +256,7 @@ func (w *walker) grow(name string, declared, n int64) bool {
 	err := w.held.grow(w.ctx, n)
 	switch {
 	case errors.Is(err, errExceedsPool):
-		w.addMemberSkip(model.Cause{Reason: model.ReasonPool, Limit: w.pool.Capacity()}, name, declared)
+		w.addMemberCause(model.Cause{Reason: model.ReasonPool, Limit: w.pool.Capacity()}, name, declared)
 	case err != nil:
 		w.stop = true
 	}
@@ -294,32 +269,32 @@ func (w *walker) release() {
 	w.held = Reservation{}
 }
 
-// addMemberSkip records s, as the extraction shared with top-level files
-// returned it, for one member.
-func (w *walker) addMemberSkip(s model.Cause, name string, size int64) {
-	s.Level, s.Member, s.Size = model.CauseMember, name, size
-	w.skips = append(w.skips, s)
+// addMemberCause records c, why one member was not content-scanned in full,
+// for member name of the declared size.
+func (w *walker) addMemberCause(c model.Cause, name string, size int64) {
+	c.Level, c.Member, c.Size = model.CauseMember, name, size
+	w.causes = append(w.causes, c)
 }
 
 // recordUnreadableArchive records an archive that could not be opened, a tar
 // whose first header could not be read, or a tar read failure a retry may
 // clear.
 func (w *walker) recordUnreadableArchive(err error) {
+	c := w.addArchiveCause(model.ReasonCorrupt, 0)
+	c.Err = err
 	if model.IsTransientRead(err) {
-		w.skipArchive(model.ReasonUnreadable, 0).Transient = true
-		return
+		c.Reason, c.Transient = model.ReasonUnreadable, true
 	}
-	w.skipArchive(model.ReasonCorrupt, 0)
 }
 
-// recordReadSkip records a member dropped because reading it failed; a read
+// recordReadFailure records a member dropped because reading it failed; a read
 // error a retry may clear is marked Transient so the result is not cached.
-func (w *walker) recordReadSkip(name string, declared int64, err error) {
+func (w *walker) recordReadFailure(name string, declared int64, err error) {
 	if errors.Is(err, errUnpackLimit) {
 		w.stopUnpacking()
 		return
 	}
-	w.skipMember(model.ReasonUnreadable, name, declared, 0).Transient = model.IsTransientRead(err)
+	w.addMemberCause(model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err), Err: err}, name, declared)
 }
 
 // admitMember reports whether a member survives the name filter, the first and
@@ -337,14 +312,14 @@ func (w *walker) admitMember(memberPath string) bool {
 }
 
 // gate runs an admitted candidate through the nameless and size gates, in that
-// order, and records the skip of a member it turns away.
+// order, and records the cause of a member it turns away.
 func (w *walker) gate(name string, size uint64) bool {
 	declared := int64(size)
 	switch {
 	case name == "":
-		w.skipMember(model.ReasonNameless, "", declared, 0)
+		w.addMemberCause(model.Cause{Reason: model.ReasonNameless}, "", declared)
 	case w.lim.MaxFileSize <= 0 || size > uint64(w.lim.MaxFileSize):
-		w.skipMember(model.ReasonSize, name, declared, w.lim.MaxFileSize)
+		w.addMemberCause(model.Cause{Reason: model.ReasonSize, Limit: w.lim.MaxFileSize}, name, declared)
 	default:
 		return true
 	}
@@ -361,7 +336,7 @@ func (w *walker) memberReader(r io.Reader) *countingReader {
 // emit hands a member's content to yield. The caller has counted extracted text
 // toward MaxUnpackedSize before its notes: a stop there leaves no note on unscanned text.
 func (w *walker) emit(name string, content []byte, extracted bool) {
-	if !w.yield(Member{Name: name, Content: content, Extracted: extracted, Skips: len(w.skips)}) {
+	if !w.yield(Member{Name: name, Content: content, Extracted: extracted, Causes: len(w.causes)}) {
 		w.stop = true
 	}
 }
@@ -370,11 +345,7 @@ func (w *walker) emit(name string, content []byte, extracted bool) {
 func (w *walker) tar(gz bool, names *model.MemberList) {
 	file, err := os.Open(w.archive.Path)
 	if err != nil {
-		what := "opening tar file"
-		if gz {
-			what = "opening tar.gz file"
-		}
-		w.openFailed(what, err)
+		w.recordUnreadableArchive(err)
 		return
 	}
 	defer file.Close()
@@ -382,7 +353,7 @@ func (w *walker) tar(gz bool, names *model.MemberList) {
 	if gz {
 		gzipReader, err := gzip.NewReader(file)
 		if err != nil {
-			w.openFailed("creating gzip reader for", err)
+			w.recordUnreadableArchive(err)
 			return
 		}
 		defer gzipReader.Close()
@@ -418,8 +389,14 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 				}
 			case !headerSeen || model.IsTransientRead(err):
 				w.recordUnreadableArchive(err)
+				if w.names != nil {
+					w.names.Fail()
+				}
 			default:
-				w.skipArchive(model.ReasonDamaged, 0)
+				w.addArchiveCause(model.ReasonDamaged, 0).Err = err
+				if w.names != nil {
+					w.names.Fail()
+				}
 			}
 			return
 		}
@@ -450,9 +427,9 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 			return
 		}
 
-		// Ack precedence: junk, name filter (both silent) -> member count ->
+		// Note precedence: junk, name filter (both silent) -> member count ->
 		// nameless -> size -> unpack limit. Members the check excludes by name
-		// get no acknowledgements at all.
+		// get no notes at all.
 		if junk || header.Typeflag == tar.TypeDir || header.Size <= 0 || !w.admitMember(header.Name) {
 			continue
 		}
@@ -481,7 +458,7 @@ func sevenZipMeta(f *sevenzip.File) (string, uint64) { return f.Name, f.Uncompre
 // MaxArchiveMemberCount it records the stop: members already yielded stay scanned.
 func (w *walker) countCandidate() bool {
 	if w.candidates++; w.candidates > w.lim.MaxArchiveMemberCount {
-		w.skipArchive(model.ReasonMemberCountStop, int64(w.lim.MaxArchiveMemberCount))
+		w.addArchiveCause(model.ReasonMemberCountStop, int64(w.lim.MaxArchiveMemberCount))
 		return false
 	}
 	return true
@@ -490,7 +467,7 @@ func (w *walker) countCandidate() bool {
 // walkIndexed walks a zip or 7z index; entry is the memory of one index entry.
 func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) (string, uint64), folderOf func(F) int) {
 	if w.index = int64(len(files)) * entry; w.index >= w.pool.Capacity() {
-		w.skipArchive(model.ReasonPool, w.pool.Capacity())
+		w.addArchiveCause(model.ReasonPool, w.pool.Capacity())
 		return
 	}
 	var passed map[int]uint64 // 7z: per folder, declared bytes not yet counted
@@ -501,7 +478,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 		if w.stop {
 			return
 		}
-		// Ack precedence: junk, name filter (both silent) -> member count ->
+		// Note precedence: junk, name filter (both silent) -> member count ->
 		// nameless -> size -> unpack limit.
 		name, size := meta(f)
 		if size == 0 {
@@ -530,8 +507,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 		}
 		rc, err := f.Open()
 		if err != nil {
-			w.warnMember(name, int64(size), "Cannot open archive member '%s' -> %v", name, err)
-			w.recordReadSkip(name, int64(size), err)
+			w.recordReadFailure(name, int64(size), err)
 			continue
 		}
 		w.read(name, int64(size), w.memberReader(rc))
@@ -543,7 +519,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 }
 
 // read runs one gated member through the shared classify -> read ->
-// ack-or-yield tail.
+// note-or-yield tail.
 func (w *walker) read(name string, declared int64, r io.Reader) {
 	defer w.release()
 	if kind := office.Kind(name); kind != "" {
@@ -557,7 +533,7 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 	isText, content, overrun, err := w.sniffThenRead(r, name, declared)
 	if err != nil {
 		if err != errNotHeld {
-			w.recordReadSkip(name, declared, err)
+			w.recordReadFailure(name, declared, err)
 		}
 		return
 	}
@@ -568,11 +544,11 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 			w.readPDF(name, declared, r, prefix, false)
 			return
 		}
-		w.skipMember(model.ReasonBinary, name, declared, 0)
+		w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared)
 		return
 	}
 	if overrun {
-		w.skipMember(model.ReasonOverrun, name, declared, 0)
+		w.addMemberCause(model.Cause{Reason: model.ReasonOverrun}, name, declared)
 		return
 	}
 	w.emit(name, content, false)
@@ -610,7 +586,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		return
 	}
 	if err := w.room(declared); err != nil {
-		w.recordReadSkip(name, declared, err)
+		w.recordReadFailure(name, declared, err)
 		return
 	}
 	// Its parts are known only once it is read: it holds its size, then grows
@@ -632,7 +608,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 	}
 	data, err := readDeclaredMember(r, declared, nil)
 	if err != nil {
-		w.recordReadSkip(name, declared, err)
+		w.recordReadFailure(name, declared, err)
 		return
 	}
 	declared = int64(len(data)) // header may have over-declared; use what arrived
@@ -654,7 +630,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		// member whose name is no text one. A PDF named as OOXML is no text
 		// either, however printable its start: it is skipped as binary.
 		if sample := data[:min(len(data), len(w.sniff))]; isPDFSample(sample) || !isTextSample(sample) {
-			w.skipMember(model.ReasonBinary, name, declared, 0)
+			w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared)
 			return
 		}
 		if !w.grow(name, declared, (config.TextMemberFactor-1)*(w.held.n-w.index)) {
@@ -665,11 +641,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		return
 	}
 	if err != nil {
-		s := ooxmlSkip(err, w.pool)
-		if s.Reason != model.ReasonPool {
-			w.warnMember(name, declared, "Cannot parse %s member '%s' -> %v", kind, name, err)
-		}
-		w.addMemberSkip(s, name, declared)
+		w.addMemberCause(ooxmlCause(err, w.pool), name, declared)
 		return
 	}
 
@@ -678,13 +650,13 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		return // a small container can expand to much more text
 	}
 	if incomplete {
-		w.skipMember(incompleteSkip(kind), name, declared, 0)
+		w.addMemberCause(model.Cause{Reason: incompleteReason(kind)}, name, declared)
 	}
 	if len(text) == 0 {
 		return
 	}
 	if truncated {
-		w.skipMember(model.ReasonTextTruncated, name, declared, limits.MaxText)
+		w.addMemberCause(model.Cause{Reason: model.ReasonTextTruncated, Limit: limits.MaxText}, name, declared)
 	}
 	w.emit(name, text, true)
 }
@@ -700,11 +672,11 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if declared > min(w.lim.MaxPDFFileSize, config.PDFInputMax) {
 		switch {
 		case !byName:
-			w.skipMember(model.ReasonBinary, name, declared, 0)
+			w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared)
 		case declared > w.lim.MaxPDFFileSize:
-			w.skipMember(model.ReasonPDFTooLarge, name, declared, w.lim.MaxPDFFileSize)
+			w.addMemberCause(model.Cause{Reason: model.ReasonPDFTooLarge, Limit: w.lim.MaxPDFFileSize}, name, declared)
 		default:
-			w.skipMember(model.ReasonPDFInputMax, name, declared, config.PDFInputMax)
+			w.addMemberCause(model.Cause{Reason: model.ReasonPDFInputMax, Limit: config.PDFInputMax}, name, declared)
 		}
 		return
 	}
@@ -714,21 +686,21 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if int64(len(consumed)) < int64(len(prefix)) {
 		pn, err := io.ReadFull(r, prefix[len(consumed):])
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			w.recordReadSkip(name, declared, err)
+			w.recordReadFailure(name, declared, err)
 			return
 		}
 		// Short delivery still gets scanned (see readDeclaredMember).
 		prefix = prefix[:len(consumed)+pn]
 	}
-	// nil means the read failed; the skip is already recorded.
+	// nil means the read failed; the cause is already recorded.
 	readRest := func() []byte {
 		if err := w.room(declared - int64(len(prefix))); err != nil {
-			w.recordReadSkip(name, declared, err)
+			w.recordReadFailure(name, declared, err)
 			return nil
 		}
 		data, err := readDeclaredMember(r, declared, prefix)
 		if err != nil {
-			w.recordReadSkip(name, declared, err)
+			w.recordReadFailure(name, declared, err)
 			return nil
 		}
 		return data
@@ -738,7 +710,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		// Misnamed member without the PDF magic: its first bytes decide by the
 		// text rule, as for any member whose name is no text one.
 		if !isTextSample(prefix) {
-			w.skipMember(model.ReasonBinary, name, declared, 0) // without decompressing the rest
+			w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared) // without decompressing the rest
 			return
 		}
 		if !w.hold(name, declared, config.TextMemberFactor*declared) {
@@ -751,7 +723,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	}
 
 	// Genuine PDF: the wall-clock budget only gates extraction, never the
-	// misnamed-text fallback above. One archive-level ack, then silence.
+	// misnamed-text fallback above. One archive-level note, then silence.
 	remainingBudget := config.ArchivePDFTime - w.pdfTime
 	if remainingBudget <= 0 {
 		w.pdfBudgetUsed()
@@ -759,7 +731,7 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	}
 
 	// A caller that has given up must not pay for the rest of this member, nor
-	// for the PDF members behind it: the walk ends here, silently - an ack
+	// for the PDF members behind it: the walk ends here, silently - a note
 	// would blame a readable document for the cancellation.
 	if w.ctx.Err() != nil {
 		w.stop = true
@@ -807,8 +779,8 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if len(text) > 0 && !w.unpack(uint64(len(text))) {
 		return
 	}
-	if s, ok := pdfTextSkip(len(text), cut, limits); ok {
-		w.addMemberSkip(s, name, declared)
+	if c, ok := pdfTextCause(len(text), cut, limits); ok {
+		w.addMemberCause(c, name, declared)
 		if len(text) == 0 {
 			return
 		}
@@ -818,39 +790,36 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 
 // pdfFailed records why a PDF member gave no text; a cancelled scan records nothing.
 func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared int64, byName bool) {
-	s, ok := pdfSkip(err, limits)
+	c, ok := pdfCause(err, limits)
 	switch {
 	case !ok:
-		// The scan was abandoned, not the member: silent, because an ack
+		// The scan was abandoned, not the member: silent, because a note
 		// would blame a readable document for the caller giving up.
 		return
-	case s.Reason == model.ReasonPDFEngine:
+	case c.Reason == model.ReasonPDFEngine:
 		// One honest archive-level cause beats one bogus per-member parse
 		// failure for every PDF in the archive.
-		if !w.pdfAck {
-			w.pdfAck = true
-			w.skipArchive(model.ReasonPDFEngineMembers, 0).Transient = true
+		if !w.pdfNoted {
+			w.pdfNoted = true
+			w.addArchiveCause(model.ReasonPDFEngineMembers, 0).Transient = true
 		}
 		return
-	case s.Reason == model.ReasonPDFTimeout && limits.Timeout < config.PDFTimeout:
+	case c.Reason == model.ReasonPDFTimeout && limits.Timeout < config.PDFTimeout:
 		// Cut short by the archive's PDF time: the archive's note covers it.
 		w.pdfBudgetUsed()
 		return
-	case s.Reason == model.ReasonPDFUnparsable:
-		if !byName {
-			w.skipMember(model.ReasonBinary, name, declared, 0) // content-routed non-PDF
-			return
-		}
-		w.warnMember(name, declared, "Cannot parse PDF member '%s' -> %v", name, err)
+	case c.Reason == model.ReasonPDFUnparsable && !byName:
+		w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared) // content-routed non-PDF
+		return
 	}
-	w.addMemberSkip(s, name, declared)
+	w.addMemberCause(c, name, declared)
 }
 
 // pdfBudgetUsed records the archive's one note that its PDF time is used up.
 func (w *walker) pdfBudgetUsed() {
-	if !w.pdfAck {
-		w.pdfAck = true
-		w.skipArchive(model.ReasonPDFTime, int64(config.ArchivePDFTime/time.Second))
+	if !w.pdfNoted {
+		w.pdfNoted = true
+		w.addArchiveCause(model.ReasonPDFTime, int64(config.ArchivePDFTime/time.Second))
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -57,8 +58,8 @@ func main() {
 	}
 
 	cfg, plan := loadConfig(opts.config)
+	files, notes, md := collect(opts, cfg, plan)
 	scanLog := &model.Logger{}
-	files, notes, md := collect(opts, cfg, plan, scanLog)
 
 	// SIGINT/SIGTERM cancel the scan, which then removes its temp copies. Set up
 	// only now: a signal during collection still ends the process at once.
@@ -184,8 +185,8 @@ func loadConfig(path string) (*config.Config, *checks.Plan) {
 }
 
 // collect gathers the files of the configured collector and its notes. Zero
-// files is no error: the engine adds a "no files to analyse" notice to the result.
-func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model.Logger) ([]model.File, []model.Message, *metadata.Package) {
+// files is no error: the engine adds a warning "no files found in the package".
+func collect(opts options, cfg *config.Config, plan *checks.Plan) ([]model.File, []model.Message, *metadata.Package) {
 	op, ok := cfg.Operation["main"]
 	if !ok || op == nil {
 		fatal("collector_error", "No [operation.main] collector configured in the config file.")
@@ -196,7 +197,7 @@ func collect(opts options, cfg *config.Config, plan *checks.Plan, scanLog *model
 		if opts.depth != nil {
 			cfg.Local.MaxFolderDepth = *opts.depth
 		}
-		files, notes, err := sources.CollectLocal(opts.location, cfg.Local, plan.JunkFolder, scanLog)
+		files, notes, err := sources.CollectLocal(opts.location, cfg.Local, plan.JunkFolder)
 		if err != nil {
 			fatal("collector_error", err.Error())
 		}
@@ -266,7 +267,7 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 			}
 			res.Messages = append(res.Messages, notes...)
 
-			rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
+			rep := report.Build(res.Messages, files, res.PDFFiles, plan.RuleInfo(), time.Now())
 			var doc []byte
 			if renderJSON {
 				var err error
@@ -320,8 +321,9 @@ func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *
 		fatal("scan_error", errScanInterrupted.Error())
 	}
 	res.Messages = append(res.Messages, notes...)
+	writeOperatorLines(os.Stderr, res.Diagnostics, res.Messages, files)
 
-	rep := report.Build(res.Messages, res.Diagnostics, files, res.PDFFiles, plan.RuleInfo(), time.Now())
+	rep := report.Build(res.Messages, files, res.PDFFiles, plan.RuleInfo(), time.Now())
 	var doc []byte
 	if opts.json || opts.jsonFile != "" {
 		var err error
@@ -340,6 +342,28 @@ func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *
 		fmt.Println(string(doc))
 	} else if opts.plain {
 		fmt.Print(plainformatter.Render(opts.location, rep))
+	}
+}
+
+// writeOperatorLines writes to w what only the operator reads: the run-wide
+// lines and the system error behind each note, each file labelled as in the result.
+func writeOperatorLines(w io.Writer, diags []string, msgs []model.Message, files []model.File) {
+	archives := report.ArchivePaths(files)
+	for _, d := range diags {
+		fmt.Fprintf(w, "Warning: %s\n", report.TermSafe(d))
+	}
+	for _, m := range msgs {
+		if m.Detail == "" {
+			continue
+		}
+		label := "Repository"
+		if f, ok := m.Source.(model.File); ok {
+			label = f.RelPath
+			if f.ArchiveName != "" {
+				label = report.Label(archives[f.Path], f.RelPath)
+			}
+		}
+		fmt.Fprintf(w, "%s: %s (%s)\n", report.TermSafe(label), report.TermSafe(m.Content), report.TermSafe(m.Detail))
 	}
 }
 

@@ -5,14 +5,15 @@ import (
 )
 
 func TestNoteKindAndType(t *testing.T) {
-	skip := NewSkip(Repository{}, NameChecks, Cause{Reason: ReasonUnpackLimit, Limit: 1024, Transient: true})
-	if skip.Content != "Member-name checks skipped: unpacked data larger than maxUnpackedSize (1 KiB)." || !skip.Transient {
-		t.Errorf("NewSkip drops the not-done part and keeps Transient: %+v", skip)
-	}
-	if got := skip.Type(); got != "SkippedNameChecks" {
+	if got := NewNote(Repository{}, NameChecks, Cause{Reason: ReasonMemberCount}).Type(); got != "SkippedNameChecks" {
 		t.Errorf("Type() = %q", got)
 	}
-	if got := NewWarning(nil, ContentScan, Cause{Reason: ReasonDamaged}).Type(); got != "IncompleteContentScan" {
+	for _, c := range []Cause{{Reason: ReasonDamaged}, {Reason: ReasonUnpackLimit}} {
+		if got := NewNote(nil, ContentScan, c).Type(); got != "IncompleteContentScan" {
+			t.Errorf("partial %v: Type() = %q", c.Reason, got)
+		}
+	}
+	if got := NewNote(nil, ContentScan, Cause{Reason: ReasonUnreadable}).Type(); got != "FailedContentScan" {
 		t.Errorf("Type() = %q", got)
 	}
 	if got := NewFinding(nil, "x").Type(); got != "" {
@@ -21,10 +22,10 @@ func TestNoteKindAndType(t *testing.T) {
 	types := map[Subtype]string{
 		ContentScan: "SkippedContentScan", SecretsScan: "SkippedSecretsScan", NameChecks: "SkippedNameChecks",
 		ContentAndNameChecks: "SkippedContentAndNameChecks", TOCCheck: "SkippedTOCCheck", AllChecks: "SkippedAllChecks",
-		SomeChecks: "SkippedSomeChecks", CheckRun: "SkippedCheck", FolderContents: "SkippedFolderContents", Resource: "SkippedResource",
+		CheckRun: "SkippedCheck", FolderContents: "SkippedFolderContents", Resource: "SkippedResource", PublisherCheck: "SkippedPublisherCheck",
 	}
 	for st := ContentScan; int(st) < len(subtypeNames); st++ {
-		if got := (Message{Kind: Skip, Subtype: st}).Type(); got != types[st] {
+		if got := (Message{Kind: Warning, Subtype: st}).Type(); got != types[st] {
 			t.Errorf("subtype %d: Type() = %q, want %q", st, got, types[st])
 		}
 	}

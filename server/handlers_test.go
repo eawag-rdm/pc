@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -105,19 +106,19 @@ func TestHandler_Analyze_LinkResourceNamedInNote(t *testing.T) {
 	rr := analyzeWithToken(testHandler(cfg, discardLogger()), "mixed-pkg", "tok")
 	var doc struct {
 		Summary struct {
-			Files        int
-			FilesSkipped int `json:"files_skipped"`
+			Files             int
+			FilesWithWarnings int `json:"files_with_warnings"`
 		}
 		Repository struct {
-			Skipped []struct{ Type, Reason string }
+			Warnings []struct{ Type, Reason string }
 		}
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &doc); err != nil || rr.Code != http.StatusOK {
 		t.Fatalf("status %d, body %s: %v", rr.Code, rr.Body.String(), err)
 	}
 	want := []struct{ Type, Reason string }{{"SkippedResource", "Resource skipped: 'DOI' is not an uploaded file (a link, for example)."}}
-	if fmt.Sprint(doc.Repository.Skipped) != fmt.Sprint(want) || doc.Summary.Files != 1 || doc.Summary.FilesSkipped != 0 {
-		t.Errorf("repository skipped %v, files %d, files skipped %d; want %v, 1, 0", doc.Repository.Skipped, doc.Summary.Files, doc.Summary.FilesSkipped, want)
+	if fmt.Sprint(doc.Repository.Warnings) != fmt.Sprint(want) || doc.Summary.Files != 1 || doc.Summary.FilesWithWarnings != 0 {
+		t.Errorf("repository warnings %v, files %d, files with warnings %d; want %v, 1, 0", doc.Repository.Warnings, doc.Summary.Files, doc.Summary.FilesWithWarnings, want)
 	}
 }
 
@@ -277,8 +278,8 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 		wantRuns  int
 		wantCache string
 	}{
-		{"transient skip is re-analysed", true, 2, "miss"},
-		{"deterministic skip is cached", false, 1, "hit"},
+		{"transient warning is re-analysed", true, 2, "miss"},
+		{"deterministic warning is cached", false, 1, "hit"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -295,13 +296,13 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 					mu.Lock()
 					runs++
 					mu.Unlock()
-					return []model.Message{{Content: "skipped", Source: repo, Kind: model.Skip, Transient: tt.transient}}
+					return []model.Message{{Content: "skipped", Source: repo, Kind: model.Warning, Transient: tt.transient}}
 				},
 			}
 			plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
 				Def:   &ct,
 				Batch: &checks.Batch{},
-				Rules: []*checks.BoundRule{{Rule: "skipRepo"}},
+				Rules: []*checks.BoundRule{{}},
 			}}})
 			handler := testHandlerWithPlan(ckanPCConfig(ckan.URL), discardLogger(), plan)
 			cache, err := newResultCache(t.TempDir(), 10, 0)
@@ -432,7 +433,7 @@ func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
 		},
 	}
 	plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
-		Def: &ct, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{Rule: "cancelling"}},
+		Def: &ct, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{}},
 	}}})
 	handler := testHandlerWithPlan(ckanPCConfig(ckan.URL), discardLogger(), plan)
 	handler.cache = cache
@@ -710,11 +711,12 @@ func TestHandler_Analyze_RealConfig(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body: %s", rr.Code, body)
 	}
-	if !strings.Contains(logged(), "archive filelist checks") {
-		t.Errorf("the engine's diagnostic never reached the log: %s", logged())
+	if !strings.Contains(logged(), `"subject":"broken.zip","path":"broken.zip","type":"FailedContentScan","check":"IsFreeOfKeywords"`) || !strings.Contains(logged(), `"detail":"zip: not a valid zip file"`) ||
+		!strings.Contains(logged(), `"files_with_warnings":0,"files_with_errors":1`) {
+		t.Errorf("the note's detail or the file counts never reached the log: %s", logged())
 	}
-	if !strings.Contains(body, "the archive is corrupt or not a valid archive.") || strings.Contains(body, unscannedReason) {
-		t.Errorf("want the corrupt archive's own note and no general one: %s", body)
+	if !strings.Contains(body, "the archive is corrupt or not a valid archive.") || strings.Contains(body, "not a valid zip file") {
+		t.Errorf("want the corrupt archive's own note, without its detail: %s", body)
 	}
 	if strings.Contains(body, storage) {
 		t.Errorf("FileStore path leaked into the response: %s", body)
@@ -749,45 +751,26 @@ func TestHandler_Analyze_RealConfig(t *testing.T) {
 	t.Errorf("no rules entry for readme-present: %s", body)
 }
 
-const unscannedReason = "Some checks skipped: the file could not be fully checked (details in the server log)."
-
-func TestDiagnosticSkips_SameNameTwoFiles(t *testing.T) {
-	notesA := model.File{Path: "/store/a/notes.txt", Name: "notes.txt", RelPath: "a/notes.txt", DisplayName: "notes.txt"}
+func TestLogDiagnosticsOnlyNotesWithDetail(t *testing.T) {
+	archive := model.File{Path: "/store/sub/data.zip", Name: "data.zip", RelPath: "sub/data.zip", DisplayName: "data.zip"}
+	failed := model.NewNote(model.NewMember(archive, "a.txt", 1), model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseMember, Err: errors.New("flate: corrupt input")})
+	failed.Check = "IsFreeOfKeywords"
 	notesB := model.File{Path: "/store/b/notes.txt", Name: "notes.txt", RelPath: "b/notes.txt", DisplayName: "notes.txt"}
-	archive := model.File{Path: "/store/data.zip", Name: "data.zip", RelPath: "data.zip", DisplayName: "data.zip"}
-	member := model.NewMember(archive, "data.zip", 1)
-	other := model.NewMember(archive, "other.txt", 1)
-	diag := func(f model.File, msg string) model.Diagnostic {
-		return model.Diagnostic{Level: model.DiagWarning, Message: msg, Subject: f.Label(), File: &f}
-	}
-	diags := []model.Diagnostic{
-		diag(notesA, "first"), diag(notesB, "second"), diag(notesA, "again"),
-		diag(archive, "archive"), diag(member, "member"), diag(other, "other"),
-	}
-
-	messages := []model.Message{
-		model.NewFinding(notesA, "a finding is no note"),
-		model.NewWarning(notesB, model.ContentScan, model.Cause{Reason: model.ReasonTextTruncated, Limit: 1}),
-		model.NewSkip(member, model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
-	}
+	messages := []model.Message{failed, model.NewNote(archive, model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
+		model.NewNote(notesB, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Err: errors.New("permission denied")})}
+	diags := []string{"PDF worker restarted"}
 
 	logger, logged := captureLogger()
-	soft := testHandler(&config.Config{}, logger).diagnosticSkips(context.Background(), "pkg-x", diags, messages)
-	if !strings.Contains(logged(), `"message":"member","archive":"data.zip"`) {
-		t.Errorf("the member's log record must name its archive: %s", logged())
+	testHandler(&config.Config{}, logger).logDiagnostics(context.Background(), "pkg-x", diags, messages, []model.File{archive, notesB})
+	if n := strings.Count(logged(), "scan_diagnostic"); n != 3 {
+		t.Errorf("%d records, want the run-wide one and the two notes with a detail: %s", n, logged())
 	}
-
-	var got []string
-	for _, m := range soft {
-		f := m.Source.(model.File)
-		if m.Content != unscannedReason {
-			t.Errorf("acknowledgement text changed: %q", m.Content)
-		}
-		got = append(got, f.ArchiveName+"|"+f.RelPath)
+	if !strings.Contains(logged(), `"subject":"notes.txt","path":"b/notes.txt",`) {
+		t.Errorf("a file's record must name its path in the package: %s", logged())
 	}
-	want := []string{"|a/notes.txt", "|data.zip", "data.zip|other.txt"}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Errorf("acknowledgements = %q, want %q", got, want)
+	want := `"subject":"a.txt","path":"a.txt","archive":"sub/data.zip","type":"FailedContentScan","check":"IsFreeOfKeywords","message":"Content scan failed: the member could not be read.","detail":"flate: corrupt input"`
+	if !strings.Contains(logged(), want) || !strings.Contains(logged(), `"message":"PDF worker restarted"`) {
+		t.Errorf("log lacks %s or the run-wide line: %s", want, logged())
 	}
 }
 
@@ -884,7 +867,7 @@ var serverNotes = []testkit.Note{
 }
 
 // fixturePaths is every File.Path the fixture hands the server: its files,
-// PDFs, message sources and diagnostic files.
+// PDFs and message sources.
 func fixturePaths(f testkit.Fixture) []string {
 	var paths []string
 	add := func(file model.File) { paths = append(paths, file.Path) }
@@ -897,11 +880,6 @@ func fixturePaths(f testkit.Fixture) []string {
 	for _, m := range f.Messages {
 		if file, ok := m.Source.(model.File); ok {
 			add(file)
-		}
-	}
-	for _, d := range f.Diagnostics {
-		if d.File != nil {
-			add(*d.File)
 		}
 	}
 	return paths

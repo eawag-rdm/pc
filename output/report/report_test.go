@@ -19,7 +19,7 @@ var now = time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 
 func TestBuildOrderIndependent(t *testing.T) {
 	f := testkit.Build()
-	want := Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, now)
+	want := Build(f.Messages, f.Files, f.PDFs, f.Rules, now)
 	md := 0
 	for md < len(f.Messages) {
 		if _, ok := f.Messages[md].Source.(*model.Entity); !ok {
@@ -39,7 +39,7 @@ func TestBuildOrderIndependent(t *testing.T) {
 		rng.Shuffle(len(engine), func(a, b int) { engine[a], engine[b] = engine[b], engine[a] })
 		rng.Shuffle(len(files), func(a, b int) { files[a], files[b] = files[b], files[a] })
 		rng.Shuffle(len(pdfs), func(a, b int) { pdfs[a], pdfs[b] = pdfs[b], pdfs[a] })
-		if got := Build(msgs, f.Diagnostics, files, pdfs, f.Rules, now); !reflect.DeepEqual(got, want) {
+		if got := Build(msgs, files, pdfs, f.Rules, now); !reflect.DeepEqual(got, want) {
 			t.Fatalf("shuffle %d: report differs", i)
 		}
 	}
@@ -68,8 +68,10 @@ func TestBuildOrder(t *testing.T) {
 		hit(model.NewMember(zip, "a", 1), "C", "second"),
 		hit(model.NewMember(zip, "a", 1), "B", "x"),
 		hit(model.NewMember(zip, "a", 1), "C", "first"),
+		{Source: model.NewMember(zip, "A", 1), Content: "w", Kind: model.Warning},
+		{Source: model.NewMember(zip, "B", 1), Content: "w", Kind: model.Warning},
 	}
-	r := Build(msgs, nil, files, nil, nil, now)
+	r := Build(msgs, files, nil, nil, now)
 	var got []string
 	for _, s := range r.Files {
 		got = append(got, s.Archive+">"+s.Path)
@@ -85,8 +87,8 @@ func TestBuildOrder(t *testing.T) {
 	if want := []string{"B:x", "C:second", "C:first"}; !slices.Equal(fs, want) {
 		t.Errorf("m.zip > a findings = %q, want %q", fs, want)
 	}
-	// m.zip counts once, for its three members.
-	if r.Summary.FilesWithFindings != 7 || r.Summary.FileFindings != 11 {
+	// m.zip counts once, for its three members, and once for two with warnings.
+	if r.Summary.FilesWithFindings != 7 || r.Summary.FileFindings != 11 || r.Summary.FilesWithWarnings != 1 {
 		t.Errorf("summary = %+v", r.Summary)
 	}
 }
@@ -98,7 +100,7 @@ func TestBuildFindingOrder(t *testing.T) {
 	for i := range 40 {
 		msgs = append(msgs, hit(file, []string{"C", "B", "A"}[i%3], fmt.Sprint(i)))
 	}
-	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
+	r := Build(msgs, []model.File{file}, nil, nil, now)
 	last := map[string]int{}
 	for _, f := range r.Files[0].Findings {
 		var n int
@@ -117,40 +119,43 @@ func TestBuildNotesAndUnknownCheck(t *testing.T) {
 	file := top("f.txt")
 	msgs := []model.Message{
 		hit(file, "", "no check"),
-		{Source: file, Check: "C", Content: "z", Kind: model.Skip},
-		{Source: file, Check: "", Content: "b", Kind: model.Skip},
-		{Source: file, Check: "C", Content: "a", Kind: model.Skip},
-		{Source: file, Check: "C", Content: "w", Kind: model.Warning, Subtype: model.ContentScan},
+		{Source: file, Check: "C", Content: "z", Kind: model.Warning},
+		{Source: file, Check: "", Content: "b", Kind: model.Warning},
+		{Source: file, Check: "C", Content: "a", Kind: model.Warning},
+		{Source: file, Check: "C", Content: "w", Kind: model.Warning, Partial: true, Subtype: model.ContentScan},
+		{Source: file, Check: "C", Content: "e", Kind: model.Error, Subtype: model.ContentScan},
+		{Source: file, Check: "C", Content: "d", Kind: model.Error, Partial: true, Subtype: model.ContentScan},
 	}
-	r := Build(msgs, nil, []model.File{file}, nil, nil, now)
-	want := []Note{{Type: "Skipped", Reason: "b"}, {Type: "Skipped", Check: "C", Reason: "a"}, {Type: "Skipped", Check: "C", Reason: "z"}}
-	if !slices.Equal(r.Files[0].Skipped, want) {
-		t.Errorf("skips = %+v, want %+v", r.Files[0].Skipped, want)
+	r := Build(msgs, []model.File{file}, nil, nil, now)
+	want := []Note{{Type: "Skipped", Reason: "b"}, {Type: "Skipped", Check: "C", Reason: "a"},
+		{Type: "IncompleteContentScan", Check: "C", Reason: "w"}, {Type: "Skipped", Check: "C", Reason: "z"}}
+	if !slices.Equal(r.Files[0].Warnings, want) {
+		t.Errorf("warnings = %+v, want %+v", r.Files[0].Warnings, want)
 	}
 	if want := []Finding{{Check: "Unknown", Message: "no check", Priority: model.DefaultPriority}}; !reflect.DeepEqual(r.Files[0].Findings, want) {
 		t.Errorf("findings = %+v, want %+v", r.Files[0].Findings, want)
 	}
-	if want := []Note{{Type: "IncompleteContentScan", Check: "C", Reason: "w"}}; !slices.Equal(r.Files[0].Incomplete, want) {
-		t.Errorf("incomplete = %+v, want %+v", r.Files[0].Incomplete, want)
+	if want := []Note{{Type: "IncompleteContentScan", Check: "C", Reason: "d"}, {Type: "FailedContentScan", Check: "C", Reason: "e"}}; !slices.Equal(r.Files[0].Errors, want) {
+		t.Errorf("errors = %+v, want %+v", r.Files[0].Errors, want)
 	}
-	if r.Summary.FilesSkipped != 1 || r.Summary.FilesIncomplete != 1 {
-		t.Errorf("summary = %+v, want one file skipped and one scanned in part", r.Summary)
+	if r.Summary.FilesWithWarnings != 1 || r.Summary.FilesWithErrors != 1 {
+		t.Errorf("summary = %+v, want one file with warnings and one with errors", r.Summary)
 	}
 }
 
 func TestBuildDirectories(t *testing.T) {
-	named, skipped, file := top("ä1"), top("empty"), top("ä1/x.txt")
-	named.IsDir, skipped.IsDir = true, true
+	named, unreadable, file := top("ä1"), top("locked"), top("ä1/x.txt")
+	named.IsDir, unreadable.IsDir = true, true
 	msgs := []model.Message{
 		hit(named, "HasOnlyASCII", "non-ASCII name"),
 		hit(file, "HasOnlyASCII", "non-ASCII name"),
-		{Source: skipped, Check: "C", Content: "skipped", Kind: model.Skip},
+		{Source: unreadable, Content: "failed", Kind: model.Error},
 	}
-	r := Build(msgs, nil, []model.File{named, file, skipped}, nil, nil, now)
+	r := Build(msgs, []model.File{named, file, unreadable}, nil, nil, now)
 	if len(r.Files) != 3 {
 		t.Fatalf("files = %+v, want the two directories and the file", r.Files)
 	}
-	want := Summary{Files: 1, FilesWithFindings: 1, FileFindings: 2,
+	want := Summary{Files: 1, FilesWithFindings: 1, FileFindings: 2, FilesWithErrors: 1,
 		ByPriority: []PriorityCount{{model.PriorityMust, 0}, {model.PriorityShould, 2}, {model.PriorityRecommended, 0}}}
 	if !reflect.DeepEqual(r.Summary, want) {
 		t.Errorf("summary = %+v, want %+v", r.Summary, want)
@@ -160,11 +165,10 @@ func TestBuildDirectories(t *testing.T) {
 func TestBuildNoAbsoluteNames(t *testing.T) {
 	res := model.File{Path: "/store/resources/abc", Name: "/etc/passwd", RelPath: "/etc/passwd", DisplayName: "/etc/passwd"}
 	member := model.NewMember(res, "/home/u/secret.txt", 1)
-	diags := []model.Diagnostic{{Level: model.DiagWarning, Message: "m", File: &member}}
-	r := Build([]model.Message{hit(res, "C", "x"), hit(member, "C", "x")}, diags, []model.File{res}, []model.File{member}, nil, now)
+	r := Build([]model.Message{hit(res, "C", "x"), hit(member, "C", "x")}, []model.File{res}, []model.File{member}, nil, now)
 	want := []Subject{
-		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Note{}, Incomplete: []Note{}},
-		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Skipped: []Note{}, Incomplete: []Note{}},
+		{Name: "passwd", Path: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Warnings: []Note{}, Errors: []Note{}},
+		{Name: "secret.txt", Path: "secret.txt", Archive: "passwd", Findings: []Finding{{Check: "C", Message: "x", Priority: model.DefaultPriority}}, Warnings: []Note{}, Errors: []Note{}},
 	}
 	if !reflect.DeepEqual(r.Files, want) {
 		t.Errorf("files = %+v, want %+v", r.Files, want)
@@ -172,18 +176,10 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 	if want := []Ref{{Name: "secret.txt", Path: "secret.txt", Archive: "passwd"}}; !slices.Equal(r.PDFFiles, want) {
 		t.Errorf("pdfs = %+v", r.PDFFiles)
 	}
-	if want := []Notice{{Message: "m", Name: "secret.txt", Path: "secret.txt", Archive: "passwd"}}; !slices.Equal(r.Warnings, want) {
-		t.Errorf("warnings = %+v", r.Warnings)
-	}
-	// The fallback archive name (the archive is not among the files) and a
-	// name-only notice too.
-	diags = []model.Diagnostic{{Level: model.DiagError, Message: "n", Subject: "/etc/shadow"}}
-	r = Build([]model.Message{hit(member, "C", "x")}, diags, nil, nil, nil, now)
+	// The fallback archive name: the archive is not among the files.
+	r = Build([]model.Message{hit(member, "C", "x")}, nil, nil, nil, now)
 	if got := r.Files[0].Archive; got != "passwd" {
 		t.Errorf("fallback archive = %q", got)
-	}
-	if got := r.Errors[0].Name; got != "shadow" {
-		t.Errorf("name-only notice = %q", got)
 	}
 }
 
@@ -197,15 +193,15 @@ func TestBuildPriority(t *testing.T) {
 		model.Message{Content: "loose and nice", Source: file, Check: "C", Rules: []string{"loose", "nice"}},
 		model.Message{Content: "no rule", Source: file, Check: "D"},
 		model.Message{Content: "unknown rule", Source: model.Repository{}, Check: "E", Rules: []string{"gone"}},
-		model.Message{Kind: model.Skip, Content: "skipped", Source: file},
-		model.Message{Kind: model.Skip, Content: "skipped", Source: model.Repository{}},
+		model.Message{Kind: model.Warning, Content: "skipped", Source: file},
+		model.Message{Kind: model.Warning, Content: "skipped", Source: model.Repository{}},
 	)
 	rules := map[string]model.RuleInfo{
 		"strict": {Priority: model.PriorityMust},
 		"loose":  {Priority: model.PriorityShould},
 		"nice":   {Priority: model.PriorityRecommended},
 	}
-	r := Build(msgs, nil, []model.File{file}, nil, rules, now)
+	r := Build(msgs, []model.File{file}, nil, rules, now)
 
 	got := map[string]model.Priority{}
 	for _, f := range append(append(r.Files[0].Findings, r.Repository.Findings...), r.Metadata[0].Findings...) {

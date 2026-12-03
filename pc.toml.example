@@ -4,7 +4,7 @@
 # Checks are configured as rules: each [[rule]] is one named instance of a
 # check with its own file selector and its own [rule.params].
 #
-#   name       unique rule name (shown in diagnostics)
+#   name       unique rule name (shown with the rule's findings)
 #   check      check to run, with the scopes it serves (a rule may name a subset):
 #              HasOnlyASCII             file, archive-file-list
 #              HasNoWhiteSpace          archive-file-list
@@ -26,7 +26,7 @@
 #              at archive-file-list IsFileNameTooLong measures the member's
 #              base name, the character checks read the whole member path
 #   include    regex patterns; only matching files are checked
-#   exclude    regex patterns; matching files are skipped (exclude wins)
+#   exclude    regex patterns; matching files are left out (exclude wins)
 #   ignoreCase true = case-insensitive patterns (default false)
 #   enabled    false = the rule does not run (default true)
 #   message    text shown with the rule's findings in every output (default none)
@@ -67,7 +67,7 @@ maxPDFFileSize = 1048576
 maxCores = 4
 # Introductory text shown at the top of the summary (set to "" to disable)
 summaryIntroText = "We have analyzed your data package and found a few issues. Please address them and get back to us once you're done. Then, we can continue with the publication process. Feel free to get back to us, if something is unclear."
-# Number of issues to show before truncating with "... and X more" (default: 5)
+# Lines shown per group of like lines (same folder, same message) before "... and X more" (default: 5)
 summaryMaxIssuesBeforeTruncation = 5
 # Minimum group size required to trigger truncation (default: 3)
 summaryMinGroupSizeForTruncation = 3

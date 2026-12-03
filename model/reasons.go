@@ -55,7 +55,8 @@ const (
 	ReasonBinary
 	ReasonZipDirectory // Limit: the zip directory cap
 	ReasonPool         // Limit: the memory pool's capacity
-	ReasonListStopped
+	ReasonListStopped  // the walk stopped at pc's own limit
+	ReasonListFailed   // the walk stopped on a read failure
 	ReasonArchiveTotal // Name: the archive type; Limit: its package total
 	ReasonNoFiles
 	ReasonScanTimeout // Limit: timeoutSeconds
@@ -66,16 +67,18 @@ const (
 	ReasonTempLink
 	ReasonReadmeSize
 	ReasonReadmeUnreadable
-	ReasonInternal // Name: the check
-	ReasonNotFullyChecked
+	ReasonInternal     // Name: the check
 	ReasonFolderDepth  // Limit: maxFolderDepth
 	ReasonLinkResource // Name: the resource
+	ReasonContentUnreadable
+	ReasonFolderUnreadable
+	ReasonFileCount // Limit: maxFileCount
 	reasonEnd
 )
 
-// Cause records that something was not checked in full, and why. A field the
-// reason does not use stays zero. Transient marks a read a retry may clear;
-// Unscanned, that nothing of the subject was scanned: the note is a skip.
+// Cause records that something was not checked in full, and why; unused fields stay zero.
+// Transient marks a read a retry may clear; Unscanned, that nothing of the subject was
+// scanned (the note is not partial); Err, the system's error, never enters the sentence.
 type Cause struct {
 	Reason    Reason
 	Level     CauseLevel
@@ -88,55 +91,62 @@ type Cause struct {
 	Name      string // the archive type, the check or the resource, where the reason says so
 	Transient bool
 	Unscanned bool
+	Err       error
 }
 
-// texts words every reason. A notDone part makes CauseNotes a warning (unless Unscanned). In both parts
-// {bytes}, {count}, {time} show Limit, {size} Size, {level} Level, {page} Page, {more}
-// More, {type} and {key} the archive type and its setting, {name} Name, {rest} what the What lost.
-var texts = [reasonEnd]struct{ reason, notDone string }{
-	ReasonUnreadable:         {"the {level} could not be read", ""},
-	ReasonCorrupt:            {"the archive is corrupt or not a valid archive", ""},
-	ReasonDamaged:            {"the archive is damaged", "members after the damage were not scanned"},
-	ReasonUnpackLimit:        {"unpacked data larger than maxUnpackedSize ({bytes})", "{rest}"},
-	ReasonMemberCount:        {"more members than maxArchiveMemberCount ({count})", ""},
-	ReasonMemberCountStop:    {"more members than maxArchiveMemberCount ({count})", "{rest}"},
-	ReasonPDFTime:            {"the PDF members took longer than {time} in total (fixed)", "the remaining PDF members were not scanned"},
-	ReasonPDFEngine:          {"the PDF reader is not available (retry later)", ""},
-	ReasonPDFEngineMembers:   {"the PDF reader is not available (retry later)", "the PDF members were not scanned"},
-	ReasonSize:               {"larger than maxFileSize ({bytes})", ""},
-	ReasonOverrun:            {"the member holds more data than the archive says ({size})", ""},
-	ReasonNameless:           {"the member has no name", ""},
-	ReasonOOXMLUnparsable:    {"the document could not be read as docx/xlsx", ""},
-	ReasonWorkbookIncomplete: {"some parts of the workbook could not be read", "the rest was scanned"},
-	ReasonDocumentIncomplete: {"some parts of the document could not be read", "the rest was scanned"},
-	ReasonTextTruncated:      {"the text is larger than the document's unpacked size ({bytes})", "only the first {bytes} were scanned"},
-	ReasonPDFTooLarge:        {"PDF larger than maxPDFFileSize ({bytes})", ""},
-	ReasonPDFInputMax:        {"PDF larger than the PDF reader accepts ({bytes}, fixed)", ""},
-	ReasonPDFPages:           {"PDF has more pages than maxPDFPages ({count})", ""},
-	ReasonPDFTimeout:         {"reading the PDF text took longer than {time}", ""},
-	ReasonPDFCrashed:         {"the PDF reader failed on this file", ""},
-	ReasonPDFUnparsable:      {"the PDF could not be read", ""},
-	ReasonPDFNoText:          {"the PDF has no text (scanned images?)", ""},
-	ReasonPDFTruncated:       {"page {page} has more than {bytes} of text", "the rest of that page was not scanned"},
-	ReasonPDFPagesTruncated:  {"page {page} and {more} have more than {bytes} of text each", "the rest of those pages was not scanned"},
-	ReasonBinary:             {"binary file", ""},
-	ReasonZipDirectory:       {"the zip's file list is larger than {bytes} (fixed)", ""},
-	ReasonPool:               {"needs more memory than maxMemory allows ({bytes})", ""},
-	ReasonListStopped:        {"unpacking stopped before the end of the archive", "{rest}"},
-	ReasonArchiveTotal:       {"the {type} archives of this package are larger than {key} ({bytes}) in total", ""},
-	ReasonNoFiles:            {"no files found in the package", ""},
-	ReasonScanTimeout:        {"the scanner took longer than timeoutSeconds ({time})", ""},
-	ReasonScannerFailed:      {"the scanner failed", ""},
-	ReasonRuleSize:           {"larger than the rule's maxFileSize ({bytes})", ""},
-	ReasonTempDir:            {"no temporary directory could be created (retry later)", ""},
-	ReasonTempCopy:           {"a temporary copy could not be written (retry later)", ""},
-	ReasonTempLink:           {"a temporary link could not be made (retry later)", ""},
-	ReasonReadmeSize:         {"the ReadMe is larger than maxFileSize ({bytes})", ""},
-	ReasonReadmeUnreadable:   {"the ReadMe could not be read", ""},
-	ReasonInternal:           {"internal error in the check", ""},
-	ReasonNotFullyChecked:    {"the file could not be fully checked (details in the server log)", ""},
-	ReasonFolderDepth:        {"deeper than maxFolderDepth ({count})", ""},
-	ReasonLinkResource:       {"'{name}' is not an uploaded file (a link, for example)", ""},
+// texts gives every reason its kind (Warning: pc's own limit or rule; Error: a failure) and its words. A notDone
+// part makes a note partial (unless Unscanned). In both parts {bytes}, {count}, {time} show Limit, {size} Size,
+// {level} Level, {page} Page, {more} More, {type} and {key} the archive type and its setting, {name} Name, {rest} what the What lost.
+var texts = [reasonEnd]struct {
+	kind            Kind
+	reason, notDone string
+}{
+	ReasonUnreadable:         {Error, "the {level} could not be read", ""},
+	ReasonCorrupt:            {Error, "the archive is corrupt or not a valid archive", ""},
+	ReasonDamaged:            {Error, "the archive is damaged", "members after the damage were not scanned"},
+	ReasonUnpackLimit:        {Warning, "unpacked data larger than maxUnpackedSize ({bytes})", "{rest}"},
+	ReasonMemberCount:        {Warning, "more members than maxArchiveMemberCount ({count})", ""},
+	ReasonMemberCountStop:    {Warning, "more members than maxArchiveMemberCount ({count})", "{rest}"},
+	ReasonPDFTime:            {Warning, "the PDF members took longer than {time} in total (fixed)", "the remaining PDF members were not scanned"},
+	ReasonPDFEngine:          {Error, "the PDF reader is not available (retry later)", ""},
+	ReasonPDFEngineMembers:   {Error, "the PDF reader is not available (retry later)", "the PDF members were not scanned"},
+	ReasonSize:               {Warning, "larger than maxFileSize ({bytes})", ""},
+	ReasonOverrun:            {Error, "the member holds more data than the archive says ({size})", ""},
+	ReasonNameless:           {Error, "the member has no name", ""},
+	ReasonOOXMLUnparsable:    {Error, "the document could not be read as docx/xlsx", ""},
+	ReasonWorkbookIncomplete: {Error, "some parts of the workbook could not be read", "the rest was scanned"},
+	ReasonDocumentIncomplete: {Error, "some parts of the document could not be read", "the rest was scanned"},
+	ReasonTextTruncated:      {Warning, "the text is larger than the document's unpacked size ({bytes})", "only the first {bytes} were scanned"},
+	ReasonPDFTooLarge:        {Warning, "PDF larger than maxPDFFileSize ({bytes})", ""},
+	ReasonPDFInputMax:        {Warning, "PDF larger than the PDF reader accepts ({bytes}, fixed)", ""},
+	ReasonPDFPages:           {Warning, "PDF has more pages than maxPDFPages ({count})", ""},
+	ReasonPDFTimeout:         {Warning, "reading the PDF text took longer than {time}", ""},
+	ReasonPDFCrashed:         {Error, "the PDF reader failed on this file", ""},
+	ReasonPDFUnparsable:      {Error, "the PDF could not be read", ""},
+	ReasonPDFNoText:          {Warning, "the PDF has no text (scanned images?)", ""},
+	ReasonPDFTruncated:       {Warning, "page {page} has more than {bytes} of text", "the rest of that page was not scanned"},
+	ReasonPDFPagesTruncated:  {Warning, "page {page} and {more} have more than {bytes} of text each", "the rest of those pages was not scanned"},
+	ReasonBinary:             {Warning, "binary file", ""},
+	ReasonZipDirectory:       {Warning, "the zip's file list is larger than {bytes} (fixed)", ""},
+	ReasonPool:               {Warning, "needs more memory than maxMemory allows ({bytes})", ""},
+	ReasonListStopped:        {Warning, "unpacking stopped before the end of the archive", "{rest}"},
+	ReasonListFailed:         {Error, "unpacking stopped before the end of the archive", "{rest}"},
+	ReasonArchiveTotal:       {Warning, "the {type} archives of this package are larger than {key} ({bytes}) in total", ""},
+	ReasonNoFiles:            {Warning, "no files found in the package", ""},
+	ReasonScanTimeout:        {Warning, "the scanner took longer than timeoutSeconds ({time})", ""},
+	ReasonScannerFailed:      {Error, "the scanner stopped with an error", ""},
+	ReasonRuleSize:           {Warning, "larger than the rule's maxFileSize ({bytes})", ""},
+	ReasonTempDir:            {Error, "no temporary directory could be created (retry later)", ""},
+	ReasonTempCopy:           {Error, "a temporary copy could not be written (retry later)", ""},
+	ReasonTempLink:           {Error, "a temporary link could not be made (retry later)", ""},
+	ReasonReadmeSize:         {Warning, "the ReadMe is larger than maxFileSize ({bytes})", ""},
+	ReasonReadmeUnreadable:   {Error, "the ReadMe could not be read", ""},
+	ReasonInternal:           {Error, "internal error in the check", ""},
+	ReasonFolderDepth:        {Warning, "deeper than maxFolderDepth ({count})", ""},
+	ReasonLinkResource:       {Warning, "'{name}' is not an uploaded file (a link, for example)", ""},
+	ReasonContentUnreadable:  {Error, "the file could not be read", "only its name was checked"},
+	ReasonFolderUnreadable:   {Error, "the folder could not be read", ""},
+	ReasonFileCount:          {Warning, "more files than maxFileCount ({count})", "the remaining files were not checked"},
 }
 
 var whats = [...]string{
@@ -146,14 +156,14 @@ var whats = [...]string{
 	ContentAndNameChecks: "Content scan and member-name checks",
 	TOCCheck:             "Table-of-contents check",
 	AllChecks:            "All checks",
-	SomeChecks:           "Some checks",
 	FolderContents:       "Folder contents",
 	Resource:             "Resource",
+	PublisherCheck:       "Publisher check",
 }
 
-// note builds the one sentence of a skip or warning:
-// "<What> skipped: <reason>." or "<What> incomplete: <reason>; <not done>."
-func note(kind Kind, src Source, what Subtype, c Cause) Message {
+// note builds the one sentence of a note: "<What> skipped: <reason>.", for
+// an Error "<What> failed: <reason>.", partial "<What> incomplete: <reason>; <not done>."
+func note(what Subtype, c Cause, partial bool) string {
 	t := &texts[c.Reason]
 	head, verb, scope := c.Name, " skipped", ""
 	switch {
@@ -168,14 +178,17 @@ func note(kind Kind, src Source, what Subtype, c Cause) Message {
 			scope += "s"
 		}
 	}
-	if kind == Warning {
+	switch {
+	case partial:
 		verb = " incomplete"
+	case t.kind == Error:
+		verb = " failed"
 	}
 	s := head + verb + scope + ": " + fill(t.reason, what, c)
-	if kind == Warning {
+	if partial {
 		s += "; " + fill(t.notDone, what, c)
 	}
-	return Message{Kind: kind, Subtype: what, Content: s + ".", Source: src, Transient: c.Transient}
+	return s + "."
 }
 
 // fill formats only the {token}s s holds.

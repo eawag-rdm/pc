@@ -162,7 +162,7 @@ A keyword matches anywhere in the text, also inside a longer word: `root` is fou
 | `.docx` | Body text, tables, headers, footers, footnotes, endnotes, comments, text boxes, tracked deletions, field instructions and the targets of external links. A finding can therefore point at text that Word does not show. |
 | PDF files | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). A PDF is also found by its content when its name does not end in `.pdf`. |
 | Archive members | The same, for each member within the [archive limits](../configuration/#archive-limits). |
-| Other binary files | Not read. Listed as skipped, at the top level and inside an archive: `Content scan skipped: binary file.` |
+| Other binary files | Not read. They get a warning, at the top level and inside an archive: `Content scan skipped: binary file.` |
 
 Images are not read, also not inside PDFs: a scanned document has no text for pc.
 
@@ -170,7 +170,7 @@ Details for Office files:
 
 - In a `.docx`, diagrams, charts, embedded objects and the glossary are not read. Text held in attributes, such as image names and alternative text, is not read either.
 - Text in a `.docx` text box is usually reported twice, because Word stores a text box twice.
-- If parts of an `.xlsx` or `.docx` cannot be read, pc scans the rest and lists the file as scanned in part. Very long text is cut at a limit; the part before the cut is scanned and the cut is reported the same way.
+- If parts of an `.xlsx` or `.docx` cannot be read, pc scans the rest, and the file gets an error: `Content scan incomplete: some parts of the workbook could not be read; the rest was scanned.` Very long text is cut at a limit; the part before the cut is scanned, and the cut gets a warning.
 
 ### The findings
 
@@ -194,11 +194,15 @@ Every file gets the same form, whatever its type:
 - A text file larger than 1 MiB is read in pieces, but reported the same way: one finding per group for the whole file.
 - An `.xlsx`, `.docx` or `.pdf` gets one finding per group for the whole file, like a text file, however many sheets, paragraphs or pages hold the keywords. No sheet, paragraph or page is named.
 
-When a file cannot be read, the check reports a skip with the reason. When it can be read only in part, the file is listed as scanned in part, with what was not scanned. An archive whose scan stops before any member was scanned is listed as skipped:
+When a limit stops the scan of a file, the check gives a warning. When reading the file fails, it gives an error. When only a part was scanned, the sentence says what was not. An archive whose scan stops before any member was scanned gets `skipped` or `failed`, not `incomplete`:
 
-```text {title="notes"}
-docs/report final (2).pdf [IsFreeOfKeywords]: Content scan skipped: the PDF has no text (scanned images?).
-data.zip [IsFreeOfKeywords]: Content scan incomplete: unpacked data larger than maxUnpackedSize (2 GiB); the remaining members were not scanned.
+```text {title="pc -plain: the warnings and errors of IsFreeOfKeywords"}
+⚠️  Warnings:
+  • data.zip [IsFreeOfKeywords]: Content scan incomplete: unpacked data larger than maxUnpackedSize (2 GiB); the remaining members were not scanned.
+  • docs/report final (2).pdf [IsFreeOfKeywords]: Content scan skipped: the PDF has no text (scanned images?).
+
+❌ Errors:
+  • notes.txt [IsFreeOfKeywords]: Content scan failed: the file could not be read.
 ```
 
 ## IsFreeOfSecrets
@@ -236,7 +240,7 @@ On the command line, `betterleaks` must be installed. The Docker image of the se
 
 pc writes what the scanner should read into a temporary folder: the text members of archives, and the text of PDF, `.xlsx` and `.docx` files (a PDF also without the `.pdf` ending). All other files outside archives are given to the scanner as they are, binary files included. A binary member of an archive never reaches the scanner. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
 
-The scanner itself leaves out some of the files it gets, and pc does not note this:
+The scanner itself leaves out some of the files it gets, and pc gives no warning for this:
 
 - Files named like images or programs, for example `.png`, `.jpg`, `.gif`, `.svg`, `.exe`, `.dll` and `.bin`, and files named `.doc`, `.xls` or `.pdf`. This holds even when the file is plain text. The extracted text of a real PDF, `.docx` or `.xlsx` file gets a `.txt` name, so it is scanned.
 - Files outside archives that are in folders such as `node_modules/` or `env/lib/`.
@@ -244,11 +248,14 @@ The scanner itself leaves out some of the files it gets, and pc does not note th
 
 Other binary files, for example data with NUL bytes, are scanned like text.
 
-When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a file cannot be read completely, each of the two checks reports its own skip.
+When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a file cannot be read completely, each of the two checks gives its own warning or error.
 
-When `timeoutSeconds` is spent, the files not yet scanned are reported. If the scan ran in one batch, the whole scan is reported as skipped. Preparing the files falls under the `[general]` limits.
+When `timeoutSeconds` is spent, the files not yet scanned get a warning on the package. If the scan ran in one batch, the whole scan is reported as skipped. Preparing the files falls under the `[general]` limits.
 
-```text {title="skips"}
+A file larger than `maxFileSize` in `[general]`, or than the rule's own `maxFileSize`, gets its own warning. Some other warnings and errors of this check are on the package and only count the files, for example `Secrets scan skipped for 2 files: the scanner took longer than timeoutSeconds (2 min).` They do not name the files, and the files get no warning or error of their own from this check: they count in `files_with_warnings` or `files_with_errors` only when another check gives them a warning or an error.
+
+```text {title="warnings"}
+Secrets scan skipped: larger than maxFileSize (20 MiB).
 Secrets scan skipped for 3 files: the scanner took longer than timeoutSeconds (2 min).
 Secrets scan skipped: the scanner took longer than timeoutSeconds (2 min).
 ```
@@ -312,7 +319,7 @@ A file whose metadata names a DOI gets the metadata finding only, not a second o
 
 pc reads only the first and the last 256 KiB of the PDF and searches the raw bytes. A file that does not start with `%PDF` in its first 1024 bytes is not checked for metadata, only by its name. It parses and decompresses nothing. So the check also works on PDFs over `maxPDFFileSize` or `maxPDFPages`, and it costs little time. A PDF that names its DOI only inside compressed streams, and has no Crossmark link or download name, is not found.
 
-Inside an archive, only the member's name is checked, at the `archive-file-list` scope: the same name gives the same finding as at the top level. A file that cannot be read is checked by its name only; the run's log notes it.
+Inside an archive, only the member's name is checked, at the `archive-file-list` scope: the same name gives the same finding as at the top level. A file that cannot be read is checked by its name only, and it gets an error: `Publisher check incomplete: the file could not be read; only its name was checked.`
 
 ## HasReadme
 
@@ -376,6 +383,42 @@ The finding gives the number of files and folders not listed and names up to 10 
 - If the package has no valid readme, this check reports nothing. `HasReadme` reports the missing readme.
 - Members of archives are not compared.
 - A file whose name starts with a dot and has no other dot, such as `.gitignore`, is looked for by its full name.
+
+## Warnings and errors {#warnings-and-errors}
+
+When a check cannot do all its work, it says so in the result: a **warning** when a limit was reached or pc cannot read this kind of content, an **error** when something failed. [Output format](../output/#warnings-and-errors) explains the two kinds and their types. The numbers in the sentences come from the settings. The examples use the built-in values; `maxFolderDepth` and `maxFileCount` have none, so they use the values of the demo configuration (5 and 10000).
+
+The sentence starts with what was not checked: `Content scan` is `IsFreeOfKeywords`, `Secrets scan` is `IsFreeOfSecrets`, `Publisher check` is `IsNotPublisherPDF`, `Table-of-contents check` is `ReadMeContainsTOC`, `Member-name checks` are the name checks on the members of an archive. A check that stops on an internal error is named itself. `Folder contents`, `All checks` and `Resource` come from the scan of the local folder or the CKAN package. Some examples:
+
+```text {title="warnings"}
+Content scan skipped: binary file.
+Content scan skipped: larger than maxFileSize (20 MiB).
+Content scan skipped: PDF has more pages than maxPDFPages (10).
+Content scan incomplete: more members than maxArchiveMemberCount (1000); the remaining members were not scanned.
+Secrets scan skipped for 3 files: the scanner took longer than timeoutSeconds (2 min).
+Table-of-contents check skipped: the ReadMe is larger than maxFileSize (20 MiB).
+Member-name checks skipped: more members than maxArchiveMemberCount (1000).
+Folder contents skipped: deeper than maxFolderDepth (5).
+All checks incomplete: more files than maxFileCount (10000); the remaining files were not checked.
+All checks skipped: no files found in the package.
+Resource skipped: 'DOI of the paper' is not an uploaded file (a link, for example).
+```
+
+```text {title="errors"}
+Content scan failed: the file could not be read.
+Content scan failed: the archive is corrupt or not a valid archive.
+Content scan failed: the PDF reader is not available (retry later).
+Secrets scan failed: the scanner stopped with an error.
+Secrets scan failed for 3 files: a temporary copy could not be written (retry later).
+Publisher check incomplete: the file could not be read; only its name was checked.
+Table-of-contents check failed: the ReadMe could not be read.
+Member-name checks failed: the archive is corrupt or not a valid archive.
+HasOnlyASCII failed: internal error in the check.
+Folder contents failed: the folder could not be read.
+All checks failed: the file could not be read.
+```
+
+[Output format](../output/#types) lists every type, with the list it is in.
 
 ## Metadata checks for CKAN packages {#metadata}
 

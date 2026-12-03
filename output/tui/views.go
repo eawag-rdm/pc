@@ -28,15 +28,9 @@ var tabs = [...]struct {
 	tabChecks: {"Checks", func(a *App) int { return len(a.data.Checks) }, (*App).writeCheck},
 	{"Rules", func(a *App) int { return len(a.data.Rules) }, (*App).writeRules},
 	{"Metadata", func(a *App) int { return len(a.data.Metadata) }, (*App).writeMetadata},
-	{"Skipped", func(a *App) int { return a.data.Summary.FilesSkipped }, func(a *App, p *page) { a.writeNotes(p, false) }},
-	{"Scanned in part", func(a *App) int { return a.data.Summary.FilesIncomplete }, func(a *App, p *page) { a.writeNotes(p, true) }},
 	{"PDFs", func(a *App) int { return len(a.data.PDFFiles) }, (*App).writePDFs},
-	{"Warnings", func(a *App) int { return len(a.data.Warnings) }, func(a *App, p *page) {
-		writeNotices(p, "Warnings", "yellow", a.data.Warnings)
-	}},
-	{"Errors", func(a *App) int { return len(a.data.Errors) }, func(a *App, p *page) {
-		writeNotices(p, "Errors", "red", a.data.Errors)
-	}},
+	{"Warnings", func(a *App) int { return a.notes[0] }, func(a *App, p *page) { a.writeNotes(p, false) }},
+	{"Errors", func(a *App) int { return a.notes[1] }, func(a *App, p *page) { a.writeNotes(p, true) }},
 }
 
 // page is the details text being written. It counts the entries of the
@@ -79,6 +73,11 @@ func subjectLabel(f *report.Subject) string {
 // priorityColors colours the levels by position, most urgent first; the
 // levels past the list stay plain, so renaming a level changes nothing.
 var priorityColors = [...]string{"red", "yellow", "aqua"}
+
+// The colours of the words "warning" and "error": warnings in the yellow of
+// "Should fix", like the HTML report's amber; errors in fuchsia, apart from
+// the red of "Must fix".
+const warningColor, errorColor = "yellow", "fuchsia"
 
 // priorityColor is p's colour, "" for a level without one.
 func priorityColor(p model.Priority) string {
@@ -238,37 +237,45 @@ func (a *App) writeMetadata(p *page) {
 	}
 }
 
-// writeNotes writes every skip note, or with incomplete every note of a part
-// scan, over the files, the members and the repository; the heading counts files.
-func (a *App) writeNotes(p *page, incomplete bool) {
-	heading, files, empty := "Skipped files", a.data.Summary.FilesSkipped, "No skipped files."
-	pick := func(skipped, part []report.Note) []report.Note { return skipped }
-	if incomplete {
-		heading, files, empty = "Files scanned in part", a.data.Summary.FilesIncomplete, "No file was scanned in part."
-		pick = func(skipped, part []report.Note) []report.Note { return part }
+// eachNote calls do for every error (or every warning) and its subject's label, in the report's order.
+func eachNote(r *report.Report, errors bool, do func(label string, n report.Note)) {
+	pick := func(warnings, errs []report.Note) []report.Note {
+		if errors {
+			return errs
+		}
+		return warnings
 	}
-	write := func(label string, notes []report.Note) {
-		for _, note := range notes {
-			if !p.next() {
-				continue
-			}
-			if p.n == 1 {
-				writeHeading(p, fmt.Sprintf("%s (%d)", heading, files))
-			}
-			fmt.Fprintf(p, "\n[aqua]%d.[-] %s\n", p.n, safeText(label))
-			if note.Check != "" {
-				p.WriteString("   [::d]Check: " + safeText(note.Check) + "[::-]\n")
-			}
-			p.WriteString("   [::d]Reason: " + safeText(note.Reason) + "[::-]\n")
+	for i := range r.Files {
+		for _, n := range pick(r.Files[i].Warnings, r.Files[i].Errors) {
+			do(subjectLabel(&r.Files[i]), n)
 		}
 	}
-	for i := range a.data.Files {
-		write(subjectLabel(&a.data.Files[i]), pick(a.data.Files[i].Skipped, a.data.Files[i].Incomplete))
+	for _, n := range pick(r.Repository.Warnings, r.Repository.Errors) {
+		do(repositoryLabel, n)
 	}
-	write(repositoryLabel, pick(a.data.Repository.Skipped, a.data.Repository.Incomplete))
-	if p.n == 0 {
+}
+
+// writeNotes writes every warning, or with errors every error.
+func (a *App) writeNotes(p *page, errors bool) {
+	heading, empty, n := "Warnings", "No warnings.", a.notes[0]
+	if errors {
+		heading, empty, n = "Errors", "No errors.", a.notes[1]
+	}
+	if n == 0 {
 		p.WriteString(none(empty))
+		return
 	}
+	writeHeading(p, fmt.Sprintf("%s (%d)", heading, n))
+	eachNote(a.data, errors, func(label string, note report.Note) {
+		if !p.next() {
+			return
+		}
+		fmt.Fprintf(p, "\n[aqua]%d.[-] %s\n", p.n, safeText(label))
+		if note.Check != "" {
+			p.WriteString("   [::d]Check: " + safeText(note.Check) + "[::-]\n")
+		}
+		p.WriteString("   [::d]Reason: " + safeText(note.Reason) + "[::-]\n")
+	})
 }
 
 // writePDFs writes the PDF files the run saw.
@@ -277,38 +284,12 @@ func (a *App) writePDFs(p *page) {
 		p.WriteString(none("No PDF files found."))
 		return
 	}
-	writeHeading(p, fmt.Sprintf("PDF files (%d)", len(a.data.PDFFiles)))
+	writeHeading(p, fmt.Sprintf("PDFs (%d)", len(a.data.PDFFiles)))
 	p.WriteByte('\n')
 	for i, file := range a.data.PDFFiles {
 		if p.next() {
 			fmt.Fprintf(p, "[aqua]%d.[-] %s\n", i+1, safeText(report.Label(file.Archive, file.Path)))
 		}
-	}
-}
-
-// writeNotices writes the run's warnings or errors under title: each with
-// its timestamp and, when it names one, the file it concerns, as plain and
-// HTML show it.
-func writeNotices(p *page, title, color string, notices []report.Notice) {
-	if len(notices) == 0 {
-		p.WriteString(none("No " + strings.ToLower(title) + "."))
-		return
-	}
-	writeHeading(p, fmt.Sprintf("%s (%d)", title, len(notices)))
-	p.WriteByte('\n')
-	for i, n := range notices {
-		if !p.next() {
-			continue
-		}
-		name := n.Name
-		if n.Path != "" {
-			name = report.Label(n.Archive, n.Path)
-		}
-		text := n.Message
-		if name != "" {
-			text = name + ": " + text
-		}
-		fmt.Fprintf(p, "[%s]%d.[-] [::d]%s[::-] %s\n", color, i+1, safeText(n.Timestamp), safeText(text))
 	}
 }
 

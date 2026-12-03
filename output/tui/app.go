@@ -28,9 +28,11 @@ type App struct {
 
 	// The Files list (files.go): the top-level rows, each where its file
 	// starts in data.Files, and the archives Space has unfolded.
-	tops   []topRow
-	folds  []fold // the unfolded archives, in list order
-	digits [2]int // the digits of the largest count in the Files and the Checks list
+	tops      []topRow
+	folds     []fold // the unfolded archives, in list order
+	digits    [2]int // the digits of the largest count in the Files and the Checks list
+	markWidth int    // the widest mark beside a count in the Files list: 0, 1 or 2
+	notes     [2]int // the warnings and the errors over the files, members and repository
 
 	// The widgets, top to bottom.
 	root        *tview.Flex
@@ -58,7 +60,7 @@ type App struct {
 	copy           func(text string) (title, note string) // copyText outside the tests
 	location       string
 	intro          string
-	maxIssues      int
+	maxShown       int
 	minGroupSize   int
 
 	// The wait animation (progress.go).
@@ -280,10 +282,8 @@ func (a *App) infoText(width int) (string, int) {
 		tile(s.FileFindings, "File findings"),
 		tile(s.RepositoryFindings, "Repository findings"),
 		tile(s.MetadataFindings, "Metadata findings"),
-		tile(s.FilesSkipped, "Skipped files"),
-		tile(s.FilesIncomplete, "Scanned in part"),
-		tile(len(a.data.Warnings), "Warnings"),
-		tile(len(a.data.Errors), "Errors"),
+		tile(s.FilesWithWarnings, "Files with warnings"),
+		tile(s.FilesWithErrors, "Files with errors"),
 	}, width)
 	levels := make([]string, 0, len(s.ByPriority)+1)
 	for _, level := range s.ByPriority {
@@ -502,16 +502,16 @@ func (a *App) SetLocation(location string) {
 	a.info.SetTitle(" pc: " + safeText(location) + " ")
 }
 
-// SetSummary sets the summary's intro text, the issues it shows of a group
+// SetSummary sets the summary's intro text, the lines it shows of a group
 // before it truncates, and the smallest group it truncates.
-func (a *App) SetSummary(intro string, maxIssues, minGroup int) {
-	a.intro, a.maxIssues, a.minGroupSize = intro, maxIssues, minGroup
+func (a *App) SetSummary(intro string, maxShown, minGroup int) {
+	a.intro, a.maxShown, a.minGroupSize = intro, maxShown, minGroup
 }
 
 // showSummary generates the copy-paste summary, copies it to the clipboard
 // and shows it in place of the view.
 func (a *App) showSummary() {
-	text := newSummaryGenerator(a.data, a.location, a.intro, a.maxIssues, a.minGroupSize).generate()
+	text := newSummaryGenerator(a.data, a.location, a.intro, a.maxShown, a.minGroupSize).generate()
 	title, note := a.copy(text)
 	a.summary.SetTitle(" Summary: Esc or X closes, ↑↓ scroll (" + title + ") ")
 	a.summary.SetText(summaryDisplayText(text) + note).ScrollToBeginning()

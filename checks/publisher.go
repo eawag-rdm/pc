@@ -41,7 +41,6 @@ func bindPublisherPDF(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule
 		return nil, err
 	}
 	return &BoundRule{
-		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		units: []unit{{scan: scanPublisherPDF, key: unitKeyOf(noParams{})}},
 	}, nil
@@ -49,18 +48,19 @@ func bindPublisherPDF(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule
 
 // runPublisherPDF is RunFile for IsNotPublisherPDF: at file scope it reads the
 // two ends of a file named .pdf once and hands them to the entry's unit, with
-// the name.
+// the name. A file it cannot read is checked by its name, with a note.
 func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
 	if !strings.EqualFold(filepath.Ext(file.Name), ".pdf") {
 		return nil
 	}
 	var ends [][]byte
+	var notes []model.Message
 	if scope == ScopeFile {
 		buf := windows.Get().(*[]byte)
 		defer windows.Put(buf) // every finding copies what it keeps
 		var err error
 		if ends, err = readEnds(file.Path, *buf); err != nil {
-			batch.logger.WarnFile(file, "IsNotPublisherPDF: cannot read '%s': %v", file.Path, err)
+			notes = append(notes, model.NewNote(file, model.PublisherCheck, model.Cause{Reason: model.ReasonContentUnreadable, Transient: model.IsTransientRead(err), Err: err}))
 		}
 		// 1028 mirrors pdf.MagicWindow in parsers/pdf/pdf.go: "%PDF" at any offset up to 1024.
 		if len(ends) > 0 && !bytes.Contains(ends[0][:min(len(ends[0]), 1028)], pdfHeader) {
@@ -68,7 +68,7 @@ func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *B
 		}
 	}
 	var src model.Source // the file boxed once, shared by every finding
-	return scanUnits(ctx, nil, file, batch, rules, ends, nil, &src)
+	return scanUnits(ctx, notes, file, batch, rules, ends, nil, &src)
 }
 
 // readEnds reads into buf, 2*config.PublisherWindow bytes long, the first and the last

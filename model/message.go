@@ -15,12 +15,12 @@ type Entity struct {
 type Kind uint8
 
 const (
-	Finding Kind = iota // a check failed: counts as an issue
-	Skip                // a part of the data was not checked at all
-	Warning             // a part was checked only in part
+	Finding Kind = iota // the data breaks a rule
+	Warning             // pc's own limit or rule left a part of the data unchecked, or checked in part
+	Error               // something failed while reading or checking
 )
 
-// Subtype names what a skip or warning is about; findings have none.
+// Subtype names what a note is about; findings have none.
 type Subtype uint8
 
 const (
@@ -31,15 +31,15 @@ const (
 	ContentAndNameChecks
 	TOCCheck
 	AllChecks
-	SomeChecks
 	CheckRun // the check named by Cause.Name, after an internal error
 	FolderContents
 	Resource
+	PublisherCheck
 )
 
-var subtypeNames = [...]string{"", "ContentScan", "SecretsScan", "NameChecks", "ContentAndNameChecks", "TOCCheck", "AllChecks", "SomeChecks", "Check", "FolderContents", "Resource"}
+var subtypeNames = [...]string{"", "ContentScan", "SecretsScan", "NameChecks", "ContentAndNameChecks", "TOCCheck", "AllChecks", "Check", "FolderContents", "Resource", "PublisherCheck"}
 
-// Message is one finding, skip or warning about Source.
+// Message is one finding or note about Source.
 type Message struct {
 	// Content is the finding's text, or the note's sentence from the text table.
 	Content string
@@ -53,6 +53,11 @@ type Message struct {
 	Transient bool
 	Kind      Kind
 	Subtype   Subtype
+	// Partial marks a note about a subject that was checked in part.
+	Partial bool
+	// Detail is the system's error text behind a note, for the operator only:
+	// no report shows it.
+	Detail string
 }
 
 // RuleInfo is a declared rule's own data, which the outputs show with its
@@ -67,19 +72,21 @@ func NewFinding(src Source, text string) Message {
 	return Message{Content: text, Source: src}
 }
 
-// NewSkip notes that what was not done on src, for c.
-func NewSkip(src Source, what Subtype, c Cause) Message {
-	return note(Skip, src, what, c)
-}
-
-// NewWarning notes that what was done on src only in part, for c.
-func NewWarning(src Source, what Subtype, c Cause) Message {
-	return note(Warning, src, what, c)
+// NewNote notes that what was not done on src, for c; it was done in part
+// when c's reason has a "not done" text and c is not Unscanned. The reason
+// decides the kind.
+func NewNote(src Source, what Subtype, c Cause) Message {
+	t := &texts[c.Reason]
+	partial := t.notDone != "" && !c.Unscanned
+	m := Message{Kind: t.kind, Subtype: what, Partial: partial, Content: note(what, c, partial), Source: src, Transient: c.Transient}
+	if c.Err != nil {
+		m.Detail = c.Err.Error()
+	}
+	return m
 }
 
 // CauseNotes words what a reader could not read of src: a member cause is
-// about that member. A reason with a "not done" part is a warning, unless
-// nothing was scanned.
+// about that member.
 func CauseNotes(what Subtype, src File, causes []Cause) []Message {
 	if len(causes) == 0 {
 		return nil
@@ -90,25 +97,23 @@ func CauseNotes(what Subtype, src File, causes []Cause) []Message {
 		if c.Level == CauseMember && c.Member != "" {
 			subject = NewMember(src, c.Member, c.Size)
 		}
-		kind := Skip
-		if texts[c.Reason].notDone != "" && !c.Unscanned {
-			kind = Warning
-		}
-		out = append(out, note(kind, subject, what, c))
+		out = append(out, NewNote(subject, what, c))
 	}
 	return out
 }
 
-// Type names the kind and subtype of a note, e.g. "SkippedContentScan"; ""
-// for a finding.
+// Type names a note by its kind, whether it is partial and its subtype, e.g.
+// "SkippedContentScan" or "FailedContentScan"; "" for a finding.
 func (m Message) Type() string {
-	switch m.Kind {
-	case Skip:
-		return "Skipped" + subtypeNames[m.Subtype]
-	case Warning:
+	switch {
+	case m.Kind == Finding:
+		return ""
+	case m.Partial:
 		return "Incomplete" + subtypeNames[m.Subtype]
+	case m.Kind == Error:
+		return "Failed" + subtypeNames[m.Subtype]
 	}
-	return ""
+	return "Skipped" + subtypeNames[m.Subtype]
 }
 
 // AnyTransient reports whether any of msgs records something the scan could not read.

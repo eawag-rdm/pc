@@ -78,7 +78,7 @@ func expectNoAlert(t *testing.T, a *alerter, got <-chan alertPayload) {
 
 // TestMain hands over to the PDF worker loop when the binary was re-executed as a worker.
 // Without the handover the pool refuses to start workers, so a PDF added later would be
-// acknowledged as an unavailable engine while the suite stayed green.
+// noted as an unavailable engine while the suite stayed green.
 func TestMain(m *testing.M) {
 	pdf.RunWorker()
 	os.Exit(m.Run())
@@ -304,34 +304,22 @@ func fixturePlan(f testkit.Fixture) *checks.Plan {
 		byCheck[m.Check] = append(byCheck[m.Check], m)
 	}
 	var entries []checks.PlanEntry
-	for i, name := range order {
-		emitDiags := i == 0
+	for _, name := range order {
 		msgs := byCheck[name]
 		ct := &checks.CheckType{
 			Name:   name,
 			Scopes: checks.ScopesOf(checks.ScopeRepository),
-			RunRepository: func(_ context.Context, _ model.Repository, batch *checks.Batch, _ []*checks.BoundRule) []model.Message {
-				if emitDiags {
-					for _, d := range f.Diagnostics {
-						// The logger carries only warnings; the response
-						// does not show the level.
-						if d.File != nil {
-							batch.Logger().WarnFile(*d.File, "%s", d.Message)
-						} else {
-							batch.Logger().Warn("%s", d.Message)
-						}
-					}
-				}
+			RunRepository: func(_ context.Context, _ model.Repository, _ *checks.Batch, _ []*checks.BoundRule) []model.Message {
 				return append([]model.Message(nil), msgs...)
 			},
 		}
-		entries = append(entries, checks.PlanEntry{Def: ct, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{Rule: name}}})
+		entries = append(entries, checks.PlanEntry{Def: ct, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{}}})
 	}
 	return checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: entries})
 }
 
 // contractHandler serves the fixture from the CKAN FileStore at storage.
-// cacheable clears its one Transient skip, which would otherwise keep the
+// cacheable clears its one Transient note, which would otherwise keep the
 // result out of the cache.
 func contractHandler(t *testing.T, cacheable bool) (h *handler, storage string) {
 	t.Helper()

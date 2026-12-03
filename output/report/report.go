@@ -23,26 +23,24 @@ type Report struct {
 	Checks     []Count     `json:"checks"`    // by check name
 	Rules      []RuleCount `json:"rules"`     // by rule name
 	PDFFiles   []Ref       `json:"pdf_files"` // in the order of Files
-	Errors     []Notice    `json:"errors"`    // input order
-	Warnings   []Notice    `json:"warnings"`  // input order
 }
 
 // Subject is a file or an archive member. Archive is empty for a top-level
 // file; for a member it is the archive's path and Path is the path inside it.
 type Subject struct {
-	Name       string    `json:"name"`
-	Path       string    `json:"path"`
-	Archive    string    `json:"archive,omitempty"`
-	Findings   []Finding `json:"findings"`   // by Check, then in the order the check reported them
-	Skipped    []Note    `json:"skipped"`    // by Check, then Reason
-	Incomplete []Note    `json:"incomplete"` // as Skipped
+	Name     string    `json:"name"`
+	Path     string    `json:"path"`
+	Archive  string    `json:"archive,omitempty"`
+	Findings []Finding `json:"findings"` // by Check, then in the order the check reported them
+	Warnings []Note    `json:"warnings"` // by Check, then Reason
+	Errors   []Note    `json:"errors"`   // as Warnings
 }
 
 // Block is the repository's own findings and notes.
 type Block struct {
-	Findings   []Finding `json:"findings"`
-	Skipped    []Note    `json:"skipped"`
-	Incomplete []Note    `json:"incomplete"`
+	Findings []Finding `json:"findings"`
+	Warnings []Note    `json:"warnings"`
+	Errors   []Note    `json:"errors"`
 }
 
 // Finding is one failed check.
@@ -53,9 +51,9 @@ type Finding struct {
 	Message  string         `json:"message"`
 }
 
-// Note says that something was not checked on its subject (Skipped) or only
-// in part (Incomplete). Type is model.Message.Type; Check is empty for a note
-// of the engine or a setting; Reason is the note's sentence.
+// Note says that something was not checked on its subject, or only in part: a
+// model.Warning or a model.Error. Type is model.Message.Type; Check is empty for
+// a note of the engine or a setting; Reason is the note's sentence.
 type Note struct {
 	Type   string `json:"type"`
 	Check  string `json:"check,omitempty"`
@@ -108,17 +106,6 @@ func Label(archive, path string) string {
 	return path
 }
 
-// Notice is a diagnostic about the run. Name, Path and Archive name the file
-// it concerns the way Subject does; a diagnostic that knows only the file's
-// display name has just Name, a run-wide one none.
-type Notice struct {
-	Message   string `json:"message"`
-	Timestamp string `json:"timestamp"`
-	Name      string `json:"name,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Archive   string `json:"archive,omitempty"`
-}
-
 // Summary holds the counts every output shows.
 type Summary struct {
 	Files              int `json:"files"`
@@ -126,8 +113,10 @@ type Summary struct {
 	FileFindings       int `json:"file_findings"`
 	RepositoryFindings int `json:"repository_findings"`
 	MetadataFindings   int `json:"metadata_findings"`
-	FilesSkipped       int `json:"files_skipped"`
-	FilesIncomplete    int `json:"files_incomplete"`
+	// Files, folders included, with a warning, with an error; a member counts
+	// for its archive.
+	FilesWithWarnings int `json:"files_with_warnings"`
+	FilesWithErrors   int `json:"files_with_errors"`
 
 	ByPriority []PriorityCount `json:"by_priority"`
 }
@@ -200,9 +189,9 @@ type ruleSet struct {
 // Build makes the report. files is the collected file list; pdfs the PDFs the
 // run saw; rules the rules' own data by rule name (checks.Plan.RuleInfo; nil:
 // none). Build only reads rules. now is the report's timestamp.
-func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, pdfs []model.File, rules map[string]model.RuleInfo, now time.Time) *Report {
-	r := &Report{Timestamp: now, Repository: Block{Findings: []Finding{}, Skipped: []Note{}, Incomplete: []Note{}},
-		Metadata: []Entity{}, Checks: []Count{}, Rules: []RuleCount{}, Errors: []Notice{}, Warnings: []Notice{}}
+func Build(msgs []model.Message, files []model.File, pdfs []model.File, rules map[string]model.RuleInfo, now time.Time) *Report {
+	r := &Report{Timestamp: now, Repository: Block{Findings: []Finding{}, Warnings: []Note{}, Errors: []Note{}},
+		Metadata: []Entity{}, Checks: []Count{}, Rules: []RuleCount{}}
 	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files)), info: rules}
 	var entities map[*model.Entity]int
@@ -213,13 +202,13 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 		switch {
 		case isFile && m.Kind != model.Finding:
 			e := b.subject(file)
-			addNote(&e.Skipped, &e.Incomplete, m)
+			addNote(&e.Warnings, &e.Errors, m)
 		case isFile:
 			e := b.subject(file)
 			e.Findings = append(e.Findings, b.finding(m))
 		case m.Kind != model.Finding:
 			// The repository's own notes, and any note without a file.
-			addNote(&r.Repository.Skipped, &r.Repository.Incomplete, m)
+			addNote(&r.Repository.Warnings, &r.Repository.Errors, m)
 		default:
 			ent, ok := m.Source.(*model.Entity)
 			if !ok {
@@ -268,33 +257,29 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 		}
 	}
 
-	// A file counts once, for itself and all of its members: by its absolute
-	// path, which a member shares with its archive. A directory is no file.
-	withFindings := make(map[string]bool, len(files))
-	withSkips, withParts := make(map[string]bool), make(map[string]bool)
+	// A file counts once with its members, by the absolute path they share. A
+	// directory counts for warnings and errors only.
+	withFindings, withWarnings, withErrors := make(map[string]bool, len(files)), make(map[string]bool), make(map[string]bool)
 	r.Files = make([]Subject, 0, len(order))
 	for _, j := range order {
 		e := &b.entries[j]
-		sortSubject(e.Findings, e.Skipped, e.Incomplete)
+		sortSubject(e.Findings, e.Warnings, e.Errors)
 		r.Files = append(r.Files, e.Subject)
 		count(e.Findings)
 		r.Summary.FileFindings += len(e.Findings)
-		if e.dir {
-			continue
+		if len(e.Warnings) > 0 {
+			withWarnings[e.abs] = true
 		}
-		if len(e.Findings) > 0 {
+		if len(e.Errors) > 0 {
+			withErrors[e.abs] = true
+		}
+		if len(e.Findings) > 0 && !e.dir {
 			withFindings[e.abs] = true
 		}
-		if len(e.Skipped) > 0 {
-			withSkips[e.abs] = true
-		}
-		if len(e.Incomplete) > 0 {
-			withParts[e.abs] = true
-		}
 	}
-	r.Summary.FilesWithFindings, r.Summary.FilesSkipped, r.Summary.FilesIncomplete = len(withFindings), len(withSkips), len(withParts)
+	r.Summary.FilesWithFindings, r.Summary.FilesWithWarnings, r.Summary.FilesWithErrors = len(withFindings), len(withWarnings), len(withErrors)
 
-	sortSubject(r.Repository.Findings, r.Repository.Skipped, r.Repository.Incomplete)
+	sortSubject(r.Repository.Findings, r.Repository.Warnings, r.Repository.Errors)
 	count(r.Repository.Findings)
 	r.Summary.RepositoryFindings = len(r.Repository.Findings)
 
@@ -323,27 +308,14 @@ func Build(msgs []model.Message, diags []model.Diagnostic, files []model.File, p
 	slices.SortFunc(r.Rules, func(x, y RuleCount) int { return cmp.Compare(x.Rule, y.Rule) })
 
 	r.PDFFiles = b.refs(pdfs)
-
-	for _, d := range diags {
-		n := Notice{Message: d.Message, Timestamp: d.Timestamp, Name: relative(d.Subject)}
-		if d.File != nil {
-			_, n.Name, n.Path, n.Archive = b.locate(*d.File)
-		}
-		switch d.Level {
-		case model.DiagError:
-			r.Errors = append(r.Errors, n)
-		case model.DiagWarning:
-			r.Warnings = append(r.Warnings, n)
-		}
-	}
 	return r
 }
 
-// addNote adds note m to incomplete if it is a warning, else to skipped.
-func addNote(skipped, incomplete *[]Note, m *model.Message) {
-	to := skipped
-	if m.Kind == model.Warning {
-		to = incomplete
+// addNote adds note m to errors if it is an Error, else to warnings.
+func addNote(warnings, errors *[]Note, m *model.Message) {
+	to := warnings
+	if m.Kind == model.Error {
+		to = errors
 	}
 	*to = append(*to, Note{Type: m.Type(), Check: m.Check, Reason: m.Content})
 }
@@ -412,7 +384,7 @@ func (b *builder) subject(f model.File) *entry {
 	if i, ok := b.index[k]; ok {
 		return &b.entries[i]
 	}
-	e := entry{Subject: Subject{Findings: []Finding{}, Skipped: []Note{}, Incomplete: []Note{}}}
+	e := entry{Subject: Subject{Findings: []Finding{}, Warnings: []Note{}, Errors: []Note{}}}
 	e.place, e.Name, e.Path, e.Archive = b.locate(f)
 	e.dir = f.IsDir
 	b.index[k] = len(b.entries)
@@ -441,14 +413,24 @@ func relative(name string) string {
 	return strings.TrimPrefix(path.Base(name), "/")
 }
 
-// archive is member m's archive: its RelPath among the collected files.
+// ArchivePaths maps the absolute path of each collected top-level file to its
+// path in the package: a member's Path finds its archive there.
+func ArchivePaths(files []model.File) map[string]string {
+	paths := make(map[string]string)
+	for _, f := range files {
+		if f.ArchiveName == "" {
+			paths[f.Path] = relative(f.RelPath)
+		}
+	}
+	return paths
+}
+
+// archive is member m's archive: its path in the package (ArchivePaths).
 func (b *builder) archive(m model.File) *archive {
 	if b.archives == nil {
 		b.archives = make(map[string]*archive)
-		for _, f := range b.files {
-			if f.ArchiveName == "" {
-				b.archives[f.Path] = &archive{rel: relative(f.RelPath)}
-			}
+		for abs, rel := range ArchivePaths(b.files) {
+			b.archives[abs] = &archive{rel: rel}
 		}
 	}
 	a := b.archives[m.Path]

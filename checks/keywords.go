@@ -164,7 +164,6 @@ func bindKeywords(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, er
 		})
 	}
 	return &BoundRule{
-		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		units: units,
 	}, nil
@@ -237,13 +236,13 @@ func runKeywords(ctx context.Context, file model.File, scope Scope, batch *Batch
 	return keywordsInFile(ctx, file, batch, rules)
 }
 
-// fileReadSkip notes a file whose content could not be read; an archive is
+// fileReadNote notes a file whose content could not be read; an archive is
 // left to the archive pass.
-func fileReadSkip(file model.File, err error) []model.Message {
+func fileReadNote(file model.File, err error) []model.Message {
 	if file.IsArchive {
 		return nil
 	}
-	return []model.Message{model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
+	return []model.Message{model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err), Err: err})}
 }
 
 func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
@@ -251,12 +250,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 
 	// Its size is no gate here: the package totals decided before the walk.
 	if _, err := os.Stat(file.Path); err != nil {
-		batch.logger.WarnFile(file, "Error getting file info '%s': %v", file.Path, err)
-		// One of a format this pass does not handle is acknowledged at file scope.
-		if !file.IsArchive {
-			return messages
-		}
-		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: model.IsTransientRead(err)}))
+		return append(messages, model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: model.IsTransientRead(err), Err: err}))
 	}
 
 	// The run's secrets scan, when it shares this walk, stages every member the
@@ -286,9 +280,9 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
 	// passes so the name checks need no second decompression. Nil for every
 	// caller but the one dispatch routine that fuses the two walks.
-	skips := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk.walkTest(file), Pool: batch.pool}, func(m parsers.Member) bool {
+	causes := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk.walkTest(file), Pool: batch.pool}, func(m parsers.Member) bool {
 		// Cancellation is observed per MEMBER: the member in progress finishes,
-		// the walk stops, and the messages (plus the walk's acknowledgements
+		// the walk stops, and the messages (plus the walk's notes
 		// below) stand as partial results.
 		if ctx.Err() != nil {
 			return false
@@ -353,43 +347,43 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		return true
 	})
 
-	// Thread out the skip acknowledgements the walk collected, a walk that
+	// Thread out the causes the walk collected, a walk that
 	// found no scannable member included.
-	staging.end(ctx, skips)
-	if perRule && len(skips) > 0 {
-		// The walk admitted the union of the rules' filters: a member's skip
+	staging.end(ctx, causes)
+	if perRule && len(causes) > 0 {
+		// The walk admitted the union of the rules' filters: a member's cause
 		// stands, as its finding would, only where one rule's own filter
 		// admits the member. The secrets scan above keeps them all.
-		skips = slices.DeleteFunc(slices.Clone(skips), func(s model.Cause) bool {
-			if s.Level != model.CauseMember {
+		causes = slices.DeleteFunc(slices.Clone(causes), func(c model.Cause) bool {
+			if c.Level != model.CauseMember {
 				return false
 			}
-			pathScratch.Set(s.Member)
-			nameScratch.Set(path.Base(s.Member))
+			pathScratch.Set(c.Member)
+			nameScratch.Set(path.Base(c.Member))
 			return !slices.ContainsFunc(rules, func(rule *BoundRule) bool { return rule.matchMember(&pathScratch, &nameScratch) })
 		})
 	}
 	if !scanned {
-		skips = unscanned(skips)
+		causes = unscanned(causes)
 	}
-	messages = append(messages, model.CauseNotes(model.ContentScan, file, skips)...)
+	messages = append(messages, model.CauseNotes(model.ContentScan, file, causes)...)
 	return messages
 }
 
 // unscanned marks the archive causes of a walk that gave the check nothing to
-// scan, so their notes are skips; skips itself is not changed.
-func unscanned(skips []model.Cause) []model.Cause {
+// scan, so their notes are not partial; causes itself is not changed.
+func unscanned(causes []model.Cause) []model.Cause {
 	var out []model.Cause
-	for i := range skips {
-		if skips[i].Level == model.CauseArchive {
+	for i := range causes {
+		if causes[i].Level == model.CauseArchive {
 			if out == nil {
-				out = slices.Clone(skips)
+				out = slices.Clone(causes)
 			}
 			out[i].Unscanned = true
 		}
 	}
 	if out == nil {
-		return skips
+		return causes
 	}
 	return out
 }
@@ -399,8 +393,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 
 	fileInfo, err := os.Stat(file.Path)
 	if err != nil {
-		batch.logger.WarnFile(file, "Error getting file info '%s': %v", file.Path, err)
-		return append(messages, fileReadSkip(file, err)...)
+		return append(messages, fileReadNote(file, err)...)
 	}
 	// Collectors list directories and special files too; only a regular file has
 	// content to scan, and a FIFO would block the read.
@@ -408,35 +401,34 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		return messages
 	}
 
-	// A file over maxFileSize is acknowledged. An archive is silent here: the
+	// A file over maxFileSize gets a note. An archive is silent here: the
 	// archive pass reads it under the package totals. Under the cap, file scope
 	// still content-sniffs an archive.
 	if fileInfo.Size() > batch.limits.MaxFileSize {
 		if file.IsArchive {
 			return messages
 		}
-		return append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonSize, Limit: batch.limits.MaxFileSize}))
+		return append(messages, model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonSize, Limit: batch.limits.MaxFileSize}))
 	}
 
 	// Top-level OOXML and PDF containers are scanned through their extracted
 	// text: by name before the text sniff, a PDF by content after it.
-	text, held, skips, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits, batch.pool)
+	text, held, causes, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits, batch.pool)
 	defer held.Release()
 	if ok {
-		return scanExtracted(ctx, file, batch, rules, text, skips)
+		return scanExtracted(ctx, file, batch, rules, text, causes)
 	}
 
 	isText, sample, err := isTextFile(file.Path, file.Name)
 	if err != nil {
-		batch.logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)
-		return append(messages, fileReadSkip(file, err)...)
+		return append(messages, fileReadNote(file, err)...)
 	}
 
 	if isText {
 		// Whole or streamed, a text file holds at most config.TextFileReserve.
-		held, skips, ok := parsers.ReserveFile(ctx, batch.pool, config.TextFileReserve)
+		held, causes, ok := parsers.ReserveFile(ctx, batch.pool, config.TextFileReserve)
 		if !ok { // a pool under 5 MiB (tests only), or cancelled
-			return append(messages, model.CauseNotes(model.ContentScan, file, skips)...)
+			return append(messages, model.CauseNotes(model.ContentScan, file, causes)...)
 		}
 		defer held.Release()
 		if fileInfo.Size() > config.StreamChunk {
@@ -444,8 +436,7 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		}
 		content, err := os.ReadFile(file.Path)
 		if err != nil {
-			batch.logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)
-			return append(messages, fileReadSkip(file, err)...)
+			return append(messages, fileReadNote(file, err)...)
 		}
 		body := [][]byte{content}
 		lowered := lowerAll(body)
@@ -454,21 +445,21 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	} else if !file.IsArchive {
 		// A PDF by its content is extracted; any other binary file is not
 		// scanned, and an archive is left to the archive pass.
-		text, held, skips, ok := parsers.ExtractPDF(ctx, batch.logger, file, batch.limits, batch.pool, sample)
+		text, held, causes, ok := parsers.ExtractPDF(ctx, batch.logger, file, batch.limits, batch.pool, sample)
 		defer held.Release()
 		if ok {
-			return scanExtracted(ctx, file, batch, rules, text, skips)
+			return scanExtracted(ctx, file, batch, rules, text, causes)
 		}
-		messages = append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonBinary}))
+		messages = append(messages, model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonBinary}))
 	}
 	return messages
 }
 
 // scanExtracted scans the text extracted from a top-level xlsx, docx or PDF,
 // and offers it to the secrets scan.
-func scanExtracted(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule, text [][]byte, skips []model.Cause) []model.Message {
-	batch.run.offerText(ctx, batch, file, text, skips)
-	notes := model.CauseNotes(model.ContentScan, file, skips)
+func scanExtracted(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule, text [][]byte, causes []model.Cause) []model.Message {
+	batch.run.offerText(ctx, batch, file, text, causes)
+	notes := model.CauseNotes(model.ContentScan, file, causes)
 	if len(text) == 0 {
 		return notes
 	}
@@ -538,8 +529,7 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 		messages = append(messages, tag(s.names, found)...)
 	}
 	if err != nil {
-		batch.logger.WarnFile(file, "Error streaming file '%s': %v", file.Path, err)
-		messages = append(messages, fileReadSkip(file, err)...)
+		messages = append(messages, fileReadNote(file, err)...)
 	}
 	return messages
 }

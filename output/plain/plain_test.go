@@ -17,8 +17,8 @@ func local(rel string) model.File {
 	return model.File{Path: "/path/" + rel, Name: name, RelPath: rel, DisplayName: name}
 }
 
-func render(location string, msgs []model.Message, diags []model.Diagnostic, files []model.File) string {
-	return Render(location, report.Build(msgs, diags, files, nil, nil, time.Time{}))
+func render(location string, msgs []model.Message, files []model.File) string {
+	return Render(location, report.Build(msgs, files, nil, nil, time.Time{}))
 }
 
 func TestRenderGroupsOneCheck(t *testing.T) {
@@ -28,8 +28,8 @@ func TestRenderGroupsOneCheck(t *testing.T) {
 		{Content: "two", Source: file, Check: "Multi"},
 		{Content: "single", Source: file, Check: "Single"},
 	}
-	want := "📄 f.txt (3 issues):\n  • Multi (2 occurrences):\n    - [Should fix] one\n    - [Should fix] two\n  • [Should fix] single\n"
-	if got := render("loc", messages, nil, []model.File{file}); !strings.Contains(got, want) {
+	want := "📄 f.txt (3 findings):\n  • Multi (2 occurrences):\n    - [Should fix] one\n    - [Should fix] two\n  • [Should fix] single\n"
+	if got := render("loc", messages, []model.File{file}); !strings.Contains(got, want) {
 		t.Errorf("want %q in:\n%s", want, got)
 	}
 }
@@ -45,15 +45,10 @@ func TestRenderNeutralisesControlCharacters(t *testing.T) {
 			{Content: "single " + name, Source: file, Check: "HasNoWhiteSpace", Rules: []string{"rule " + name}},
 			{Content: "multi " + name, Source: file, Check: "check " + name},
 			{Content: "multi again " + name, Source: file, Check: "check " + name},
-			{Content: "too big: " + name, Source: file, Check: "IsFreeOfKeywords", Kind: model.Skip},
+			{Content: "too big: " + name, Source: file, Check: "IsFreeOfKeywords", Kind: model.Warning},
 			{Content: "member " + name, Source: member, Check: "IsFreeOfKeywords"},
 		}
-		diagnostics := []model.Diagnostic{
-			{Level: model.DiagWarning, Subject: name, Message: "unreadable " + name},
-			{Level: model.DiagWarning, Subject: name, Message: "unreadable " + name, File: &file},
-			{Level: model.DiagError, Message: "failed " + name},
-		}
-		return render(location, messages, diagnostics, []model.File{file, zip})
+		return render(location, messages, []model.File{file, zip})
 	}
 
 	evil := run("evil\x1b]0;PWNED\x07\x1b[2J\u009b31m\xff\nLocation: forged", "loc\x1b[2J\nLocation: forged")
@@ -76,17 +71,26 @@ func TestRenderNeutralisesControlCharacters(t *testing.T) {
 	}
 }
 
-func TestRenderCleanRun(t *testing.T) {
-	huge, part := local("huge.bin"), local("part.pdf")
+func TestRenderNoFindings(t *testing.T) {
+	huge, locked := local("huge.bin"), local("locked.txt")
 	messages := []model.Message{
-		{Content: "too big", Source: huge, Check: "IsFreeOfKeywords", Kind: model.Skip},
-		{Content: "cut short", Source: part, Check: "IsFreeOfKeywords", Kind: model.Warning},
+		{Content: "too big", Source: huge, Check: "IsFreeOfKeywords", Kind: model.Warning},
+		{Content: "unreadable", Source: locked, Check: "IsFreeOfKeywords", Kind: model.Error},
 	}
-	want := "=== PC Scan Results ===\nLocation: loc\nFiles scanned: 2\n\n✅ No issues found!\nSkipped files: 1\nFiles scanned in part: 1\n" +
-		"\n⏭️  Skipped:\n  • huge.bin [IsFreeOfKeywords]: too big\n" +
-		"\n◐  Scanned in part:\n  • part.pdf [IsFreeOfKeywords]: cut short\n"
-	if got := render("loc", messages, nil, []model.File{huge, part}); got != want {
+	head := "=== PC Scan Results ===\nLocation: loc\nFiles scanned: 2\n\n"
+	want := head + "No findings in what was checked. Not everything was checked: see the warnings and errors below.\n" +
+		"Files with warnings: 1\nFiles with errors: 1\n" +
+		"\n⚠️  Warnings:\n  • huge.bin [IsFreeOfKeywords]: too big\n" +
+		"\n❌ Errors:\n  • locked.txt [IsFreeOfKeywords]: unreadable\n"
+	if got := render("loc", messages, []model.File{huge, locked}); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := render("loc", nil, []model.File{huge, locked}), head+"✅ No findings.\n"; got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	packageOnly := []model.Message{{Content: "stopped", Source: model.Repository{}, Kind: model.Warning}}
+	if got := render("loc", packageOnly, []model.File{huge}); !strings.Contains(got, "No findings in what was checked.") {
+		t.Errorf("a package note alone:\n%s", got)
 	}
 }
 
@@ -94,13 +98,13 @@ func TestRenderCleanRun(t *testing.T) {
 
 // plainNotes name today's known flaws where the golden shows them.
 var plainNotes = []testkit.Note{
-	{Contains: "📄 results.csv (1 issue)",
+	{Contains: "📄 results.csv (1 finding)",
 		Text: "two CKAN resources named results.csv have the same label; only the order tells them apart."},
 }
 
 func TestPlainGolden(t *testing.T) {
 	f := testkit.Build()
-	r := report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, time.Time{})
+	r := report.Build(f.Messages, f.Files, f.PDFs, f.Rules, time.Time{})
 	out := Render("/scan", r)
 	testkit.Golden(t, "testdata/report.golden", out, plainNotes)
 }

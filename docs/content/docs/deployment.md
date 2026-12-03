@@ -77,7 +77,7 @@ What else the compose file sets, and why:
 
 - **`restart: unless-stopped`** and a **health check** on `/health`. `/health` does not depend on CKAN, so the container is not restarted when CKAN is down for a moment.
 - **`XDG_CACHE_HOME=/var/lib/pc`.** The PDF reader compiles a WebAssembly module on first use, which takes about 3 seconds. With this setting the compiled module is kept in the volume and survives a new container. Each version of the WebAssembly runtime gets its own folder there (`wazero-v<version>-<arch>-<os>`, about 19 MB). Old folders are not removed; delete them after an update.
-- **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues and lists the files the secrets scan skipped.
+- **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues, and the result has an error that says for how many files the secrets scan failed: `Secrets scan failed for 3 files: a temporary copy could not be written (retry later).`
 - **Logging** with the `json-file` driver, 10 MB per file, 5 files.
 - **The network `eric-webnet`.** An external Docker network with the name `eric_webnet`. Replace it with yours or remove it.
 
@@ -93,7 +93,7 @@ What else the compose file sets, and why:
 - The workers are the server program itself, started again with a special argument. Starting that by hand does nothing useful.
 - Workers start when the first PDF arrives. A scan without PDFs starts none. A worker that has been idle for one to two minutes ends. A worker that has been idle for a second or longer also ends when a read has to wait for memory.
 - When the server ends, the workers end too. On Linux this also holds when the server is killed.
-- **Do not replace the program file under a running server.** Workers started afterwards are the new version. If they do not fit the running server, PDFs are skipped with the reason "the PDF reader is not available (retry later)" until you restart the server. Nothing is scanned wrongly.
+- **Do not replace the program file under a running server.** Workers started afterwards are the new version. If they do not fit the running server, PDFs are not read, and the result has an error with the reason "the PDF reader is not available (retry later)", until you restart the server. Nothing is scanned wrongly.
 
 ## nginx
 
@@ -145,14 +145,26 @@ With plain `docker run`, set the rotation yourself:
 docker run --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 ... pc-server
 ```
 
+### Records about the analysis
+
+| Record | Meaning |
+|---|---|
+| `analysis_start` | An analysis starts, or a result comes from the cache. A request that waits for a free analysis slot and is turned away gets none. Fields: `request_id`, `package_id`. |
+| `analysis_done` | One analysis has finished. Fields: `request_id`, `package_id`, `duration_ms`, `file_count` (the collected files), `files_with_warnings` and `files_with_errors`. The last two are counted as in the [JSON summary](../output/#summary). |
+| `analysis_cached` | The response came from the result cache. Fields: `request_id`, `package_id`, `duration_ms`. |
+| `analysis_cancelled` | The analysis stopped before it ended: the caller went away, the server is stopping, or the time limit of the analysis passed. Level `WARN`. Fields: `request_id`, `package_id`, `duration_ms`, `cause`. |
+| `response_body_failed` | The result could not be turned into the response; the caller gets `500 internal_error`. Level `ERROR`. Fields: `request_id`, `package_id`, `error`. |
+| `scan_diagnostic` | A line for the operator from one analysis, at level `WARN`. Always with `request_id` and `package_id`. A line about the run as a whole has `message`. A line about one warning or error of the result has `type`, `check`, `message` (the sentence of the result) and `detail` (the system's error text); for a file also `subject` (its name), `path` and, for an archive member, `archive` (the path of the archive). Only warnings and errors with a system error text get a line. |
+
 ### Records about CKAN and the cache
 
 | Record | Meaning |
 |---|---|
 | `ckan_upstream_outcome` | One call to CKAN. `ckan_action` is `package_show` or `package_search`. Then either `ckan_status`, or `transport_error_class`: `transport` (no answer), `unusable_body` (an answer that cannot be used), `resource_unreadable` or `collector`. |
 | `ckan_probe_failed` | The cache could not ask CKAN whether a package has changed. The request itself succeeded with a full analysis. |
-| `scan_diagnostic` | A warning or error of a scan, with the `request_id`. |
 | `admin_alert_suppressed`, `admin_alert_failed` | An alert mail was left out or could not be sent. |
+| `result_cache_uncacheable` | The result cannot be cached, because CKAN gives the package no usable `metadata_modified`. Fields: `request_id`, `package_id`, `metadata_modified`. |
+| `result_cache_write_failed` | The result could not be written to the cache. The response is not affected. Level `WARN`. Fields: `request_id`, `package_id`, `error`. |
 
 Each cache check also has a field `probe_result`: `matched` (the cached result was returned), `stale` (the package has changed), `unusable` (CKAN's answer did not identify the package) or `failed`.
 

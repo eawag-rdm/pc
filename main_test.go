@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/gob"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -111,7 +113,8 @@ func writeTestFiles(t *testing.T, tempDir string) string {
 	return testDir
 }
 
-func scanJSON(t *testing.T, doc any, args ...string) {
+// scanJSON runs a -json scan into doc and returns its stderr.
+func scanJSON(t *testing.T, doc any, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(testBinaryPath, append(args, "-json")...)
 	var stderr bytes.Buffer
@@ -123,6 +126,7 @@ func scanJSON(t *testing.T, doc any, args ...string) {
 	if err := json.Unmarshal(out, doc); err != nil {
 		t.Fatalf("stdout is not the JSON document: %v\n%s", err, out)
 	}
+	return stderr.String()
 }
 
 func exitCode(err error) int {
@@ -263,9 +267,9 @@ func TestFileOutputs(t *testing.T) {
 			}
 			for _, want := range []string{
 				"Location: " + testDir + "\n",
-				"📄 test.go (1 issue):\n  • [Should fix] " + keywordHit + "\n",
-				"📁 Repository Issues:\n  • [Should fix] " + noReadme + "\n",
-				"Total issues: 2\n",
+				"📄 test.go (1 finding):\n  • [Should fix] " + keywordHit + "\n",
+				"📁 Repository findings:\n  • [Should fix] " + noReadme + "\n",
+				"Total findings: 2\n",
 			} {
 				if !strings.Contains(string(plain), want) {
 					t.Errorf("plain file lacks %q:\n%s", want, plain)
@@ -288,7 +292,7 @@ func TestFileOutputs(t *testing.T) {
 
 	t.Run("plain alone", func(t *testing.T) {
 		out, err := exec.Command(testBinaryPath, "-config", configPath, "-location", testDir, "-plain").Output()
-		if err != nil || !strings.Contains(string(out), "Total issues: 2\n") {
+		if err != nil || !strings.Contains(string(out), "Total findings: 2\n") {
 			t.Errorf("-plain: %v, stdout lacks the totals line:\n%s", err, out)
 		}
 	})
@@ -302,6 +306,37 @@ func TestFileOutputs(t *testing.T) {
 			t.Error(err)
 		}
 	})
+}
+
+func TestOperatorLinesOnStderr(t *testing.T) {
+	tempDir := t.TempDir()
+	args := []string{"-config", writeConfig(t, tempDir, "LocalCollector", localTail), "-location", writeTestFiles(t, tempDir)}
+	var doc struct {
+		Files []struct {
+			Path   string
+			Errors []struct{ Reason string }
+		}
+	}
+	if stderr := scanJSON(t, &doc, args...); stderr != "" {
+		t.Errorf("stderr without a system error = %q, want nothing", stderr)
+	}
+	testkit.WriteFile(t, filepath.Join(args[3], "broken\x1b.zip"), []byte("not a zip"))
+	var zipped bytes.Buffer
+	zw := zip.NewWriter(&zipped)
+	member, _ := zw.CreateHeader(&zip.FileHeader{Name: "in/m.txt", Method: zip.Store})
+	member.Write([]byte("plain words"))
+	zw.Close()
+	testkit.WriteFile(t, filepath.Join(args[3], "sub", "a.zip"), bytes.Replace(zipped.Bytes(), []byte("plain words"), []byte("plain wordz"), 1))
+	stderr := scanJSON(t, &doc, args...)
+	if len(doc.Files) == 0 || doc.Files[0].Path != "broken\x1b.zip" || len(doc.Files[0].Errors) == 0 {
+		t.Fatalf("files = %+v, want broken\\x1b.zip with an error", doc.Files)
+	}
+	if want := report.TermSafe("broken\x1b.zip") + ": " + doc.Files[0].Errors[0].Reason + " (zip: not a valid zip file)\n"; !strings.Contains(stderr, want) || strings.Contains(stderr, "\x1b") {
+		t.Errorf("stderr = %q, want the line %q", stderr, want)
+	}
+	if !strings.Contains(stderr, "sub/a.zip > in/m.txt: ") {
+		t.Errorf("stderr = %q, want the member labelled as in the result", stderr)
+	}
 }
 
 func TestDepthFlag(t *testing.T) {
@@ -329,17 +364,17 @@ func TestDepthFlag(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var doc struct {
 				Files []struct {
-					Path    string
-					Skipped []struct{ Reason string }
+					Path     string
+					Warnings []struct{ Reason string }
 				}
 			}
 			scanJSON(t, &doc, append([]string{"-config", tc.config, "-location", tree}, tc.depth...)...)
 			var got, notes []string
 			for _, f := range doc.Files {
-				for _, n := range f.Skipped {
+				for _, n := range f.Warnings {
 					notes = append(notes, f.Path+": "+n.Reason)
 				}
-				if len(f.Skipped) == 0 {
+				if len(f.Warnings) == 0 {
 					got = append(got, f.Path)
 				}
 			}

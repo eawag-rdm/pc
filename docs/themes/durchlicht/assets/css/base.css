@@ -1,24 +1,28 @@
 /* DURCHLICHT (flatbed scan), shared by the landing page and the docs.
-   Colour : bed (cool grey-white / deep blue-grey) · sheet · ink · lamp (yellow) ·
-            finding (vermilion) · clean (green) · skipped (blue)
+   Colour : bed (cool grey-white / deep blue-grey) · sheet · ink · lamp (yellow) · clean (green) ·
+            focus (blue); pc's labels as in output/html/report.gohtml (same names and values)
    Type   : Red Hat Display (headings) / Red Hat Text (body) / Red Hat Mono (paths, code) */
 :root{
   --bg:#e9edf1; --sheet:#ffffff; --ink:#0f1a24; --dim:#4d5b68; --hair:#0f1a2426;
-  --lamp:#ffd21f; --lampink:#5b4600; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0; --mark:#ffe77a;
+  --lamp:#ffd21f; --lampink:#5b4600; --ok:#0b7257; --focus:#2f55b0; --mark:#ffe77a;
+  --must:#082c5c; --on-must:#ffffff; --should:#2f74c5; --on-should:#ffffff; --recommended:#8fbdee; --on-recommended:#0f1a24;
+  --find:#a11d15; --on-find:#ffffff; --warn:#d97a00; --on-warn:#0f1a24; --err:#b24d8a; --on-err:#ffffff; --members:#5f6b76;
   --disp:"Red Hat Display","Avenir Next","Segoe UI",system-ui,sans-serif;
   --body:"Red Hat Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
-  --lamp:#ffd84a; --lampink:#ffe58a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --mark:#6b5600;
+  --lamp:#ffd84a; --lampink:#ffe58a; --ok:#6fd3b1; --focus:#a3b9f5; --mark:#6b5600;
+  --must:#2462b8; --on-must:#ffffff; --should:#5c9ae6; --on-should:#0f1a24; --recommended:#c2dcfa; --on-recommended:#0f1a24;
+  --find:#e5604d; --on-find:#0f1a24; --warn:#f5a030; --on-warn:#0f1a24; --err:#c577a6; --on-err:#0f1a24; --members:#98a7b3;
 }}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-top:24px}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 1.0625rem/1.6 var(--body);overflow-x:hidden}
 a{color:inherit;text-decoration-thickness:1px;text-underline-offset:3px}
 a:hover{text-decoration-thickness:3px;text-decoration-color:var(--lamp)}
-:focus-visible{outline:3px solid var(--skip);outline-offset:2px}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 code,pre,kbd{font-family:var(--mono);font-size:.9em}
 .skip{position:absolute;left:-999px;top:8px;background:var(--ink);color:var(--bg);padding:8px 14px;z-index:30}
 .skip:focus{left:8px}

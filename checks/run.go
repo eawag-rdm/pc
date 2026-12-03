@@ -14,28 +14,13 @@ import (
 )
 
 // matchRules picks the rules of one check that admit this file, as a sub-slice
-// of backing. marks, when non-nil, records what the gate decided.
-func matchRules(entry PlanEntry, subjects *gateSubjects, backing []*BoundRule, marks *ruleMarks, entryIdx int) ([]*BoundRule, []*BoundRule) {
+// of backing.
+func matchRules(entry PlanEntry, subjects *gateSubjects, backing []*BoundRule) ([]*BoundRule, []*BoundRule) {
 	start := len(backing)
-	if marks == nil {
-		for _, rule := range entry.Rules {
-			if rule.match(subjects) {
-				backing = append(backing, rule)
-			}
-		}
-		return backing[start:len(backing):len(backing)], backing
-	}
-	hit := marks.hit[entryIdx]
-	marks.idx = marks.idx[:0]
-	for j, rule := range entry.Rules {
+	for _, rule := range entry.Rules {
 		if rule.match(subjects) {
 			backing = append(backing, rule)
-			hit[j] = true
-			marks.idx = append(marks.idx, j)
 		}
-	}
-	if len(marks.idx) > 1 {
-		marks.recordOverlaps(entryIdx)
 	}
 	return backing[start:len(backing):len(backing)], backing
 }
@@ -46,7 +31,6 @@ func matchRules(entry PlanEntry, subjects *gateSubjects, backing []*BoundRule, m
 type matchScratch struct {
 	backing []*BoundRule
 	matched []PlanEntry
-	marks   *ruleMarks // the walk's own rule-report buffer; nil when reporting is off
 
 	// subjects carries the file the walk is on, set once for every rule of every
 	// check: an ignoreCase literal gate reads its subject folded, and the fold
@@ -57,11 +41,10 @@ type matchScratch struct {
 // newMatchScratch sizes the scratch to the worst case of one file: every rule
 // of every check matches. backing therefore never grows during a file, so the
 // sub-slices handed out within one file stay valid.
-func newMatchScratch(entries []PlanEntry, marks *ruleMarks) matchScratch {
+func newMatchScratch(entries []PlanEntry) matchScratch {
 	return matchScratch{
 		backing: make([]*BoundRule, 0, ruleCount(entries)),
 		matched: make([]PlanEntry, 0, len(entries)),
-		marks:   marks,
 	}
 }
 
@@ -70,9 +53,9 @@ func newMatchScratch(entries []PlanEntry, marks *ruleMarks) matchScratch {
 func (s *matchScratch) match(entries []PlanEntry, file model.File) []PlanEntry {
 	s.backing, s.matched = s.backing[:0], s.matched[:0]
 	s.subjects.set(file)
-	for i, entry := range entries {
+	for _, entry := range entries {
 		var rules []*BoundRule
-		rules, s.backing = matchRules(entry, &s.subjects, s.backing, s.marks, i)
+		rules, s.backing = matchRules(entry, &s.subjects, s.backing)
 		if len(rules) > 0 {
 			hit := entry
 			hit.Rules = rules
@@ -106,18 +89,12 @@ func allUnfiltered(entries []PlanEntry) bool {
 
 // fileItems builds the work list: one item per file with at least
 // one matching rule. The items' slices come from two arenas sized once.
-func fileItems(entries []PlanEntry, scope Scope, files []model.File, marks *ruleMarks) []workItem {
+func fileItems(entries []PlanEntry, scope Scope, files []model.File) []workItem {
 	if len(entries) == 0 {
 		return nil
 	}
 	workItems := make([]workItem, 0, len(files))
 	if allUnfiltered(entries) {
-		// Every rule admits every file, so one file is proof of life for all of
-		// them - and, for two rules of one check, proof that they meet on every
-		// file.
-		if marks != nil && len(files) > 0 {
-			marks.markAllAlive()
-		}
 		for _, file := range files {
 			workItems = append(workItems, workItem{File: file, Scope: scope, Checks: entries})
 		}
@@ -130,9 +107,9 @@ func fileItems(entries []PlanEntry, scope Scope, files []model.File, marks *rule
 	for _, file := range files {
 		subjects.set(file)
 		start := len(checkArena)
-		for i, entry := range entries {
+		for _, entry := range entries {
 			var rules []*BoundRule
-			rules, ruleArena = matchRules(entry, &subjects, ruleArena, marks, i)
+			rules, ruleArena = matchRules(entry, &subjects, ruleArena)
 			if len(rules) > 0 {
 				hit := entry
 				hit.Rules = rules
@@ -154,17 +131,12 @@ func runFileChecks(ctx context.Context, sess *Session, entries []PlanEntry, file
 	for _, file := range files {
 		sess.addPDF(file)
 	}
-	marks := sess.rules.local(ScopeFile, entries)
-	workItems := fileItems(entries, ScopeFile, files, marks)
-	// Selection is over before the pool starts, so folding here - rather than at
-	// every return below - keeps the buffer off the worker path entirely. The
-	// scope counts as exercised only if there was anything to select over.
-	sess.rules.fold(ScopeFile, marks, len(files) > 0)
+	workItems := fileItems(entries, ScopeFile, files)
 	var tick func(int)
 	if begin != nil {
 		tick = begin(len(workItems))
 	}
-	return runItems(ctx, sess, workItems, max(config.MinFileWorkers, runtime.GOMAXPROCS(0)), tick)
+	return runItems(ctx, workItems, max(config.MinFileWorkers, runtime.GOMAXPROCS(0)), tick)
 }
 
 // archiveTotals decides once, before any worker starts, which archives with
@@ -172,7 +144,7 @@ func runFileChecks(ctx context.Context, sess *Session, entries []PlanEntry, file
 // type's package total, sizes from os.Stat (a stat error counts as 0).
 func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEntries []PlanEntry, files []model.File) ([]model.Message, map[string]bool) {
 	var counted []model.File
-	scratch := newMatchScratch(memberEntries, nil)
+	scratch := newMatchScratch(memberEntries)
 	for _, f := range files {
 		if f.IsArchive && (len(scratch.match(memberEntries, f)) > 0 || stage != nil && stage.admits(f) != nil ||
 			model.ArchiveKindOf(f.Name) == model.ArchiveTarGz && len(listEntries) > 0) {
@@ -201,7 +173,7 @@ func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEnt
 		if kind == model.ArchiveTarGz && len(listEntries) > 0 {
 			what = model.ContentAndNameChecks
 		}
-		notes = append(notes, model.NewSkip(f, what, model.Cause{Reason: model.ReasonArchiveTotal, Name: kind.String(), Limit: limit}))
+		notes = append(notes, model.NewNote(f, what, model.Cause{Reason: model.ReasonArchiveTotal, Name: kind.String(), Limit: limit}))
 	}
 	return notes, refused
 }
@@ -221,7 +193,7 @@ func packageTotal(lim config.Limits, kind model.ArchiveKind) int64 {
 func runListChecks(ctx context.Context, sess *Session, lim config.Limits, entries []PlanEntry, files []model.File) []model.Message {
 	// No file-list entries: nothing consumes a listing, so skip it. This drops the
 	// pass's side effects for these archives - pdf_files member rows, the walk-cap
-	// skip message, the reader-error warning - accepted: nothing was scheduled.
+	// note, the read-failure note - accepted: nothing was scheduled.
 	if len(entries) == 0 {
 		return []model.Message{}
 	}
@@ -231,11 +203,11 @@ func runListChecks(ctx context.Context, sess *Session, lim config.Limits, entrie
 	var workItems []workItem
 	// One guard around the whole listing: it parses untrusted archive bytes on a worker goroutine.
 	run := func(ctx context.Context, archiveFile model.File) []model.Message {
-		messages, panicked := safeRun(sess, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []model.Message {
+		messages, panicked := safeRun("Processing archive '"+archiveFile.Name+"'", func() []model.Message {
 			return archiveFileListChecks(ctx, sess, lim, entries, archiveFile)
 		})
 		if panicked {
-			return archivePanicSkips(archiveFile, entries)
+			return archivePanicNotes(archiveFile, entries)
 		}
 		return messages
 	}
@@ -244,23 +216,23 @@ func runListChecks(ctx context.Context, sess *Session, lim config.Limits, entrie
 			workItems = append(workItems, workItem{File: file, Scope: ScopeArchiveFileList, Run: run})
 		}
 	}
-	return runItems(ctx, sess, workItems, runtime.GOMAXPROCS(0), nil)
+	return runItems(ctx, workItems, runtime.GOMAXPROCS(0), nil)
 }
 
-// archivePanicSkips returns one skip on archiveFile per distinct check across
+// archivePanicNotes returns one note on archiveFile per distinct check across
 // entryLists.
-func archivePanicSkips(archiveFile model.File, entryLists ...[]PlanEntry) []model.Message {
-	var skips []model.Message
+func archivePanicNotes(archiveFile model.File, entryLists ...[]PlanEntry) []model.Message {
+	var notes []model.Message
 	for _, entries := range entryLists {
 		for _, entry := range entries {
 			name := entry.Def.Name
-			if slices.ContainsFunc(skips, func(m model.Message) bool { return m.Check == name }) {
+			if slices.ContainsFunc(notes, func(m model.Message) bool { return m.Check == name }) {
 				continue
 			}
-			skips = append(skips, panicSkip(archiveFile, name, true))
+			notes = append(notes, panicNote(archiveFile, name, true))
 		}
 	}
-	return skips
+	return notes
 }
 
 func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits, entries []PlanEntry, archiveFile model.File) []model.Message {
@@ -272,16 +244,15 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 		return nil // cancelled while waiting for the pool
 	}
 	if err != nil {
-		sess.logger.WarnFile(archiveFile, "Error (archive filelist checks) reading archive file list of '%s' -> %v", archiveFile.Name, err)
-		c := model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive}
+		c := model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive, Err: err}
 		if model.IsTransientRead(err) {
 			c.Reason, c.Transient = model.ReasonUnreadable, true
 		}
-		return append(messages, model.NewSkip(archiveFile, model.NameChecks, c))
+		return append(messages, model.NewNote(archiveFile, model.NameChecks, c))
 	}
 	if stop != 0 {
 		// The list is partial by construction: run no checks on it.
-		c := model.Cause{Reason: stop, Limit: int64(lim.MaxArchiveMemberCount)}
+		c := model.Cause{Reason: stop, Limit: int64(lim.MaxArchiveMemberCount), Unscanned: true}
 		switch stop {
 		case model.ReasonUnpackLimit:
 			c.Limit = lim.MaxUnpackedSize
@@ -290,7 +261,7 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 		case model.ReasonPool:
 			c.Limit = sess.pool.Capacity()
 		}
-		return append(messages, model.NewSkip(archiveFile, model.NameChecks, c))
+		return append(messages, model.NewNote(archiveFile, model.NameChecks, c))
 	}
 	messages, checked := memberNameChecks(ctx, sess, entries, archiveFile, fileList)
 	if checked {
@@ -302,19 +273,11 @@ func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits
 // memberNameChecks runs the file-list scope over one archive's
 // member list, whichever walk produced it.
 func memberNameChecks(ctx context.Context, sess *Session, entries []PlanEntry, archiveFile model.File, fileList []model.File) (messages []model.Message, checked bool) {
-
-	// One rule-report buffer per archive, taken and folded here: on the
-	// parallel path this function is the worker goroutine, so a buffer shared
-	// with the other archives would be a data race.
-	marks := sess.rules.local(ScopeArchiveFileList, entries)
-	walked := len(fileList) > 0
-	defer func() { sess.rules.fold(ScopeArchiveFileList, marks, walked) }()
-
 	// A check that panics on one member likely panics on all of them: its
-	// member skips are folded into one per check on the archive, and its
+	// member notes are folded into one per check on the archive, and its
 	// findings on the other members are dropped with them.
 	var panicked []PlanEntry
-	scratch := newMatchScratch(entries, marks)
+	scratch := newMatchScratch(entries)
 	for _, archivedFile := range fileList {
 		// Stop between archived files once the deadline fired / the caller
 		// cancelled.
@@ -324,12 +287,12 @@ func memberNameChecks(ctx context.Context, sess *Session, entries []PlanEntry, a
 		sess.addPDF(archivedFile)
 
 		for _, entry := range scratch.match(entries, archivedFile) {
-			ret, failed := safeRunCheck(ctx, sess, entry, archivedFile, ScopeArchiveFileList)
+			ret, failed := safeRunCheck(ctx, entry, archivedFile, ScopeArchiveFileList)
 			if failed {
 				if !slices.ContainsFunc(panicked, func(p PlanEntry) bool { return p.Def.Name == entry.Def.Name }) {
 					panicked = append(panicked, entry)
 				}
-				// Its member skip is dropped: the fold below emits one per
+				// Its member note is dropped: the fold below emits one per
 				// check, on the archive.
 				continue
 			}
@@ -340,7 +303,7 @@ func memberNameChecks(ctx context.Context, sess *Session, entries []PlanEntry, a
 		messages = slices.DeleteFunc(messages, func(m model.Message) bool {
 			return slices.ContainsFunc(panicked, func(p PlanEntry) bool { return p.Def.Name == m.Check })
 		})
-		messages = append(messages, archivePanicSkips(archiveFile, panicked)...)
+		messages = append(messages, archivePanicNotes(archiveFile, panicked)...)
 	}
 	return messages, panicked == nil && ctx.Err() == nil
 }
@@ -361,7 +324,7 @@ func runMemberChecks(ctx context.Context, sess *Session, lim config.Limits, list
 
 	// One work list for the whole phase: a stream-list archive's item is the
 	// fused walk of both its archive scopes.
-	workItems := fileItems(memberEntries, ScopeArchiveMember, archiveFiles, nil)
+	workItems := fileItems(memberEntries, ScopeArchiveMember, archiveFiles)
 	if len(streamList) > 0 {
 		run := streamListRun(sess, lim, listEntries, memberEntries)
 		for _, file := range streamList {
@@ -372,7 +335,7 @@ func runMemberChecks(ctx context.Context, sess *Session, lim config.Limits, list
 	// Archive extraction is memory-intensive, so the phase uses a fraction of the
 	// CPU budget - and every archive of the phase rides this one runner, so that
 	// fraction is the whole phase's concurrent-extraction bound.
-	return runItems(ctx, sess, workItems, archiveWorkers(runtime.GOMAXPROCS(0)), nil)
+	return runItems(ctx, workItems, archiveWorkers(runtime.GOMAXPROCS(0)), nil)
 }
 
 // streamListRun is the processing of a stream-list archive's item in the
@@ -381,11 +344,11 @@ func streamListRun(sess *Session, lim config.Limits, listEntries, memberEntries 
 	return func(ctx context.Context, archiveFile model.File) []model.Message {
 		// One guard for both scopes: a panic discards this archive's findings
 		// as a unit.
-		messages, panicked := safeRun(sess, "Processing archive '"+archiveFile.Name+"'", &archiveFile, func() []model.Message {
+		messages, panicked := safeRun("Processing archive '"+archiveFile.Name+"'", func() []model.Message {
 			return streamListChecks(ctx, sess, lim, listEntries, memberEntries, archiveFile)
 		})
 		if panicked {
-			return archivePanicSkips(archiveFile, listEntries, memberEntries)
+			return archivePanicNotes(archiveFile, listEntries, memberEntries)
 		}
 		return messages
 	}
@@ -394,7 +357,7 @@ func streamListRun(sess *Session, lim config.Limits, listEntries, memberEntries 
 // streamListChecks runs both archive scopes over one stream-list
 // archive, off a single decompression where one member-scope entry admits it.
 func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, listEntries, memberEntries []PlanEntry, archiveFile model.File) []model.Message {
-	scratch := newMatchScratch(memberEntries, nil)
+	scratch := newMatchScratch(memberEntries)
 	matched := scratch.match(memberEntries, archiveFile)
 	if len(matched) == 0 {
 		if ctx.Err() != nil || len(listEntries) == 0 {
@@ -415,7 +378,7 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 
 	var messages []model.Message
 	for _, entry := range matched {
-		ret, _ := safeRunCheck(ctx, sess, entry, handed, ScopeArchiveMember)
+		ret, _ := safeRunCheck(ctx, entry, handed, ScopeArchiveMember)
 		messages = append(messages, ret...)
 	}
 	if collector != nil {
@@ -446,9 +409,11 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 			}
 			switch {
 			case collector.Truncated():
-				messages = append(messages, model.NewWarning(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonMemberCountStop, Limit: int64(maxMembers)}))
+				messages = append(messages, model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonMemberCountStop, Limit: int64(maxMembers)}))
+			case collector.Failed():
+				messages = append(messages, model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListFailed, Transient: transient}))
 			case !complete:
-				messages = append(messages, model.NewWarning(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListStopped, Transient: transient}))
+				messages = append(messages, model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListStopped, Transient: transient}))
 			}
 			return messages
 		}
@@ -467,7 +432,7 @@ func archiveWorkers(procs int) int {
 	return min(procs, max(config.MinArchiveWorkers, procs/config.ArchiveWorkerDivisor))
 }
 
-func runRepositoryChecks(ctx context.Context, sess *Session, entries []PlanEntry, files []model.File) []model.Message {
+func runRepositoryChecks(ctx context.Context, entries []PlanEntry, files []model.File) []model.Message {
 	var messages = []model.Message{}
 	repo := model.Repository{Files: files}
 	for _, entry := range entries {
@@ -475,11 +440,11 @@ func runRepositoryChecks(ctx context.Context, sess *Session, entries []PlanEntry
 			return messages
 		}
 		name := entry.Def.Name
-		ret, panicked := safeRun(sess, "Check "+name, nil, func() []model.Message {
+		ret, panicked := safeRun("Check "+name, func() []model.Message {
 			return stampCheck(entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules), name)
 		})
 		if panicked {
-			ret = []model.Message{panicSkip(model.Repository{}, name, false)}
+			ret = []model.Message{panicNote(model.Repository{}, name, false)}
 		}
 		messages = append(messages, ret...)
 	}
@@ -492,7 +457,7 @@ type ProgressFunc func(model.Progress)
 // runAll runs every scope of the plan over the collected files and
 // returns the messages, the diagnostics and the run's PDF list. A cancelled ctx
 // stops the scan at the next cancellation point; the result is then partial.
-func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, progress ProgressFunc) ([]model.Message, []model.Diagnostic, []model.File) {
+func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, progress ProgressFunc) ([]model.Message, []string, []model.File) {
 	if plan == nil {
 		panic("checks: runAll requires a compiled *Plan")
 	}
@@ -537,7 +502,7 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 				// channel.
 				defer func() {
 					if r := recover(); r != nil {
-						logPanic(sess, "Progress callback", nil, r)
+						logPanic("Progress callback", r)
 					}
 				}()
 				testsRun = current
@@ -563,26 +528,19 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 	if progress != nil {
 		progress(model.Progress{Phase: model.PhaseRepository, Current: testsRun, Total: totalTests, Start: true})
 	}
-	messages = append(messages, runRepositoryChecks(ctx, sess, repositoryChecks, files)...)
+	messages = append(messages, runRepositoryChecks(ctx, repositoryChecks, files)...)
 	testsRun += len(repositoryChecks)
 
 	if progress != nil {
 		progress(model.Progress{Phase: model.PhaseFinalizing, Current: testsRun, Total: totalTests, Start: true})
 	}
 	if len(files) == 0 {
-		messages = append(messages, model.NewSkip(model.Repository{}, model.AllChecks, model.Cause{Reason: model.ReasonNoFiles}))
+		messages = append(messages, model.NewNote(model.Repository{}, model.AllChecks, model.Cause{Reason: model.ReasonNoFiles}))
 	}
 
 	// Drained HERE, once, after every phase has returned: each phase's runner
-	// joins every worker it started before it returns - which is also what makes
-	// the rule report's folded marks complete.
-	diagnostics := logger.Drain()
-	// A cancelled run must not accuse the configuration: its rule verdicts
-	// would describe the walk, not the config.
-	if ctx.Err() == nil {
-		diagnostics = append(diagnostics, sess.rules.diagnostics()...)
-	}
-	return messages, diagnostics, sess.pdfFiles()
+	// joins every worker it started before it returns.
+	return messages, logger.Drain(), sess.pdfFiles()
 }
 
 // Result is one run's output: what the checks found, and what happened to the
@@ -590,10 +548,9 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 type Result struct {
 	// Messages are the findings, metadata checks first (see Run).
 	Messages []model.Message
-	// Diagnostics are the run's operator-facing notes, in the order they were
-	// emitted: what the collectors reported before Run, then the scan's, then
-	// the verdicts on the rule configuration.
-	Diagnostics []model.Diagnostic
+	// Diagnostics are the run's run-wide lines for the operator, in the order
+	// they were emitted; no report shows them.
+	Diagnostics []string
 	// PDFFiles is the run's PDF list (runAll says in which
 	// order). It belongs to this run alone: nothing carries it across runs.
 	PDFFiles []model.File

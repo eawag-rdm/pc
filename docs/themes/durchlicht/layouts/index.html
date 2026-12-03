@@ -17,25 +17,19 @@
     <div class="cta a" style="--i:3"><a class="btn" href="#run">Run it</a><a class="btn o" href="{{ "docs/" | relURL }}">Read the docs</a></div>
   </div>
 
-  <div class="bed a" style="--i:2" id="bed" aria-label="Example scan of the demo package, step by step">
+  <div class="bed a" style="--i:2" id="bed" aria-label="Example scan of the demo package">
     <div class="bedhead">
       <span>pc -location demo-package</span>
-      <span class="cnt">checked <b id="cDone">0</b>/12 · <span class="cf">findings <b id="cFind">0</b></span> · <span class="cs">skipped <b id="cSkip">0</b></span></span>
+      <span class="cnt">rows <span id="cRows"><b>0</b> of 8</span> · <span class="cf">findings <b id="cFind">0</b></span> · <span class="cw">warnings <b id="cWarn">0</b></span> · <span class="ce">errors <b>0</b></span></span>
     </div>
     <div class="bedbody">
       <div class="rows" id="rows"><div class="beam" id="beam" aria-hidden="true"></div><ol id="list"></ol></div>
       <div class="insp" id="insp">
         <noscript>
           <h3>Example result</h3>
-          <p>Without JavaScript the step-by-step view is not available. The demo package has 9 files; one of them is an archive with 3 members. pc reports 7 findings in files, 1 finding for the package and 1 skipped file. The findings are a bracket in a PDF's name, a non-ASCII name, a space in an archive member's name, a hard-coded path and an account name in an archived text file, a <code>.Rhistory</code> file, and a GitHub token in <code>scripts/upload.py</code>. The package has no readme. The PDF has no text that pc could read, so it is listed as skipped.</p>
+          <p>Without JavaScript the animated example is not available. The demo package has 9 files; one of them is an archive with 3 members. pc reports 7 findings in files, 1 finding for the package and 1 file with warnings. The findings are a bracket in a PDF's name, a non-ASCII name, a space in an archive member's name, a hard-coded path and an account name in an archived text file, a <code>.Rhistory</code> file, and a GitHub token in <code>scripts/upload.py</code>. The package has no readme. The PDF has no text that pc could read, so its content was not scanned, and it gets a warning from the keyword check and one from the secrets scan.</p>
         </noscript>
       </div>
-    </div>
-    <div class="bedfoot" id="ctl" hidden>
-      <button type="button" id="play">Play</button>
-      <button type="button" class="o" id="again">Restart</button>
-      <input type="range" id="pos" min="0" max="14" step="1" value="0" aria-label="Scan position">
-      <p class="steplbl" id="lbl"></p>
     </div>
   </div>
 </div>
@@ -44,7 +38,7 @@
   <div class="sec">
     <div class="rv">
       <h2>What pc checks</h2>
-      <p>pc has nine checks. Six look at one file at a time, and three look at the package as a whole. For a CKAN package, pc also checks the package metadata.</p>
+      <p>pc has ten checks. Seven look at one file at a time, and three look at the package as a whole. For a CKAN package, pc also checks the package metadata.</p>
       <p><a href="{{ "docs/checks/" | relURL }}">Each check in detail</a></p>
     </div>
     <div class="rv">
@@ -58,6 +52,7 @@
           <tr><td>IsValidName</td><td>Files and folders whose name is on the disallowed list, for example <code>.Rhistory</code> or <code>__pycache__</code>.</td><td>files, archive file lists</td></tr>
           <tr><td>IsFreeOfKeywords</td><td>Words you list in the rule, such as hard-coded paths or account names, in the text of files.</td><td>files, archive members</td></tr>
           <tr><td>IsFreeOfSecrets</td><td>Passwords, tokens and private keys, found by the betterleaks scanner. Runs when <code>pc.toml</code> has a rule for it, unless the rule sets <code>enabled = false</code>.</td><td>package</td></tr>
+          <tr><td>IsNotPublisherPDF</td><td>A PDF that looks like the publisher's version of a journal article. Runs when <code>pc.toml</code> has a rule for it, unless the rule sets <code>enabled = false</code>.</td><td>files, archive file lists</td></tr>
           <tr><td>HasReadme</td><td>No README.md, README.txt or README.html at the top level of the package.</td><td>package</td></tr>
           <tr><td>ReadMeContainsTOC</td><td>Files the readme does not mention.</td><td>package</td></tr>
         </tbody>
@@ -109,7 +104,7 @@
         <h3>Terminal view <code>pc -location DIR</code></h3>
         <p>The default. An interactive view that lists the findings by file and by check. It also works over SSH.</p>
         <figure class="shot" id="shot">
-          <img src="{{ "img/tui.gif" | relURL }}" width="1108" height="704" loading="lazy" alt="Recording of the pc terminal view: a scan runs; the Files list shows each file with its number of findings; the cursor moves onto an archive and Space unfolds its members; then the details, the checks and rules views and the summary.">
+          <img src="{{ "img/tui.gif" | relURL }}" width="1108" height="704" loading="lazy" alt="Recording of the pc terminal view: a scan runs; the Files list shows each file with its number of findings; the cursor moves onto an archive and Space unfolds its members; then the details, the checks, rules and warnings views and the summary.">
           <figcaption>The recording of the terminal view is not available here.</figcaption>
         </figure>
       </div>
@@ -128,8 +123,8 @@
         <p>One self-contained HTML file that you can send to the depositor. <code>-html</code> can be combined with any of the other three. The frame below shows the real report.</p>
         <div class="frame">
           <span>pc -config demo.toml -location demo-package -no-tui -html report.html <a href="{{ "demo/report.html" | relURL }}">Open in its own tab</a></span>
-          <iframe data-src="{{ "demo/report.html" | relURL }}" title="HTML report that pc wrote for the demo package" loading="lazy"></iframe>
-          <noscript><iframe src="{{ "demo/report.html" | relURL }}" title="HTML report that pc wrote for the demo package" loading="lazy"></iframe></noscript>
+          <iframe data-src="{{ "demo/report.html" | relURL }}" sandbox="allow-scripts" title="HTML report that pc wrote for the demo package" loading="lazy"></iframe>
+          <noscript><iframe src="{{ "demo/report.html" | relURL }}" sandbox="allow-scripts" title="HTML report that pc wrote for the demo package" loading="lazy"></iframe></noscript>
         </div>
       </div>
     </div>
@@ -141,7 +136,7 @@
     <div class="rv">
       <h2>Rules are set in pc.toml</h2>
       <p>A rule is one named use of a check. It says which files the check runs on, with which parameters, and what the depositor is told when it finds something.</p>
-      <p>A check that takes parameters can have several rules. In the example both rules run on the files in <code>scripts</code>, so pc adds a warning that these files can be reported by both. Here that is intended.</p>
+      <p>A check that takes parameters can have several rules. In the example both rules run on the files in <code>scripts</code>, each with its own keywords.</p>
       <p>Each rule has a <code>priority</code>: must, should or recommended. pc shows it with every finding.</p>
       <p><a href="{{ "docs/rules/" | relURL }}">Rules reference</a></p>
     </div>
@@ -154,9 +149,9 @@
 <section id="limits">
   <div class="sec">
     <div class="rv">
-      <h2>Limits and skipped files</h2>
+      <h2>Limits and warnings</h2>
       <p>pc reads file contents only up to set limits, so that one large file or a crafted archive cannot hold up a scan. You set the limits in <code>[general]</code>.</p>
-      <p>pc does not read the contents of a file over a limit. It lists the file as skipped, with the reason, and does not count it as clean.</p>
+      <p>pc does not read the contents of a file over a limit. It gives the file a warning with the reason, and does not count it as clean.</p>
       <p>The four files on the right are examples, measured against the default limits.</p>
       <p><a href="{{ "docs/configuration/#general" | relURL }}">All limits</a></p>
     </div>

@@ -18,7 +18,6 @@ type Session struct {
 	stage  *secretStage // likewise
 	scans  []*ruleScan  // one per secrets rule: scans[i] is the stage's gates[i]
 	logger *model.Logger
-	rules  *ruleReport         // what the rule configuration did in this run
 	pool   *parsers.MemoryPool // the run's RAM pool for file content
 	// refused holds the archives over their type's package total, keyed by path:
 	// written by archiveTotals before any worker starts, read-only after.
@@ -35,7 +34,7 @@ type Session struct {
 // Begin starts a run that reports its diagnostics to logger. Pair every Begin
 // with an End: it may create the run's temp directory.
 func (p *Plan) Begin(logger *model.Logger) *Session {
-	s := &Session{scopes: p.scopes, logger: logger, rules: newRuleReport(p)}
+	s := &Session{scopes: p.scopes, logger: logger}
 	var junk *junkRun
 	if p.junkMembers != nil {
 		junk = &junkRun{test: p.junkMembers}
@@ -113,16 +112,16 @@ func (p *Plan) newSecretStage() *secretStage {
 // offerText hands the run the text the keyword check extracted from a top-level
 // file under batch - parsers.ExtractText's or ExtractPDF's results - for the
 // secrets scan to reuse.
-func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []model.Cause) {
+func (s *Session) offerText(ctx context.Context, batch *Batch, f model.File, text [][]byte, causes []model.Cause) {
 	if s == nil {
 		return
 	}
-	s.stageText(ctx, batch, f, text, skips)
+	s.stageText(ctx, batch, f, text, causes)
 }
 
 // scope returns the bound rules of one dispatch scope for this run, grouped
-// by check: Plan.scope, with the run's diagnostics on every batch, and the run
-// itself when it writes temp copies.
+// by check: the plan's entries, with the run's diagnostics on every batch, and
+// the run itself when it writes temp copies.
 func (s *Session) scope(sc Scope) []PlanEntry {
 	return s.scopes[sc]
 }

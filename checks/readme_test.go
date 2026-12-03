@@ -204,19 +204,19 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 	result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repository)
 
 	if len(result) != 1 {
-		t.Fatalf("expected exactly 1 skip message, got %d: %+v", len(result), result)
+		t.Fatalf("expected exactly 1 note, got %d: %+v", len(result), result)
 	}
 	if result[0].Kind == model.Finding {
-		t.Errorf("expected Skipped=true, got %+v", result[0])
+		t.Errorf("expected a note, got %+v", result[0])
 	}
 	if result[0].Transient {
-		t.Errorf("a directory fails every read alike, so its skip stays cacheable: %+v", result[0])
+		t.Errorf("a directory fails every read alike, so its note stays cacheable: %+v", result[0])
 	}
-	if result[0].Content != "Table-of-contents check skipped: the ReadMe could not be read." {
-		t.Errorf("unexpected skip reason: %q", result[0].Content)
+	if result[0].Content != "Table-of-contents check failed: the ReadMe could not be read." {
+		t.Errorf("unexpected note: %q", result[0].Content)
 	}
 	if src, ok := result[0].Source.(model.File); !ok || src.Path != readmePath {
-		t.Errorf("expected File source with path %q, got %+v; a Repository source would leave the skip anonymous downstream", readmePath, result[0].Source)
+		t.Errorf("expected File source with path %q, got %+v; a Repository source would leave the note anonymous downstream", readmePath, result[0].Source)
 	}
 }
 

@@ -9,7 +9,9 @@
  
 :root{
   --bg:#e9edf1; --sheet:#ffffff; --ink:#0f1a24; --dim:#4d5b68; --hair:#0f1a2426;
-  --mark:#ffd21f; --find:#c2311a; --ok:#0b7257; --skip:#2f55b0; --warn:#9a5b00;
+  --mark:#ffd21f; --ok:#0b7257; --focus:#2f55b0;
+  --must:#082c5c; --on-must:#ffffff; --should:#2f74c5; --on-should:#ffffff; --recommended:#8fbdee; --on-recommended:#0f1a24;
+  --find:#a11d15; --on-find:#ffffff; --warn:#d97a00; --on-warn:#0f1a24; --err:#b24d8a; --on-err:#ffffff; --members:#5f6b76;
   --disp:"Red Hat Display","Avenir Next","Segoe UI",system-ui,sans-serif;
   --body:"Red Hat Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
@@ -18,20 +20,24 @@
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
-  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --warn:#f2b84b;
+  --mark:#ffd84a; --ok:#6fd3b1; --focus:#a3b9f5;
+  --must:#2462b8; --on-must:#ffffff; --should:#5c9ae6; --on-should:#0f1a24; --recommended:#c2dcfa; --on-recommended:#0f1a24;
+  --find:#e5604d; --on-find:#0f1a24; --warn:#f5a030; --on-warn:#0f1a24; --err:#c577a6; --on-err:#0f1a24; --members:#98a7b3;
   color-scheme:dark;
 }}
 :root[data-theme=dark]{
   --bg:#0f1820; --sheet:#17232d; --ink:#e7edf1; --dim:#98a7b3; --hair:#e7edf12b;
-  --mark:#ffd84a; --find:#ff8f73; --ok:#6fd3b1; --skip:#a3b9f5; --warn:#f2b84b;
+  --mark:#ffd84a; --ok:#6fd3b1; --focus:#a3b9f5;
+  --must:#2462b8; --on-must:#ffffff; --should:#5c9ae6; --on-should:#0f1a24; --recommended:#c2dcfa; --on-recommended:#0f1a24;
+  --find:#e5604d; --on-find:#0f1a24; --warn:#f5a030; --on-warn:#0f1a24; --err:#c577a6; --on-err:#0f1a24; --members:#98a7b3;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 1.0625rem/1.6 var(--body);overflow-x:hidden}
-:focus-visible{outline:3px solid var(--skip);outline-offset:2px}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 code{font-family:var(--mono);font-size:.92em}
 button,input{font:inherit;color:inherit}
-.w{max-width:1240px;margin:0 auto;padding:0 clamp(16px,3.5vw,44px)}
+.page{max-width:1240px;margin:0 auto;padding:0 clamp(16px,3.5vw,44px)}
 
 header{display:flex;justify-content:space-between;align-items:center;gap:10px 16px;flex-wrap:wrap;padding:20px 0 16px;border-bottom:2px solid var(--ink)}
 .logo{font:900 1.7rem/1 var(--disp);letter-spacing:-.03em}
@@ -46,26 +52,30 @@ h1{font:900 clamp(1.7rem,3.4vw,2.7rem)/1.06 var(--disp);letter-spacing:-.03em;ma
 h2{font:900 clamp(1.4rem,2.4vw,1.9rem)/1.1 var(--disp);letter-spacing:-.02em;margin:0 0 .7em}
 
  
-.sum{list-style:none;margin:0 0 clamp(20px,3vw,32px);padding:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-top:1px solid var(--ink)}
+.sum{list-style:none;margin:0 0 clamp(20px,3vw,32px);padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--ink)}
 .sum li{padding:10px 10px 10px 0;border-bottom:1px solid var(--hair);min-width:0}
-.sum b{display:block;font:900 1.9rem/1.1 var(--disp);letter-spacing:-.02em}
+.sum b{display:block;font:900 1.9rem/1.1 var(--disp);letter-spacing:-.02em;padding-left:10px;border-left:12px solid var(--c,var(--hair))}
 .sum span{display:block;font:700 .7rem/1.3 var(--body);letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
-.sum .f b{color:var(--find)}.sum .s b{color:var(--skip)}.sum .z b{color:var(--dim)}
+.sum .z b{color:var(--dim)}
  
-.sum.pri{margin-top:calc(-1 * clamp(20px,3vw,32px));border-top:0}
-.sum .p0 b,.pr.p0{color:var(--find)}.sum .p1 b,.pr.p1{color:var(--warn)}
-.pr{font:600 .68rem var(--body);letter-spacing:.05em;text-transform:uppercase;font-style:normal;padding:1px 6px;margin-left:.6em;border:1.5px solid currentColor;color:var(--dim);white-space:nowrap}
+.f,.cf,.filt [data-mode=f]{--c:var(--find);--on:var(--on-find)}
+.w,.cw,.filt [data-mode=w]{--c:var(--warn);--on:var(--on-warn)}
+.e,.ce,.filt [data-mode=e]{--c:var(--err);--on:var(--on-err)}
+.p0{--c:var(--must);--on:var(--on-must)}.p1{--c:var(--should);--on:var(--on-should)}.p2{--c:var(--recommended);--on:var(--on-recommended)}
+.tg.f,.tg.w,.tg.e,.pr,.ck .f i,.ck .w i,.ck .e i{background:var(--c);border:1.5px solid var(--c);color:var(--on);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pr{font:600 .68rem var(--body);letter-spacing:.05em;text-transform:uppercase;font-style:normal;padding:1px 6px;margin-left:.6em;white-space:nowrap}
 
  
 .bed{border:2px solid var(--ink);background:var(--sheet);min-width:0}
 .bedhead{display:flex;justify-content:space-between;gap:8px 18px;flex-wrap:wrap;padding:10px 14px;border-bottom:2px solid var(--ink);font:400 .86rem var(--mono)}
 .cnt{color:var(--dim)}
 .cnt b{color:var(--ink);font-weight:600;display:inline-block;min-width:1.2ch;text-align:right}
-.cnt .cf{color:var(--find)}.cnt .cs{color:var(--skip)}
+.cnt span::before{content:"";display:inline-block;width:.75em;height:.75em;margin-right:.35em;vertical-align:-.05em;background:var(--c);-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .filt{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:8px 14px;border-bottom:1px solid var(--hair)}
 .filt input{flex:1 1 12em;min-width:0;font:400 .88rem var(--mono);padding:6px 10px;border:1.5px solid var(--dim);background:var(--sheet)}
 .filt .sbtn{font-size:.74rem;padding:5px 10px;border-width:1.5px}
-.filt output{font:400 .78rem var(--mono);color:var(--dim)}
+.filt [data-mode][aria-pressed=false]:not(:hover){border-color:var(--c,var(--ink))}
+.filt [data-mode][aria-pressed=true]:not(:hover){background:var(--c,var(--ink));border-color:var(--c,var(--ink));color:var(--on,var(--sheet))}
 .bedbody{display:grid;grid-template-columns:minmax(0,11fr) minmax(0,10fr)}
 .rows,.insp{max-height:clamp(22rem,calc(100vh - 30rem),46rem);overflow-y:auto;overflow-x:hidden;min-width:0}
 .rows{border-right:2px solid var(--ink);
@@ -83,9 +93,14 @@ h2{font:900 clamp(1.4rem,2.4vw,1.9rem)/1.1 var(--disp);letter-spacing:-.02em;mar
 .row.mem>button::before{content:"";position:absolute;left:26px;top:calc(var(--row)/2 - 8px);width:10px;height:10px;border-left:1px solid var(--dim);border-bottom:1px solid var(--dim)}
 .row.repo>button{font-family:var(--body);font-weight:500}
 .row.sel>button{background:color-mix(in srgb,var(--mark) 34%,transparent)}
+ 
+.row.arc{position:relative}
+.row.arc>[data-p]{padding-left:32px}
+.row>button.fold{position:absolute;left:0;top:0;display:block;width:28px;height:calc(var(--row) - 1px);padding:0;border:0;background:none;font:400 1.05rem var(--body);text-align:center}
+.row>button.fold:hover{background:var(--hair)}
 .tgs{display:flex;gap:6px}
 .tg{font:600 .72rem var(--body);letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border:1.5px solid currentColor;white-space:nowrap}
-.tg.f{color:var(--find)}.tg.ok{color:var(--ok)}.tg.sk{color:var(--skip)}.tg.op{color:var(--dim)}
+.tg.ok{color:var(--ok)}.tg.op{color:var(--members)}
 .lnote{margin:0;padding:12px 14px 14px 20px;font-size:.84rem;line-height:1.45;color:var(--dim)}
 
  
@@ -93,19 +108,26 @@ h2{font:900 clamp(1.4rem,2.4vw,1.9rem)/1.1 var(--disp);letter-spacing:-.02em;mar
 .insp h3{font:600 .98rem/1.35 var(--mono);margin:0 0 2px;overflow-wrap:anywhere}
 .kind{font-size:.86rem;color:var(--dim);margin:0 0 10px}
 .insp p,.panel p{font-size:.93rem;line-height:1.5;margin:0 0 10px;max-width:68ch}
-.meta{margin:0 0 10px;font-size:.84rem;display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:1px 10px}
+.meta{margin:0 0 10px;font-size:.84rem;display:grid;grid-template-columns:6em minmax(0,1fr);gap:1px 10px}
 .meta dt{font:600 .7rem var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding-top:.3em}
 .meta dd{margin:0;font-family:var(--mono);overflow-wrap:anywhere}
 .ck{list-style:none;margin:0 0 10px;padding:0;border-top:1px solid var(--hair);font-size:.86rem}
-.ck li{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:2px 10px;padding:6px 0;border-bottom:1px solid var(--hair)}
+.ck li{display:grid;grid-template-columns:6em minmax(0,1fr);gap:2px 10px;padding:6px 0;border-bottom:1px solid var(--hair)}
 .ck i{font:600 .7rem var(--body);letter-spacing:.06em;text-transform:uppercase;font-style:normal;padding-top:.25em}
-.ck .f i{color:var(--find)}.ck .ok i{color:var(--ok)}.ck .sk i{color:var(--skip)}.ck .nt i{color:var(--dim)}
+.ck .f i,.ck .w i,.ck .e i{justify-self:start;align-self:start;padding:1px 5px}
+.ck .ok i{color:var(--ok)}.ck .nt i{color:var(--dim)}
 .ck b{font:600 .86rem var(--mono);overflow-wrap:anywhere}
 .ck span{display:block;overflow-wrap:anywhere}
 .ck .rl{color:var(--dim);font-size:.8rem}
 .ck .rm,.rmsg{margin-top:4px;padding:3px 0 3px 9px;border-left:3px solid var(--mark);font-size:.84rem}
 .lnk{display:block;max-width:100%;padding:0;border:0;background:none;font:600 .86rem var(--mono);text-align:left;overflow-wrap:anywhere;cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .lnk:hover{text-decoration-thickness:3px;text-decoration-color:var(--mark)}
+.insp .fl{padding:3px 0 3px 9px;border-left:3px solid var(--mark);font-size:.86rem}
+.fl .lnk{display:inline;font-family:var(--body)}
+.insp .mh{font:600 .7rem var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:14px 0 4px}
+.mems{list-style:none;margin:0 0 10px;padding:0;border-top:1px solid var(--hair)}
+.mems li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--hair)}
+.mems .lnk{min-width:0}
 
  
 section{padding:clamp(28px,4vw,48px) 0;margin-top:clamp(28px,4vw,48px);border-top:2px solid var(--ink)}
@@ -133,17 +155,14 @@ section{padding:clamp(28px,4vw,48px) 0;margin-top:clamp(28px,4vw,48px);border-to
 
 footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font-size:.92rem;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 
-@media (max-width:980px){
-  .sum{grid-template-columns:repeat(4,minmax(0,1fr))}
-}
 @media (max-width:680px){
   .bedbody{grid-template-columns:minmax(0,1fr)}
   .rows{border-right:0;border-bottom:2px solid var(--ink);max-height:46vh}
   .insp{min-height:16rem;max-height:none}
-  .row>button{font-size:.82rem;padding-left:16px}
+  .row>button{font-size:.82rem;padding-left:16px;grid-template-columns:minmax(0,1fr);gap:2px;height:auto;min-height:var(--row);padding-top:6px;padding-bottom:6px}
+  .tgs{flex-wrap:wrap}
   .row.mem>button{padding-left:36px}
   .row.mem>button::before{left:19px}
-  .sum{grid-template-columns:repeat(2,minmax(0,1fr))}
   .sum b{font-size:1.6rem}
   .logo small{display:none}
   .tabs button{padding:8px 10px;font-size:.82rem}
@@ -151,36 +170,36 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 @media print{
   .filt,.hd .sbtn{display:none}
   .rows,.insp{max-height:none;overflow:visible}
+  .row.shut[hidden]{display:block}
 }
 </style>
 </head>
 <body>
-<div class="w">
+<div class="page">
 <header>
   <span class="logo">pc<small>Package Checker</small></span>
   <div class="hd">
-    <div class="stamp">Generated on 2026-12-03 11:04:15</div>
+    <div class="stamp">Generated on 2026-12-03 19:20:35</div>
     <button type="button" class="sbtn" id="theme">Theme: auto</button>
   </div>
 </header>
 
 <main>
 <h1>Package Checker Scanner Report</h1>
-<ul class="sum" id="sum" aria-label="Summary"></ul>
-<ul class="sum pri" id="pri" aria-label="Findings by priority"></ul>
+<ul class="sum" id="pri" aria-label="Findings by priority"></ul>
 
 <div class="bed" id="bed" aria-label="The files of this report, with what pc found in each">
   <div class="bedhead">
     <span>pc -html</span>
-    <span class="cnt">rows <b id="cTot">0</b> · <span class="cf">findings <b id="cFind">0</b></span> · <span class="cs">skip notes <b id="cSkip">0</b></span> · <span class="cs">part notes <b id="cPart">0</b></span></span>
+    <span class="cnt" id="cnt"></span>
   </div>
   <div class="filt" id="filt" hidden>
     <input type="search" id="q" placeholder="Filter files" aria-label="Filter files" spellcheck="false" autocomplete="off">
+    <button type="button" class="sbtn" id="foldAll" hidden>Unfold all</button>
     <button type="button" class="sbtn" data-mode="all" aria-pressed="true">All</button>
     <button type="button" class="sbtn" data-mode="f" aria-pressed="false">Findings</button>
-    <button type="button" class="sbtn" data-mode="s" aria-pressed="false">Skipped</button>
-    <button type="button" class="sbtn" data-mode="i" aria-pressed="false">In part</button>
-    <output id="shown"></output>
+    <button type="button" class="sbtn" data-mode="w" aria-pressed="false">Warnings</button>
+    <button type="button" class="sbtn" data-mode="e" aria-pressed="false">Errors</button>
   </div>
   <div class="bedbody">
     <div class="rows" id="rows"><ol id="list"></ol><p class="lnote" id="lnote"></p></div>
@@ -196,9 +215,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
     <button type="button" role="tab" data-s="checks" aria-controls="panel" aria-selected="true">Checks<span id="n-checks">0</span></button>
     <button type="button" role="tab" data-s="rules" aria-controls="panel" aria-selected="false" tabindex="-1">Rules<span id="n-rules">0</span></button>
     <button type="button" role="tab" data-s="metadata" aria-controls="panel" aria-selected="false" tabindex="-1">Metadata<span id="n-metadata">0</span></button>
-    <button type="button" role="tab" data-s="skipped" aria-controls="panel" aria-selected="false" tabindex="-1">Skipped files<span id="n-skipped">0</span></button>
-    <button type="button" role="tab" data-s="incomplete" aria-controls="panel" aria-selected="false" tabindex="-1">Scanned in part<span id="n-incomplete">0</span></button>
-    <button type="button" role="tab" data-s="pdfs" aria-controls="panel" aria-selected="false" tabindex="-1">PDF files<span id="n-pdfs">0</span></button>
+    <button type="button" role="tab" data-s="pdfs" aria-controls="panel" aria-selected="false" tabindex="-1">PDFs<span id="n-pdfs">0</span></button>
     <button type="button" role="tab" data-s="warnings" aria-controls="panel" aria-selected="false" tabindex="-1">Warnings<span id="n-warnings">0</span></button>
     <button type="button" role="tab" data-s="errors" aria-controls="panel" aria-selected="false" tabindex="-1">Errors<span id="n-errors">0</span></button>
   </div>
@@ -206,21 +223,21 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 </section>
 </main>
 
-<footer><span>pc, Package Checker. Eawag research data management.</span><span>This file is self-contained: it loads nothing from the network.</span></footer>
+<footer><span>pc, Package Checker.</span><span>This file is self-contained: it loads nothing from the network.</span></footer>
 </div>
 
 <script>
 
 const scanData = {
-  "timestamp": "2026-12-03T11:04:15Z",
+  "timestamp": "2026-12-03T19:20:35Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
     "file_findings": 7,
     "repository_findings": 1,
     "metadata_findings": 0,
-    "files_skipped": 1,
-    "files_incomplete": 0,
+    "files_with_warnings": 1,
+    "files_with_errors": 0,
     "by_priority": [
       {
         "priority": "must",
@@ -250,7 +267,7 @@ const scanData = {
           "message": "File name contains invalid character: '('"
         }
       ],
-      "skipped": [
+      "warnings": [
         {
           "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
@@ -262,7 +279,7 @@ const scanData = {
           "reason": "Secrets scan skipped: the PDF has no text (scanned images?)."
         }
       ],
-      "incomplete": []
+      "errors": []
     },
     {
       "name": "Messdaten_Zürichsee.csv",
@@ -277,8 +294,8 @@ const scanData = {
           "message": "File name contains non-ASCII character: ü"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "cast 02 copy.csv",
@@ -294,8 +311,8 @@ const scanData = {
           "message": "File name contains spaces."
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "export_log.txt",
@@ -319,8 +336,8 @@ const scanData = {
           "message": "Administrative accounts detected 'admin'"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": ".Rhistory",
@@ -335,8 +352,8 @@ const scanData = {
           "message": "File or Folder has an invalid name: .Rhistory"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "upload.py",
@@ -351,8 +368,8 @@ const scanData = {
           "message": "Possible secret detected: github-pat (line 5)"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     }
   ],
   "repository": {
@@ -366,8 +383,8 @@ const scanData = {
         "message": "No README.md, README.txt or README.html at the top level. Please add one."
       }
     ],
-    "skipped": [],
-    "incomplete": []
+    "warnings": [],
+    "errors": []
   },
   "metadata": [],
   "checks": [
@@ -453,9 +470,7 @@ const scanData = {
       "name": "report final (2).pdf",
       "path": "docs/report final (2).pdf"
     }
-  ],
-  "errors": [],
-  "warnings": []
+  ]
 };
 
 const CAP = 200; 
@@ -485,6 +500,25 @@ function priorityHtml(name) {
 }
 
 
+function rankOf(name) {
+  const i = priorityRank.get(name);
+  return i === undefined ? priorities.length : i;
+}
+
+
+function byPriority(findings) {
+  return findings.slice().sort((a, b) => rankOf(a.priority) - rankOf(b.priority));
+}
+
+
+const FILTERS = {
+  all: { findings: true, warnings: true, errors: true, what: 'findings, warnings or errors' },
+  f: { findings: true, what: 'findings', noun: 'finding' },
+  w: { warnings: true, what: 'warnings', noun: 'warning' },
+  e: { errors: true, what: 'errors', noun: 'error' }
+};
+
+
 const ruleMessages = new Map();
 rules.forEach(rule => {
   if (rule.message) ruleMessages.set(rule.rule, rule.message);
@@ -507,13 +541,13 @@ function plural(n, word) {
 }
 
 
-function fileLabel(file) {
-  return file.archive ? file.archive + ' > ' + file.path : file.path;
+function joinAnd(words) {
+  return words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
 }
 
 
-function noticeLabel(notice) {
-  return notice.path ? fileLabel(notice) : (notice.name || '');
+function fileLabel(file) {
+  return file.archive ? file.archive + ' > ' + file.path : file.path;
 }
 
 
@@ -542,16 +576,23 @@ const groups = [];
     }
     const group = { p: entries.push(head) - 1, end: 0 };
     while (archive && i < files.length && files[i].archive === archive) {
-      entries.push({ kind: 'member', f: i, label: files[i].path, members: 0 });
+      entries.push({ kind: 'member', f: i, label: files[i].path, members: 0, head: group.p });
       head.members++;
       i++;
     }
     group.end = entries.length - 1;
     groups.push(group);
   }
-  const p = entries.push({ kind: 'repository', f: -1, label: 'the package as a whole', members: 0 }) - 1;
+  const p = entries.push({ kind: 'repository', f: -1, label: 'Repository', members: 0 }) - 1;
   groups.push({ p: p, end: p });
 })();
+const archives = groups.filter(group => group.end > group.p).map(group => group.p); 
+const folded = new Set(archives); 
+const searchOpen = new Set(); 
+
+function isOpen(p) {
+  return !folded.has(p) || searchOpen.has(p);
+}
 
 
 function subjectOf(entry) {
@@ -562,29 +603,36 @@ function subjectOf(entry) {
 
 function fullLabel(p) {
   const entry = entries[p];
-  if (entry.f >= 0) return fileLabel(files[entry.f]);
-  return entry.kind === 'repository' ? 'Repository' : entry.label;
+  return entry.f >= 0 ? fileLabel(files[entry.f]) : entry.label;
 }
 
-function tagsHtml(entry) {
-  const subject = subjectOf(entry);
-  const nf = list(subject.findings).length, ns = list(subject.skipped).length, ni = list(subject.incomplete).length;
-  let html = '';
-  if (nf) html += '<span class="tg f">' + plural(nf, 'finding') + '</span>';
-  if (ns) html += '<span class="tg sk">skipped</span>';
-  if (ni) html += '<span class="tg sk">in part</span>';
-  if (!nf && !ns && !ni) {
-    html = entry.members
-      ? '<span class="tg op">' + plural(entry.members, 'member') + '</span>'
-      : '<span class="tg ok">clean</span>';
+
+function tagsHtml(p) {
+  const entry = entries[p], last = isOpen(p) ? p : p + entry.members;
+  let nf = 0, nw = 0, ne = 0, top = priorities.length;
+  for (let q = p; q <= last; q++) {
+    const subject = subjectOf(entries[q]);
+    list(subject.findings).forEach(finding => { nf++; top = Math.min(top, rankOf(finding.priority)); });
+    nw += list(subject.warnings).length;
+    ne += list(subject.errors).length;
   }
-  return html;
+  let html = '';
+  if (nf) html += findingTag(nf, top, true);
+  if (nw) html += '<span class="tg w">warning</span>';
+  if (ne) html += '<span class="tg e">error</span>';
+  if (entry.members && !html) html += '<span class="tg op">' + plural(entry.members, 'member') + '</span>';
+  if (html) return html;
+  return runClean() ? '<span class="tg ok">clean</span>' : '<span class="tg op">' + plural(0, 'finding') + '</span>';
 }
 
 function buttonHtml(p) {
   const label = escapeHtml(entries[p].label);
-  return '<button type="button" data-p="' + p + '" title="' + label + '"><span class="pth">' + label +
-    '</span><span class="tgs">' + tagsHtml(entries[p]) + '</span></button>';
+  const members = escapeHtml(plural(entries[p].members, 'member') + ' of ' + entries[p].label);
+  const fold = entries[p].members
+    ? '<button type="button" class="fold" data-fold="' + p + '" title="' + members + '" aria-label="' + members + '"></button>'
+    : '';
+  return fold + '<button type="button" data-p="' + p + '" title="' + label + '"><span class="pth">' + label +
+    '</span><span class="tgs">' + tagsHtml(p) + '</span></button>';
 }
 
 
@@ -596,7 +644,7 @@ let rowEls = null;
 function drawList() {
   let html = '';
   entries.forEach((entry, p) => {
-    const cls = entry.kind === 'member' ? 'row mem' : entry.kind === 'repository' ? 'row repo' : 'row';
+    const cls = entry.kind === 'member' ? 'row mem' : entry.kind === 'repository' ? 'row repo' : entry.members ? 'row arc' : 'row';
     html += '<li class="' + cls + '">' + buttonHtml(p) + '</li>';
   });
   listEl.innerHTML = html;
@@ -621,8 +669,8 @@ function findingHtml(finding, head) {
 }
 
 
-function noteHtml(note, head, tag) {
-  return '<li class="sk"><i>' + (tag || 'skipped') + '</i><div>' + head + '<span>' + escapeHtml(note.reason) + '</span></div></li>';
+function noteHtml(note, head, kind) {
+  return '<li class="' + kind[0] + '"><i>' + kind + '</i><div>' + head + '<span>' + escapeHtml(note.reason) + '</span></div></li>';
 }
 
 
@@ -630,23 +678,70 @@ function checkHead(name) {
   return name ? '<b>' + escapeHtml(name) + '</b>' : '';
 }
 
-function kindText(entry, nf, ns, ni) {
+function kindText(entry, nf, nw, ne) {
   const kind = {
     file: entry.members ? 'file, ' + plural(entry.members, 'member') + ' listed' : 'file',
     member: 'archive member',
     archive: 'archive, ' + plural(entry.members, 'member') + ' listed',
     repository: 'repository checks'
   }[entry.kind];
-  return kind + ' · ' + plural(nf, 'finding') + ' · ' + plural(ns, 'skip') + (ni ? ' · scanned in part' : '');
+  return kind + ' · ' + plural(nf, 'finding') + ' · ' + plural(nw, 'warning') + (ne ? ' · ' + plural(ne, 'error') : '');
+}
+
+
+function kept(subject) {
+  const filter = FILTERS[mode];
+  return {
+    findings: filter.findings ? list(subject.findings) : [],
+    warnings: filter.warnings ? list(subject.warnings) : [],
+    errors: filter.errors ? list(subject.errors) : []
+  };
+}
+
+function size(parts) {
+  return parts.findings.length + parts.warnings.length + parts.errors.length;
+}
+
+
+function filterLine(entry, subject, shown) {
+  const filter = FILTERS[mode];
+  const hidden = [
+    [list(subject.findings).length - shown.findings.length, 'finding'],
+    [list(subject.warnings).length - shown.warnings.length, 'warning'],
+    [list(subject.errors).length - shown.errors.length, 'error']
+  ].filter(count => count[0]).map(count => plural(count[0], count[1]));
+  let text = 'Showing only ' + filter.what + '.';
+  if (hidden.length) {
+    const who = { repository: 'The package', member: 'This member' }[entry.kind] || 'This file';
+    text += ' ' + who + ' also has ' + joinAnd(hidden) + '.';
+  }
+  return '<p class="fl">' + escapeHtml(text) + (hidden.length ? ' <button type="button" class="lnk" data-all="1">Show all</button>' : '') + '</p>';
+}
+
+
+
+function membersHtml(p) {
+  let html = '', n = 0, of = 0;
+  for (let q = p + 1; q <= p + entries[p].members; q++) {
+    if (!size(kept(subjectOf(entries[q])))) continue;
+    of++;
+    if (!match[q] || ++n > CAP) continue;
+    html += '<li><button type="button" class="lnk" data-p="' + q + '">' + escapeHtml(entries[q].label) +
+      '</button><span class="tgs">' + tagsHtml(q) + '</span></li>';
+  }
+  if (!n) return '';
+  return '<p class="mh">Members with ' + escapeHtml(FILTERS[mode].what) + ' (' + n + (n === of ? '' : ' of ' + of) + ')</p><ul class="mems">' + html + '</ul>' +
+    (n > CAP ? '<p>The first ' + CAP + ' are listed. Unfold the archive on the left to see all.</p>' : '');
 }
 
 
 
 function evidenceHtml(p) {
-  const entry = entries[p], subject = subjectOf(entry);
-  const findings = list(subject.findings), skips = list(subject.skipped), parts = list(subject.incomplete);
+  const entry = entries[p], subject = subjectOf(entry), shown = kept(subject);
+  const findings = byPriority(shown.findings), warnings = shown.warnings, errors = shown.errors;
   let html = '<h3>' + escapeHtml(fullLabel(p)) + '</h3>' +
-    '<p class="kind">' + kindText(entry, findings.length, skips.length, parts.length) + '</p>';
+    '<p class="kind">' + kindText(entry, list(subject.findings).length, list(subject.warnings).length, list(subject.errors).length) + '</p>';
+  if (mode !== 'all') html += filterLine(entry, subject, shown);
   if (entry.f >= 0) {
     html += '<dl class="meta"><dt>Name</dt><dd>' + escapeHtml(subject.name) + '</dd>' +
       '<dt>Path</dt><dd>' + escapeHtml(subject.path) + '</dd>';
@@ -655,73 +750,165 @@ function evidenceHtml(p) {
   }
   html += '<ul class="ck">';
   findings.forEach(finding => { html += findingHtml(finding, checkHead(finding.check)); });
-  skips.forEach(skip => { html += noteHtml(skip, checkHead(skip.check)); });
-  parts.forEach(note => { html += noteHtml(note, checkHead(note.check), 'in part'); });
-  if (!findings.length && !skips.length && !parts.length) {
-    html += entry.kind === 'archive'
-      ? '<li class="nt"><i>opened</i><div><b>No findings on the archive itself</b><span>Its members with a finding or a note are listed below it.</span></div></li>'
-      : '<li class="ok"><i>clean</i><div><b>No findings</b><span>Nothing was skipped.</span></div></li>';
+  warnings.forEach(note => { html += noteHtml(note, checkHead(note.check), 'warning'); });
+  errors.forEach(note => { html += noteHtml(note, checkHead(note.check), 'error'); });
+  if (entry.kind === 'archive') {
+    html += '<li class="nt"><i>opened</i><div><b>No findings on the archive itself</b><span>Members that are fine are not shown.</span></div></li>';
+  } else if (!findings.length && !warnings.length && !errors.length && runClean()) {
+    html += '<li class="ok"><i>clean</i><div><b>No findings</b><span>No warnings or errors.</span></div></li>';
   }
-  return html + '</ul>';
+  return html + '</ul>' + (entry.members ? membersHtml(p) : '');
+}
+
+
+function forPackage(key, word) {
+  const n = list(repository[key]).length;
+  return n ? ', ' + plural(n, word) + ' for the package' : '';
 }
 
 
 function overviewHtml() {
+  if (mode !== 'all') return filterOverviewHtml();
   let html = '<h3>Overview</h3><p class="kind">' + plural(summary.files || 0, 'file') + ' collected</p>' +
     '<p>' + plural(summary.file_findings || 0, 'finding') + ' in ' + plural(summary.files_with_findings || 0, 'file') + ', ' +
     plural(summary.repository_findings || 0, 'finding') + ' for the package, ' +
-    plural(summary.files_skipped || 0, 'file') + ' skipped, ' +
-    plural(summary.files_incomplete || 0, 'file') + ' scanned in part.</p>' +
-    '<p>Select a file on the left to see what pc found in it. Only files with a finding or a note are listed.</p>';
-  const ne = list(scanData.errors).length, nw = list(scanData.warnings).length;
-  if (ne || nw) {
-    html += '<p>The run logged ' + plural(ne, 'error') + ' and ' + plural(nw, 'warning') + '; see the tabs below.</p>';
-  }
+    plural(summary.files_with_warnings || 0, 'file') + ' with warnings' + forPackage('warnings', 'warning') + ', ' +
+    plural(summary.files_with_errors || 0, 'file') + ' with errors' + forPackage('errors', 'error') + '.</p>' +
+    '<p>Select a file on the left to see what pc found in it. Files that are fine are not shown.</p>';
   return html;
 }
 
-let selEl = null; 
-let shown = null; 
+
+function filterOverviewHtml() {
+  const filter = FILTERS[mode];
+  let files = 0, inFiles = 0, forPkg = 0;
+  groups.forEach(group => {
+    let n = 0;
+    for (let p = group.p; p <= group.end; p++) n += size(kept(subjectOf(entries[p])));
+    if (entries[group.p].kind === 'repository') forPkg = n;
+    else if (n) { files++; inFiles += n; }
+  });
+  const text = inFiles + forPkg === 0 ? 'No ' + filter.what + ' in this report.'
+    : plural(inFiles + forPkg, filter.noun) + ': ' + plural(files, 'file') + ' with ' + filter.what +
+      (forPkg ? ', ' + plural(forPkg, filter.noun) + ' for the package' : '') + '. Select a file on the left to see them.';
+  return '<h3>Overview</h3><p class="kind">Showing only ' + escapeHtml(filter.what) + '</p><p>' + escapeHtml(text) + '</p>';
+}
+
+let selEl = null, selP = -1; 
 
 
 
 function select(p) {
+  const head = entries[p] && entries[p].head;
+  if (head !== undefined && !isOpen(head)) {
+    folded.delete(head);
+    drawRows();
+  }
   if (selEl) selEl.classList.remove('sel');
   selEl = allRows()[p] || null;
+  selP = selEl ? p : -1;
   if (!selEl) return;
   selEl.classList.add('sel');
   insp.innerHTML = evidenceHtml(p);
   selEl.scrollIntoView({ block: 'nearest' });
 }
 
+function unselect() {
+  if (selEl) selEl.classList.remove('sel');
+  selEl = null;
+  selP = -1;
+  insp.innerHTML = overviewHtml();
+}
+
 
 let mode = 'all', term = '';
 let typing = null; 
+let match = entries.map(() => true); 
 
 function applyFilter() {
   const active = mode !== 'all' || term !== '';
-  if (!active && !shown) return;
-  const show = entries.map((entry, p) => {
-    const subject = subjectOf(entry);
-    if (mode === 'f' && !list(subject.findings).length) return false;
-    if (mode === 's' && !list(subject.skipped).length) return false;
-    if (mode === 'i' && !list(subject.incomplete).length) return false;
-    return term === '' || fullLabel(p).toLowerCase().indexOf(term) >= 0;
-  });
+  match = entries.map((entry, p) =>
+    (mode === 'all' || size(kept(subjectOf(entry))) > 0) && (term === '' || fullLabel(p).toLowerCase().indexOf(term) >= 0));
   
-  groups.forEach(group => {
-    for (let p = group.p + 1; p <= group.end && !show[group.p]; p++) {
-      if (show[p]) show[group.p] = true;
+  if (selP >= 0 && entries[selP].head !== undefined && isOpen(entries[selP].head)) folded.delete(entries[selP].head);
+  searchOpen.clear();
+  
+  archives.forEach(p => {
+    for (let q = p + 1; q <= p + entries[p].members; q++) {
+      if (!match[q]) continue;
+      match[p] = true;
+      if (active) searchOpen.add(p);
     }
   });
-  allRows().forEach((row, p) => { row.hidden = !show[p]; });
-  shown = active ? show : null;
-  $('shown').textContent = active ? show.filter(Boolean).length + ' of ' + plural(entries.length, 'row') : '';
+  drawCounts();
+  drawRows();
+  insp.innerHTML = selP >= 0 ? evidenceHtml(selP) : overviewHtml();
+}
+
+
+
+function drawRows() {
+  const rows = allRows();
+  rows.forEach((row, p) => {
+    const head = entries[p].head;
+    const shut = head !== undefined && !isOpen(head);
+    row.hidden = !match[p] || shut;
+    row.classList.toggle('shut', match[p] && shut);
+  });
+  archives.forEach(p => {
+    const fold = rows[p].querySelector('.fold'), open = isOpen(p);
+    fold.setAttribute('aria-expanded', String(open));
+    fold.textContent = open ? '\u25BE' : '\u25B8';
+    rows[p].querySelector('.tgs').innerHTML = tagsHtml(p);
+  });
+  $('foldAll').textContent = archives.some(p => !isOpen(p)) ? 'Unfold all' : 'Fold all';
+  if (selP < 0 || !rows[selP].hidden) return;
+  if (match[selP]) select(entries[selP].head); 
+  else unselect();
+}
+
+
+function drawCounts() {
+  const filter = FILTERS[mode], n = { findings: 0, warnings: 0, errors: 0 };
+  let rows = 0;
+  entries.forEach((entry, p) => {
+    if (!match[p]) return;
+    rows++;
+    const parts = kept(subjectOf(entry));
+    Object.keys(n).forEach(key => { n[key] += parts[key].length; });
+  });
+  const total = { findings: allFindings().length, warnings: allNotes('warnings').length, errors: allNotes('errors').length };
+  const of = (a, b) => '<b>' + a + '</b>' + (a === b ? '' : ' of ' + b);
+  const cls = { findings: 'cf', warnings: 'cw', errors: 'ce' };
+  const parts = ['rows ' + of(rows, entries.length)], hidden = [];
+  Object.keys(n).forEach(key => {
+    if (filter[key]) parts.push('<span class="' + cls[key] + '">' + key + ' ' + of(n[key], total[key]) + '</span>');
+    else hidden.push(key);
+  });
+  if (hidden.length) parts.push(joinAnd(hidden) + ' hidden');
+  $('cnt').innerHTML = parts.join(' · ');
+}
+
+function toggleFold(p) {
+  if (isOpen(p)) {
+    folded.add(p);
+    searchOpen.delete(p);
+  } else folded.delete(p);
+  drawRows();
+}
+
+function toggleAll() {
+  if (archives.some(p => !isOpen(p))) folded.clear();
+  else {
+    archives.forEach(p => folded.add(p));
+    searchOpen.clear();
+  }
+  drawRows();
 }
 
 function clearFilter() {
   $('q').value = ''; 
-  if (!shown) return;
+  if (mode === 'all' && term === '') return;
   mode = 'all';
   term = '';
   pressMode();
@@ -750,6 +937,12 @@ function allFindings() {
 }
 
 
+
+function runClean() {
+  return !allFindings().length && !summary.metadata_findings && !allNotes('warnings').length && !allNotes('errors').length;
+}
+
+
 function allNotes(key) {
   if (!notesLists[key]) {
     notesLists[key] = [];
@@ -774,14 +967,14 @@ function lazyItems(kind, n) {
   if (kind === 'rule' && rules[n]) {
     return allFindings().filter(item => list(item.finding.rules).includes(rules[n].rule));
   }
-  if (kind === 'skipped' || kind === 'incomplete') return allNotes(kind);
+  if (kind === 'warnings' || kind === 'errors') return allNotes(kind);
   return [];
 }
 
 function lazyHtml(kind, n, all) {
   const items = lazyItems(kind, n);
   if (!items.length) {
-    const none = { skipped: 'No skipped files.', incomplete: 'No file was scanned in part.' }[kind] || 'No findings.';
+    const none = { warnings: 'No warnings.', errors: 'No errors.' }[kind] || 'No findings.';
     return '<p class="none">' + none + '</p>';
   }
   const upTo = all ? items.length : Math.min(items.length, CAP);
@@ -790,7 +983,7 @@ function lazyHtml(kind, n, all) {
     const item = items[i];
     html += item.note
       ? noteHtml(item.note, rowLink(item.p) + (item.note.check ? '<span class="rl">' + escapeHtml(item.note.check) + '</span>' : ''),
-        kind === 'incomplete' ? 'in part' : '')
+        kind === 'errors' ? 'error' : 'warning')
       : findingHtml(item.finding, rowLink(item.p) + (kind === 'rule' ? '<span class="rl">' + escapeHtml(item.finding.check) + '</span>' : ''));
   }
   html += '</ul>';
@@ -800,8 +993,16 @@ function lazyHtml(kind, n, all) {
   return html;
 }
 
-function countTag(n) {
-  return '<span class="tg ' + (n ? 'f' : 'ok') + '">' + plural(n, 'finding') + '</span>';
+
+
+function findingTag(n, top, titled) {
+  const level = priorities[top];
+  return '<span class="tg f' + (level ? ' p' + top : '') + '"' +
+    (level && titled ? ' title="' + escapeHtml('Most urgent: ' + level.label) + '"' : '') + '>' + plural(n, 'finding') + '</span>';
+}
+
+function countTag(n, top, titled) {
+  return n ? findingTag(n, top, titled) : '<span class="tg ok">' + plural(0, 'finding') + '</span>';
 }
 
 function lazyGroup(kind, n, summaryHtml) {
@@ -809,30 +1010,19 @@ function lazyGroup(kind, n, summaryHtml) {
     '</summary><div class="lz"></div></details>';
 }
 
-function noticesHtml(notices, none) {
-  if (!notices.length) return '<p class="none">' + none + '</p>';
-  let html = '<ul class="ck">';
-  notices.forEach((notice, index) => {
-    const label = noticeLabel(notice);
-    html += '<li class="nt"><i>' + (index + 1) + '</i><div>';
-    if (label) html += '<b>File: ' + escapeHtml(label) + '</b>';
-    html += '<span>' + escapeHtml(notice.message) + '</span><span class="rl">' + escapeHtml(notice.timestamp) + '</span></div></li>';
-  });
-  return html + '</ul>';
-}
-
 function sectionHtml(name) {
   let html = '';
   switch (name) {
     case 'checks':
       checks.forEach((check, n) => {
-        html += lazyGroup('check', n, '<b>' + escapeHtml(check.check) + '</b>' + countTag(check.findings));
+        html += lazyGroup('check', n, '<b>' + escapeHtml(check.check) + '</b>' + countTag(check.findings, allFindings().reduce((top, item) =>
+          item.finding.check === check.check ? Math.min(top, rankOf(item.finding.priority)) : top, priorities.length), true));
       });
       return html || '<p class="none">No checks reported a finding.</p>';
     case 'rules':
       rules.forEach((rule, n) => {
         html += lazyGroup('rule', n, '<span><b>' + escapeHtml(rule.rule) + '</b><code>' + escapeHtml(rule.check) + '</code>' + priorityHtml(rule.priority) + '</span>' +
-          countTag(rule.findings) + (rule.message ? '<span class="rmsg">' + escapeHtml(rule.message) + '</span>' : ''));
+          countTag(rule.findings, rankOf(rule.priority)) + (rule.message ? '<span class="rmsg">' + escapeHtml(rule.message) + '</span>' : ''));
       });
       return html || '<p class="none">No rule findings.</p>';
     case 'metadata':
@@ -845,21 +1035,17 @@ function sectionHtml(name) {
       });
       return '<p>Metadata entities: ' + list(scanData.metadata).length + ', ' +
         plural(summary.metadata_findings || 0, 'finding') + '.</p>' + html;
-    case 'skipped':
-      return '<p>' + plural(summary.files_skipped || 0, 'file') + ' skipped, ' + plural(allNotes('skipped').length, 'skip') +
-        '. A skipped file was not checked at all by the check or limit named; it is not counted as clean.</p>' +
-        '<div class="lz">' + lazyHtml('skipped', 0, false) + '</div>';
-    case 'incomplete':
-      return '<p>' + plural(summary.files_incomplete || 0, 'file') + ' scanned in part, ' + plural(allNotes('incomplete').length, 'note') +
-        '. Each note says what was scanned and what was not.</p>' +
-        '<div class="lz">' + lazyHtml('incomplete', 0, false) + '</div>';
+    case 'warnings':
+    case 'errors':
+      return '<p>' + plural(summary['files_with_' + name] || 0, 'file') + ' with ' + name + ', ' +
+        plural(allNotes(name).length, name === 'warnings' ? 'warning' : 'error') + '. ' +
+        (name === 'warnings'
+          ? 'A warning means pc left something unchecked: a limit was reached, or pc cannot read this kind of content.'
+          : 'An error means something failed while pc read or checked the data.') + '</p>' +
+        '<div class="lz">' + lazyHtml(name, 0, false) + '</div>';
     case 'pdfs':
       list(scanData.pdf_files).forEach(file => { html += '<li>' + escapeHtml(fileLabel(file)) + '</li>'; });
       return html ? '<ul class="pl">' + html + '</ul>' : '<p class="none">No PDF files found.</p>';
-    case 'warnings':
-      return noticesHtml(list(scanData.warnings), 'No warnings.');
-    case 'errors':
-      return noticesHtml(list(scanData.errors), 'No errors.');
   }
   return html;
 }
@@ -875,20 +1061,6 @@ function showSection(name) {
 
 
 function drawSummary() {
-  const stats = [
-    ['Files', summary.files || 0, ''],
-    ['Files with findings', summary.files_with_findings || 0, 'f'],
-    ['File findings', summary.file_findings || 0, 'f'],
-    ['Repository findings', summary.repository_findings || 0, 'f'],
-    ['Metadata findings', summary.metadata_findings || 0, 'f'],
-    ['Skipped files', summary.files_skipped || 0, 's'],
-    ['Files scanned in part', summary.files_incomplete || 0, 's'],
-    ['Warnings', list(scanData.warnings).length, 's'],
-    ['Errors', list(scanData.errors).length, 'f']
-  ];
-  $('sum').innerHTML = stats.map(stat =>
-    '<li class="' + (stat[1] ? stat[2] : 'z') + '"><b>' + stat[1] + '</b><span>' + stat[0] + '</span></li>'
-  ).join('');
   $('pri').innerHTML = list(summary.by_priority).filter(count => priorityRank.has(count.priority)).map(count => {
     const i = priorityRank.get(count.priority);
     return '<li class="' + (count.findings ? 'p' + i : 'z') + '"><b>' + Number(count.findings) + '</b><span>' +
@@ -897,17 +1069,11 @@ function drawSummary() {
   $('n-checks').textContent = checks.length;
   $('n-rules').textContent = rules.length;
   $('n-metadata').textContent = list(scanData.metadata).length;
-  $('n-skipped').textContent = summary.files_skipped || 0;
-  $('n-incomplete').textContent = summary.files_incomplete || 0;
+  $('n-warnings').textContent = allNotes('warnings').length;
+  $('n-errors').textContent = allNotes('errors').length;
   $('n-pdfs').textContent = list(scanData.pdf_files).length;
-  $('n-warnings').textContent = list(scanData.warnings).length;
-  $('n-errors').textContent = list(scanData.errors).length;
-  $('cTot').textContent = entries.length;
-  $('cFind').textContent = allFindings().length;
-  $('cSkip').textContent = allNotes('skipped').length;
-  $('cPart').textContent = allNotes('incomplete').length;
   $('lnote').textContent = 'pc collected ' + plural(summary.files || 0, 'file') +
-    '. Only files with a finding or a note are listed; an archive is listed for its members.';
+    '. Files that are fine are not shown. An archive is listed for its members.';
 }
 
 const THEMES = ['auto', 'light', 'dark'];
@@ -931,25 +1097,42 @@ function wire() {
 
   
   rowsEl.addEventListener('click', event => {
+    const fold = event.target.closest('button[data-fold]');
+    if (fold) {
+      toggleFold(Number(fold.dataset.fold));
+      return;
+    }
     const button = event.target.closest('button[data-p]');
     if (button) select(Number(button.dataset.p));
   });
   rowsEl.addEventListener('keydown', event => {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-    const button = event.target.closest('button[data-p]');
+    const button = event.target.closest('button[data-p],button[data-fold]');
     if (!step || !button) return;
     event.preventDefault();
     const rows = allRows();
-    let p = Number(button.dataset.p) + step;
+    let p = Number(button.dataset.p || button.dataset.fold) + step;
     while (rows[p] && rows[p].hidden) p += step;
     if (!rows[p]) return;
     select(p);
-    rows[p].firstElementChild.focus();
+    rows[p].querySelector('[data-p]').focus();
   });
 
   $('q').addEventListener('input', () => {
     clearTimeout(typing);
     typing = setTimeout(() => { term = $('q').value.trim().toLowerCase(); applyFilter(); }, 120);
+  });
+  $('foldAll').addEventListener('click', toggleAll);
+  
+  insp.addEventListener('click', event => {
+    const link = event.target.closest('.lnk');
+    if (!link) return;
+    if (link.dataset.all) {
+      mode = 'all';
+      pressMode();
+      applyFilter();
+    } else select(Number(link.dataset.p));
+    if (selEl) selEl.querySelector('[data-p]').focus();
   });
   $('filt').addEventListener('click', event => {
     const button = event.target.closest('[data-mode]');
@@ -1004,7 +1187,8 @@ function wire() {
   setTheme(theme);
   drawSummary();
   drawList();
-  insp.innerHTML = overviewHtml();
+  $('foldAll').hidden = !archives.length;
+  applyFilter();
   $('filt').hidden = false;
   wire();
   showSection('checks');

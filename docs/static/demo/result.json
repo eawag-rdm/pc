@@ -1,13 +1,13 @@
 {
-  "timestamp": "2026-12-03T11:04:15Z",
+  "timestamp": "2026-12-03T18:35:04Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
     "file_findings": 7,
     "repository_findings": 1,
     "metadata_findings": 0,
-    "files_skipped": 1,
-    "files_incomplete": 0,
+    "files_with_warnings": 1,
+    "files_with_errors": 0,
     "by_priority": [
       {
         "priority": "must",
@@ -37,7 +37,7 @@
           "message": "File name contains invalid character: '('"
         }
       ],
-      "skipped": [
+      "warnings": [
         {
           "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
@@ -49,7 +49,7 @@
           "reason": "Secrets scan skipped: the PDF has no text (scanned images?)."
         }
       ],
-      "incomplete": []
+      "errors": []
     },
     {
       "name": "Messdaten_Zürichsee.csv",
@@ -64,8 +64,8 @@
           "message": "File name contains non-ASCII character: ü"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "cast 02 copy.csv",
@@ -81,8 +81,8 @@
           "message": "File name contains spaces."
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "export_log.txt",
@@ -106,8 +106,8 @@
           "message": "Administrative accounts detected 'admin'"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": ".Rhistory",
@@ -122,8 +122,8 @@
           "message": "File or Folder has an invalid name: .Rhistory"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "upload.py",
@@ -138,8 +138,8 @@
           "message": "Possible secret detected: github-pat (line 5)"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     }
   ],
   "repository": {
@@ -153,8 +153,8 @@
         "message": "No README.md, README.txt or README.html at the top level. Please add one."
       }
     ],
-    "skipped": [],
-    "incomplete": []
+    "warnings": [],
+    "errors": []
   },
   "metadata": [],
   "checks": [
@@ -240,7 +240,5 @@
       "name": "report final (2).pdf",
       "path": "docs/report final (2).pdf"
     }
-  ],
-  "errors": [],
-  "warnings": []
+  ]
 }

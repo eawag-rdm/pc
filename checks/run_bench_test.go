@@ -23,7 +23,7 @@ var benchPipelineMessages []model.Message
 
 // benchPipelineDiagnostics keeps the second return live, so the benchmark
 // exercises the diagnostics path the way a caller does.
-var benchPipelineDiagnostics []model.Diagnostic
+var benchPipelineDiagnostics []string
 
 // benchContentScanCap is the workload's content-scan gate.
 const benchContentScanCap = 64 * 1024
@@ -171,7 +171,7 @@ func BenchmarkRunAll(b *testing.B) {
 		})
 		// A scan that did not run measures staging without the scanner.
 		for _, m := range benchPipelineMessages {
-			if strings.Contains(m.Content, "the scanner failed") || strings.Contains(m.Content, "the scanner took longer") {
+			if strings.Contains(m.Content, "the scanner stopped with an error") || strings.Contains(m.Content, "the scanner took longer") {
 				b.Fatalf("the secrets scan did not run: %s", m.Content)
 			}
 		}
@@ -273,7 +273,7 @@ func benchRun(b *testing.B, plan *Plan, files []model.File) Result {
 	return benchLimitsResult
 }
 
-// countFindings counts the findings (not skips) of check in msgs.
+// countFindings counts the findings (not notes) of check in msgs.
 func countFindings(msgs []model.Message, check string) int {
 	n := 0
 	for _, m := range msgs {
@@ -284,13 +284,13 @@ func countFindings(msgs []model.Message, check string) int {
 	return n
 }
 
-// requireNoSkips fails b when the run skipped anything: an archive or file
+// requireNoNotes fails b when the run left anything out: an archive or file
 // refused by a limit measures the refusal, not the work.
-func requireNoSkips(b *testing.B, msgs []model.Message) {
+func requireNoNotes(b *testing.B, msgs []model.Message) {
 	b.Helper()
 	for _, m := range msgs {
 		if m.Kind != model.Finding {
-			b.Fatalf("unexpected skip - the benchmark measures a refusal: %s", m.Content)
+			b.Fatalf("unexpected note - the benchmark measures a refusal: %s", m.Content)
 		}
 	}
 }
@@ -306,7 +306,7 @@ func BenchmarkArchiveZip1000(b *testing.B) {
 		}}
 		plan := benchLimitsPlan(b, config.GeneralConfig{}, true, badName)
 		res := benchRun(b, plan, files)
-		requireNoSkips(b, res.Messages)
+		requireNoNotes(b, res.Messages)
 		if got := countFindings(res.Messages, "IsValidName"); got != 1 {
 			b.Fatalf("%d IsValidName findings, want 1 - the name checks did not see the members", got)
 		}
@@ -314,7 +314,7 @@ func BenchmarkArchiveZip1000(b *testing.B) {
 	b.Run("keywords", func(b *testing.B) {
 		plan := benchLimitsPlan(b, config.GeneralConfig{}, true, benchKeywordSpec())
 		res := benchRun(b, plan, files)
-		requireNoSkips(b, res.Messages)
+		requireNoNotes(b, res.Messages)
 		// benchArchiveFile puts "password" in one member in five.
 		if got := countFindings(res.Messages, "IsFreeOfKeywords"); got != benchArchiveMembers/5 {
 			b.Fatalf("%d keyword findings, want %d - the benchmark measures the wrong thing", got, benchArchiveMembers/5)
@@ -338,7 +338,7 @@ func BenchmarkArchiveZipBinary1000(b *testing.B) {
 	res := benchRun(b, plan, files)
 	binary := 0
 	for _, m := range res.Messages {
-		if m.Kind == model.Skip && strings.HasSuffix(m.Content, "binary file.") {
+		if m.Kind == model.Warning && !m.Partial && strings.HasSuffix(m.Content, "binary file.") {
 			binary++
 		}
 	}
@@ -369,7 +369,7 @@ func BenchmarkRunPDFs200Pages(b *testing.B) {
 	}
 	plan := benchLimitsPlan(b, config.GeneralConfig{MaxPDFPages: 200, MaxMemory: 1 << 30}, false, benchKeywordSpec())
 	res := benchRun(b, plan, files)
-	requireNoSkips(b, res.Messages)
+	requireNoNotes(b, res.Messages)
 	if got := countFindings(res.Messages, "IsFreeOfKeywords"); got != len(files) {
 		b.Fatalf("%d keyword findings, want %d - the PDFs were not read", got, len(files))
 	}
@@ -392,7 +392,7 @@ func BenchmarkArchiveOfficeMembers(b *testing.B) {
 	}
 	plan := benchLimitsPlan(b, config.GeneralConfig{}, false, benchKeywordSpec())
 	res := benchRun(b, plan, files)
-	requireNoSkips(b, res.Messages)
+	requireNoNotes(b, res.Messages)
 	if got := countFindings(res.Messages, "IsFreeOfKeywords"); got != 40 {
 		b.Fatalf("%d keyword findings, want 40 - the docx members were not read", got)
 	}

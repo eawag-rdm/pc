@@ -48,7 +48,6 @@ func bindHasReadme(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 		return nil, err
 	}
 	return &BoundRule{
-		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		applyRepo: func(_ context.Context, repository model.Repository, _ *Batch, _ *config.Selector) []model.Message {
 			return hasReadme(repository, names)
@@ -62,7 +61,6 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 		return nil, err
 	}
 	return &BoundRule{
-		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, _ *config.Selector) []model.Message {
 			return readMeContainsTOC(ctx, repository, names, batch)
@@ -133,8 +131,8 @@ func oneOf(names []string) string {
 }
 
 // readMeContainsTOC reports the package files whose names the top-level readme
-// does not mention; a readme it cannot read is reported to the run's logger. A
-// readme over maxFileSize, or over the memory pool, is not read.
+// does not mention; a readme it cannot read gets a note. A readme over
+// maxFileSize, or over the memory pool, is not read.
 func readMeContainsTOC(ctx context.Context, repository model.Repository, names []string, batch *Batch) []model.Message {
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {
@@ -145,21 +143,20 @@ func readMeContainsTOC(ctx context.Context, repository model.Repository, names [
 	var size int64
 	if info, err := os.Stat(readmeFile.Path); err == nil {
 		if maxFileSize := batch.limits.MaxFileSize; info.Size() > maxFileSize {
-			return []model.Message{model.NewSkip(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeSize, Limit: maxFileSize})}
+			return []model.Message{model.NewNote(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeSize, Limit: maxFileSize})}
 		}
 		size = info.Size()
 	}
-	held, skips, ok := parsers.ReserveFile(ctx, batch.pool, size)
+	held, causes, ok := parsers.ReserveFile(ctx, batch.pool, size)
 	if !ok {
-		return model.CauseNotes(model.TOCCheck, readmeFile, skips)
+		return model.CauseNotes(model.TOCCheck, readmeFile, causes)
 	}
 	defer held.Release()
 
 	content, err := os.ReadFile(readmeFile.Path)
 
 	if err != nil {
-		batch.logger.WarnFile(readmeFile, "Error reading ReadMe file '%s': %v", readmeFile.Path, err)
-		return []model.Message{model.NewSkip(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeUnreadable, Transient: model.IsTransientRead(err)})}
+		return []model.Message{model.NewNote(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeUnreadable, Transient: model.IsTransientRead(err), Err: err})}
 	}
 
 	missing_files := []string{}

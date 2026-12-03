@@ -84,7 +84,6 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 	}
 	bound.scanner = scanner
 	return &BoundRule{
-		Rule:    spec.Name,
 		Rules:   []string{spec.Name},
 		secrets: &bound,
 		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message {
@@ -157,13 +156,12 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	// Its last batch runs here: no later flush scans for it.
 	defer func() { rs.done = true }()
 
-	// The files the scan reads: oversized ones get one aggregate skip, an archive
+	// The files the scan reads: an oversized one gets its own note, an archive
 	// over its type's package total none (that step's note stands for it). The
 	// rule's selector already narrowed the file set.
 	sizeLimit, sizeReason := secretSizeLimit(*rs.attrs, limits.MaxFileSize)
 	in.files = repo.Files
 	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
-	oversized := 0
 	for i, f := range repo.Files {
 		// A directory entry has no content of its own; handed to the scanner,
 		// it would scan the folder recursively, past pc's gates.
@@ -173,13 +171,10 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 		// The size on disk: a CKAN File.Size is resource metadata. An archive
 		// has its type's package total instead.
 		if !f.IsArchive && model.FileSize(f.Path) > sizeLimit {
-			oversized++
+			messages = append(messages, model.NewNote(f, model.SecretsScan, model.Cause{Reason: sizeReason, Limit: sizeLimit}))
 			continue
 		}
 		read = append(read, i)
-	}
-	if oversized > 0 {
-		messages = append(messages, model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: sizeReason, Limit: sizeLimit, Count: oversized}))
 	}
 
 	// Each file in repository order: what the run's other checks staged of it
@@ -251,7 +246,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 		if err != nil {
 			if ctx.Err() != nil {
 				// The CALLER cancelled (not the scan's own timeout, which is
-				// still acknowledged below).
+				// still noted below).
 				return messages
 			}
 			if in.run.spool.removed() {
@@ -260,18 +255,17 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 				return messages
 			}
 			// The error can carry the scanner's stderr, which names server
-			// paths: it goes to the log, and the acknowledgement gets a fixed
-			// text.
-			rs.warn(in.logger, err)
+			// paths: it goes into the note's detail, never into its text.
 			reason, why := model.ReasonScannerFailed, lossFailed
 			if timedOut {
 				reason, why = model.ReasonScanTimeout, lossTimedOut
 			}
+			rs.fail(why, err)
 			if !rs.flushed {
 				// The one batch: nothing was scanned. Transient for every
 				// failure - a timeout, a crash, a bad exit: a run that
 				// scanned nothing must not be cached as clean.
-				return append(append(messages, lost()...), model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: reason, Limit: int64(rs.attrs.timeoutSeconds), Transient: true}))
+				return append(append(messages, lost()...), model.NewNote(model.Repository{}, model.SecretsScan, model.Cause{Reason: reason, Limit: int64(rs.attrs.timeoutSeconds), Transient: true, Err: err}))
 			}
 			findings = nil
 			for _, pos := range in.links {
@@ -285,15 +279,14 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	return append(messages, in.unscannedMessages()...)
 }
 
-// stageFile hands the top-level file in.files[i] to the scanner and returns the
-// acknowledgements: a pdf/xlsx/docx (a PDF also by content) as extracted text,
-// any other regular file where it is.
+// stageFile hands the top-level file in.files[i] to the scanner, a pdf/xlsx/docx
+// (a PDF also by content) as extracted text and any other regular file where it
+// is, and returns its notes.
 func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
 	if err != nil {
-		in.logger.WarnFile(f, "IsFreeOfSecrets: cannot stat '%s': %v", f.Path, err)
-		return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
+		return unreadableForSecrets(f, err)
 	}
 	if !fi.Mode().IsRegular() {
 		return nil
@@ -302,35 +295,37 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 		in.markLost(i)
 		return nil
 	}
-	text, held, skips, ok := parsers.ExtractText(ctx, in.logger, f, limits, in.run.pool)
+	text, held, causes, ok := parsers.ExtractText(ctx, in.logger, f, limits, in.run.pool)
 	if !ok && !parsers.ExtractsText(f.Name) && !in.run.spool.failed() {
 		// Named like no container, it may still be a PDF by its content.
 		isText, sample, err := isTextFile(f.Path, f.Name)
 		if err != nil {
-			in.logger.WarnFile(f, "IsFreeOfSecrets: cannot read '%s': %v", f.Path, err)
-			return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
+			return unreadableForSecrets(f, err)
 		}
 		if !isText {
-			text, held, skips, ok = parsers.ExtractPDF(ctx, in.logger, f, limits, in.run.pool, sample)
+			text, held, causes, ok = parsers.ExtractPDF(ctx, in.logger, f, limits, in.run.pool, sample)
 		}
 	}
 	defer held.Release()
 	if !ok {
 		if err := in.addFile(i); err != nil {
-			in.logger.WarnFile(f, "IsFreeOfSecrets: cannot resolve '%s': %v", f.Path, err)
-			return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
+			return unreadableForSecrets(f, err)
 		}
 		return nil
 	}
 	in.run.extractions.Add(1)
 	rec := stagedFile{wants: in.rs.own}
-	in.run.writeText(ctx, &rec, f, text, skips)
+	in.run.writeText(ctx, &rec, f, text, causes)
 	msgs, _ := in.addStaged(i, &rec) // its copy is new: never in the input yet
 	return msgs
 }
 
+func unreadableForSecrets(f model.File, err error) []model.Message {
+	return []model.Message{model.NewNote(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err), Err: err})}
+}
+
 // walkArchive hands the text members of the archive in.files[i] to the scanner
-// and returns the walk's skip acknowledgements. A failed copy write ends the
+// and returns the walk's notes. A failed copy write ends the
 // walk; the archive then counts as lost.
 func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	archive := in.files[i]
@@ -340,35 +335,35 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits
 	} else {
 		in.run.walks.Add(1)
 		a := in.run.newArchiveStage(&rec)
-		skips := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk.walkTest(archive), Pool: in.run.pool}, func(m parsers.Member) bool {
+		causes := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk.walkTest(archive), Pool: in.run.pool}, func(m parsers.Member) bool {
 			if ctx.Err() != nil {
 				return false
 			}
 			a.add(ctx, m)
 			return !a.stopped
 		})
-		a.end(ctx, skips)
+		a.end(ctx, causes)
 	}
 	msgs, _ := in.addStaged(i, &rec) // its copies are new: never in the input yet
 	return msgs
 }
 
-// dropUnscanned leaves out the member skips about the member failed, and
+// dropUnscanned leaves out the member causes about the member failed, and
 // those about binary members.
-func dropUnscanned(skips []model.Cause, failed string) []model.Cause {
-	kept := make([]model.Cause, 0, len(skips))
-	for _, s := range skips {
-		if s.Level == model.CauseMember && s.Member == failed || isBinarySkip(s) {
+func dropUnscanned(causes []model.Cause, failed string) []model.Cause {
+	kept := make([]model.Cause, 0, len(causes))
+	for _, c := range causes {
+		if c.Level == model.CauseMember && c.Member == failed || isBinaryCause(c) {
 			continue
 		}
-		kept = append(kept, s)
+		kept = append(kept, c)
 	}
 	return kept
 }
 
-// isBinarySkip reports a binary member's skip, which the secrets scan leaves
+// isBinaryCause reports a binary member's cause, which the secrets scan leaves
 // out (see archiveStage.end).
-func isBinarySkip(s model.Cause) bool { return s.Reason == model.ReasonBinary }
+func isBinaryCause(c model.Cause) bool { return c.Reason == model.ReasonBinary }
 
 // condenseSecretFindings folds the scanner's per-secret findings into one
 // message per file: every rule listed once with its match lines (capped at
@@ -433,14 +428,6 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Mes
 		messages = append(messages, model.NewFinding(hits.source, head+strings.Join(parts, "; ")))
 	}
 	return messages
-}
-
-// fileCount is "1 file" or "<n> files".
-func fileCount(n int) string {
-	if n == 1 {
-		return "1 file"
-	}
-	return fmt.Sprintf("%d files", n)
 }
 
 func formatSecretLines(lines []int) string {

@@ -96,7 +96,7 @@ const defaultSummaryIntroText = "We have analyzed your data package and found a 
 
 // Default truncation settings for summary
 const (
-	defaultSummaryMaxIssuesBeforeTruncation = 5 // Number of issues to show before truncating
+	defaultSummaryMaxIssuesBeforeTruncation = 5 // Lines shown per group of like lines (same folder, same message) before "... and X more"
 	defaultSummaryMinGroupSizeForTruncation = 3 // Minimum group size to trigger truncation
 )
 
@@ -115,7 +115,7 @@ type GeneralConfig struct {
 	MaxPDFFileSize                   int64  // PDF admission gate in bytes; over it nothing is read (0 = default, not unlimited)
 	MaxCores                         int    // CPU cores pc may use, whole process (0 = default, not unlimited)
 	SummaryIntroText                 string // Introductory text shown at the top of the summary
-	SummaryMaxIssuesBeforeTruncation int    // Number of issues to show before truncating
+	SummaryMaxIssuesBeforeTruncation int    // Lines shown per group of like lines (same folder, same message) before "... and X more"
 	SummaryMinGroupSizeForTruncation int    // Minimum group size to trigger truncation
 
 	MaxSizeZip, MaxSize7z, MaxSizeTar, MaxSizeTarGz int64 // Package totals per archive type (bytes)

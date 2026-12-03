@@ -226,7 +226,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 	// request without the document fetch or the checks phase, and without the
 	// analysis slot: a hit never waits behind a running analysis.
 	jsonResult, cached := h.cachedIfFresh(ctx, req.PackageID, token)
-	var fileCount, skippedCount, incompleteCount int
+	var fileCount, withWarnings, withErrors int
 	var errCode, errMsg string
 	if cached {
 		logStart()
@@ -237,7 +237,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 		logStart()
-		jsonResult, fileCount, skippedCount, incompleteCount, cached, errCode, errMsg = h.runAnalysis(ctx, req.PackageID, token)
+		jsonResult, fileCount, withWarnings, withErrors, cached, errCode, errMsg = h.runAnalysis(ctx, req.PackageID, token)
 	}
 
 	// A cancelled/expired context means the client went away or the hard
@@ -281,7 +281,7 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 		// against the rate limits, up to the cache-hit cap.
 		h.limiter.refundCacheHit(rateChargeFrom(r))
 		// The expensive checks phase never ran: analysis_cached replaces
-		// analysis_done so dashboards can tell the two apart; file/skip counts
+		// analysis_done so dashboards can tell the two apart; the counts
 		// are not recomputed on this path.
 		h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_cached",
 			slog.String("request_id", requestID),
@@ -294,8 +294,8 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 			slog.String("package_id", req.PackageID),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.Int("file_count", fileCount),
-			slog.Int("skipped_count", skippedCount),
-			slog.Int("incomplete_count", incompleteCount),
+			slog.Int("files_with_warnings", withWarnings),
+			slog.Int("files_with_errors", withErrors),
 		)
 	}
 
@@ -336,8 +336,8 @@ func ckanTimeout(pcConfig *config.Config) time.Duration {
 }
 
 // runAnalysis performs an analysis and returns the formatted JSON body plus the
-// analyzed-file, skipped and scanned-in-part counts.
-func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, skippedCount, incompleteCount int, cached bool, errCode, errMsg string) {
+// analyzed-file count and the counts of files with warnings and with errors.
+func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (body []byte, fileCount, withWarnings, withErrors int, cached bool, errCode, errMsg string) {
 	// The run's diagnostics. The CKAN calls report to none: logCKANOutcome
 	// logs package_show's outcome, and the freshness probe logs its own
 	// probe_result.
@@ -380,23 +380,17 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 	// whole-analysis deadline.
 	res := checks.Run(ctx, scanLog, h.plan, files, metadata.FromCKAN(pkg), nil)
 	messages := append(res.Messages, notes...)
+	// Server responses carry no internal paths and no raw diagnostics: those go
+	// to the log only.
+	h.logDiagnostics(ctx, packageID, res.Diagnostics, messages, files)
 
-	// Server responses carry no internal paths and no raw diagnostics: convert
-	// them first.
-	soft := h.diagnosticSkips(ctx, packageID, res.Diagnostics, messages)
-	messages = append(messages, soft...)
-	// res.Transient covers the run's messages. The acknowledgements above are
-	// built with model.Skip, which never sets Transient today; the OR keeps
-	// the cache gate correct if one ever does.
-	transient := res.Transient || model.AnyTransient(soft)
-
-	rep := report.Build(messages, nil, files, res.PDFFiles, h.rules, time.Now())
+	rep := report.Build(messages, files, res.PDFFiles, h.rules, time.Now())
 	jsonResult, err := jsonformatter.RenderCompact(rep)
 	if err != nil {
 		return nil, 0, 0, 0, false, codeInternalError, ""
 	}
 
-	if ctx.Err() == nil && !transient {
+	if ctx.Err() == nil && !res.Transient {
 		if cacheErr := h.cache.put(packageID, metadataModified, jsonResult); cacheErr != nil {
 			if errors.Is(cacheErr, errUncacheableTimestamp) {
 				// Nothing else reports it: this package stays uncacheable for good.
@@ -414,7 +408,7 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 			}
 		}
 	}
-	return jsonResult, len(files), rep.Summary.FilesSkipped, rep.Summary.FilesIncomplete, false, "", ""
+	return jsonResult, len(files), rep.Summary.FilesWithWarnings, rep.Summary.FilesWithErrors, false, "", ""
 }
 
 // cachedIfFresh returns the stored analysis of packageID when a package_search
@@ -459,60 +453,32 @@ const (
 	probeResultFailed   = "failed"
 )
 
-// diagnosticSkips logs this analysis's diagnostics and gives each file they
-// name the general skip, unless messages already hold a note on that file.
-func (h *handler) diagnosticSkips(ctx context.Context, packageID string, diags []model.Diagnostic, messages []model.Message) []model.Message {
-	if len(diags) == 0 {
-		return nil
-	}
-	type fileID struct{ path, member, name string }
-	idOf := func(f model.File) fileID {
-		if f.ArchiveName != "" {
-			return fileID{path: f.Path, member: f.RelPath}
-		}
-		return fileID{path: f.Path}
-	}
-	var soft []model.Message
-	seen := make(map[fileID]struct{}, len(diags))
-	for _, m := range messages {
-		if f, ok := m.Source.(model.File); ok && m.Kind != model.Finding {
-			seen[idOf(f)] = struct{}{}
-		}
-	}
+// logDiagnostics logs this analysis's run-wide diagnostics and the detail of
+// every note that carries one; a member's archive is named by its path in the package.
+func (h *handler) logDiagnostics(ctx context.Context, packageID string, diags []string, messages []model.Message, files []model.File) {
+	requestID, archives := requestIDFromContext(ctx), report.ArchivePaths(files)
 	for _, d := range diags {
-		level := slog.LevelWarn
-		switch d.Level {
-		case model.DiagError:
-			level = slog.LevelError
-		case model.DiagInfo:
-			level = slog.LevelInfo
-		}
-		attrs := []slog.Attr{
-			slog.String("request_id", requestIDFromContext(ctx)),
+		h.logger.LogAttrs(ctx, slog.LevelWarn, "scan_diagnostic",
+			slog.String("request_id", requestID),
 			slog.String("package_id", packageID),
-			slog.String("subject", d.Subject),
-			slog.String("message", d.Message),
-		}
-		if d.File != nil && d.File.ArchiveName != "" {
-			attrs = append(attrs, slog.String("archive", d.File.ArchiveName))
-		}
-		h.logger.LogAttrs(ctx, level, "scan_diagnostic", attrs...)
-		if d.Subject == "" {
-			continue
-		}
-		// A file known by its display name alone: the name stands in for its
-		// path too, which keeps two such files apart in the report.
-		id, source := fileID{name: d.Subject}, model.File{Path: d.Subject, Name: d.Subject, RelPath: d.Subject}
-		if d.File != nil {
-			id, source = idOf(*d.File), *d.File
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		soft = append(soft, model.NewSkip(source, model.SomeChecks, model.Cause{Reason: model.ReasonNotFullyChecked}))
+			slog.String("message", d),
+		)
 	}
-	return soft
+	for _, m := range messages {
+		if m.Detail == "" {
+			continue
+		}
+		attrs := []slog.Attr{slog.String("request_id", requestID), slog.String("package_id", packageID)}
+		if f, ok := m.Source.(model.File); ok {
+			attrs = append(attrs, slog.String("subject", f.Label()), slog.String("path", f.RelPath))
+			if f.ArchiveName != "" {
+				attrs = append(attrs, slog.String("archive", archives[f.Path]))
+			}
+		}
+		attrs = append(attrs, slog.String("type", m.Type()), slog.String("check", m.Check),
+			slog.String("message", m.Content), slog.String("detail", m.Detail))
+		h.logger.LogAttrs(ctx, slog.LevelWarn, "scan_diagnostic", attrs...)
+	}
 }
 
 // mapCKANError maps the package_show outcome to a catalogue code and an

@@ -45,8 +45,8 @@ The configuration decides where pc gets the files from:
 collector = "LocalCollector"   # or "CkanCollector"
 ```
 
-- With `LocalCollector`, `-location` is a folder on your machine. How deep pc goes into subfolders is set by `maxFolderDepth`; see [Collectors](../configuration/#collectors). `-depth N` overrides it for one run. A folder below the limit is listed with a note, and the files in it are not checked.
-- With `CkanCollector`, `-location` is the name of a CKAN package. pc asks the CKAN API for the list of resources and then reads the files from the CKAN file store on the local disk. A resource that is not an uploaded file, usually a link, is not checked; a note names it. For a CKAN package pc also checks the package metadata. `-depth` is refused here with a `collector_error`.
+- With `LocalCollector`, `-location` is a folder on your machine. How deep pc goes into subfolders is set by `maxFolderDepth`; see [Collectors](../configuration/#collectors). `-depth N` overrides it for one run. A folder below the limit is listed with a warning, and the files in it are not checked.
+- With `CkanCollector`, `-location` is the name of a CKAN package. pc asks the CKAN API for the list of resources and then reads the files from the CKAN file store on the local disk. A resource that is not an uploaded file, usually a link, is not checked; a warning on the package names it. For a CKAN package pc also checks the package metadata. `-depth` is refused here with a `collector_error`.
 
 ## The outputs
 
@@ -68,6 +68,17 @@ Rules for combining them:
 - `-no-tui` alone prints nothing. It exists for runs that only write files.
 
 [Output format](../output/) describes each output in detail.
+
+## What goes to stderr
+
+stdout holds only the result. When pc stops with status 1, stdout holds instead a JSON object that names the error (see [exit codes](#exit-codes)). Lines for the person who runs pc go to stderr:
+
+- For each file output, one line such as `HTML report generated: report.html`.
+- When the terminal view did not run: the lines about the run as a whole, each starting with `Warning: `, and one line for each warning or error that has a system error text behind it. That line names the file as the result does, then the sentence, then the system's error text in brackets: `<file>: <sentence> (<system error>)`. A warning or error on the package is named `Repository`. These system error texts are in no output, only here.
+- Wrong usage (status 2): the error and the list of flags. `-help` prints the list of flags too.
+- `-json` together with `-plain`: one error line, status 1, no JSON object.
+
+A run with the terminal view writes none of the lines of the second point, also not to stderr: the system error texts are then nowhere.
 
 ## Exit codes
 

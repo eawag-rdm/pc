@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +39,7 @@ func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Con
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
 	}
-	for _, entry := range plan.scope(scope) {
+	for _, entry := range plan.scopes[scope] {
 		if entry.Def.Name == name {
 			return *entry.Def, entry.Rules, entry.Batch
 		}
@@ -209,10 +208,10 @@ func anchoredConfig(rules []config.RuleSpec) config.Config {
 	}
 }
 
-// planEntry returns the entry of one check in one scope of a *Plan or a *Session.
-func planEntry(t *testing.T, from interface{ scope(Scope) []PlanEntry }, name string, scope Scope) PlanEntry {
+// planEntry returns the entry of one check in one scope of plan.
+func planEntry(t *testing.T, plan *Plan, name string, scope Scope) PlanEntry {
 	t.Helper()
-	for _, entry := range from.scope(scope) {
+	for _, entry := range plan.scopes[scope] {
 		if entry.Def.Name == name {
 			return entry
 		}
@@ -225,56 +224,6 @@ func planEntry(t *testing.T, from interface{ scope(Scope) []PlanEntry }, name st
 // names, which the readme checks read.
 func readmeTestConfig() config.Config {
 	return config.Config{Rules: []config.RuleSpec{{Name: "HasReadme", Check: "HasReadme", Enabled: true}}}
-}
-
-// asciiRule is one [[rule]] for the parameterless name check, as the config
-// surface produces it.
-func asciiRule(name string, scope []string, include ...string) config.RuleSpec {
-	return config.RuleSpec{
-		Name:    name,
-		Check:   "HasOnlyASCII",
-		Scope:   scope,
-		Enabled: true,
-		Include: include,
-	}
-}
-
-// ruleDiagsNaming returns the diagnostics of one level whose text names
-// every rule given.
-func ruleDiagsNaming(diags []model.Diagnostic, level model.DiagLevel, names ...string) []model.Diagnostic {
-	var found []model.Diagnostic
-	for _, diag := range diags {
-		if diag.Level != level {
-			continue
-		}
-		named := true
-		for _, name := range names {
-			if !strings.Contains(diag.Message, strconv.Quote(name)) {
-				named = false
-				break
-			}
-		}
-		if named {
-			found = append(found, diag)
-		}
-	}
-	return found
-}
-
-// assertRuleDiags asserts how many rule diagnostics of one level name the given
-// rules, and that each one carries an EMPTY subject - the operator channel that
-// keeps a configuration note out of the depositor-facing response.
-func assertRuleDiags(t *testing.T, diags []model.Diagnostic, level model.DiagLevel, want int, names ...string) {
-	t.Helper()
-	found := ruleDiagsNaming(diags, level, names...)
-	if len(found) != want {
-		t.Fatalf("%s diagnostics naming %v: got %d, want %d (all: %v)", level, names, len(found), want, diags)
-	}
-	for _, diag := range found {
-		if diag.Subject != "" {
-			t.Errorf("a rule diagnostic must carry an empty subject, got %q: %s", diag.Subject, diag.Message)
-		}
-	}
 }
 
 // planConfig fills in the [general] section every config needs to compile, so a
@@ -325,7 +274,7 @@ func compilePlan(t *testing.T, cfg config.Config) *Plan {
 // planRule returns the single bound rule of one check in one scope.
 func planRule(t *testing.T, plan *Plan, name string, scope Scope) *BoundRule {
 	t.Helper()
-	for _, entry := range plan.scope(scope) {
+	for _, entry := range plan.scopes[scope] {
 		if entry.Def.Name == name {
 			if len(entry.Rules) != 1 {
 				t.Fatalf("%s@%s: %d rules, want 1", name, scope, len(entry.Rules))
@@ -357,7 +306,7 @@ func mockEntry(name string, run func(model.File) []model.Message) PlanEntry {
 	return PlanEntry{
 		Def:   &ct,
 		Batch: &Batch{},
-		Rules: []*BoundRule{{Rule: name}},
+		Rules: []*BoundRule{{}},
 	}
 }
 
@@ -371,12 +320,12 @@ func buildNamedZip(t *testing.T, names []string) string {
 	return testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), members...)
 }
 
-// assertPanicSkip fails unless m acknowledges, for reason, that check panicked
-// on source: a non-transient skip, so the result is cached like any verdict.
-func assertPanicSkip(t *testing.T, m model.Message, check string, source model.Source, reason string) {
+// assertPanicNote fails unless m notes, for reason, that check panicked
+// on source: a non-transient note, so the result is cached like any verdict.
+func assertPanicNote(t *testing.T, m model.Message, check string, source model.Source, reason string) {
 	t.Helper()
 	if m.Kind == model.Finding || m.Transient || m.Check != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
-		t.Errorf("expected a non-transient skip of %s on %+v, got %+v", check, source, m)
+		t.Errorf("expected a non-transient note of %s on %+v, got %+v", check, source, m)
 	}
 }
 
@@ -473,12 +422,11 @@ func batchScanners(hook func(ctx context.Context, run int) error) *goScanner {
 }
 
 // batchRun is one analysis: the secrets messages rendered in order, the
-// run's session and its diagnostics.
+// run's session.
 type batchRun struct {
 	secrets  []string
 	keywords []model.Message
 	sess     *Session
-	diags    []model.Diagnostic
 }
 
 // renderSecret is one secrets message as a comparable line.
@@ -487,7 +435,7 @@ func renderSecret(m model.Message) string {
 	if f, ok := m.Source.(model.File); ok {
 		src = f.ArchiveName + ">" + f.Name
 	}
-	return fmt.Sprintf("%s | %s | skipped=%v transient=%v rules=%v", m.Content, src, m.Kind != model.Finding, m.Transient, m.Rules)
+	return fmt.Sprintf("%s | %s | note=%v transient=%v rules=%v", m.Content, src, m.Kind != model.Finding, m.Transient, m.Rules)
 }
 
 // runBatched runs cfg over files with the secrets scan's temporary space set
@@ -509,8 +457,7 @@ func runBatched(t *testing.T, ctx context.Context, cfg config.Config, files []mo
 			r.spool = s.spool
 		}
 	}
-	msgs, diags, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
-	run.diags = diags
+	msgs, _, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
 	for _, m := range msgs {
 		switch m.Check {
 		case "IsFreeOfSecrets":

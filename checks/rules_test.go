@@ -515,7 +515,7 @@ enabled = false
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	for _, entry := range plan.scope(ScopeRepository) {
+	for _, entry := range plan.scopes[ScopeRepository] {
 		if entry.Def.Name == "HasReadme" {
 			t.Fatal("a disabled rule's check must not be dispatched")
 		}
@@ -630,7 +630,7 @@ enabled = false
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}
 	toc := 0
-	for _, m := range runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), files) {
+	for _, m := range runRepositoryChecks(context.Background(), plan.scopes[ScopeRepository], files) {
 		if m.Check == "ReadMeContainsTOC" && strings.Contains(m.Content, "data.csv") {
 			toc++
 		}
@@ -732,7 +732,7 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 		{Path: readme, Name: "myreadme.md", RelPath: "myreadme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}}
-	msgs := runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), repo.Files)
+	msgs := runRepositoryChecks(context.Background(), plan.scopes[ScopeRepository], repo.Files)
 	toc := 0
 	for _, m := range msgs {
 		if m.Check == "ReadMeContainsTOC" {

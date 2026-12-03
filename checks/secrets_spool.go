@@ -387,7 +387,7 @@ type ruleScan struct {
 	own   []bool        // the wants of the copies its repository phase writes itself
 	left  time.Duration // of its timeoutSeconds: what its scans have not spent
 	done  bool          // its last batch has run: no flush scans for it any more
-	spent bool          // errTimeSpent was logged: once is enough
+	errs  [2]error      // the first scanner error per loss, lossFailed and lossTimedOut, for the operator
 
 	flushed  bool                 // an earlier batch held copies of it
 	findings []secretFinding      // of the earlier batches, each naming the copy's path
@@ -425,7 +425,6 @@ func (s *Session) flushBatch(ctx context.Context, copies []spoolCopy) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("IsFreeOfSecrets scan of a batch panicked: %v\n%s", r, debug.Stack())
-			s.logger.Warn("IsFreeOfSecrets: the scan of a batch failed: internal error")
 			for _, rs := range s.scans[next:] {
 				for _, p := range rs.batchPaths(copies) {
 					rs.flushed = true
@@ -481,14 +480,11 @@ func (s *Session) scanBatch(ctx context.Context, rs *ruleScan, paths []string) {
 	defer os.RemoveAll(dir) // the links keep the copies' space taken
 	findings, timedOut, err := rs.scan(ctx, dir)
 	if err != nil {
-		if ctx.Err() != nil || s.spool.removed() {
-			return
-		}
-		rs.warn(s.logger, err)
 		loss := lossFailed
 		if timedOut {
 			loss = lossTimedOut
 		}
+		rs.fail(loss, err)
 		for _, p := range links {
 			rs.lose(p, loss, nil)
 		}
@@ -520,15 +516,11 @@ func (rs *ruleScan) scan(ctx context.Context, dir string) (findings []secretFind
 	return findings, err != nil && scanCtx.Err() == context.DeadlineExceeded, err
 }
 
-// warn logs a failed scan of rs; that its time is spent, only once.
-func (rs *ruleScan) warn(logger *model.Logger, err error) {
-	if errors.Is(err, errTimeSpent) {
-		if rs.spent {
-			return
-		}
-		rs.spent = true
+// fail keeps the first scanner error of each loss for the note on what it left unscanned.
+func (rs *ruleScan) fail(why batchLoss, err error) {
+	if rs.errs[why] == nil {
+		rs.errs[why] = err
 	}
-	logger.Warn("IsFreeOfSecrets: %v", err)
 }
 
 // lose records that a batch left the copy at path unscanned, for why; err is
@@ -581,12 +573,12 @@ func (in *scanInput) leftUnscanned(why batchLoss, i int32) {
 	(*set)[i] = struct{}{}
 }
 
-// unscannedMessages acknowledges the files a batch left unscanned: one message
+// unscannedMessages notes the files a batch left unscanned: one message
 // for each why.
 func (in *scanInput) unscannedMessages() []model.Message {
 	var msgs []model.Message
 	if n := len(in.failed); n > 0 {
-		msgs = append(msgs, model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: model.ReasonScannerFailed, Count: n, Transient: true}))
+		msgs = append(msgs, model.NewNote(model.Repository{}, model.SecretsScan, model.Cause{Reason: model.ReasonScannerFailed, Count: n, Transient: true, Err: in.rs.errs[lossFailed]}))
 	}
 	n := 0
 	for i := range in.timedOut {
@@ -597,7 +589,7 @@ func (in *scanInput) unscannedMessages() []model.Message {
 		}
 	}
 	if n > 0 {
-		msgs = append(msgs, model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: model.ReasonScanTimeout, Limit: int64(in.rs.attrs.timeoutSeconds), Count: n, Transient: true}))
+		msgs = append(msgs, model.NewNote(model.Repository{}, model.SecretsScan, model.Cause{Reason: model.ReasonScanTimeout, Limit: int64(in.rs.attrs.timeoutSeconds), Count: n, Transient: true, Err: in.rs.errs[lossTimedOut]}))
 	}
 	return msgs
 }

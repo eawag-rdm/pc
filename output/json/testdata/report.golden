@@ -6,8 +6,8 @@
     "file_findings": 12,
     "repository_findings": 1,
     "metadata_findings": 2,
-    "files_skipped": 4,
-    "files_incomplete": 1,
+    "files_with_warnings": 3,
+    "files_with_errors": 3,
     "by_priority": [
       {
         "priority": "must",
@@ -37,27 +37,27 @@
           "message": "File name 'data.zip' is too generic"
         }
       ],
-      "skipped": [
+      "warnings": [
         {
           "type": "SkippedNameChecks",
           "reason": "Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed)."
         }
       ],
-      "incomplete": []
+      "errors": []
     },
     {
       "name": "guide.pdf",
       "path": "docs/guide.pdf",
       "archive": "a/data.zip",
       "findings": [],
-      "skipped": [],
-      "incomplete": [
+      "warnings": [
         {
           "type": "IncompleteContentScan",
           "check": "IsFreeOfKeywords",
           "reason": "Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned."
         }
-      ]
+      ],
+      "errors": []
     },
     {
       "name": "readme.txt",
@@ -73,22 +73,22 @@
           "message": "Found keyword 'password' in line 1"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "secret.txt",
       "path": "secret.txt",
       "archive": "a/data.zip",
       "findings": [],
-      "skipped": [
+      "warnings": [],
+      "errors": [
         {
-          "type": "SkippedContentScan",
+          "type": "FailedContentScan",
           "check": "IsFreeOfKeywords",
-          "reason": "Content scan skipped: the member could not be read."
+          "reason": "Content scan failed: the member could not be read."
         }
-      ],
-      "incomplete": []
+      ]
     },
     {
       "name": "notes.txt",
@@ -111,8 +111,8 @@
           "message": "File name 'notes.txt' does not follow the naming convention"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "data.zip",
@@ -127,8 +127,8 @@
           "message": "File name 'data.zip' is too generic"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": ".env",
@@ -144,8 +144,8 @@
           "message": "Possible secret detected: generic-api-key (line 1)"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "readme.txt",
@@ -162,8 +162,8 @@
           "message": "Found keyword 'token' in line 2"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "notes.txt",
@@ -178,14 +178,14 @@
           "message": "Found keyword 'secret' in line 7"
         }
       ],
-      "skipped": [
+      "warnings": [],
+      "errors": [
         {
-          "type": "SkippedContentScan",
+          "type": "FailedContentScan",
           "check": "IsFreeOfKeywords",
-          "reason": "Content scan skipped: the file could not be read."
+          "reason": "Content scan failed: the file could not be read."
         }
-      ],
-      "incomplete": []
+      ]
     },
     {
       "name": "readme.txt",
@@ -200,8 +200,8 @@
           "message": "Found keyword 'todo' in line 5"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "repository",
@@ -216,14 +216,14 @@
           "message": "File name 'repository' has no extension"
         }
       ],
-      "skipped": [
+      "warnings": [
         {
           "type": "SkippedContentScan",
           "check": "IsFreeOfKeywords",
           "reason": "Content scan skipped: binary file."
         }
       ],
-      "incomplete": []
+      "errors": []
     },
     {
 >>> KNOWN FLAW: two CKAN resources named results.csv have the same name and path; only their order (by FileStore path) tells them apart (plan-output-json.md, open point 1).
@@ -239,8 +239,14 @@
           "message": "Found keyword 'confidential' in line 4"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [
+        {
+          "type": "SkippedSecretsScan",
+          "check": "IsFreeOfSecrets",
+          "reason": "Secrets scan skipped: larger than maxFileSize (1000 bytes)."
+        }
+      ],
+      "errors": []
     },
     {
       "name": "results.csv",
@@ -255,26 +261,26 @@
           "message": "Found keyword 'internal' in line 9"
         }
       ],
-      "skipped": [],
-      "incomplete": []
+      "warnings": [],
+      "errors": []
     },
     {
       "name": "big.xlsx",
       "path": "tables/big.xlsx",
       "findings": [],
-      "skipped": [
+      "warnings": [],
+      "errors": [
         {
-          "type": "SkippedContentScan",
+          "type": "FailedContentScan",
           "check": "IsFreeOfKeywords",
-          "reason": "Content scan skipped: the document could not be read as docx/xlsx."
+          "reason": "Content scan failed: the document could not be read as docx/xlsx."
         },
         {
-          "type": "SkippedSecretsScan",
+          "type": "FailedSecretsScan",
           "check": "IsFreeOfSecrets",
-          "reason": "Secrets scan skipped: the document could not be read as docx/xlsx."
+          "reason": "Secrets scan failed: the document could not be read as docx/xlsx."
         }
-      ],
-      "incomplete": []
+      ]
     }
   ],
   "repository": {
@@ -288,14 +294,14 @@
         "message": "No ReadMe file found in the package."
       }
     ],
-    "skipped": [
+    "warnings": [
       {
         "type": "SkippedSecretsScan",
         "check": "IsFreeOfSecrets",
-        "reason": "Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes)."
+        "reason": "Secrets scan skipped for 1 file: the scanner took longer than timeoutSeconds (90 s)."
       }
     ],
-    "incomplete": []
+    "errors": []
   },
   "metadata": [
     {
@@ -384,36 +390,6 @@
     {
       "name": "manual.pdf",
       "path": "manual.pdf"
-    }
-  ],
-  "errors": [
-    {
-      "message": "open /store/resources/abc/def/0123456789: permission denied",
-      "timestamp": "2026-11-26T10:00:00Z",
-      "name": "results.csv",
-      "path": "results.csv"
-    },
-    {
-      "message": "Secrets scan could not start the scanner",
-      "timestamp": "2026-11-26T10:00:00Z"
-    }
-  ],
-  "warnings": [
-    {
-      "message": "a/notes.txt: invalid UTF-8, scanned as binary",
-      "timestamp": "2026-11-26T10:00:01Z",
-      "name": "notes.txt",
-      "path": "a/notes.txt"
-    },
-    {
-      "message": "b/notes.txt: invalid UTF-8, scanned as binary",
-      "timestamp": "2026-11-26T10:00:02Z",
-      "name": "notes.txt",
-      "path": "b/notes.txt"
-    },
-    {
-      "message": "CKAN answered slowly",
-      "timestamp": "2026-11-26T10:00:03Z"
     }
   ]
 }

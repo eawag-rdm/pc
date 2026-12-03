@@ -41,12 +41,16 @@ func view(t *testing.T, a *App, name string) string {
 	return a.details.GetText(true)
 }
 
-// listRows is the open list as shown, each row as "<label>: <count>".
+// listRows is the open list as shown, each row as "<label>: <count>" and
+// " <mark>" when it has one.
 func listRows(a *App) []string {
 	content := rows{a: a}
 	lines := make([]string, content.GetRowCount())
 	for i := range lines {
 		lines[i] = plain(content.GetCell(i, 0).Text) + ": " + plain(content.GetCell(i, 1).Text)
+		if content.GetColumnCount() == 3 {
+			lines[i] = strings.TrimRight(lines[i]+" "+content.GetCell(i, 2).Text, " ")
+		}
 	}
 	return lines
 }
@@ -133,8 +137,8 @@ func found(src model.Source, check, msg string, rules ...string) model.Message {
 	return model.Message{Content: msg, Source: src, Check: check, Rules: rules}
 }
 
-func skipped(src model.Source, check, reason string) model.Message {
-	return model.Message{Kind: model.Skip, Content: reason, Source: src, Check: check}
+func warned(src model.Source, check, reason string) model.Message {
+	return model.Message{Kind: model.Warning, Content: reason, Source: src, Check: check}
 }
 
 // buildReport is the report of msgs. The collected files are the top-level
@@ -153,7 +157,7 @@ func buildReport(msgs []model.Message, extra ...model.File) *report.Report {
 		}
 	}
 	files = append(files, extra...)
-	return report.Build(msgs, nil, files, nil, nil, testTime)
+	return report.Build(msgs, files, nil, nil, testTime)
 }
 
 // plain is s as a dynamic-colour TextView shows it.
@@ -168,5 +172,5 @@ const hyperlinkName = "a[:::https://evil.example/]report.pdf"
 // fixtureReport is what main.go hands the TUI: the fixture's report.
 func fixtureReport() *report.Report {
 	f := testkit.Build()
-	return report.Build(f.Messages, f.Diagnostics, f.Files, f.PDFs, f.Rules, testTime)
+	return report.Build(f.Messages, f.Files, f.PDFs, f.Rules, testTime)
 }

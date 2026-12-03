@@ -25,7 +25,7 @@ func TestReadPDFTextCapPerPage(t *testing.T) {
 	pages, cut, err := pdf.Read(context.Background(), nil, data, limits)
 	require.NoError(t, err)
 	assert.Equal(t, pdf.Cut{First: 2, Pages: 2}, cut)
-	s, _ := pdfTextSkip(totalTextLen(pages), cut, limits)
+	s, _ := pdfTextCause(totalTextLen(pages), cut, limits)
 	assert.Equal(t, model.Cause{Reason: model.ReasonPDFPagesTruncated, Limit: 24, Page: 2, More: 1}, s)
 	require.Len(t, pages, 4)
 	assert.Len(t, pages[1], 24, "the long page is read up to the cap")
@@ -58,11 +58,11 @@ func TestExtractTextReserves(t *testing.T) {
 		need int64
 	}{"a.pdf": {pdf, poolLimits.PDFNeed(int64(len(pdf)))}, "a.docx": {testkit.Zip(t, testkit.Member{testkit.DOCXDocument, docx}), 3 * int64(len(docx))}} {
 		file := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), name), c.data), Name: name}
-		text, held, skips, _ := ExtractText(t.Context(), nil, file, poolLimits, NewMemoryPool(c.need))
+		text, held, causes, _ := ExtractText(t.Context(), nil, file, poolLimits, NewMemoryPool(c.need))
 		held.Release()
-		assert.True(t, len(text) > 0 && len(skips) == 0, "%s fits a pool of its need: %+v", name, skips)
-		_, _, skips, _ = ExtractText(t.Context(), nil, file, poolLimits, NewMemoryPool(c.need-1))
-		assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Limit: c.need - 1}}, skips, "%s reserves its whole need before it is read", name)
+		assert.True(t, len(text) > 0 && len(causes) == 0, "%s fits a pool of its need: %+v", name, causes)
+		_, _, causes, _ = ExtractText(t.Context(), nil, file, poolLimits, NewMemoryPool(c.need-1))
+		assert.Equal(t, []model.Cause{{Reason: model.ReasonPool, Limit: c.need - 1}}, causes, "%s reserves its whole need before it is read", name)
 	}
 }
 
@@ -71,10 +71,10 @@ func TestExtractTextPDFOverReaderInput(t *testing.T) {
 	require.NoError(t, os.Truncate(path, config.PDFInputMax+1<<20)) // sparse: nothing is read
 	limits := smallLimits
 	limits.MaxPDFFileSize = 1 << 30
-	_, held, skips, ok := ExtractText(t.Context(), nil, model.File{Path: path, Name: "huge.pdf"}, limits, nil)
+	_, held, causes, ok := ExtractText(t.Context(), nil, model.File{Path: path, Name: "huge.pdf"}, limits, nil)
 	held.Release()
 	require.True(t, ok)
-	assert.Equal(t, []model.Cause{{Reason: model.ReasonPDFInputMax, Limit: 512 << 20}}, skips)
+	assert.Equal(t, []model.Cause{{Reason: model.ReasonPDFInputMax, Limit: 512 << 20}}, causes)
 }
 
 func TestExtractTextCauses(t *testing.T) {
@@ -94,12 +94,12 @@ func TestExtractTextCauses(t *testing.T) {
 		"PDF text past its cap is cut":             {model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "long.pdf"), densePDF(t)), Name: "long.pdf"}, onePage, model.ReasonPDFTruncated},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, held, skips, ok := ExtractText(t.Context(), nil, tt.file, tt.limits, nil)
+			_, held, causes, ok := ExtractText(t.Context(), nil, tt.file, tt.limits, nil)
 			held.Release()
 			require.True(t, ok)
-			require.Len(t, skips, 1, "%+v", skips)
-			assert.Equal(t, tt.want, skips[0].Reason)
-			assert.False(t, skips[0].Transient)
+			require.Len(t, causes, 1, "%+v", causes)
+			assert.Equal(t, tt.want, causes[0].Reason)
+			assert.False(t, causes[0].Transient)
 		})
 	}
 }

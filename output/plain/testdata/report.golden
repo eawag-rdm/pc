@@ -2,47 +2,47 @@
 Location: /scan
 Files scanned: 12
 
-❌ Found 15 issues:
+❌ Found 15 findings:
 
-📄 a/data.zip (1 issue):
+📄 a/data.zip (1 finding):
   • [Recommended to fix] File name 'data.zip' is too generic
 
-📄 a/data.zip > readme.txt (1 issue):
+📄 a/data.zip > readme.txt (1 finding):
   • [Should fix] Found keyword 'password' in line 1
 
-📄 a/notes.txt (2 issues):
+📄 a/notes.txt (2 findings):
   • [Should fix] Found keyword 'password' in line 3
   • [Recommended to fix] File name 'notes.txt' does not follow the naming convention
 
-📄 b/data.zip (1 issue):
+📄 b/data.zip (1 finding):
   • [Recommended to fix] File name 'data.zip' is too generic
 
-📄 b/data.zip > config/.env (1 issue):
+📄 b/data.zip > config/.env (1 finding):
   • [Must fix] Possible secret detected: generic-api-key (line 1)
 
-📄 b/data.zip > readme.txt (1 issue):
+📄 b/data.zip > readme.txt (1 finding):
   • [Must fix] Found keyword 'token' in line 2
 
-📄 b/notes.txt (1 issue):
+📄 b/notes.txt (1 finding):
   • [Should fix] Found keyword 'secret' in line 7
 
-📄 readme.txt (1 issue):
+📄 readme.txt (1 finding):
   • [Should fix] Found keyword 'todo' in line 5
 
-📄 repository (1 issue):
+📄 repository (1 finding):
   • [Recommended to fix] File name 'repository' has no extension
 
 >>> KNOWN FLAW: two CKAN resources named results.csv have the same label; only the order tells them apart.
-📄 results.csv (1 issue):
+📄 results.csv (1 finding):
   • [Should fix] Found keyword 'confidential' in line 4
 
-📄 results.csv (1 issue):
+📄 results.csv (1 finding):
   • [Should fix] Found keyword 'internal' in line 9
 
-📁 Repository Issues:
+📁 Repository findings:
   • [Must fix] No ReadMe file found in the package.
 
-🏷  Metadata Issues:
+🏷  Metadata findings:
   • [Must fix] package "pkg-one", field "author": required, but not set
   • [Must fix] resource "results.csv", field "restricted_level": must be "public", got: private
 
@@ -53,16 +53,16 @@ What the rules mean:
   • readme: Every package needs a readme at the top level that explains its files.
 
 === Summary ===
-Total issues: 15
+Total findings: 15
 By priority: Must fix 5, Should fix 6, Recommended to fix 4
-Files with issues: 8/12
-File issues: 12
-Repository issues: 1
-Metadata issues: 2
-Skipped files: 4
-Files scanned in part: 1
+Files with findings: 8/12
+File findings: 12
+Repository findings: 1
+Metadata findings: 2
+Files with warnings: 3
+Files with errors: 3
 
-Issue types:
+Findings by check:
   • HasReadme: 1
   • IsFreeOfKeywords: 7
   • IsFreeOfSecrets: 1
@@ -75,21 +75,15 @@ Rules:
   • readme (Must fix): 1
   • secrets (Must fix): 1
 
-⏭️  Skipped:
+⚠️  Warnings:
   • a/data.zip: Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed).
-  • a/data.zip > secret.txt [IsFreeOfKeywords]: Content scan skipped: the member could not be read.
-  • b/notes.txt [IsFreeOfKeywords]: Content scan skipped: the file could not be read.
-  • repository [IsFreeOfKeywords]: Content scan skipped: binary file.
-  • tables/big.xlsx [IsFreeOfKeywords]: Content scan skipped: the document could not be read as docx/xlsx.
-  • tables/big.xlsx [IsFreeOfSecrets]: Secrets scan skipped: the document could not be read as docx/xlsx.
-  • (repository) [IsFreeOfSecrets]: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
-
-◐  Scanned in part:
   • a/data.zip > docs/guide.pdf [IsFreeOfKeywords]: Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned.
+  • repository [IsFreeOfKeywords]: Content scan skipped: binary file.
+  • results.csv [IsFreeOfSecrets]: Secrets scan skipped: larger than maxFileSize (1000 bytes).
+  • Repository [IsFreeOfSecrets]: Secrets scan skipped for 1 file: the scanner took longer than timeoutSeconds (90 s).
 
-=== Diagnostics ===
-  ERROR   results.csv: open /store/resources/abc/def/0123456789: permission denied
-  ERROR   Secrets scan could not start the scanner
-  WARNING a/notes.txt: a/notes.txt: invalid UTF-8, scanned as binary
-  WARNING b/notes.txt: b/notes.txt: invalid UTF-8, scanned as binary
-  WARNING CKAN answered slowly
+❌ Errors:
+  • a/data.zip > secret.txt [IsFreeOfKeywords]: Content scan failed: the member could not be read.
+  • b/notes.txt [IsFreeOfKeywords]: Content scan failed: the file could not be read.
+  • tables/big.xlsx [IsFreeOfKeywords]: Content scan failed: the document could not be read as docx/xlsx.
+  • tables/big.xlsx [IsFreeOfSecrets]: Secrets scan failed: the document could not be read as docx/xlsx.

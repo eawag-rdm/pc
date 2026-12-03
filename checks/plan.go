@@ -20,30 +20,6 @@ type PlanEntry struct {
 	Rules []*BoundRule
 }
 
-// pairScansDiffer reports whether rules a and b of this entry drive at least
-// one scan the other does not.
-func (e PlanEntry) pairScansDiffer(a, b int) bool {
-	if e.Batch == nil || e.Batch.merged == nil {
-		// In a Compile-built plan that is the unmerged scope - repository -
-		// which hands every rule its own pass, so any two of them scan
-		// separately.
-		return true
-	}
-	merged := e.Batch.merged
-	pair := uint64(1)<<a | uint64(1)<<b
-	// contributed collects the two bits that drive any scan at all, sole the
-	// ones that drive a scan the other does not.
-	var contributed, sole uint64
-	for i := range merged.units {
-		shared := merged.units[i].mask & pair
-		contributed |= shared
-		if shared != 0 && shared != pair {
-			sole |= shared
-		}
-	}
-	return contributed == pair && sole != 0
-}
-
 // Plan is the compiled rule set, per dispatch scope. It is immutable once
 // built, so workers read it without locks. It is passed explicitly and never
 // stored in config.Config.
@@ -107,13 +83,6 @@ func (p *Plan) RuleInfo() map[string]model.RuleInfo {
 		return nil
 	}
 	return maps.Clone(p.rules)
-}
-
-// scope returns the bound rules of one dispatch scope, grouped by check. It is
-// for inspection - the rule report, tests; a run dispatches Session.scope,
-// whose batches carry the run.
-func (p *Plan) scope(s Scope) []PlanEntry {
-	return p.scopes[s]
 }
 
 // Compile turns the configured rules into the plan the engine dispatches.

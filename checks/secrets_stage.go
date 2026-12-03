@@ -30,13 +30,13 @@ type stagedItem struct {
 
 // stagedFile is what the run staged of one top-level file or archive: its
 // copies, and what reading it could not read in full, for the secrets check
-// to word as its own acknowledgements.
+// to word as its own notes.
 type stagedFile struct {
-	wants []bool // the secrets rules that read it: a rule reads no other's record
-	items []stagedItem
-	skips []model.Cause
-	lost  bool // the spool's failure left it, or part of it, unscanned
-	done  bool // its walk or extraction finished, uncancelled; an unfinished record is not used
+	wants  []bool // the secrets rules that read it: a rule reads no other's record
+	items  []stagedItem
+	causes []model.Cause
+	lost   bool // the spool's failure left it, or part of it, unscanned
+	done   bool // its walk or extraction finished, uncancelled; an unfinished record is not used
 }
 
 // secretStage indexes the copies the run's checks staged for the secrets scan,
@@ -103,7 +103,7 @@ func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stage
 // stageText records the text the keyword check extracted from f under batch,
 // writing it to the spool when the extraction is the secrets side's - same
 // limits - and some secrets rule reads f.
-func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, skips []model.Cause) {
+func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, causes []model.Cause) {
 	s.extractions.Add(1)
 	st := s.stage
 	if batch.limits != st.limits {
@@ -118,18 +118,18 @@ func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, tex
 		return
 	}
 	rec.wants = wants
-	s.writeText(ctx, rec, f, text, skips)
+	s.writeText(ctx, rec, f, text, causes)
 	rec.done = ctx.Err() == nil
 }
 
 // writeText stages the text extracted from the top-level file f in rec, for the
 // secrets rules rec.wants names.
-func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, skips []model.Cause) {
+func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, causes []model.Cause) {
 	switch {
 	case s.spool.failed():
 		rec.lost = true
 	case len(text) == 0:
-		rec.skips = skips
+		rec.causes = causes
 	default:
 		p, err := s.spool.write(ctx, scanFileName(f.Name, true), text, rec.wants)
 		if err != nil {
@@ -137,7 +137,7 @@ func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, 
 			return
 		}
 		rec.items = []stagedItem{{path: p}}
-		rec.skips = skips
+		rec.causes = causes
 	}
 }
 
@@ -161,10 +161,10 @@ type archiveStage struct {
 	stopped bool // no member is staged any more
 	whole   bool // the spool had failed before the walk: nothing of it is reported
 
-	// Set by a failed write: the member, and the walk's skip count once it
+	// Set by a failed write: the member, and the walk's cause count once it
 	// was read.
-	failed    string
-	failSkips int
+	failed           string
+	causeCountAtFail int
 }
 
 // newArchiveStage stages a walk into rec, for the secrets rules rec.wants
@@ -209,26 +209,26 @@ func (a *archiveStage) add(ctx context.Context, m parsers.Member) {
 	p, err := a.run.spool.write(ctx, scanFileName(m.Name, m.Extracted), [][]byte{m.Content}, a.rec.wants)
 	if err != nil {
 		a.stopped, a.rec.lost = true, true
-		a.failed, a.failSkips = m.Name, m.Skips
+		a.failed, a.causeCountAtFail = m.Name, m.Causes
 		return
 	}
 	a.rec.items = append(a.rec.items, stagedItem{path: p, member: m.Name, size: int64(len(m.Content))})
 }
 
-// end records the walk's skips, without a binary member's. The record counts as
+// end records the walk's causes, without a binary member's. The record counts as
 // finished only when the caller had not cancelled.
-func (a *archiveStage) end(ctx context.Context, skips []model.Cause) {
+func (a *archiveStage) end(ctx context.Context, causes []model.Cause) {
 	if a == nil {
 		return
 	}
 	switch {
 	case a.whole:
 	case a.stopped:
-		a.rec.skips = dropUnscanned(skips[:a.failSkips], a.failed)
-	case slices.ContainsFunc(skips, isBinarySkip):
-		a.rec.skips = slices.DeleteFunc(slices.Clone(skips), isBinarySkip)
+		a.rec.causes = dropUnscanned(causes[:a.causeCountAtFail], a.failed)
+	case slices.ContainsFunc(causes, isBinaryCause):
+		a.rec.causes = slices.DeleteFunc(slices.Clone(causes), isBinaryCause)
 	default:
-		a.rec.skips = skips
+		a.rec.causes = causes
 	}
 	a.rec.done = ctx.Err() == nil
 }
@@ -271,7 +271,7 @@ func (in *scanInput) markLost(i int) {
 	in.lost[int32(i)] = struct{}{}
 }
 
-// lostMessage is the one acknowledgement of what in.lost holds but in.failed
+// lostMessage is the one note on what in.lost holds but in.failed
 // does not; ok is false when that is nothing. It is Transient: a retry may find
 // the disk writable, so the result must not be cached.
 func (in *scanInput) lostMessage() (model.Message, bool) {
@@ -293,12 +293,11 @@ func (in *scanInput) lostMessage() (model.Message, bool) {
 	case err == nil:
 		cause, err = model.ReasonTempLink, in.linkErr
 	}
-	in.logger.Warn("IsFreeOfSecrets: %s not scanned: %v", fileCount(n), err)
-	return model.NewSkip(model.Repository{}, model.SecretsScan, model.Cause{Reason: cause, Count: n, Transient: true}), true
+	return model.NewNote(model.Repository{}, model.SecretsScan, model.Cause{Reason: cause, Count: n, Transient: true, Err: err}), true
 }
 
 // addStaged hands the scanner what the stage holds of in.files[i], a top-level
-// file or an archive, and returns its acknowledgements worded for the secrets
+// file or an archive, and returns its notes worded for the secrets
 // scan. ok is false when the record is not this rule's.
 func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok bool) {
 	if !in.rs.reads(rec.wants) {
@@ -316,15 +315,15 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 		item.file = int32(i)
 		in.add(item)
 	}
-	skips := rec.skips
+	causes := rec.causes
 	if len(rec.items) == 0 {
-		skips = unscanned(skips)
+		causes = unscanned(causes)
 	}
-	return model.CauseNotes(model.SecretsScan, in.files[i], skips), true
+	return model.CauseNotes(model.SecretsScan, in.files[i], causes), true
 }
 
-// addFile hands in.files[i] to the scanner where it is, by its absolute,
-// symlink-resolved path, which the run's folder links (linkPath).
+// addFile hands in.files[i] to the scanner by its absolute, symlink-resolved
+// path, for linkPath. It opens it first: the scanner skips an unreadable file silently.
 func (in *scanInput) addFile(i int) error {
 	f := in.files[i]
 	p, err := filepath.Abs(f.Path)
@@ -338,6 +337,11 @@ func (in *scanInput) addFile(i int) error {
 	if _, seen := in.index[p]; seen {
 		return nil // two inputs, one target: the first source wins
 	}
+	file, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	file.Close()
 	in.add(stagedItem{path: p, file: int32(i), inPlace: true})
 	return nil
 }

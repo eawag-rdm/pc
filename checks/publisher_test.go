@@ -171,36 +171,35 @@ func TestIsNotPublisherPDF(t *testing.T) {
 	}
 }
 
-// TestIsNotPublisherPDFReadFailures pins that a file the check cannot read
-// gives no finding but by its name: an unreadable one is logged, one that is
-// no regular file is not read at all.
 func TestIsNotPublisherPDFReadFailures(t *testing.T) {
+	const note = "Publisher check incomplete: the file could not be read; only its name was checked."
 	for _, tt := range []struct {
 		name string
 		path string
-		file string // default paper.pdf
-		want string // the finding, "" for none
-		logs int
+		file string   // default paper.pdf
+		want []string // the note, then the finding by name
 	}{
-		{name: "missing", path: filepath.Join(t.TempDir(), "gone.pdf"), logs: 1},
-		{name: "directory", path: t.TempDir(), logs: 0},
+		{name: "missing", path: filepath.Join(t.TempDir(), "gone.pdf"), want: []string{note}},
+		{name: "directory", path: t.TempDir()},
 		{name: "missing, with a download name", path: filepath.Join(t.TempDir(), elsevierName), file: elsevierName,
-			want: downloadFinding("Elsevier"), logs: 1},
+			want: []string{note, downloadFinding("Elsevier")}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			def, rules, batch := bindTestRule(t, "IsNotPublisherPDF", publisherConfig(), ScopeFile)
-			logger := &model.Logger{}
-			batch.logger = logger
 			name := tt.file
 			if name == "" {
 				name = "paper.pdf"
 			}
 			got := def.RunFile(context.Background(), model.File{Path: tt.path, Name: name}, ScopeFile, batch, rules)
-			if tt.want == "" && len(got) != 0 || tt.want != "" && (len(got) != 1 || got[0].Content != tt.want) {
-				t.Errorf("got %v, want %q", got, tt.want)
+			var texts []string
+			for _, m := range got {
+				texts = append(texts, m.Content)
 			}
-			if logs := logger.Drain(); len(logs) != tt.logs {
-				t.Errorf("got diagnostics %v, want %d", logs, tt.logs)
+			if !slices.Equal(texts, tt.want) {
+				t.Fatalf("got %q, want %q", texts, tt.want)
+			}
+			if len(got) > 0 && (got[0].Kind != model.Error || got[0].Detail == "") {
+				t.Errorf("note %+v, want an error with the system's error as detail", got[0])
 			}
 		})
 	}
@@ -287,7 +286,7 @@ func TestIsNotPublisherPDFOptIn(t *testing.T) {
 		return Compile(&cfg, NewRegistry())
 	}
 	planned := func(plan *Plan) bool {
-		return slices.ContainsFunc(plan.scope(ScopeFile), func(e PlanEntry) bool { return e.Def.Name == "IsNotPublisherPDF" })
+		return slices.ContainsFunc(plan.scopes[ScopeFile], func(e PlanEntry) bool { return e.Def.Name == "IsNotPublisherPDF" })
 	}
 	plan, err := compile()
 	if err != nil {

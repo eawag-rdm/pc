@@ -31,7 +31,7 @@ Files are discovered via **collectors**:
   the resource files locally from the CKAN FileStore. The binary must run where
   the FileStore is readable (the CKAN server or a machine with the mount).
 
-![Recording of the pc terminal view: a scan, then the findings by file, by check and by rule](docs/static/img/tui.gif)
+![Recording of the pc terminal view on the demo package: a scan runs; the Files list shows each file with its number of findings; the cursor moves onto an archive and Space unfolds its members; then the details, the checks, rules and warnings views and the summary.](docs/static/img/tui.gif)
 
 *`pc -location DIR` on the demo package: the scan, the files with their findings, an archive unfolding its members, the checks and rules views and the summary.*
 

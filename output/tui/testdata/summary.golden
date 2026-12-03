@@ -4,26 +4,26 @@ Intro.
 Location: /scan
 Timestamp: 2024-01-14T10:30:00Z
 
-## Must fix (5 issues)
+## Must fix (5 findings)
 
-### package: pkg-one (1 issue)
+### package: pkg-one (1 finding)
   - package "pkg-one", field "author": required, but not set
 
-### resource: results.csv (1 issue)
+### resource: results.csv (1 finding)
   - resource "results.csv", field "restricted_level": must be "public", got: private
 
-### HasReadme (1 issue)
+### HasReadme (1 finding)
   - Repository: No ReadMe file found in the package.
 
-### IsFreeOfKeywords (1 issue)
+### IsFreeOfKeywords (1 finding)
   - b/data.zip > readme.txt: Found keyword 'token' in line 2
 
-### IsFreeOfSecrets (1 issue)
+### IsFreeOfSecrets (1 finding)
   - b/data.zip > config/.env: Possible secret detected: generic-api-key (line 1)
 
-## Should fix (6 issues)
+## Should fix (6 findings)
 
-### IsFreeOfKeywords (6 issues)
+### IsFreeOfKeywords (6 findings)
   - a/data.zip > readme.txt: Found keyword 'password' in line 1
   - a/notes.txt: Found keyword 'password' in line 3
   - b/notes.txt: Found keyword 'secret' in line 7
@@ -31,23 +31,28 @@ Timestamp: 2024-01-14T10:30:00Z
   - results.csv: Found keyword 'confidential' in line 4
   - results.csv: Found keyword 'internal' in line 9
 
-## Recommended to fix (4 issues)
+## Recommended to fix (4 findings)
 
-### IsValidName (4 issues)
+### IsValidName (4 findings)
   - a/data.zip: File name 'data.zip' is too generic
   - a/notes.txt: File name 'notes.txt' does not follow the naming convention
   - b/data.zip: File name 'data.zip' is too generic
   - repository: File name 'repository' has no extension
 
-## Not fully checked (6 files)
+## Warnings (5)
 
-  - Repository: Secrets scan skipped for 1 file: larger than maxFileSize (1000 bytes).
-  - a/data.zip: skipped
-  - a/data.zip > secret.txt: skipped
-  - a/data.zip > docs/guide.pdf: scanned in part
-  - b/notes.txt: skipped
-  - repository: skipped
-  - tables/big.xlsx: skipped
+  - a/data.zip: Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed).
+  - a/data.zip > docs/guide.pdf [IsFreeOfKeywords]: Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned.
+  - repository [IsFreeOfKeywords]: Content scan skipped: binary file.
+  - results.csv [IsFreeOfSecrets]: Secrets scan skipped: larger than maxFileSize (1000 bytes).
+  - Repository [IsFreeOfSecrets]: Secrets scan skipped for 1 file: the scanner took longer than timeoutSeconds (90 s).
+
+## Errors (4)
+
+  - a/data.zip > secret.txt [IsFreeOfKeywords]: Content scan failed: the member could not be read.
+  - b/notes.txt [IsFreeOfKeywords]: Content scan failed: the file could not be read.
+  - tables/big.xlsx [IsFreeOfKeywords]: Content scan failed: the document could not be read as docx/xlsx.
+  - tables/big.xlsx [IsFreeOfSecrets]: Secrets scan failed: the document could not be read as docx/xlsx.
 
 ---
-Total: 12 issues in 8 of 12 files, 1 repository issue, 2 metadata issues
+Total: 12 findings in 8 of 12 files, 1 repository finding, 2 metadata findings, 3 files with warnings, 1 warning for the package, 3 files with errors

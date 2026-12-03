@@ -113,18 +113,15 @@ func TestSecretBatchesRulesSeeOwnFiles(t *testing.T) {
 // runAlone runs a secrets rule alone over files, below the registry, in a
 // run whose spool keeps budget bytes; fake scans, with secretLines unless it
 // reports otherwise. It returns the messages and the run's diagnostics.
-func runAlone(t *testing.T, ctx context.Context, files []model.File, budget int64, timeoutSeconds int, fake *goScanner) ([]model.Message, []model.Diagnostic) {
+func runAlone(t *testing.T, ctx context.Context, files []model.File, budget int64, timeoutSeconds int, fake *goScanner) []model.Message {
 	t.Helper()
 	if fake.report == nil {
 		fake.report = secretLines
 	}
-	logger := &model.Logger{}
 	sess := testRun(t, nil)
-	sess.logger = logger
 	sess.spool = newSpool(budget, sess.flushBatch)
-	in := scanInput{run: sess, logger: logger}
-	msgs := runScan(ctx, &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: timeoutSeconds, scanner: fake}, smallLimits, nil)
-	return msgs, logger.Drain()
+	in := scanInput{run: sess}
+	return runScan(ctx, &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: timeoutSeconds, scanner: fake}, smallLimits, nil)
 }
 
 // zipOf writes a zip of n members of size bytes each, every one with a
@@ -159,14 +156,14 @@ func TestSecretBatchFailureLosesOnlyItsFiles(t *testing.T) {
 	plain := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "p.txt"), []byte("SECRET\n")), "", -1, "")
 	fake := &goScanner{hook: failRun(1)}
 	// 200 bytes: one archive's four members per batch.
-	msgs, _ := runAlone(t, context.Background(), append(archives, plain), 200, 60, fake)
+	msgs := runAlone(t, context.Background(), append(archives, plain), 200, 60, fake)
 	if fake.runs != 3 {
 		t.Fatalf("want 3 scanner runs (two batches, then the last), got %d", fake.runs)
 	}
 	if found := secretsFound(msgs); found != 9 { // the first and third archive, and p.txt
 		t.Errorf("want 9 findings, got %d: %v", found, msgs)
 	}
-	want := "Secrets scan skipped for 1 file: the scanner failed."
+	want := "Secrets scan failed for 1 file: the scanner stopped with an error."
 	if last := msgs[len(msgs)-1]; last.Content != want || !last.Transient {
 		t.Errorf("want %q, Transient, last; got %v", want, msgs)
 	}
@@ -180,9 +177,9 @@ func TestSecretBatchFailureLosesOnlyItsFiles(t *testing.T) {
 func TestOneBatchFailureNote(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	archive := zipOf(t, 6, 50)
-	msgs, _ := runAlone(t, context.Background(), []model.File{archive}, 0, 60, &goScanner{hook: failRun(0)})
-	if len(msgs) != 1 || msgs[0].Content != "Secrets scan skipped: the scanner failed." || !msgs[0].Transient {
-		t.Errorf("one batch: want only %q, got %v", "Secrets scan skipped: the scanner failed.", msgs)
+	msgs := runAlone(t, context.Background(), []model.File{archive}, 0, 60, &goScanner{hook: failRun(0)})
+	if len(msgs) != 1 || msgs[0].Content != "Secrets scan failed: the scanner stopped with an error." || !msgs[0].Transient {
+		t.Errorf("one batch: want only %q, got %v", "Secrets scan failed: the scanner stopped with an error.", msgs)
 	}
 }
 
@@ -204,16 +201,7 @@ func TestSecretBatchTimeoutIsTotal(t *testing.T) {
 				return ctx.Err()
 			}
 		}}
-		msgs, diags := runAlone(t, context.Background(), archives, 100, 1, fake)
-		spent := 0
-		for _, d := range diags {
-			if strings.Contains(d.Message, errTimeSpent.Error()) {
-				spent++
-			}
-		}
-		if spent != 1 {
-			t.Errorf("want the spent time limit logged once, for two batches; logged %d times", spent)
-		}
+		msgs := runAlone(t, context.Background(), archives, 100, 1, fake)
 		if fake.runs != 3 {
 			t.Errorf("want 3 scanner runs, the rest after the time ran out not run; got %d", fake.runs)
 		}
@@ -221,13 +209,13 @@ func TestSecretBatchTimeoutIsTotal(t *testing.T) {
 			t.Errorf("want the first two batches' 4 findings, got %v", msgs)
 		}
 		want := "Secrets scan skipped for 3 files: the scanner took longer than timeoutSeconds (1 s)."
-		if last := msgs[len(msgs)-1]; last.Content != want || !last.Transient {
+		if last := msgs[len(msgs)-1]; last.Content != want || !last.Transient || last.Detail == "" {
 			t.Errorf("want %q last, Transient; got %v", want, msgs)
 		}
 
 		// One batch that runs out of time: nothing was scanned.
 		fake = &goScanner{hook: func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() }}
-		msgs, _ = runAlone(t, context.Background(), archives[:1], 100, 2, fake)
+		msgs = runAlone(t, context.Background(), archives[:1], 100, 2, fake)
 		want = "Secrets scan skipped: the scanner took longer than timeoutSeconds (2 s)."
 		if len(msgs) != 1 || msgs[0].Content != want || !msgs[0].Transient {
 			t.Errorf("one batch: want only %q, Transient; got %v", want, msgs)
@@ -238,8 +226,8 @@ func TestSecretBatchTimeoutIsTotal(t *testing.T) {
 func TestSecretBatchFileCountedOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("TMPDIR", t.TempDir())
-		// Two members per batch: the first batch fails, the second runs
-		// out of time, the last finds the time spent.
+		// Two members per batch: the first batch fails, the second runs out of
+		// time, the later ones find the time spent; the second archive is in those.
 		fake := &goScanner{hook: func(ctx context.Context, run int) error {
 			if run == 0 {
 				return errors.New("scanner crashed")
@@ -247,17 +235,24 @@ func TestSecretBatchFileCountedOnce(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}}
-		msgs, _ := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50)}, 100, 1, fake)
-		want := "Secrets scan skipped for 1 file: the scanner failed."
-		if len(msgs) != 1 || msgs[0].Content != want {
-			t.Errorf("want only %q, got %v", want, msgs)
+		msgs := runAlone(t, context.Background(), []model.File{zipOf(t, 6, 50), zipOf(t, 2, 50)}, 100, 1, fake)
+		var got []string
+		for _, m := range msgs {
+			got = append(got, m.Content+" | "+m.Detail)
+		}
+		want := []string{
+			"Secrets scan failed for 1 file: the scanner stopped with an error. | scanner crashed",
+			"Secrets scan skipped for 1 file: the scanner took longer than timeoutSeconds (1 s). | context deadline exceeded",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want each note once, with an error of its own kind: %q", got, want)
 		}
 	})
 }
 
 // TestSecretBatchCancelledMidFlush pins a run cancelled while a flush scans:
 // the scan ends, the writers waiting for the flush go on, and the run returns
-// without a deadlock and without a failure logged.
+// without a deadlock.
 func TestSecretBatchCancelledMidFlush(t *testing.T) {
 	files := batchFiles(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -276,11 +271,6 @@ func TestSecretBatchCancelledMidFlush(t *testing.T) {
 	case run := <-done:
 		if used, _ := spoolUsage(run.sess.spool.dir); used != 0 {
 			t.Errorf("the run left %d bytes of copies", used)
-		}
-		for _, d := range run.diags {
-			if strings.Contains(d.Message, "IsFreeOfSecrets") {
-				t.Errorf("a cancelled scan logged %q", d.Message)
-			}
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the run did not return: deadlock")

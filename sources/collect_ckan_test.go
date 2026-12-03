@@ -61,7 +61,7 @@ func TestCollectCKAN(t *testing.T) {
 	if len(files) != len(want) || files[0] != want[0] || files[1] != want[1] {
 		t.Errorf("files = %+v\nwant    %+v", files, want)
 	}
-	if len(notes) != 1 || notes[0].Content != "Resource skipped: 'res-doi' is not an uploaded file (a link, for example)." || notes[0].Kind != model.Skip {
+	if len(notes) != 1 || notes[0].Content != "Resource skipped: 'res-doi' is not an uploaded file (a link, for example)." || notes[0].Kind != model.Warning || notes[0].Partial {
 		t.Fatalf("notes %+v, want one skip naming the link", notes)
 	}
 	if _, onPackage := notes[0].Source.(model.Repository); !onPackage {

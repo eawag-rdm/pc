@@ -25,12 +25,15 @@ func BenchmarkLargeReport(b *testing.B) {
 				found(file, "IsValidName", "File name does not follow the naming convention", "names"),
 				found(file, "IsFreeOfKeywords", "Found keyword 'password' in line 12", "keywords"),
 			)
+			if i%7 == 0 {
+				msgs = append(msgs, warned(file, "IsFreeOfSecrets", "Secrets scan skipped: larger than maxFileSize (1 MiB)."))
+			}
 		}
 		return msgs, collected
 	}
 	b.Run("files", func(b *testing.B) {
 		msgs, collected := plainFiles(files)
-		benchmarkReport(b, report.Build(msgs, nil, collected, nil, nil, testTime))
+		benchmarkReport(b, report.Build(msgs, collected, nil, nil, testTime))
 	})
 	b.Run("archives", func(b *testing.B) {
 		msgs, collected := plainFiles(files * 4 / 5)
@@ -45,7 +48,7 @@ func BenchmarkLargeReport(b *testing.B) {
 		for i := range 1000 {
 			members(localFile(fmt.Sprintf("dir%03d/small%04d.zip", i%500, i)), files/5000)
 		}
-		benchmarkReport(b, report.Build(msgs, nil, collected, nil, nil, testTime))
+		benchmarkReport(b, report.Build(msgs, collected, nil, nil, testTime))
 	})
 	b.Run("one archive", func(b *testing.B) {
 		archive := localFile("big.zip")
@@ -54,7 +57,7 @@ func BenchmarkLargeReport(b *testing.B) {
 			member := memberOf(archive, fmt.Sprintf("data/member%06d.csv", i))
 			msgs[i] = found(member, "IsFreeOfKeywords", "Found keyword 'password' in line 12", "keywords")
 		}
-		benchmarkReport(b, report.Build(msgs, nil, []model.File{archive}, nil, nil, testTime))
+		benchmarkReport(b, report.Build(msgs, []model.File{archive}, nil, nil, testTime))
 	})
 }
 

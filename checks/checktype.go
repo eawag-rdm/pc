@@ -120,10 +120,6 @@ type Batch struct {
 	pool *parsers.MemoryPool
 }
 
-// Logger returns the diagnostics of the run the batch serves; nil (which
-// discards) outside a Session. The checks of this package read the field.
-func (b *Batch) Logger() *model.Logger { return b.logger }
-
 // unit is one bound parameter set of one rule: the scan of that set alone,
 // closed over what the set binds - its matcher and info string, its
 // disallowed-name list.
@@ -180,7 +176,7 @@ func (u *unit) partialAttribution(hit uint64) []string {
 
 // mergeNode is one plan entry's rules folded into a single pass: its deduplicated
 // units, each knowing which rules contributed it. The entry's rule list stays as
-// compiled: rule i is bit 1<<i, the index the rule report uses.
+// compiled: rule i is bit 1<<i.
 type mergeNode struct {
 	units []unit
 
@@ -205,15 +201,13 @@ func (m *mergeNode) active(rules []*BoundRule) uint64 {
 
 // BoundRule is one rule of one check, produced once at load.
 type BoundRule struct {
-	Rule string // rule name, as the dead-rule and overlap diagnostics report it
-
 	// Rules is the name set tag stamps onto this rule's findings, interned here
 	// at bind - one allocation per rule, never one per message - and shared by
 	// every finding it tags.
 	Rules []string
 
 	// bit is this rule's place in its entry's merge node: rule i of
-	// PlanEntry.Rules is 1<<i, the same i the rule report indexes its marks by.
+	// PlanEntry.Rules is 1<<i.
 	bit uint64
 
 	sel config.Selector // the DISPATCH gate, compiled per scope by Compile
@@ -321,7 +315,7 @@ func (r *BoundRule) narrow(repository model.Repository) model.Repository {
 	return repository
 }
 
-// tag stamps the rule names onto the findings (not onto skips). names is
+// tag stamps the rule names onto the findings (not onto notes). names is
 // shared, never copied; empty names tag nothing.
 func tag(names []string, messages []model.Message) []model.Message {
 	if len(names) == 0 {
@@ -370,7 +364,6 @@ func bindNoParams(check func(model.File) []model.Message) func(config.RuleSpec, 
 			return nil, err
 		}
 		return &BoundRule{
-			Rule:  spec.Name,
 			Rules: []string{spec.Name},
 			units: []unit{{
 				scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {

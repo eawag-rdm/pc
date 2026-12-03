@@ -36,7 +36,7 @@ import (
 func TestRunAll_NoFilesNotice(t *testing.T) {
 	plan := compilePlan(t, config.Config{})
 	repositoryChecks := map[string]bool{}
-	for _, entry := range plan.scope(ScopeRepository) {
+	for _, entry := range plan.scopes[ScopeRepository] {
 		repositoryChecks[entry.Def.Name] = true
 	}
 	cases := map[string]ProgressFunc{
@@ -61,7 +61,7 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 			}
 			notice := notices[0]
 			if notice.Kind == model.Finding {
-				t.Error("no-files notice must be Skipped (a non-issue acknowledgement)")
+				t.Error("no-files notice must be a note, not a finding")
 			}
 			if notice.Content == "" {
 				t.Error("no-files notice must carry a reason and content")
@@ -74,14 +74,14 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 }
 
 // TestArchiveFileListChecks_WalkCapSkipsArchive: an archive past the member
-// limit yields exactly one skip acknowledgement and NO checks over its partial
+// limit yields exactly one note and NO checks over its partial
 // member list; the same archive under the limit is checked normally.
 func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	path := buildNamedZip(t, []string{"a file.txt", "b file.txt", "c file.txt"})
 	archive := model.File{Path: path, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
 	plan := compilePlan(t, config.Config{})
 	var nameChecks []PlanEntry
-	for _, entry := range plan.scope(ScopeArchiveFileList) {
+	for _, entry := range plan.scopes[ScopeArchiveFileList] {
 		if entry.Def.Name == "HasNoWhiteSpace" {
 			nameChecks = append(nameChecks, entry)
 		}
@@ -91,16 +91,16 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	capped := config.Config{General: &config.GeneralConfig{MaxArchiveMemberCount: memberLimit}}
 	msgs := runListChecks(context.Background(), &Session{}, limitsOf(capped), nameChecks, []model.File{archive})
 	if len(msgs) != 1 {
-		t.Fatalf("expected exactly the archive skip acknowledgement, got %d: %v", len(msgs), msgs)
+		t.Fatalf("expected exactly the archive note, got %d: %v", len(msgs), msgs)
 	}
 	if msgs[0].Kind == model.Finding || msgs[0].Content == "" {
-		t.Errorf("walk-cap message must be a skip acknowledgement with a reason: %+v", msgs[0])
+		t.Errorf("walk-cap message must be a note with a reason: %+v", msgs[0])
 	}
 	// The full sentence: a zip walk has no byte budget to bust, so its
-	// acknowledgement names the member cap and nothing else - and cannot be
+	// note names the member cap and nothing else - and cannot be
 	// satisfied by the content pass's own member-count message.
 	if want := fmt.Sprintf("Member-name checks skipped: more members than maxArchiveMemberCount (%d).", memberLimit); msgs[0].Content != want {
-		t.Errorf("skip reason is\n %q\nwant %q", msgs[0].Content, want)
+		t.Errorf("note is\n %q\nwant %q", msgs[0].Content, want)
 	}
 	if src, ok := msgs[0].Source.(model.File); !ok || src.Name != archive.Name {
 		t.Errorf("walk-cap message must be attributed to the archive, got %+v", msgs[0].Source)
@@ -134,8 +134,8 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	}
 }
 
-// TestArchiveFileListChecks_BudgetSkipsTarGz: a tar.gz listing that runs out
-// of unpacked data is acknowledged for the unpack limit alone, never "member
+// TestArchiveFileListChecks_UnpackLimitSkipsTarGz: a tar.gz listing that runs out
+// of unpacked data is noted for the unpack limit alone, never "member
 // count ... or limit" in one sentence.
 func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "members.tar.gz")
@@ -143,7 +143,7 @@ func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
 	testkit.WriteTarGz(t, path, testkit.Member{"a file.txt", body}, testkit.Member{"b file.txt", body}, testkit.Member{"c file.txt", body})
 	archive := model.File{Path: path, Name: "members.tar.gz", DisplayName: "members.tar.gz", IsArchive: true}
 	var nameChecks []PlanEntry
-	for _, entry := range compilePlan(t, config.Config{}).scope(ScopeArchiveFileList) {
+	for _, entry := range compilePlan(t, config.Config{}).scopes[ScopeArchiveFileList] {
 		if entry.Def.Name == "HasNoWhiteSpace" {
 			nameChecks = append(nameChecks, entry)
 		}
@@ -181,7 +181,7 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 			}})
 			// Only the gated check runs, so every message below is its rule's.
 			var nameChecks []PlanEntry
-			for _, entry := range compilePlan(t, cfg).scope(ScopeArchiveFileList) {
+			for _, entry := range compilePlan(t, cfg).scopes[ScopeArchiveFileList] {
 				if entry.Def.Name == "HasNoWhiteSpace" {
 					nameChecks = append(nameChecks, entry)
 				}
@@ -310,46 +310,32 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	}
 }
 
-// runWithDiagnostics runs the pipeline over buildFiles plus an archive named
-// name whose bytes are not a zip, with logger holding a collector's warning
-// about collected - what a collector emits before Run.
-func runWithDiagnostics(t *testing.T, logger *model.Logger, collected, name string) (res Result, fromCollector, fromWalk, fromEngine int) {
-	cfg := testConfig(t)
-	files := buildFiles(t)
-	logger.WarnFile(model.File{Path: "/collected/" + collected, Name: collected}, "planted by a collector")
-	broken := filepath.Join(t.TempDir(), name)
-	testkit.WriteFile(t, broken, []byte("not a zip at all"))
-	files = append(files, model.NewFile(broken, "", -1, ""))
-
-	res = Run(context.Background(), logger, compilePlan(t, cfg), files, nil, nil)
-
-	fromCollector, fromWalk, fromEngine = -1, -1, -1
-	for i, d := range res.Diagnostics {
-		switch {
-		case d.Message == "planted by a collector" && d.Subject == collected:
-			fromCollector = i
-		case strings.Contains(d.Message, "archive content checks") && d.Subject == name:
-			fromWalk = i
-		case strings.Contains(d.Message, "archive filelist checks") && d.Subject == name:
-			fromEngine = i
-		}
-	}
-	return res, fromCollector, fromWalk, fromEngine
-}
-
-// TestRun_MergesDiagnostics pins that the collectors', the engine's and the parsers'
-// diagnostics all come back in one Result.Diagnostics, in emission order, and the logger is left empty.
-func TestRun_MergesDiagnostics(t *testing.T) {
+func TestRun_DrainsDiagnosticsAndNotesCarryTheError(t *testing.T) {
 	var logger model.Logger
-	res, fromCollector, fromWalk, fromEngine := runWithDiagnostics(t, &logger, "data.csv", "broken.zip")
-	if fromCollector < 0 || fromWalk < 0 || fromEngine < 0 {
-		t.Fatalf("collector %d, walk %d, engine %d: one is missing from %v", fromCollector, fromWalk, fromEngine, res.Diagnostics)
-	}
-	if fromCollector > fromEngine || fromEngine > fromWalk {
-		t.Errorf("collector %d, engine %d, walk %d: want them in that order", fromCollector, fromEngine, fromWalk)
+	logger.Warn("planted before the run")
+	broken := filepath.Join(t.TempDir(), "broken.zip")
+	testkit.WriteFile(t, broken, []byte("not a zip at all"))
+	files := append(buildFiles(t), model.NewFile(broken, "", -1, ""))
+
+	res := Run(context.Background(), &logger, compilePlan(t, testConfig(t)), files, nil, nil)
+
+	if len(res.Diagnostics) != 1 || res.Diagnostics[0] != "planted before the run" {
+		t.Errorf("diagnostics %v, want only the planted one", res.Diagnostics)
 	}
 	if buffered := logger.Drain(); len(buffered) != 0 {
 		t.Errorf("Run must drain the logger, it still holds %v", buffered)
+	}
+	subtypes := map[model.Subtype]bool{}
+	for _, m := range res.Messages {
+		if f, ok := m.Source.(model.File); ok && f.Name == "broken.zip" && m.Kind == model.Error {
+			if m.Detail == "" || strings.Contains(m.Content, m.Detail) {
+				t.Errorf("%q: detail %q, want the error, kept out of the sentence", m.Content, m.Detail)
+			}
+			subtypes[m.Subtype] = true
+		}
+	}
+	if !subtypes[model.ContentScan] || !subtypes[model.NameChecks] {
+		t.Errorf("want a failed content scan and failed name checks on broken.zip, got %v", subtypes)
 	}
 }
 
@@ -378,18 +364,18 @@ func TestRun_Transient(t *testing.T) {
 			Name:   "skipRepo",
 			Scopes: ScopesOf(ScopeRepository),
 			RunRepository: func(_ context.Context, repo model.Repository, _ *Batch, _ []*BoundRule) []model.Message {
-				return []model.Message{{Content: "skipped", Source: repo, Kind: model.Skip, Transient: transient}}
+				return []model.Message{{Content: "skipped", Source: repo, Kind: model.Warning, Transient: transient}}
 			},
 		}
 		plan := NewPlan(map[Scope][]PlanEntry{ScopeRepository: {{
 			Def:   &ct,
 			Batch: &Batch{},
-			Rules: []*BoundRule{{Rule: "skipRepo"}},
+			Rules: []*BoundRule{{}},
 		}}})
 		files := []model.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
 		res := Run(context.Background(), &model.Logger{}, plan, files, buildMetadata(), nil)
 		if res.Transient != transient {
-			t.Errorf("a run whose skip has Transient=%v: Result.Transient = %v", transient, res.Transient)
+			t.Errorf("a run whose note has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}
 	}
 }
@@ -590,7 +576,7 @@ func TestRunAll_ProgressParity(t *testing.T) {
 	assertEngineParity(t, *cfg, files[:1])
 
 	// A .tar.gz over the content-scan cap: dispatch takes it away from both archive
-	// passes, so only the skip acknowledgement is produced - pinned on the progress path.
+	// passes, so only the note is produced - pinned on the progress path.
 	capped := *cfg
 	general := *cfg.General
 	general.MaxFileSize = 1
@@ -632,10 +618,10 @@ func TestRunAll_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	naive := model.File{Name: excluded, RelPath: excluded}
 	var subjects gateSubjects
 	subjects.set(naive)
-	for _, entry := range plan.scope(ScopeFile) {
+	for _, entry := range plan.scopes[ScopeFile] {
 		for _, rule := range entry.Rules {
 			if rule.match(&subjects) {
-				t.Fatalf("rule %q of check %q admits %q - it would still be dispatched", rule.Rule, entry.Def.Name, excluded)
+				t.Fatalf("rule %q of check %q admits %q - it would still be dispatched", rule.Rules[0], entry.Def.Name, excluded)
 			}
 		}
 	}
@@ -733,21 +719,7 @@ func TestRunAll_ReportsPhasesAndFileCounts(t *testing.T) {
 	}
 }
 
-// assertPanicDiagnostic fails unless the panic notice is among diags.
-func assertPanicDiagnostic(t *testing.T, diags []model.Diagnostic) {
-	t.Helper()
-	for _, d := range diags {
-		if d.Level == model.DiagError && strings.Contains(d.Message, "internal error") {
-			return
-		}
-	}
-	t.Fatalf("no panic diagnostic came back from this phase, got %v", diags)
-}
-
-// TestArchiveGuardPanicSkipsEveryCheckOfThePass drives each whole-archive guard
-// into its recover path. Every check of the pass is acknowledged once on the
-// archive, including one listed in both entry lists of the fused walk.
-func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
+func TestArchiveGuardPanicNotesEveryCheckOfThePass(t *testing.T) {
 	// A nil rule panics in (*BoundRule).Match, called by matchRules while
 	// memberNameChecks selects the checks for a member - before
 	// safeRunCheck runs, so only the whole-archive guard can recover it.
@@ -783,32 +755,21 @@ func TestArchiveGuardPanicSkipsEveryCheckOfThePass(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sess := &Session{logger: &model.Logger{}}
-			messages := tt.run(sess, tt.archive)
-			assertPanicDiagnostic(t, sess.logger.Drain())
+			messages := tt.run(&Session{logger: &model.Logger{}}, tt.archive)
 
 			if len(messages) != len(tt.want) {
-				t.Fatalf("expected one skip per distinct check %v, got %v", tt.want, messages)
+				t.Fatalf("expected one note per distinct check %v, got %v", tt.want, messages)
 			}
 			for _, check := range tt.want {
 				if !slices.ContainsFunc(messages, func(m model.Message) bool { return m.Check == check }) {
-					t.Errorf("expected a skip of %s, got %v", check, messages)
+					t.Errorf("expected a note of %s, got %v", check, messages)
 				}
 			}
 			for _, m := range messages {
-				assertPanicSkip(t, m, m.Check, tt.archive, m.Check+" skipped for the archive members: internal error in the check.")
+				assertPanicNote(t, m, m.Check, tt.archive, m.Check+" failed for the archive members: internal error in the check.")
 			}
 		})
 	}
-}
-
-// withSecretsRule adds an enabled secrets rule to cfg, its scanner a stand-in
-// script that reports no finding. With it on, Session.Begin serves the phases
-// copies of the plan's entries, and the report must still recognise them.
-func withSecretsRule(t *testing.T, cfg config.Config) config.Config {
-	t.Helper()
-	cfg.Rules = append(slices.Clone(cfg.Rules), testkit.SilentSecretsRule(t))
-	return cfg
 }
 
 // TestRepositoryRuleNarrowsFileSet pins that a repository rule's selector narrows the
@@ -829,7 +790,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	}))
 	report := func(plan *Plan) map[string]string {
 		out := map[string]string{}
-		for _, m := range runRepositoryChecks(context.Background(), &Session{}, plan.scope(ScopeRepository), files) {
+		for _, m := range runRepositoryChecks(context.Background(), plan.scopes[ScopeRepository], files) {
 			out[m.Check] = m.Content
 		}
 		return out
@@ -856,10 +817,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	}
 }
 
-// TestOversizedFileAcknowledgedOnce: the file pass acknowledges an over-cap plain
-// file, the package totals an archive, none twice. A zip, tar or 7z over its total
-// is still listed: being no valid container, it draws the corrupt-archive ack.
-func TestOversizedFileAcknowledgedOnce(t *testing.T) {
+func TestOversizedFileNotedOnce(t *testing.T) {
 	dir := t.TempDir()
 	var files []model.File
 	for _, name := range []string{"data.zip", "data.tar", "data.7z", "data.tar.gz", "data.gz", "data.txt"} {
@@ -874,34 +832,32 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 			{"keywords": []string{"password"}, "info": "found"},
 		},
 	}})
-	// One-byte caps put every fixture over its gate.
 	g := cfg.General
 	g.MaxFileSize, g.MaxSizeZip, g.MaxSize7z, g.MaxSizeTar, g.MaxSizeTarGz = 1, 1, 1, 1, 1
 	plan := compilePlan(t, cfg)
 
 	messages, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 
-	// The unreadable archives draw unrelated findings and diagnostics; only the
-	// skip acknowledgements are this test's business.
-	const corruptListAck = "Member-name checks skipped: the archive is corrupt or not a valid archive."
-	acknowledged := map[string][]string{}
+	// Only the notes count here.
+	const corruptListNote = "Member-name checks failed: the archive is corrupt or not a valid archive."
+	noted := map[string][]string{}
 	for _, m := range messages {
-		if m.Kind != model.Skip {
+		if m.Kind == model.Finding || m.Partial {
 			continue
 		}
 		src, ok := m.Source.(model.File)
 		if !ok {
-			t.Fatalf("skip acknowledgement without a file source: %+v", m)
+			t.Fatalf("note without a file source: %+v", m)
 		}
-		if m.Content == corruptListAck && (m.Check != "" || m.Transient) {
-			t.Errorf("%s: a corrupt archive's name-list ack is a cached skip without a check: %+v", src.Name, m)
+		if m.Content == corruptListNote && (m.Check != "" || m.Transient) {
+			t.Errorf("%s: a corrupt archive's name-list note is a cached note without a check: %+v", src.Name, m)
 		}
-		acknowledged[src.Name] = append(acknowledged[src.Name], m.Content)
+		noted[src.Name] = append(noted[src.Name], m.Content)
 	}
 	want := map[string][]string{
-		"data.zip": {"Content scan skipped: the zip archives", corruptListAck},
-		"data.tar": {"Content scan skipped: the tar archives", corruptListAck},
-		"data.7z":  {"Content scan skipped: the 7z archives", corruptListAck},
+		"data.zip": {"Content scan skipped: the zip archives", corruptListNote},
+		"data.tar": {"Content scan skipped: the tar archives", corruptListNote},
+		"data.7z":  {"Content scan skipped: the 7z archives", corruptListNote},
 		// Listing a tar.gz costs a decompression: it loses its name checks too.
 		"data.tar.gz": {"Content scan and member-name checks skipped: the tar.gz"},
 		// A bare .gz is no format the archive passes take: file scope owns it.
@@ -909,9 +865,9 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 		"data.txt": {"Content scan skipped:"},
 	}
 	for name, prefixes := range want {
-		got := acknowledged[name]
+		got := noted[name]
 		if len(got) != len(prefixes) {
-			t.Errorf("%s: %d skip acknowledgements, want exactly %d: %v", name, len(got), len(prefixes), got)
+			t.Errorf("%s: %d notes, want exactly %d: %v", name, len(got), len(prefixes), got)
 			continue
 		}
 		for _, prefix := range prefixes {
@@ -922,7 +878,7 @@ func TestOversizedFileAcknowledgedOnce(t *testing.T) {
 				}
 			}
 			if n != 1 {
-				t.Errorf("%s: acknowledged as %q, want exactly one %q", name, got, prefix)
+				t.Errorf("%s: noted as %q, want exactly one %q", name, got, prefix)
 			}
 		}
 	}
@@ -958,7 +914,7 @@ func TestArchiveTotals(t *testing.T) {
 		file("f.tar.gz", 11), file("g.tar", 4), file("big.txt", 20), model.NewFile(filepath.Join(dir, "gone.zip"), "gone.zip", 0, "")}
 	lim := config.Limits{MaxSizeZip: 10, MaxSize7z: 5, MaxSizeTar: 3, MaxSizeTarGz: 10}
 	plan := compilePlan(t, fusedWalkConfig())
-	list, members := plan.scope(ScopeArchiveFileList), plan.scope(ScopeArchiveMember)
+	list, members := plan.scopes[ScopeArchiveFileList], plan.scopes[ScopeArchiveMember]
 	refusedNotes := func(notes []model.Message, refused map[string]bool) []string {
 		var got []string
 		for _, n := range notes {
@@ -1023,7 +979,7 @@ func runPipeline(t *testing.T, cfg config.Config, files []model.File) ([]model.M
 }
 
 // TestAtCapTarGzWalkedOnce pins that at the cap, not over it, a .tar.gz is walked once
-// for both archive scopes and nothing about it is acknowledged as skipped.
+// for both archive scopes and nothing about it is noted as skipped.
 func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	archive := tarGzFixture(t)
 	info, err := os.Stat(archive.Path)
@@ -1045,7 +1001,7 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 			continue
 		}
 		if m.Kind != model.Finding {
-			t.Errorf("an archive under the cap must not be acknowledged as skipped: %q", m.Content)
+			t.Errorf("an archive under the cap must not be noted as skipped: %q", m.Content)
 			continue
 		}
 		if src.Name == tarGzMember {
@@ -1124,6 +1080,9 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 		switch {
 		case m.Kind != model.Finding && src.Name == archive.Name:
 			notes = append(notes, m.Check+": "+m.Content)
+			if m.Subtype == model.NameChecks && m.Kind != model.Warning {
+				t.Errorf("a walk stopped at a limit gives a name-check warning, got kind %d", m.Kind)
+			}
 		case m.Check == "HasNoWhiteSpace":
 			names++
 		}
@@ -1148,7 +1107,7 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 	i := reg.index["IsFreeOfKeywords"]
 	run := reg.defs[i].RunFile
 	reg.defs[i].RunFile = func(ctx context.Context, f model.File, s Scope, b *Batch, r []*BoundRule) []model.Message {
-		return append(run(ctx, f, s, b, r), model.Message{Kind: model.Skip, Transient: true})
+		return append(run(ctx, f, s, b, r), model.Message{Kind: model.Warning, Transient: true})
 	}
 	cfg = withRequiredAnchors(cfg)
 	plan, err := Compile(&cfg, reg)
@@ -1159,6 +1118,38 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 	stopped := slices.IndexFunc(messages, func(m model.Message) bool { return m.Content == want[1][2:] })
 	if stopped < 0 || !messages[stopped].Transient {
 		t.Errorf("want %q, Transient, after a transient walk; got %+v", want[1][2:], messages)
+	}
+}
+
+func TestFusedWalkStoppedByDamageChecksNamesSoFar(t *testing.T) {
+	const members = 20
+	archive := tarGzTree(t, 0, members)
+	info, err := os.Stat(archive.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(archive.Path, info.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+
+	messages, _ := runPipeline(t, fusedWalkConfig(), []model.File{archive})
+
+	names := 0
+	var notes []model.Message
+	for _, m := range messages {
+		switch {
+		case m.Check == "HasNoWhiteSpace":
+			names++
+		case m.Subtype == model.NameChecks:
+			notes = append(notes, m)
+		}
+	}
+	if names == 0 || names >= members {
+		t.Errorf("the names before the damage must be checked and none after it, got %d of %d", names, members)
+	}
+	const want = "Member-name checks incomplete: unpacking stopped before the end of the archive; later names were not checked."
+	if len(notes) != 1 || notes[0].Kind != model.Error || notes[0].Content != want {
+		t.Errorf("want one name-check error %q, got %+v", want, notes)
 	}
 }
 
@@ -1176,7 +1167,7 @@ func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 	messages, opens := runPipeline(t, cfg, []model.File{archive})
 
 	content, names := 0, 0
-	var skips []model.Message
+	var notes []model.Message
 	for _, m := range messages {
 		src, ok := m.Source.(model.File)
 		if !ok {
@@ -1184,7 +1175,7 @@ func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 		}
 		switch {
 		case m.Kind != model.Finding && src.Name == archive.Name:
-			skips = append(skips, m)
+			notes = append(notes, m)
 		case m.Check == "IsFreeOfKeywords" && src.ArchiveName != "":
 			content++
 		case m.Check == "HasNoWhiteSpace":
@@ -1199,26 +1190,23 @@ func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 	if names != memberCap {
 		t.Errorf("the first %d names must be checked, got %d findings", memberCap, names)
 	}
-	if len(skips) != 1 {
-		t.Fatalf("a partial member list is acknowledged exactly once, got %d: %v", len(skips), skips)
+	if len(notes) != 1 {
+		t.Fatalf("a partial member list is noted exactly once, got %d: %v", len(notes), notes)
 	}
 	want := fmt.Sprintf("Member-name checks incomplete: more members than maxArchiveMemberCount (%d); later names were not checked.", memberCap)
-	if skips[0].Content != want {
-		t.Errorf("the acknowledgement is\n %q\nwant %q", skips[0].Content, want)
+	if notes[0].Content != want {
+		t.Errorf("the note is\n %q\nwant %q", notes[0].Content, want)
 	}
 	if opens != 1 {
 		t.Errorf("the archive's stream was decompressed %d times, want 1: no second walk to list it", opens)
 	}
 }
 
-// TestUnreadableArchiveAcknowledgedOncePerPass pins one acknowledgement per pass for an
-// unreadable archive, through the zip passes and the fused tar.gz walk alike; a corrupt
-// archive is acknowledged the same way, worded as corrupt.
-func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
+func TestUnreadableArchiveNotedOncePerPass(t *testing.T) {
 	tests := []struct {
-		name     string
-		corrupt  bool // readable garbage instead of a locked fixture
-		wantAcks int
+		name      string
+		corrupt   bool // readable garbage instead of a locked fixture
+		wantNotes int
 	}{
 		{"test.zip", false, 1},
 		{"test.tar.gz", false, 1},
@@ -1257,10 +1245,10 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 				reason = "the archive is corrupt or not a valid archive."
 			}
 			wantContent := map[string]string{
-				"IsFreeOfKeywords": "Content scan skipped: " + reason,
-				"":                 "Member-name checks skipped: " + reason,
+				"IsFreeOfKeywords": "Content scan failed: " + reason,
+				"":                 "Member-name checks failed: " + reason,
 			}
-			acks := map[string]int{}
+			notes := map[string]int{}
 			for _, m := range messages {
 				if m.Kind == model.Finding {
 					continue
@@ -1269,86 +1257,31 @@ func TestUnreadableArchiveAcknowledgedOncePerPass(t *testing.T) {
 					t.Errorf("Transient = %v, want %v (only a read failure stays uncached): %+v", m.Transient, !tt.corrupt, m)
 				}
 				if m.Content != wantContent[m.Check] {
-					t.Errorf("%s ack = %q, want %q", m.Check, m.Content, wantContent[m.Check])
+					t.Errorf("%s note = %q, want %q", m.Check, m.Content, wantContent[m.Check])
 				}
-				acks[m.Check]++
+				notes[m.Check]++
 			}
-			if acks["IsFreeOfKeywords"] != tt.wantAcks || acks[""] != tt.wantAcks || len(acks) > 2 {
-				t.Errorf("want %d content and %d name-list ack, got %v", tt.wantAcks, tt.wantAcks, acks)
+			if notes["IsFreeOfKeywords"] != tt.wantNotes || notes[""] != tt.wantNotes || len(notes) > 2 {
+				t.Errorf("want %d content and %d name-list note, got %v", tt.wantNotes, tt.wantNotes, notes)
 			}
 		})
 	}
 }
 
-// TestMissingBareGzipAcknowledgedOnce: a .gz the archive pass does not handle is
-// acknowledged by the file-scope content scan alone, not once per pass.
-func TestMissingBareGzipAcknowledgedOnce(t *testing.T) {
+func TestMissingBareGzipNotedOnce(t *testing.T) {
 	archive := model.NewFile(filepath.Join(t.TempDir(), "data.csv.gz"), "data.csv.gz", -1, "")
 
 	messages, _ := runPipeline(t, fusedWalkConfig(), []model.File{archive})
 
-	var acks []model.Message
+	var notes []model.Message
 	for _, m := range messages {
 		if m.Kind != model.Finding {
-			acks = append(acks, m)
+			notes = append(notes, m)
 		}
 	}
-	if len(acks) != 1 || !acks[0].Transient || acks[0].Content != "Content scan skipped: the file could not be read." {
-		t.Errorf("want one transient file read skip ack, got %+v", acks)
+	if len(notes) != 1 || !notes[0].Transient || notes[0].Content != "Content scan failed: the file could not be read." {
+		t.Errorf("want one transient file read note, got %+v", notes)
 	}
-}
-
-// TestBareGzipIsNoArchiveForTheArchivePasses: a readable .gz that is not a
-// tar.gz is no format the archive walk opens, so neither archive pass nor the
-// secrets scan walks it and no "Unsupported archive type" warning is raised.
-func TestBareGzipIsNoArchiveForTheArchivePasses(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "data.csv.gz")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zw := gzip.NewWriter(f)
-	if _, err := zw.Write([]byte("a,b\n1,2\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	cfg := withSecretsRule(t, fusedWalkConfig())
-	cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: "member-names", Check: "HasOnlyASCII", Scope: []string{"archive-file-list"}, Enabled: true})
-	plan := compilePlan(t, cfg)
-
-	_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{model.NewFile(path, "data.csv.gz", -1, "")}, nil)
-
-	for _, d := range diags {
-		if strings.Contains(d.Message, "archive") {
-			t.Errorf("unexpected archive diagnostic for a bare .gz: %+v", d)
-		}
-	}
-}
-
-// TestOverCapTarGzJudgesNoFileListRule pins that a member list never walked marks no
-// rule alive or dead. The walked control archive keeps a silent rule name distinct
-// from a silent scope. The bookkeeping is per scope, so a refused archive can still leave a rule dead.
-func TestOverCapTarGzJudgesNoFileListRule(t *testing.T) {
-	cfg := planConfig(nil)
-	cfg.Rules = []config.RuleSpec{asciiRule("list-dead", []string{"archive-file-list"}, "zzz-no-such-member")}
-	cfg.General.MaxSizeTarGz, cfg.General.MaxSizeZip = 1, 1
-	plan := compilePlan(t, cfg)
-
-	run := func(file model.File) []model.Diagnostic {
-		_, diags, _ := runAll(context.Background(), &model.Logger{}, plan, []model.File{file}, nil)
-		return diags
-	}
-
-	// The refused archive leaves the scope unexercised: no verdict on its rules.
-	assertRuleDiags(t, run(tarGzFixture(t)), model.DiagWarning, 0, "list-dead")
-	// A zip over its total is still listed - and the very same rule is then reported dead.
-	zip := model.NewFile(buildNamedZip(t, []string{"alpha.txt"}), "data.zip", -1, "")
-	assertRuleDiags(t, run(zip), model.DiagWarning, 1, "list-dead")
 }
 
 // TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries: the cheap listing
@@ -1379,7 +1312,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 				cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: check, Check: check, Enabled: check == enabled})
 			}
 			plan := compilePlan(t, cfg)
-			if got := len(plan.scope(ScopeArchiveFileList)); got != wantEntries {
+			if got := len(plan.scopes[ScopeArchiveFileList]); got != wantEntries {
 				t.Fatalf("the fixture must leave %d file-list entries, got %d", wantEntries, got)
 			}
 

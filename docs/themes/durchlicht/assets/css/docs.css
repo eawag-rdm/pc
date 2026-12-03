@@ -36,9 +36,9 @@ td:first-child{white-space:nowrap}
 
 .note{border:2px solid var(--ink);border-left-width:10px;padding:12px 16px;margin:0 0 1.2em;background:var(--sheet)}
 .note.warn{border-left-color:var(--find)}
-.note.plan{border-left-color:var(--skip)}
+.note.plan{border-left-color:var(--focus)}
 .note b{display:block;font:700 .74rem var(--body);letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
-.note.warn b{color:var(--find)}.note.plan b{color:var(--skip)}
+.note.warn b{color:var(--find)}.note.plan b{color:var(--focus)}
 .note p{margin:0}
 
 /* pattern tester */
@@ -53,7 +53,7 @@ td:first-child{white-space:nowrap}
 .try fieldset span{display:block;padding:7px 14px;border:2px solid var(--ink);margin-left:-2px;cursor:pointer}
 .try fieldset label:first-of-type span{margin-left:0}
 .try fieldset input:checked+span{background:var(--ink);color:var(--bg)}
-.try fieldset input:focus-visible+span{outline:3px solid var(--skip);outline-offset:2px}
+.try fieldset input:focus-visible+span{outline:3px solid var(--focus);outline-offset:2px}
 .try ol{list-style:none;margin:0;padding:0}
 .try li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin:0;padding:7px 14px;border-bottom:1px solid var(--hair);font:400 .9rem var(--mono);transition:opacity .3s}
 .try li.no{opacity:.45}

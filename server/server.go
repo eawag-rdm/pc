@@ -55,8 +55,8 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	}
 
 	// slog JSON handler to stdout for request/access logging. A run's
-	// diagnostics are buffered per request and reach it as scan_diagnostic
-	// records (diagnosticSkips).
+	// diagnostics and its notes' details reach it as scan_diagnostic
+	// records (logDiagnostics).
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	handler, err := newHandler(pcConfig, logger, plan, ckan)

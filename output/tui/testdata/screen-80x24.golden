@@ -1,24 +1,24 @@
 ┌ pc: /scan ───────────────────────────────────────────────────────────────────┐
 │ Must fix 5    Should fix 6    Recommended to fix 4   2024-01-14T10:30:00Z    │
 │Files 12  Files with findings 8  File findings 12  Repository findings 1      │
-│Metadata findings 2  Skipped files 4  Scanned in part 1  Warnings 3  Errors 2 │
+│Metadata findings 2  Files with warnings 3  Files with errors 3               │
 └──────────────────────────────────────────────────────────────────────────────┘
-Files 15  Checks 4  Rules 5  Metadata 2  Skipped 4  Scanned in part 1  PDFs 2
-Warnings 3  Errors 2
+Files 15  Checks 4  Rules 5  Metadata 2  PDFs 2  Warnings 5  Errors 4
 ╔ Files ═══════════════════════╗┌ Details ─────────────────────────────────────┐
-║▸ a/data.zip                2 ║│a/data.zip                                    │
-║a/notes.txt                 2 ║│Name: data.zip                                │
-║▸ b/data.zip                3 ║│Path: a/data.zip                              │
-║b/notes.txt                 1 ║│                                              │
-║readme.txt                  1 ║│Findings (1)                                  │
-║repository                  1 ║│                                              │
-║results.csv                 1 ║│1.  Recommended to fix  IsValidName           │
-║results.csv                 1 ║│   File name 'data.zip' is too generic        │
-║tables/big.xlsx          skip ║│   names: Use descriptive file names, e.g.    │
-║Repository                  1 ║│2024_lake_temperature.csv instead of data.csv.│
+║▸ a/data.zip             2 !! ║│a/data.zip                                    │
+║a/notes.txt              2    ║│Name: data.zip                                │
+║▸ b/data.zip             3    ║│Path: a/data.zip                              │
+║b/notes.txt              1 !! ║│                                              │
+║readme.txt               1    ║│Findings (1)                                  │
+║repository               1 !  ║│                                              │
+║results.csv              1 !  ║│1.  Recommended to fix  IsValidName           │
+║results.csv              1    ║│   File name 'data.zip' is too generic        │
+║tables/big.xlsx      error    ║│   names: Use descriptive file names, e.g.    │
+║Repository               1 !  ║│2024_lake_temperature.csv instead of data.csv.│
 ║                              ║│                                              │
-║                              ║│Skipped (1)                                   │
+║                              ║│Warnings (1)                                  │
 ║                              ║│                                              │
+║                              ║│1. Member-name checks skipped: the zip's file │
 ╚══════════════════════════════╝└──────────────────────────────────────────────┘
 Scan complete: 12 files
 Tab pane  Enter details  Space unfold  ←→ view  ↑↓ move  X summary  Q quit

@@ -1,12 +1,11 @@
-{{- /* Shows a file that scripts/make-demo-report.sh generated into static/demo/, or a part of it.
-     file   name in static/demo
-     start  the excerpt begins at the first line that contains this text (default: line 1)
-     before number of lines to include before the start line
-     until  the excerpt ends at the next line that is exactly this text (default: end of file);
-            for JSON a trailing comma on that last line is cut
-     dedent number of leading spaces to cut from each line
-     lang, title  as for a code block */ -}}
-{{- $lines := split (strings.TrimRight "\n" (readFile (printf "static/demo/%s" (.Get "file")))) "\n" -}}
+{{- /* Shows a file in static/demo/ made by scripts/make-demo-report.sh, or a part of it. file: a plain
+     name in static/demo (no folder, no ".."). start: begin at the first line holding this text; before:
+     lines to add above it. until: end at the next line that is exactly this text (JSON: its trailing
+     comma is cut). Defaults: the whole file. dedent: leading spaces cut per line. lang, title: as for
+     a code block. */ -}}
+{{- $file := .Get "file" -}}
+{{- if or (eq $file "") (strings.Contains $file "/") (strings.Contains $file "\\") (strings.Contains $file "..") }}{{ errorf "demo shortcode: file must be a plain file name in static/demo, not %q (%s)" $file .Position }}{{ end -}}
+{{- $lines := split (strings.TrimRight "\n" (readFile (printf "static/demo/%s" $file))) "\n" -}}
 {{- $s := 0 -}}
 {{- with .Get "start" -}}
   {{- $s = -1 -}}

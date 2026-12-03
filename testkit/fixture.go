@@ -1,6 +1,7 @@
 package testkit
 
 import (
+	"errors"
 	"path/filepath"
 
 	"github.com/eawag-rdm/pc/checks/metadata"
@@ -10,8 +11,7 @@ import (
 
 // Fixture is one run's output as the frontends receive it.
 type Fixture struct {
-	Messages    []model.Message
-	Diagnostics []model.Diagnostic
+	Messages []model.Message
 	// Files is the collected file list the messages refer to, with the
 	// directory entries the local collector lists beside the files.
 	Files []model.File
@@ -66,9 +66,8 @@ func finding(src model.Source, check, content string, rules ...string) model.Mes
 	return model.Message{Content: content, Source: src, Check: check, Rules: rules}
 }
 
-// checkNote is a skip or warning of check: newNote is model.NewSkip or model.NewWarning.
-func checkNote(newNote func(model.Source, model.Subtype, model.Cause) model.Message, src model.Source, check string, what model.Subtype, c model.Cause) model.Message {
-	m := newNote(src, what, c)
+func checkNote(src model.Source, check string, what model.Subtype, c model.Cause) model.Message {
+	m := model.NewNote(src, what, c)
 	m.Check = check
 	return m
 }
@@ -102,26 +101,19 @@ func Build() Fixture {
 		finding(repoFile, "IsValidName", "File name 'repository' has no extension", "names"),
 		finding(repo, "HasReadme", "No ReadMe file found in the package.", "readme"),
 
-		checkNote(model.NewSkip, bigXLSX, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
-		checkNote(model.NewSkip, bigXLSX, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
-		checkNote(model.NewSkip, repo, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonSize, Limit: 1000, Count: 1}),
-		checkNote(model.NewSkip, secretA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseMember}),
-		checkNote(model.NewSkip, notesB, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: true}),
-		checkNote(model.NewSkip, repoFile, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
-		checkNote(model.NewSkip, zipA, "", model.NameChecks, model.Cause{Reason: model.ReasonZipDirectory, Limit: 64 << 20}),
-		checkNote(model.NewWarning, guideA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonPDFTruncated, Limit: config.PDFPageText, Page: 4}),
+		checkNote(bigXLSX, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
+		checkNote(bigXLSX, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonOOXMLUnparsable}),
+		checkNote(resultsOne, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonSize, Limit: 1000}),
+		checkNote(repo, "IsFreeOfSecrets", model.SecretsScan, model.Cause{Reason: model.ReasonScanTimeout, Limit: 90, Count: 1}),
+		checkNote(secretA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseMember}),
+		checkNote(notesB, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: true, Err: errors.New("open /scan/b/notes.txt: permission denied")}),
+		checkNote(repoFile, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonBinary}),
+		checkNote(zipA, "", model.NameChecks, model.Cause{Reason: model.ReasonZipDirectory, Limit: 64 << 20}),
+		checkNote(guideA, "IsFreeOfKeywords", model.ContentScan, model.Cause{Reason: model.ReasonPDFTruncated, Limit: config.PDFPageText, Page: 4}),
 	)
 
 	return Fixture{
 		Messages: msgs,
-		Diagnostics: []model.Diagnostic{
-			{Level: model.DiagError, Message: "open /store/resources/abc/def/0123456789: permission denied", Timestamp: "2026-11-26T10:00:00Z", Subject: "results.csv", File: &resultsOne},
-			{Level: model.DiagError, Message: "Secrets scan could not start the scanner", Timestamp: "2026-11-26T10:00:00Z"},
-			{Level: model.DiagWarning, Message: "a/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:01Z", Subject: "notes.txt", File: &notesA},
-			{Level: model.DiagWarning, Message: "b/notes.txt: invalid UTF-8, scanned as binary", Timestamp: "2026-11-26T10:00:02Z", Subject: "notes.txt", File: &notesB},
-			{Level: model.DiagWarning, Message: "CKAN answered slowly", Timestamp: "2026-11-26T10:00:03Z"},
-			{Level: model.DiagInfo, Message: "PDF pool started", Timestamp: "2026-11-26T10:00:04Z"},
-		},
 		Files: []model.File{
 			dir("a"), notesA, zipA, dir("b"), notesB, zipB, repoFile, readmeTop,
 			dir("tables"), bigXLSX, cleanCSV, manualPDF, license, resultsOne, resultsTwo,

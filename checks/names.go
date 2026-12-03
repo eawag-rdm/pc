@@ -88,7 +88,6 @@ func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundR
 		}
 	}
 	return &BoundRule{
-		Rule:  spec.Name,
 		Rules: []string{spec.Name},
 		units: []unit{{
 			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
@@ -152,7 +151,6 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 		})
 	}
 	return &BoundRule{
-		Rule:      spec.Name,
 		Rules:     []string{spec.Name},
 		units:     units,
 		junkNames: junkNames,

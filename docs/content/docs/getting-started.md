@@ -73,8 +73,8 @@ This is the output:
 ## How to read the result
 
 - A **finding** is something a check reports, for example a space in a file name. Each finding belongs to a file, to an archive member (written `raw.zip > ctd/export_log.txt`) or to the package as a whole.
-- A **skipped** entry means that a check could not read a file, for example a PDF without text. pc lists the file with the reason. A skipped file is not counted as clean.
-- A file **scanned in part** was read only up to a point, for example an archive that unpacks to more than the limit. The note says what was not scanned. Such a file is not counted as clean either.
+- A **warning** means that pc left something unchecked, or checked it only in part: a limit was reached, or pc cannot read this kind of content, for example a PDF without text or an archive that unpacks to more than the limit. The sentence gives the reason. A file with a warning is not counted as clean.
+- An **error** means that something failed while pc read or checked a file, for example a file that could not be read. A file with an error is not counted as clean either.
 - **Rules** are the names from `pc.toml`. Each finding names the rule that produced it. If a rule has a `message`, pc prints it under "What the rules mean".
 - The **priority** in square brackets, such as `[Must fix]`, says how urgent a finding is. Each rule sets it in `pc.toml`.
 

@@ -32,7 +32,7 @@ func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 		}
 
 		done := make(chan []model.Message)
-		go func() { done <- runItems(ctx, &Session{}, items, workers, nil) }()
+		go func() { done <- runItems(ctx, items, workers, nil) }()
 		synctest.Wait() // both workers hold one item each
 		cancel()
 		close(release)

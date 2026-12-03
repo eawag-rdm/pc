@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/eawag-rdm/pc/model"
@@ -11,44 +10,43 @@ import (
 
 // summaryGenerator creates plain-text summaries grouped by check type
 type summaryGenerator struct {
-	data                      *report.Report
-	location                  string
-	introText                 string
-	maxIssuesBeforeTruncation int
-	minGroupSizeForTruncation int
+	data         *report.Report
+	location     string
+	introText    string
+	maxShown     int // the lines of a group shown before it is cut
+	minGroupSize int // the smallest group that is cut
 }
 
-// issueItem represents a single issue for the summary
-type issueItem struct {
+// summaryLine is one line of the summary: a finding, a warning or an error.
+type summaryLine struct {
 	Subject string // the file's label (report.Label) or "Repository"
-	Message string // the issue content
+	Check   string // a note's check, shown after the subject; "" for a finding
+	Message string
 }
 
-// groupedIssue wraps an issue with computed grouping keys for pattern detection
-type groupedIssue struct {
-	issue      issueItem
+// groupedLine wraps a line with computed grouping keys for pattern detection
+type groupedLine struct {
+	line       summaryLine
 	parentPath string // parent directory for path-based grouping
 	messageKey string // normalized message for message-based grouping
-	index      int    // original index for stable ordering
 }
 
-// issueGroup represents a group of similar issues that can be truncated together
-type issueGroup struct {
-	key         string         // compound key: "parentPath|messageKey"
-	parentPath  string         // the common parent path
-	messageKey  string         // the common message pattern
-	issues      []groupedIssue // issues in this group
-	displayName string         // human-readable description for truncation message
+// lineGroup represents a group of similar lines that can be cut together
+type lineGroup struct {
+	parentPath  string        // the common parent path
+	messageKey  string        // the common message pattern
+	lines       []groupedLine // lines in this group
+	displayName string        // human-readable description for the cut message
 }
 
 // newSummaryGenerator creates a generator from scan results
-func newSummaryGenerator(data *report.Report, location, introText string, maxIssues, minGroupSize int) *summaryGenerator {
+func newSummaryGenerator(data *report.Report, location, introText string, maxShown, minGroupSize int) *summaryGenerator {
 	return &summaryGenerator{
-		data:                      data,
-		location:                  location,
-		introText:                 introText,
-		maxIssuesBeforeTruncation: maxIssues,
-		minGroupSizeForTruncation: minGroupSize,
+		data:         data,
+		location:     location,
+		introText:    introText,
+		maxShown:     maxShown,
+		minGroupSize: minGroupSize,
 	}
 }
 
@@ -72,16 +70,17 @@ func (sg *summaryGenerator) generate() string {
 	sb.WriteString("\n")
 
 	counts := sg.data.Summary
-	notes, notedFiles, notedFolders := sg.notFullyChecked()
+	warnings, errors := sg.notes(false), sg.notes(true)
 
 	if counts.FileFindings+counts.RepositoryFindings+counts.MetadataFindings == 0 {
-		if len(notes) == 0 {
-			sb.WriteString("No issues found.\n")
+		if len(warnings)+len(errors) == 0 {
+			sb.WriteString("No findings.\n")
 			return sb.String()
 		}
-		sb.WriteString("No issues found in what was checked.\n\n")
-		sg.writeNotFullyChecked(&sb, notes, notedFiles, notedFolders)
-		return sb.String()
+		sb.WriteString("No findings in what was checked.\n\n")
+		sg.writeNotes(&sb, "Warnings", warnings)
+		sg.writeNotes(&sb, "Errors", errors)
+		return strings.TrimSuffix(sb.String(), "\n")
 	}
 
 	// One section per priority, most urgent first; a level without findings has
@@ -90,124 +89,96 @@ func (sg *summaryGenerator) generate() string {
 		if level.Findings == 0 {
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("## %s (%s)\n\n", level.Priority.Label(), report.Plural(level.Findings, "issue")))
+		sb.WriteString(fmt.Sprintf("## %s (%s)\n\n", level.Priority.Label(), report.Plural(level.Findings, "finding")))
 
 		for _, ent := range sg.data.Metadata {
 			var messages []string
-			for _, issue := range ent.Findings {
-				if issue.Priority == level.Priority {
-					messages = append(messages, issue.Message)
+			for _, finding := range ent.Findings {
+				if finding.Priority == level.Priority {
+					messages = append(messages, finding.Message)
 				}
 			}
 			if len(messages) == 0 {
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("### %s: %s (%s)\n", report.TermSafe(ent.Kind), report.TermSafe(ent.Name), report.Plural(len(messages), "issue")))
+			sb.WriteString(fmt.Sprintf("### %s: %s (%s)\n", report.TermSafe(ent.Kind), report.TermSafe(ent.Name), report.Plural(len(messages), "finding")))
 			for _, msg := range messages {
 				sb.WriteString("  - " + report.TermSafe(msg) + "\n")
 			}
 			sb.WriteString("\n")
 		}
 
-		byCheck := sg.issuesByCheck(level.Priority)
+		byCheck := sg.findingsByCheck(level.Priority)
 		for _, check := range sg.data.Checks {
-			issues := byCheck[check.Check]
-			if len(issues) == 0 {
+			lines := byCheck[check.Check]
+			if len(lines) == 0 {
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("### %s (%s)\n", report.TermSafe(check.Check), report.Plural(len(issues), "issue")))
-			sb.WriteString(formatIssuesWithTruncation(issues, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))
+			sb.WriteString(fmt.Sprintf("### %s (%s)\n", report.TermSafe(check.Check), report.Plural(len(lines), "finding")))
+			sb.WriteString(formatLines(lines, sg.maxShown, sg.minGroupSize))
 			sb.WriteString("\n")
 		}
 	}
 
-	if len(notes) > 0 {
-		sg.writeNotFullyChecked(&sb, notes, notedFiles, notedFolders)
-		sb.WriteString("\n")
-	}
+	sg.writeNotes(&sb, "Warnings", warnings)
+	sg.writeNotes(&sb, "Errors", errors)
 
 	// Summary footer: the report's counts, one per category.
 	sb.WriteString("---\n")
-	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s\n",
-		report.Plural(counts.FileFindings, "issue"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),
-		report.Plural(counts.RepositoryFindings, "repository issue"), report.Plural(counts.MetadataFindings, "metadata issue")))
+	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s, %s, %s\n",
+		report.Plural(counts.FileFindings, "finding"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),
+		report.Plural(counts.RepositoryFindings, "repository finding"), report.Plural(counts.MetadataFindings, "metadata finding"),
+		report.Plural(counts.FilesWithWarnings, "file")+" with warnings"+forPackage(len(sg.data.Repository.Warnings), "warning"),
+		report.Plural(counts.FilesWithErrors, "file")+" with errors"+forPackage(len(sg.data.Repository.Errors), "error")))
 
 	return sb.String()
 }
 
-// issuesByCheck lists each check's findings of priority p over the files,
+// findingsByCheck lists each check's findings of priority p over the files,
 // the members and the repository, in the report's order.
-func (sg *summaryGenerator) issuesByCheck(p model.Priority) map[string][]issueItem {
-	byCheck := make(map[string][]issueItem, len(sg.data.Checks))
+func (sg *summaryGenerator) findingsByCheck(p model.Priority) map[string][]summaryLine {
+	byCheck := make(map[string][]summaryLine, len(sg.data.Checks))
 	for i := range sg.data.Files {
 		f := &sg.data.Files[i]
 		for _, finding := range f.Findings {
 			if finding.Priority == p {
-				byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: report.Label(f.Archive, f.Path), Message: finding.Message})
+				byCheck[finding.Check] = append(byCheck[finding.Check], summaryLine{Subject: report.Label(f.Archive, f.Path), Message: finding.Message})
 			}
 		}
 	}
 	for _, finding := range sg.data.Repository.Findings {
 		if finding.Priority == p {
-			byCheck[finding.Check] = append(byCheck[finding.Check], issueItem{Subject: repositoryLabel, Message: finding.Message})
+			byCheck[finding.Check] = append(byCheck[finding.Check], summaryLine{Subject: repositoryLabel, Message: finding.Message})
 		}
 	}
 	return byCheck
 }
 
-// notFullyChecked lists the repository's notes, one per note, then each file,
-// member and folder with a note and whether it was skipped, scanned in part or
-// both; files and folders count what it listed.
-func (sg *summaryGenerator) notFullyChecked() (items []issueItem, files, folders int) {
-	repo := &sg.data.Repository
-	for _, n := range slices.Concat(repo.Skipped, repo.Incomplete) {
-		items = append(items, issueItem{Subject: repositoryLabel, Message: n.Reason})
-	}
-	for i := range sg.data.Files {
-		f := &sg.data.Files[i]
-		var status string
-		switch skipped, partial := len(f.Skipped) > 0, len(f.Incomplete) > 0; {
-		case skipped && partial:
-			status = "skipped and scanned in part"
-		case skipped:
-			status = "skipped"
-		case partial:
-			status = "scanned in part"
-		default:
-			continue
-		}
-		items = append(items, issueItem{Subject: report.Label(f.Archive, f.Path), Message: status})
-		if isFolder(f) {
-			folders++
-		} else {
-			files++
-		}
-	}
-	return items, files, folders
+// notes lists every error, or without errors every warning, as lines.
+func (sg *summaryGenerator) notes(errors bool) []summaryLine {
+	var lines []summaryLine
+	eachNote(sg.data, errors, func(label string, n report.Note) {
+		lines = append(lines, summaryLine{Subject: label, Check: n.Check, Message: n.Reason})
+	})
+	return lines
 }
 
-// folderNote is the type of the note on a folder pc did not enter.
-var folderNote = model.Message{Kind: model.Skip, Subtype: model.FolderContents}.Type()
-
-// isFolder reports whether every note on f is that of a folder not entered.
-func isFolder(f *report.Subject) bool {
-	return len(f.Incomplete) == 0 && !slices.ContainsFunc(f.Skipped, func(n report.Note) bool { return n.Type != folderNote })
+// writeNotes writes the section title of lines, nothing without lines.
+func (sg *summaryGenerator) writeNotes(sb *strings.Builder, title string, lines []summaryLine) {
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(sb, "## %s (%d)\n\n", title, len(lines))
+	sb.WriteString(formatLines(lines, sg.maxShown, sg.minGroupSize))
+	sb.WriteString("\n")
 }
 
-func (sg *summaryGenerator) writeNotFullyChecked(sb *strings.Builder, items []issueItem, files, folders int) {
-	sb.WriteString("## Not fully checked")
-	var counts []string
-	if files > 0 {
-		counts = append(counts, report.Plural(files, "file"))
+// forPackage is ", 1 warning for the package" for n warnings, "" for none.
+func forPackage(n int, word string) string {
+	if n == 0 {
+		return ""
 	}
-	if folders > 0 {
-		counts = append(counts, report.Plural(folders, "folder"))
-	}
-	if len(counts) > 0 {
-		sb.WriteString(" (" + strings.Join(counts, ", ") + ")")
-	}
-	sb.WriteString("\n\n")
-	sb.WriteString(formatIssuesWithTruncation(items, sg.maxIssuesBeforeTruncation, sg.minGroupSizeForTruncation))
+	return ", " + report.Plural(n, word) + " for the package"
 }
 
 func pluralS(n int) string {
@@ -217,37 +188,34 @@ func pluralS(n int) string {
 	return "s"
 }
 
-// formatIssuesWithTruncation formats issues with automatic pattern-based truncation
-func formatIssuesWithTruncation(issues []issueItem, maxIssues, minGroupSize int) string {
-	if len(issues) <= maxIssues {
+// formatLines formats lines; a long list is cut by groups of similar lines.
+func formatLines(lines []summaryLine, maxShown, minGroupSize int) string {
+	if len(lines) <= maxShown {
 		var sb strings.Builder
-		for _, issue := range issues {
-			sb.WriteString(formatIssueItem(issue))
+		for _, line := range lines {
+			sb.WriteString(formatLine(line))
 		}
 		return sb.String()
 	}
 
-	grouped := make([]groupedIssue, len(issues))
-	for i, issue := range issues {
-		grouped[i] = computeGroupingKeys(issue, i)
+	grouped := make([]groupedLine, len(lines))
+	for i, line := range lines {
+		grouped[i] = computeGroupingKeys(line)
 	}
 
-	groups := detectAndGroupIssues(grouped)
+	groups := groupLines(grouped)
 
-	return formatGroupedOutput(groups, maxIssues, minGroupSize)
+	return formatGroupedOutput(groups, maxShown, minGroupSize)
 }
 
-func computeGroupingKeys(issue issueItem, index int) groupedIssue {
-	gi := groupedIssue{
-		issue: issue,
-		index: index,
-	}
+func computeGroupingKeys(line summaryLine) groupedLine {
+	gl := groupedLine{line: line}
 
-	gi.parentPath = extractParentPath(issue.Subject)
+	gl.parentPath = extractParentPath(line.Subject)
 
-	gi.messageKey = normalizeMessageKey(issue.Message)
+	gl.messageKey = normalizeMessageKey(line.Message)
 
-	return gi
+	return gl
 }
 
 // extractParentPath returns the parent directory portion of a path
@@ -261,7 +229,7 @@ func extractParentPath(path string) string {
 	return path[:lastSlash]
 }
 
-// normalizeMessageKey extracts the error type without specific matched values
+// normalizeMessageKey extracts the message without specific matched values
 // "Security credentials detected 'password'" -> "Security credentials detected"
 // "Hardcoded file paths detected 'Q:'" -> "Hardcoded file paths detected"
 func normalizeMessageKey(msg string) string {
@@ -274,29 +242,27 @@ func normalizeMessageKey(msg string) string {
 	return msg
 }
 
-// detectAndGroupIssues analyzes issues and groups them by compound key (parent path + message)
-func detectAndGroupIssues(issues []groupedIssue) []issueGroup {
-	// Group by compound key: parentPath + messageKey
-	groupMap := make(map[string]*issueGroup)
+// groupLines groups lines by compound key (parent path + message)
+func groupLines(lines []groupedLine) []lineGroup {
+	groupMap := make(map[string]*lineGroup)
 	groupOrder := []string{} // Maintain insertion order
 
-	for _, gi := range issues {
-		compoundKey := gi.parentPath + "|" + gi.messageKey
+	for _, gl := range lines {
+		compoundKey := gl.parentPath + "|" + gl.messageKey
 
 		if group, exists := groupMap[compoundKey]; exists {
-			group.issues = append(group.issues, gi)
+			group.lines = append(group.lines, gl)
 		} else {
-			groupMap[compoundKey] = &issueGroup{
-				key:        compoundKey,
-				parentPath: gi.parentPath,
-				messageKey: gi.messageKey,
-				issues:     []groupedIssue{gi},
+			groupMap[compoundKey] = &lineGroup{
+				parentPath: gl.parentPath,
+				messageKey: gl.messageKey,
+				lines:      []groupedLine{gl},
 			}
 			groupOrder = append(groupOrder, compoundKey)
 		}
 	}
 
-	result := make([]issueGroup, 0, len(groupOrder))
+	result := make([]lineGroup, 0, len(groupOrder))
 	for _, key := range groupOrder {
 		group := groupMap[key]
 		group.displayName = buildGroupDisplayName(group)
@@ -306,8 +272,8 @@ func detectAndGroupIssues(issues []groupedIssue) []issueGroup {
 	return result
 }
 
-// buildGroupDisplayName creates a human-readable description for truncation message
-func buildGroupDisplayName(group *issueGroup) string {
+// buildGroupDisplayName creates a human-readable description for the cut message
+func buildGroupDisplayName(group *lineGroup) string {
 	var parts []string
 
 	if group.parentPath != "" {
@@ -320,46 +286,48 @@ func buildGroupDisplayName(group *issueGroup) string {
 		parts = append(parts, fmt.Sprintf("\"%s\"", group.messageKey))
 	}
 
-	if len(parts) == 0 {
-		return "similar issues"
-	}
-
 	return strings.Join(parts, " ")
 }
 
-// formatGroupedOutput formats groups with truncation where applicable
-func formatGroupedOutput(groups []issueGroup, maxIssues, minGroupSize int) string {
+// formatGroupedOutput formats groups, cutting the large ones
+func formatGroupedOutput(groups []lineGroup, maxShown, minGroupSize int) string {
 	var sb strings.Builder
 
 	for _, group := range groups {
-		if len(group.issues) <= maxIssues ||
-			len(group.issues) < minGroupSize {
-			for _, gi := range group.issues {
-				sb.WriteString(formatIssueItem(gi.issue))
+		if len(group.lines) <= maxShown ||
+			len(group.lines) < minGroupSize {
+			for _, gl := range group.lines {
+				sb.WriteString(formatLine(gl.line))
 			}
 		} else {
-			// Large group - show first N and truncate
-			for i := 0; i < maxIssues; i++ {
-				sb.WriteString(formatIssueItem(group.issues[i].issue))
+			// Large group - show the first maxShown and cut the rest
+			for i := 0; i < maxShown; i++ {
+				sb.WriteString(formatLine(group.lines[i].line))
 			}
 
-			remaining := len(group.issues) - maxIssues
-			sb.WriteString(fmt.Sprintf("  ... and %d more in %s\n", remaining, report.TermSafe(group.displayName)))
+			more := fmt.Sprintf("  ... and %d more", len(group.lines)-maxShown)
+			if group.displayName != "" {
+				more += " in " + report.TermSafe(group.displayName)
+			}
+			sb.WriteString(more + "\n")
 		}
 	}
 
 	return sb.String()
 }
 
-// formatIssueItem formats a single issue for display
-func formatIssueItem(item issueItem) string {
+// formatLine formats a single line for display
+func formatLine(line summaryLine) string {
 	var sb strings.Builder
 	sb.WriteString("  - ")
-	sb.WriteString(report.TermSafe(item.Subject))
+	sb.WriteString(report.TermSafe(line.Subject))
+	if line.Check != "" {
+		sb.WriteString(" [" + report.TermSafe(line.Check) + "]")
+	}
 
-	if item.Message != "" && item.Message != item.Subject {
+	if line.Message != "" && line.Message != line.Subject {
 		sb.WriteString(": ")
-		sb.WriteString(report.TermSafe(item.Message))
+		sb.WriteString(report.TermSafe(line.Message))
 	}
 
 	sb.WriteString("\n")

@@ -92,12 +92,12 @@ func TestJunkFoldersInArchives(t *testing.T) {
 
 			names := model.NewMemberList(1000)
 			var read []string
-			skips := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: testMemberLimits, Junk: junk, Names: names}, func(m Member) bool {
+			causes := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: testMemberLimits, Junk: junk, Names: names}, func(m Member) bool {
 				read = append(read, m.Name)
 				return true
 			})
-			if len(skips) != 0 {
-				t.Errorf("walk skips %v, want none", skips)
+			if len(causes) != 0 {
+				t.Errorf("walk causes %v, want none", causes)
 			}
 			if !slices.Equal(read, wantRead) {
 				t.Errorf("walk read %q, want %q", read, wantRead)
@@ -167,8 +167,8 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 			if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, nil); stop != model.ReasonMemberCount {
 				t.Errorf("without a junk test: stop %v, want the member count", stop)
 			}
-			if skips := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: lim, Junk: junk}, func(Member) bool { return true }); len(skips) != 0 {
-				t.Errorf("walk skips %v, want none", skips)
+			if causes := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: lim, Junk: junk}, func(Member) bool { return true }); len(causes) != 0 {
+				t.Errorf("walk causes %v, want none", causes)
 			}
 		})
 	}

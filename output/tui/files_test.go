@@ -22,14 +22,14 @@ func overviewReport() *report.Report {
 		found(b, "IsValidName", "bad b", "names"),
 		found(memberOf(b, "in/one.txt"), "IsFreeOfKeywords", "word 1", "words"),
 		found(memberOf(b, "in/one.txt"), "IsFreeOfKeywords", "word 2", "words"),
-		skipped(memberOf(b, "in/two.pdf"), "IsFreeOfKeywords", "no text"),
+		warned(memberOf(b, "in/two.pdf"), "IsFreeOfKeywords", "no text"),
 		found(memberOf(c, "x.txt"), "IsValidName", "bad x"),
 		found(localFile("d.txt"), "IsValidName", "bad d"),
 		found(memberOf(e, "y.txt"), "IsValidName", "bad y"),
 		found(model.Repository{}, "HasReadme", "no readme"),
 	}
 	files := []model.File{localFile("a.txt"), b, c, localFile("d.txt"), e, localFile("clean.txt")}
-	return report.Build(msgs, nil, files, nil, map[string]model.RuleInfo{
+	return report.Build(msgs, files, nil, map[string]model.RuleInfo{
 		"names": {Priority: model.PriorityRecommended},
 		"words": {Priority: model.PriorityMust},
 	}, testTime)
@@ -39,7 +39,7 @@ func TestSpaceFoldsArchives(t *testing.T) {
 	app := newTestApp(overviewReport())
 	const (
 		a, d, r  = "a.txt: 1\n", "d.txt: 1\n", "Repository: 1"
-		b, bOpen = "▸ b.zip: 3\n", "▾ b.zip: 3\n  └ in/one.txt: 2\n  └ in/two.pdf: skip\n"
+		b, bOpen = "▸ b.zip: 3 !\n", "▾ b.zip: 3 !\n  └ in/one.txt: 2\n  └ in/two.pdf: warning\n"
 		c, cOpen = "▸ c.zip: 1\n", "▾ c.zip: 1\n  └ x.txt: 1\n"
 		e, eOpen = "▸ e.zip: 1\n", "▾ e.zip: 1\n  └ y.txt: 1\n"
 		folded   = a + b + c + d + e + r
@@ -129,18 +129,39 @@ func TestListCounts(t *testing.T) {
 		press(app, tcell.KeyRune, ' ')
 	}
 	app.list.Select(2, 0) // c.zip
-	want := "c.zip\n\nFindings (0)\n\nMembers with findings or notes (1)\n\n1. x.txt  1 finding\n"
+	want := "c.zip\n\nFindings (0)\n\nListed members (1)\n\n1. x.txt  1 finding\n"
 	if got := app.details.GetText(true); got != want {
 		t.Errorf("an archive with no finding of its own:\n%s\nwant:\n%s", got, want)
 	}
 
-	// An archive whose member was only scanned in part says so too.
-	zip := localFile("p.zip")
-	part := model.Message{Kind: model.Warning, Content: "cut", Source: memberOf(zip, "x.pdf"), Check: "IsFreeOfKeywords"}
-	partApp := newTestApp(buildReport([]model.Message{part}, zip))
-	press(partApp, tcell.KeyRune, ' ')
-	if got, want := strings.Join(listRows(partApp), "\n"), "▾ p.zip: part\n  └ x.pdf: part"; got != want {
+	// An error is not hidden behind a warning or a finding, on a row or its archive's.
+	failed := func(src model.Source) model.Message {
+		return model.Message{Kind: model.Error, Content: "failed", Source: src, Check: "IsFreeOfKeywords"}
+	}
+	zip, q, both := localFile("p.zip"), localFile("q.zip"), localFile("both.txt")
+	noted := newTestApp(buildReport([]model.Message{
+		failed(memberOf(zip, "x.pdf")), warned(memberOf(zip, "x.pdf"), "IsFreeOfSecrets", "no text"), warned(memberOf(zip, "y.txt"), "IsFreeOfKeywords", "binary"),
+		found(q, "IsValidName", "bad q"), failed(memberOf(q, "z.txt")),
+		found(both, "IsValidName", "bad"), warned(both, "IsFreeOfSecrets", "too large"), failed(both),
+		found(localFile("err.txt"), "IsValidName", "bad"), failed(localFile("err.txt")),
+		found(localFile("warn.txt"), "IsValidName", "bad"), warned(localFile("warn.txt"), "IsFreeOfSecrets", "too large"),
+	}, zip, q))
+	noted.list.Select(2, 0)
+	if got := noted.details.GetText(true); !strings.Contains(got, "1. x.pdf  1 warning, 1 error\n") {
+		t.Errorf("the archive's details do not name the member's warning and error:\n%s", got)
+	}
+	press(noted, tcell.KeyRune, ' ')
+	want = "both.txt: 1 !!\nerr.txt: 1 !!\n▾ p.zip: error\n  └ x.pdf: error\n  └ y.txt: warning\n▸ q.zip: 1 !!\nwarn.txt: 1 !"
+	if got := strings.Join(listRows(noted), "\n"); got != want {
 		t.Errorf("list:\n%s\nwant:\n%s", got, want)
+	}
+	for row, color := range map[[2]int]string{{2, 1}: errorColor, {4, 1}: warningColor, {0, 2}: errorColor, {6, 2}: warningColor} {
+		if got := cellColor((rows{a: noted}).GetCell(row[0], row[1])); got != tcell.GetColor(color) {
+			t.Errorf("the cell %v is in %v, want %s", row, got, color)
+		}
+	}
+	if warn, none := (rows{a: noted}).GetCell(6, 2).Text, (rows{a: noted}).GetCell(4, 2).Text; warn != "! " || none != "  " {
+		t.Errorf("the mark cells %q and %q are not as wide as the widest mark", warn, none)
 	}
 
 	app.open(tabChecks) // a check's count is plain, its findings must be fixed or not
@@ -188,10 +209,10 @@ func listRow(lines []string, label string) string {
 	return row
 }
 
-// endsInCount reports whether a drawn row of the list ends in count and the
-// one blank before the border.
+// endsInCount reports whether a drawn row of the list ends in count, with its
+// mark column, and the one blank before the border.
 func endsInCount(row, count string) bool {
-	return strings.HasSuffix(row, " "+count+" ") && !strings.HasSuffix(row, "  ")
+	return strings.HasSuffix(row, " "+count+" ")
 }
 
 func TestFilesListAtEverySize(t *testing.T) {
@@ -200,18 +221,18 @@ func TestFilesListAtEverySize(t *testing.T) {
 	for i := range 12 {
 		msgs = append(msgs, found(memberOf(long, strings.Repeat("deep/", 15)+"member.txt"), "IsValidName", fmt.Sprintf("bad %d", i)))
 	}
-	msgs = append(msgs, skipped(localFile("b.pdf"), "IsFreeOfKeywords", "no text"))
+	msgs = append(msgs, warned(localFile("b.pdf"), "IsFreeOfKeywords", "no text"), warned(msgs[1].Source, "IsFreeOfSecrets", "too large"))
 	app := newTestApp(buildReport(msgs))
 	press(app, tcell.KeyRune, ' ')
 
 	for _, size := range []struct {
 		w, h   int
-		counts [3]string // of the archive, its member and b.pdf
+		counts [3]string // of the archive, its member and b.pdf, with the mark column
 	}{
-		{160, 48, [3]string{"13 findings", "12 findings", "skipped"}},
-		{80, 24, [3]string{"13", "12", "skip"}},
-		{59, 24, [3]string{"13 findings", "12 findings", "skipped"}},
-		{30, 10, [3]string{"13", "12", "skip"}},
+		{160, 48, [3]string{"13 findings !", "12 findings !", "warning  "}},
+		{80, 24, [3]string{"13 !", "12 !", "warning  "}},
+		{59, 24, [3]string{"13 findings !", "12 findings !", "warning  "}},
+		{30, 10, [3]string{"13 !", "12 !", "warning  "}},
 	} {
 		lines := draw(t, app, size.w, size.h)
 		for i, label := range []string{"▾ a/long-name-", "  └ deep/deep/", "b.pdf"} {
@@ -226,14 +247,19 @@ func TestFilesListAtEverySize(t *testing.T) {
 	}
 }
 
-// Only the repository row has two digits here.
+// Only the repository row has two digits and a mark here.
 func TestRepositoryCountHasRoom(t *testing.T) {
 	msgs := []model.Message{found(localFile(strings.Repeat("long-name-", 12)+".csv"), "IsValidName", "bad name")}
 	for i := range 12 {
 		msgs = append(msgs, found(model.Repository{}, "ReadMeContainsTOC", fmt.Sprintf("not in the readme: %d", i)))
 	}
 	lines := draw(t, newTestApp(buildReport(msgs)), 160, 48)
-	for label, count := range map[string]string{"long-name-": "1 finding", "Repository": "12 findings"} {
+	if row := listRow(lines, "Repository"); !endsInCount(row, "12 findings") {
+		t.Errorf("a list without marks has a mark column: %q", row)
+	}
+	msgs = append(msgs, warned(model.Repository{}, "IsFreeOfSecrets", "timeout"))
+	lines = draw(t, newTestApp(buildReport(msgs)), 160, 48)
+	for label, count := range map[string]string{"long-name-": "1 finding  ", "Repository": "12 findings !"} {
 		if !endsInCount(listRow(lines, label), count) {
 			t.Errorf("the row %q does not end in %q:\n%s", label, count, strings.Join(lines, "\n"))
 		}
@@ -251,7 +277,7 @@ func TestFileDetailsRuleMessage(t *testing.T) {
 	app := newTestApp(report.Build([]model.Message{
 		found(file, "IsFreeOfKeywords", "hit 1", "words"),
 		found(file, "IsFreeOfKeywords", "hit 2", "words", "plain"),
-	}, nil, []model.File{file}, nil, map[string]model.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
+	}, []model.File{file}, nil, map[string]model.RuleInfo{"words": {Message: "Mean [it]"}}, testTime))
 	got := app.details.GetText(false)
 	want := "   hit 1\n   [::d]words: " + safeText("Mean [it]") + "[::-]\n"
 	if !strings.Contains(got, want) || strings.Count(got, "words: ") != 1 || strings.Contains(got, "plain: ") {

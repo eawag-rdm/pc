@@ -6,7 +6,7 @@ import (
 )
 
 // Priority is how urgent a finding is to fix. A lower value is more urgent.
-// The zero value is PriorityNone: skips have it.
+// The zero value is PriorityNone: warnings and errors have it.
 type Priority uint8
 
 // The levels, most urgent first. levels below names them.

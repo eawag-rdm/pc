@@ -81,13 +81,11 @@ Status `200` and the result document described under [Output format](../output/#
 |---|---|
 | `request_id` | The id of this request. The same as the `X-Request-Id` header. |
 
-Three things differ from the output of `pc -json`:
+The result is the same as `pc -json` gives for the same CKAN package with the same `pc.toml`: the same findings, warnings, errors and [metadata](../checks/#metadata) findings. The server only adds `request_id`, as the first key.
 
-- `metadata` is filled with the findings of the [metadata checks](../checks/#metadata).
-- `warnings` and `errors` are always empty. The server writes such notices to its log, as `scan_diagnostic` records with the `request_id`.
-- A file the scan logged a notice about gets one general skip, but only when the file has no note of its own: "Some checks skipped: the file could not be fully checked (details in the server log)." It names no check. For a file inside an archive, the skip is on that file, not on the archive. The technical cause is in the log.
+What only the operator needs is in the server log, not in the response: the lines about the run as a whole, and the system's error text behind each warning or error that has one. Both are `scan_diagnostic` records with the `request_id`. See [Logs](../deployment/#logs).
 
-A package that exists but has no uploaded files, for example only links, is not an error. The response is `200` with a normal result. A resource that is not an uploaded file, usually a link, is not checked. It gets a note in `repository.skipped` that names it: "Resource skipped: 'DOI of the paper' is not an uploaded file (a link, for example)."
+A package that exists but has no uploaded files, for example only links, is not an error. The response is `200` with a normal result. A resource that is not an uploaded file, usually a link, is not checked. It gets a warning in `repository.warnings` that names it: `Resource skipped: 'DOI of the paper' is not an uploaded file (a link, for example).`
 
 The header `X-PC-Cache` says `hit` or `miss` when the [result cache](#result-cache) is on.
 
@@ -214,7 +212,7 @@ The cache stores the result for each package and returns it again while the pack
 
 How it works:
 
-1. After a successful analysis the server stores the response in a file. The file is named after the package and the time CKAN last changed it (`metadata_modified`).
+1. After a successful analysis the server stores the response in a file. A result with a warning or an error that a retry may clear, for example a file that could not be read or the PDF reader not being available, is not stored. The file is named after the package and the time CKAN last changed it (`metadata_modified`).
 2. On the next request for the package, the server asks CKAN for that time with one small search request.
 3. If the time is the same, the server returns the stored response. It does not read the files again.
 4. If the package has changed, the server analyses it again.

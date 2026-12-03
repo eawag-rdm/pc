@@ -215,7 +215,7 @@ func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 	cfg.General.MaxFileSize = 0
 	msgs := runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, model.NewFile(path, "notes.txt", -1, ""))
 	if len(msgs) != 1 || msgs[0].Kind != model.Finding {
-		t.Fatalf("want one finding and no skip, got %+v", msgs)
+		t.Fatalf("want one finding and no note, got %+v", msgs)
 	}
 }
 
@@ -264,12 +264,12 @@ func TestTopLevelOOXMLOutcomes(t *testing.T) {
 	}{
 		// A valid zip, not a valid xlsx: the parse fails after the container opened.
 		{"odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"}),
-			false, "Content scan skipped: the document could not be read as docx/xlsx.", false, false},
+			false, "Content scan failed: the document could not be read as docx/xlsx.", false, false},
 		// An empty header is skipped: the body's finding stays.
 		{"notes.docx", testkit.Zip(t, testkit.Member{"word/document.xml", doc}, testkit.Member{"word/header1.xml", ""}),
 			false, "Content scan incomplete: some parts of the document could not be read; the rest was scanned.", false, true},
 		{"locked.xlsx", xlsx,
-			true, "Content scan skipped: the file could not be read.", true, false},
+			true, "Content scan failed: the file could not be read.", true, false},
 		// A CSV misnamed .xlsx does not open as zip: the text flow scans it.
 		{"data.xlsx", []byte("col1,col2\npassword,value\n"), false, "", false, true},
 		// Row 2 of partialXLSX indexes past the shared strings, so the library drops it.
@@ -310,10 +310,7 @@ func TestTopLevelOOXMLOutcomes(t *testing.T) {
 	}
 }
 
-// TestUnreadableFileEmitsTransientSkipAck: a file the scan cannot read must be
-// acknowledged, never reported clean, and marked Transient so it is not cached.
-// Each row fails at a different read: the stat, the text sniff, the whole read.
-func TestUnreadableFileEmitsTransientSkipAck(t *testing.T) {
+func TestUnreadableFileEmitsTransientNote(t *testing.T) {
 	tests := []struct {
 		name   string
 		create bool
@@ -335,14 +332,14 @@ func TestUnreadableFileEmitsTransientSkipAck(t *testing.T) {
 				}
 			}
 			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile, model.File{Path: path, Name: tt.name})
-			if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the file could not be read." {
-				t.Errorf("want one transient read skip ack, got %+v", msgs)
+			if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan failed: the file could not be read." || msgs[0].Detail == "" {
+				t.Errorf("want one transient read note with the error as detail, got %+v", msgs)
 			}
 		})
 	}
 }
 
-func TestNonRegularFileGetsNoContentAck(t *testing.T) {
+func TestNonRegularFileGetsNoContentNote(t *testing.T) {
 	tests := []struct {
 		name string
 		fifo bool
@@ -384,8 +381,8 @@ func TestMissingArchiveNotedOnce(t *testing.T) {
 		t.Errorf("file scope must leave the archive to the member walk, got %+v", msgs)
 	}
 	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeArchiveMember, file)
-	if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan skipped: the archive could not be read." {
-		t.Errorf("want one transient archive read skip ack, got %+v", msgs)
+	if len(msgs) != 1 || msgs[0].Kind == model.Finding || !msgs[0].Transient || msgs[0].Content != "Content scan failed: the archive could not be read." {
+		t.Errorf("want one transient archive read note, got %+v", msgs)
 	}
 }
 
@@ -480,7 +477,7 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 			var got []string
 			for _, m := range messages {
 				if m.Kind != model.Finding {
-					t.Fatalf("unexpected skip message: %q", m.Content)
+					t.Fatalf("unexpected note: %q", m.Content)
 				}
 				got = append(got, m.Content)
 			}
@@ -536,7 +533,7 @@ func TestStreamedDedupIsPerUnit(t *testing.T) {
 	reported := map[string]int{}
 	for _, m := range runRule(t, "IsFreeOfKeywords", cfg, ScopeFile, file) {
 		if m.Kind != model.Finding {
-			t.Fatalf("unexpected skip message: %q", m.Content)
+			t.Fatalf("unexpected note: %q", m.Content)
 		}
 		if m.Content != "Keywords found: 'password'" {
 			t.Errorf("unexpected finding %q", m.Content)
@@ -938,10 +935,7 @@ func TestStreamReadsNoFurtherThanTheGatedSize(t *testing.T) {
 	}
 }
 
-// TestMemberSkipsFollowEachRulesOwnFilter: with several member rules the
-// walk runs the union of their filters and each rule's own filter is applied
-// after it.
-func TestMemberSkipsFollowEachRulesOwnFilter(t *testing.T) {
+func TestMemberNotesFollowEachRulesOwnFilter(t *testing.T) {
 	binary := "\x00\x01\x02\x00\xff\xfe"
 	archive := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t,
 		testkit.Member{"photo.jpg", binary},
@@ -968,7 +962,7 @@ func TestMemberSkipsFollowEachRulesOwnFilter(t *testing.T) {
 		"sub/data.dat: Content scan skipped: binary file.",
 	}
 	if !slices.Equal(got, want) {
-		t.Errorf("skips\n %q\nwant %q", got, want)
+		t.Errorf("notes\n %q\nwant %q", got, want)
 	}
 }
 
@@ -1017,7 +1011,7 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 		var out []string
 		for _, message := range def.RunFile(ctx, archive, ScopeArchiveMember, batch, rules) {
 			if message.Kind != model.Finding {
-				continue // iterator acknowledgements are not findings
+				continue // iterator notes are not findings
 			}
 			out = append(out, message.Content)
 		}
@@ -1086,13 +1080,13 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	archive := model.NewFile(path, "budget.zip", -1, "")
 
 	// A member cap of 1KB leaves the two big members unscanned, so the iterator
-	// records one skip acknowledgement each - the per-archive budget made
+	// records one note each - the per-archive budget made
 	// visible.
 	general := benchGeneral()
 	general.MaxFileSize = 1024
 
 	def, _ := NewRegistry().lookup("IsFreeOfKeywords")
-	count := func(ruleCount int) (skips, findings int) {
+	count := func(ruleCount int) (notes, findings int) {
 		rules := make([]*BoundRule, 0, ruleCount)
 		for i := 0; i < ruleCount; i++ {
 			rule, err := def.Bind(config.RuleSpec{
@@ -1110,21 +1104,21 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 		batch := mergedBatch(t, general, rules...)
 		for _, m := range def.RunFile(context.Background(), archive, ScopeArchiveMember, batch, rules) {
 			if m.Kind != model.Finding {
-				skips++
+				notes++
 			} else {
 				findings++
 			}
 		}
-		return skips, findings
+		return notes, findings
 	}
 
-	oneSkips, oneFindings := count(1)
-	if oneSkips == 0 || oneFindings == 0 {
-		t.Fatalf("fixture must produce both skips and findings, got %d/%d", oneSkips, oneFindings)
+	oneNotes, oneFindings := count(1)
+	if oneNotes == 0 || oneFindings == 0 {
+		t.Fatalf("fixture must produce both notes and findings, got %d/%d", oneNotes, oneFindings)
 	}
-	threeSkips, threeFindings := count(3)
-	if threeSkips != oneSkips {
-		t.Errorf("skip acknowledgements must not scale with the rule count: %d with 1 rule, %d with 3", oneSkips, threeSkips)
+	threeNotes, threeFindings := count(3)
+	if threeNotes != oneNotes {
+		t.Errorf("notes must not scale with the rule count: %d with 1 rule, %d with 3", oneNotes, threeNotes)
 	}
 	if threeFindings <= oneFindings {
 		t.Errorf("more rules must find more, got %d with 1 rule and %d with 3", oneFindings, threeFindings)
@@ -1423,26 +1417,26 @@ func TestTextFileReservesFlat(t *testing.T) {
 	}
 }
 
-func TestArchiveStopBeforeAnyScanIsSkip(t *testing.T) {
+func TestArchiveStopBeforeAnyScanIsUnscanned(t *testing.T) {
 	big := testkit.Member{"big.txt", strings.Repeat("x", 200)}
 	const limit = "unpacked data larger than maxUnpackedSize (100 bytes)"
 	for i, tt := range []struct {
 		members           []testkit.Member
 		memberRules       []config.RuleSpec
-		kind              model.Kind
+		partial           bool
 		keywords, secrets string
 	}{
-		{[]testkit.Member{big}, nil, model.Skip, "Content scan skipped: " + limit + ".", "Secrets scan skipped: " + limit + "."},
-		{[]testkit.Member{{"a.txt", "small"}, big}, nil, model.Warning, "Content scan incomplete: " + limit + "; the remaining members were not scanned.", "Secrets scan incomplete: " + limit + "; the remaining members were not scanned."},
+		{[]testkit.Member{big}, nil, false, "Content scan skipped: " + limit + ".", "Secrets scan skipped: " + limit + "."},
+		{[]testkit.Member{{"a.txt", "small"}, big}, nil, true, "Content scan incomplete: " + limit + "; the remaining members were not scanned.", "Secrets scan incomplete: " + limit + "; the remaining members were not scanned."},
 		{[]testkit.Member{{"a.txt", "small"}, big}, []config.RuleSpec{testkit.MemberRule("data", []string{"data/"}, false), testkit.MemberRule("raw", []string{"raw/"}, true)},
-			model.Skip, "Content scan skipped: " + limit + ".", "Secrets scan incomplete: " + limit + "; the remaining members were not scanned."},
+			false, "Content scan skipped: " + limit + ".", "Secrets scan incomplete: " + limit + "; the remaining members were not scanned."},
 	} {
 		p := testkit.WriteZip(t, filepath.Join(t.TempDir(), "data.zip"), tt.members...)
 		cfg := batchConfig(tt.memberRules == nil, config.RuleSpec{Name: "one"})
 		cfg.Rules = append(cfg.Rules, tt.memberRules...)
 		cfg.General.MaxUnpackedSize = 100
 		run := runBatched(t, t.Context(), cfg, []model.File{model.NewFile(p, "", -1, "")}, 0, batchScanners(nil))
-		if len(run.keywords) != 1 || run.keywords[0].Kind != tt.kind || run.keywords[0].Content != tt.keywords {
+		if len(run.keywords) != 1 || run.keywords[0].Partial != tt.partial || run.keywords[0].Content != tt.keywords {
 			t.Errorf("row %d: keyword notes %+v, want %q", i, run.keywords, tt.keywords)
 		}
 		if len(run.secrets) != 1 || !strings.HasPrefix(run.secrets[0], tt.secrets+" |") {

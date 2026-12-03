@@ -18,9 +18,6 @@ func TestDefaultRuleLeavesMessagesUntagged(t *testing.T) {
 	}))
 
 	toc := planEntry(t, plan, "ReadMeContainsTOC", ScopeRepository).Rules[0]
-	if toc.Rule != config.DefaultRulePrefix+"ReadMeContainsTOC" {
-		t.Fatalf("expected the synthesized default rule, got %q", toc.Rule)
-	}
 	synthesized := tag(toc.Rules, []model.Message{{Content: "no table of contents"}})
 	if len(synthesized) != 1 || len(synthesized[0].Rules) != 0 {
 		t.Errorf("a synthesized default rule must leave Rules empty, got %q", synthesized[0].Rules)
