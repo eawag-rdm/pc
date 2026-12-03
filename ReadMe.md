@@ -18,7 +18,7 @@ Checks are run by file / repository (data package):
 - IsNotPublisherPDF (publisher's article PDF: DOI in its metadata or a download name; off without a rule)
 
 **By repository:**
-- HasReadme (a readme file exists at the top level of the repository)
+- HasReadme (README.md, README.txt or README.html exists at the top level of the repository)
 - ReadMeContainsTOC (readme mentions each file contained in the repository)
 
 Archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.7z`) are also supported: file-name checks

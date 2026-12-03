@@ -316,35 +316,54 @@ Inside an archive, only the member's name is checked, at the `archive-file-list`
 
 ## HasReadme
 
-Reports a package that has no readme at its top level. A readme in a subfolder or inside an archive does not count. This check needs a rule, and it takes exactly one.
+Reports a package that has no valid readme at its top level. A readme in a subfolder or inside an archive does not count. This check needs a rule, and it takes exactly one.
 
-A file is the readme when its whole name equals one of the readme names, without regard to case. These names are built in:
+A file is a valid readme when its whole name equals one of the readme names exactly, upper and lower case included. By default these are:
 
-```text {title="built-in readme names"}
-readme.md    readme.txt    readme
-read me      read me.txt   read me.md
-read-me      read-me.txt   read-me.md
-read_me      read_me.txt   read_me.md
+```text {title="default readme names"}
+README.md    README.txt    README.html
 ```
+
+So `readme.md`, `Readme.txt` and `README.MD` are not valid.
+
+For a CKAN package the name that is compared is the resource name, not the name of the uploaded file. The resource itself must be named `README.md`, `README.txt` or `README.html`.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `readme_names` | list of strings, not empty | the list above | The file names that count as the readme. Replaces the built-in list. |
+| `readme_names` | list of strings, not empty | the list above | The file names that count as the readme, compared exactly. Replaces the default list. |
 
 ```toml
 [[rule]]
 name    = "readme-present"
 check   = "HasReadme"
-message = "Every package needs a readme at the top level that explains its files."
+message = "A data package should have one main README file as an entry point for fellow scientists. Accepted are README.md, README.txt and README.html; .md and .html allow for better structure and are recommended."
 ```
 
-```text {title="finding"}
-No ReadMe file at the top level of the repository.
+There are three outcomes:
+
+1. At least one valid readme at the top level: no finding. Other files that look like a readme do not matter then.
+2. No valid readme, but one or more files that look like a readme: one finding that names them all, in the order of the file list.
+3. Nothing that looks like a readme: one finding that asks for one.
+
+pc recognises a file that looks like a readme by its name: it turns the name into lower case, removes spaces, `_`, `-` and `.`, and looks for `readme` in what is left. `_README.txt`, `readme.md`, `Read_Me (1).docx` and `read-me-old.md` all look like a readme. Only files at the top level count, not folders. This rule is built in; it is not a setting.
+
+The finding names the readme names of the rule:
+
+```text {title="finding, one file looks like a readme"}
+No README.md, README.txt or README.html at the top level. Found '_README.txt'; rename it or add a new file.
+```
+
+```text {title="finding, several files look like a readme"}
+No README.md, README.txt or README.html at the top level. Found '_README.txt', 'readme_old.md'; rename one or add a new file.
+```
+
+```text {title="finding, nothing looks like a readme"}
+No README.md, README.txt or README.html at the top level. Please add one.
 ```
 
 ## ReadMeContainsTOC
 
-Reports files that the readme does not mention. It takes no parameters and uses the readme that `HasReadme` defines.
+Reports files that the readme does not mention. It takes no parameters and reads only a valid readme, as `HasReadme` defines it. A file that only looks like a readme is an ordinary file for this check. A `README.html` is searched as raw text, like the other readmes.
 
 For each collected file and folder, pc takes the name without its extension and looks for that text in the readme. `profiles_2024.csv` counts as mentioned when the readme contains `profiles_2024`. The comparison is exact: upper and lower case matter. Only the name is compared, not the folder a file is in.
 
@@ -354,7 +373,7 @@ The ReadMe's table of contents is incomplete; 2 files and folders are not listed
 
 The finding gives the number of files and folders not listed and names up to 10 of them, then says how many more there are: `… 'notes.txt' and 75 more.`
 
-- If the package has no readme, this check reports nothing. `HasReadme` reports the missing readme.
+- If the package has no valid readme, this check reports nothing. `HasReadme` reports the missing readme.
 - Members of archives are not compared.
 - A file whose name starts with a dot and has no other dot, such as `.gitignore`, is looked for by its full name.
 

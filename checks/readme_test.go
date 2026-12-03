@@ -12,8 +12,70 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestReadMeContainsTOC pins which files a readme's table of contents covers:
-// a file counts as listed by its name with or without its suffix.
+func contents(msgs []model.Message) []string {
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.Content)
+	}
+	return got
+}
+
+func TestHasReadme(t *testing.T) {
+	const missing = "No README.md, README.txt or README.html at the top level."
+	top := func(name string) model.File { return model.File{Name: name, RelPath: name} }
+	tests := []struct {
+		name  string
+		files []model.File
+		want  string
+	}{
+		{"valid name", []model.File{top("data.csv"), top("README.html")}, ""},
+		{"valid name next to a readme-like one", []model.File{top("readme_old.md"), top("README.md")}, ""},
+		{"only the case differs", []model.File{top("readme.md"), top("data.csv")},
+			missing + " Found 'readme.md'; rename it or add a new file."},
+		{"several readme-like, in file order", []model.File{top("_README.txt"), top("data.csv"), top("readme_old.md")},
+			missing + " Found '_README.txt', 'readme_old.md'; rename one or add a new file."},
+		{"nothing readme-like", []model.File{top("data.csv")}, missing + " Please add one."},
+		{"folder with a readme name", []model.File{{Name: "README.md", RelPath: "README.md", IsDir: true}},
+			missing + " Please add one."},
+		{"readme in a subfolder", []model.File{{Name: "README.md", RelPath: "lib/README.md"}},
+			missing + " Please add one."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var want []string
+			if tt.want != "" {
+				want = []string{tt.want}
+			}
+			assert.Equal(t, want, contents(runRepoRule(t, "HasReadme", readmeTestConfig(), model.Repository{Files: tt.files})))
+		})
+	}
+}
+
+func TestHasReadmeLookalikes(t *testing.T) {
+	for name, lookalike := range map[string]bool{
+		"_README.txt": true, "readme.md": true, "Read_Me (1).docx": true,
+		"read-me-old.md": true, "ReadMe.pdf": true, "README": true,
+		"data.csv": false, "notes.txt": false,
+	} {
+		msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), model.Repository{Files: []model.File{{Name: name}}})
+		if got := len(msgs) == 1 && strings.Contains(msgs[0].Content, "Found '"+name+"'"); got != lookalike {
+			t.Errorf("%q: readme-like %v, want %v; got %+v", name, got, lookalike, msgs)
+		}
+	}
+}
+
+func TestHasReadmeConfiguredNames(t *testing.T) {
+	cfg := config.Config{Rules: []config.RuleSpec{{
+		Name: "HasReadme", Check: "HasReadme", Enabled: true,
+		Params: []map[string]interface{}{{"readme_names": []string{"Manual.txt"}}},
+	}}}
+	if msgs := runRepoRule(t, "HasReadme", cfg, model.Repository{Files: []model.File{{Name: "Manual.txt"}}}); msgs != nil {
+		t.Errorf("the configured name must pass, got %+v", msgs)
+	}
+	msgs := runRepoRule(t, "HasReadme", cfg, model.Repository{Files: []model.File{{Name: "manual.txt"}}})
+	assert.Equal(t, []string{"No Manual.txt at the top level. Please add one."}, contents(msgs))
+}
+
 func TestReadMeContainsTOC(t *testing.T) {
 	const missing = "The ReadMe's table of contents is incomplete; 1 file or folder is not listed: "
 	tests := []struct {
@@ -31,21 +93,14 @@ func TestReadMeContainsTOC(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			files := []model.File{{Name: "file1.txt"}, {Name: "file2.txt"}}
 			if tt.readme != "" {
-				files = append([]model.File{{Name: "readme.md", Path: tempFile(t, []byte(tt.readme))}}, files...)
+				files = append([]model.File{{Name: "README.md", Path: tempFile(t, []byte(tt.readme))}}, files...)
 			}
 
-			var got []string
-			for _, m := range runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: files}) {
-				got = append(got, m.Content)
-			}
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, contents(runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: files})))
 		})
 	}
 }
 
-// TestReadMeContainsTOCMissingList pins the message a repository of
-// undocumented files produces: the list is capped and the names beyond the cap
-// are reported as a count, so the message cannot grow without bound.
 func TestReadMeContainsTOCMissingList(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -80,9 +135,9 @@ func TestReadMeContainsTOCMissingList(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// The readme names no file, so every one of them is missing.
-			readmePath := filepath.Join(t.TempDir(), "readme.md")
+			readmePath := filepath.Join(t.TempDir(), "README.md")
 			testkit.WriteFile(t, readmePath, []byte("# Table of Contents\n"))
-			files := []model.File{{Name: "readme.md", Path: readmePath}}
+			files := []model.File{{Name: "README.md", Path: readmePath}}
 			for _, name := range tt.files {
 				files = append(files, model.File{Name: name})
 			}
@@ -99,9 +154,6 @@ func TestReadMeContainsTOCMissingList(t *testing.T) {
 	}
 }
 
-// TestReadMeContainsTOCDotfile pins that a top-level dotfile is searched for
-// by its full name: stripping its extension leaves an empty string, which
-// every readme contains.
 func TestReadMeContainsTOCDotfile(t *testing.T) {
 	for _, tt := range []struct {
 		name, readme string
@@ -111,26 +163,20 @@ func TestReadMeContainsTOCDotfile(t *testing.T) {
 		{"listed", "# Table of Contents\n- .gitignore\n", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			readmePath := filepath.Join(t.TempDir(), "readme.md")
+			readmePath := filepath.Join(t.TempDir(), "README.md")
 			testkit.WriteFile(t, readmePath, []byte(tt.readme))
-			files := []model.File{{Name: "readme.md", Path: readmePath}, {Name: ".gitignore"}}
+			files := []model.File{{Name: "README.md", Path: readmePath}, {Name: ".gitignore"}}
 
-			result := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: files})
-
-			var got []string
-			for _, m := range result {
-				got = append(got, m.Content)
-			}
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, contents(runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: files})))
 		})
 	}
 }
 
 func TestReadMeContainsTOCReadmeOverPool(t *testing.T) {
-	readmePath := filepath.Join(t.TempDir(), "readme.md")
+	readmePath := filepath.Join(t.TempDir(), "README.md")
 	testkit.WriteFile(t, readmePath, []byte("file1.txt is described here"))
 	repository := model.Repository{Files: []model.File{
-		{Name: "readme.md", Path: readmePath},
+		{Name: "README.md", Path: readmePath},
 		{Name: "file1.txt"},
 	}}
 	cfg := readmeTestConfig()
@@ -144,17 +190,14 @@ func TestReadMeContainsTOCReadmeOverPool(t *testing.T) {
 	}
 }
 
-// TestReadMeContainsTOCUnreadableReadme pins the unreadable-readme path: a
-// directory at the readme's path fails os.ReadFile for every user, root
-// included, where a mode-0 file would not.
 func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
-	readmePath := filepath.Join(t.TempDir(), "readme.md")
+	readmePath := filepath.Join(t.TempDir(), "README.md")
 	if err := os.Mkdir(readmePath, 0o755); err != nil {
 		t.Fatalf("Failed to create directory at readme path: %v", err)
 	}
 
 	repository := model.Repository{Files: []model.File{
-		{Name: "readme.md", Path: readmePath},
+		{Name: "README.md", Path: readmePath},
 		{Name: "file1.txt"},
 	}}
 
@@ -177,14 +220,12 @@ func TestReadMeContainsTOCUnreadableReadme(t *testing.T) {
 	}
 }
 
-// TestPackageReadme: only a top-level readme file is the package readme, the
-// last one in list order among several; a nested readme or a directory never
-// counts.
 func TestPackageReadme(t *testing.T) {
 	dir := t.TempDir()
 	topPath := filepath.Join(dir, "README.md")
-	otherTopPath := filepath.Join(dir, "readme.txt")
+	otherTopPath := filepath.Join(dir, "README.txt")
 	nestedPath := filepath.Join(dir, "lib", "README.md")
+	wrongPath := filepath.Join(dir, "wrong.md")
 	if err := os.MkdirAll(filepath.Dir(nestedPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -192,93 +233,41 @@ func TestPackageReadme(t *testing.T) {
 		topPath:      "- data.csv\n- lib\n",
 		otherTopPath: "- data.csv\n",
 		nestedPath:   "vendored library\n",
+		wrongPath:    "lists nothing\n",
 	} {
 		testkit.WriteFile(t, path, []byte(content))
 	}
 	// The readmes list different files, so which files ReadMeContainsTOC reports
 	// missing shows which readme was read.
-
-	const noReadme = "No ReadMe file at the top level of the repository."
-
-	t.Run("nested readme only", func(t *testing.T) {
-		repo := model.Repository{Files: []model.File{
-			{Name: "data.csv", RelPath: "data.csv"},
-			{Name: "README.md", RelPath: "lib/README.md", Path: nestedPath},
-		}}
-		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); len(msgs) != 1 || msgs[0].Content != noReadme {
-			t.Errorf("a nested readme must not satisfy HasReadme, got %+v", msgs)
-		}
-		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
-			t.Errorf("a nested readme must not be read, got %+v", msgs)
-		}
-	})
-
-	t.Run("top-level readme wins over a later nested one", func(t *testing.T) {
-		repo := model.Repository{Files: []model.File{
-			{Name: "README.md", RelPath: "README.md", Path: topPath},
-			{Name: "data.csv", RelPath: "data.csv"},
-			{Name: "lib", RelPath: "lib", IsDir: true},
-			{Name: "README.md", RelPath: "lib/README.md", Path: nestedPath},
-		}}
-		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); msgs != nil {
-			t.Errorf("a top-level readme satisfies HasReadme, got %+v", msgs)
-		}
-		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
-			t.Errorf("expected the top-level readme to be read, got %+v", msgs)
-		}
-	})
-
-	t.Run("last of several top-level readmes wins", func(t *testing.T) {
-		repo := model.Repository{Files: []model.File{
-			{Name: "README.md", RelPath: "README.md", Path: topPath},
-			{Name: "readme.txt", RelPath: "readme.txt", Path: otherTopPath},
-			{Name: "lib", RelPath: "lib", IsDir: true},
-			{Name: "data.csv", RelPath: "data.csv"},
-		}}
-		msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo)
-		if len(msgs) != 1 || !strings.Contains(msgs[0].Content, "'lib'") || strings.Contains(msgs[0].Content, "data.csv") {
-			t.Errorf("expected readme.txt to be read (lib missing, data.csv listed), got %+v", msgs)
-		}
-	})
-
-	t.Run("directory named readme", func(t *testing.T) {
-		repo := model.Repository{Files: []model.File{
-			{Name: "readme.md", RelPath: "readme.md", Path: dir, IsDir: true},
-			{Name: "data.csv", RelPath: "data.csv"},
-		}}
-		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); len(msgs) != 1 {
-			t.Errorf("expected the missing-readme message, got %+v", msgs)
-		}
-		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
-			t.Errorf("expected no message without a readme file, got %+v", msgs)
-		}
-	})
-
-	t.Run("directory named readme with a readme inside", func(t *testing.T) {
-		repo := model.Repository{Files: []model.File{
-			{Name: "readme.md", RelPath: "readme.md", Path: dir, IsDir: true},
-			{Name: "README.md", RelPath: "readme.md/README.md", Path: nestedPath},
-			{Name: "data.csv", RelPath: "data.csv"},
-		}}
-		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); len(msgs) != 1 || msgs[0].Content != noReadme {
-			t.Errorf("expected the missing-readme message, got %+v", msgs)
-		}
-		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
-			t.Errorf("expected no message without a top-level readme, got %+v", msgs)
-		}
-	})
-
-	t.Run("CKAN resource is top level", func(t *testing.T) {
-		// A file built by NewNamedFile, as the CKAN collector does, has the
-		// resource name as RelPath and so counts as top level.
-		readme := model.NewNamedFile(otherTopPath, "readme.txt", "readme.txt", 0, "", "")
-		data := model.NewNamedFile(filepath.Join(dir, "data.csv"), "data.csv", "data.csv", 0, "", "")
-		repo := model.Repository{Files: []model.File{readme, data}}
-		if msgs := runRepoRule(t, "HasReadme", readmeTestConfig(), repo); msgs != nil {
-			t.Errorf("a CKAN readme resource satisfies HasReadme, got %+v", msgs)
-		}
-		if msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), repo); msgs != nil {
-			t.Errorf("expected the CKAN readme to be read (data.csv listed), got %+v", msgs)
-		}
-	})
+	data := model.File{Name: "data.csv", RelPath: "data.csv"}
+	for _, tt := range []struct {
+		name  string
+		files []model.File
+		want  string // "" when no readme is read or it lists every file
+	}{
+		{"wrongly named readme only", []model.File{{Name: "readme.md", RelPath: "readme.md", Path: wrongPath}, data}, ""},
+		{"top-level readme wins over a later nested one", []model.File{
+			{Name: "README.md", RelPath: "README.md", Path: topPath}, data,
+			{Name: "lib", RelPath: "lib", IsDir: true}, {Name: "README.md", RelPath: "lib/README.md", Path: nestedPath},
+		}, ""},
+		{"last of several top-level readmes wins", []model.File{
+			{Name: "README.md", RelPath: "README.md", Path: topPath}, {Name: "README.txt", RelPath: "README.txt", Path: otherTopPath},
+			{Name: "lib", RelPath: "lib", IsDir: true}, data,
+		}, "'lib'"},
+		{"directory named readme with a readme inside", []model.File{
+			{Name: "README.md", RelPath: "README.md", Path: dir, IsDir: true},
+			{Name: "README.md", RelPath: "README.md/README.md", Path: nestedPath}, data,
+		}, ""},
+		{"CKAN resource is top level", []model.File{
+			model.NewNamedFile(otherTopPath, "README.txt", "README.txt", 0, "", ""),
+			model.NewNamedFile(filepath.Join(dir, "data.csv"), "data.csv", "data.csv", 0, "", ""),
+		}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: tt.files})
+			if tt.want == "" && msgs != nil || tt.want != "" && (len(msgs) != 1 || !strings.Contains(msgs[0].Content, tt.want)) {
+				t.Errorf("want a TOC finding naming %q (none if empty), got %+v", tt.want, msgs)
+			}
+		})
+	}
 }

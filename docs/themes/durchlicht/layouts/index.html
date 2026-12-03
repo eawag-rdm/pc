@@ -58,7 +58,7 @@
           <tr><td>IsValidName</td><td>Files and folders whose name is on the disallowed list, for example <code>.Rhistory</code> or <code>__pycache__</code>.</td><td>files, archive file lists</td></tr>
           <tr><td>IsFreeOfKeywords</td><td>Words you list in the rule, such as hard-coded paths or account names, in the text of files.</td><td>files, archive members</td></tr>
           <tr><td>IsFreeOfSecrets</td><td>Passwords, tokens and private keys, found by the betterleaks scanner. Runs when <code>pc.toml</code> has a rule for it, unless the rule sets <code>enabled = false</code>.</td><td>package</td></tr>
-          <tr><td>HasReadme</td><td>No readme at the top level of the package.</td><td>package</td></tr>
+          <tr><td>HasReadme</td><td>No README.md, README.txt or README.html at the top level of the package.</td><td>package</td></tr>
           <tr><td>ReadMeContainsTOC</td><td>Files the readme does not mention.</td><td>package</td></tr>
         </tbody>
       </table>

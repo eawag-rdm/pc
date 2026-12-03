@@ -183,12 +183,12 @@ priority = "recommended"
   maxLength = 64
 
 [[rule]]
-# A top-level readme must be present; which filenames count is the check's
-# built-in default list (readme_names overrides it). ReadMeContainsTOC reads this rule.
+# A top-level README.md, README.txt or README.html must be present, exact case
+# (readme_names overrides the list). ReadMeContainsTOC reads this rule.
 name     = "readme-present"
 check    = "HasReadme"
 priority = "must"
-message  = "Every package needs a readme at the top level that explains its files."
+message  = "A data package should have one main README file as an entry point for fellow scientists. Accepted are README.md, README.txt and README.html; .md and .html allow for better structure and are recommended."
 
 [[rule]]
 # Disallowed file/folder names (literal strings, exact or suffix match)

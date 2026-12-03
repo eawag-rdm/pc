@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/eawag-rdm/pc/config"
@@ -13,18 +14,9 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 )
 
-/*
-This file contains tests that need a collection of files. Eg: Checking if a repository has a readme file.
-*/
-
 // defaultReadmeNames is the readme filename list a rule that configures none is
 // bound to.
-var defaultReadmeNames = []string{
-	"readme.md", "readme.txt", "readme",
-	"read me", "read me.txt", "read me.md",
-	"read-me", "read-me.txt", "read-me.md",
-	"read_me", "read_me.txt", "read_me.md",
-}
+var defaultReadmeNames = []string{"README.md", "README.txt", "README.html"}
 
 // bindReadmeNames type-checks the readme filename list of a rule's parameter
 // sets (readme_names), once, at load.
@@ -78,46 +70,72 @@ func bindReadMeContainsTOC(spec config.RuleSpec, _ *config.GeneralConfig) (*Boun
 	}, nil
 }
 
-// isReadMe reports whether file's name matches one of the readme names
-// (case-insensitive, full-filename match).
+// isReadMe reports whether file's whole name equals one of the readme names,
+// upper and lower case included.
 func isReadMe(file model.File, names []string) bool {
-	lower := strings.ToLower(file.Name)
-	for _, name := range names {
-		if lower == strings.ToLower(name) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(names, file.Name)
 }
 
-// packageReadme returns the readme file at the top level of the package (no
-// "/" in its RelPath), the last in list order if there are several; a readme
-// in a subfolder or a directory never counts.
+func isTopLevelFile(file model.File) bool {
+	return !file.IsDir && !strings.Contains(file.RelPath, "/")
+}
+
+var readmeSeparators = strings.NewReplacer(" ", "", "_", "", "-", "", ".", "")
+
+func looksLikeReadme(name string) bool {
+	return strings.Contains(readmeSeparators.Replace(strings.ToLower(name)), "readme")
+}
+
+// packageReadme returns the readme file at the top level of the package, the
+// last in list order if there are several.
 func packageReadme(files []model.File, names []string) (model.File, bool) {
 	var readme model.File
 	found := false
 	for _, file := range files {
-		if file.IsDir || strings.Contains(file.RelPath, "/") || !isReadMe(file, names) {
-			continue
+		if isTopLevelFile(file) && isReadMe(file, names) {
+			readme, found = file, true
 		}
-		readme, found = file, true
 	}
 	return readme, found
 }
 
-// Readme File is part of the package
+// hasReadme reports a package without a valid readme at its top level and
+// names the top-level files that look like a readme under another name.
 func hasReadme(repository model.Repository, names []string) []model.Message {
 	if _, ok := packageReadme(repository.Files, names); ok {
 		return nil
 	}
-	return []model.Message{model.NewFinding(repository, "No ReadMe file at the top level of the repository.")}
+	var lookalikes []string
+	for _, file := range repository.Files {
+		if isTopLevelFile(file) && looksLikeReadme(file.Name) {
+			lookalikes = append(lookalikes, file.Name)
+		}
+	}
+	missing := "No " + oneOf(names) + " at the top level."
+	var content string
+	switch len(lookalikes) {
+	case 0:
+		content = missing + " Please add one."
+	case 1:
+		content = fmt.Sprintf("%s Found '%s'; rename it or add a new file.", missing, lookalikes[0])
+	default:
+		content = fmt.Sprintf("%s Found '%s'; rename one or add a new file.", missing, strings.Join(lookalikes, "', '"))
+	}
+	return []model.Message{model.NewFinding(repository, content)}
+}
+
+// oneOf words names as "A, B or C".
+func oneOf(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
 // readMeContainsTOC reports the package files whose names the top-level readme
 // does not mention; a readme it cannot read is reported to the run's logger. A
 // readme over maxFileSize, or over the memory pool, is not read.
 func readMeContainsTOC(ctx context.Context, repository model.Repository, names []string, batch *Batch) []model.Message {
-	// if no readme, the check is not applicable
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {
 		return nil

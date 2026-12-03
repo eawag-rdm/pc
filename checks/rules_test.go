@@ -609,10 +609,10 @@ check = "HasReadme"
 
 // TestRuleDisabledReadmeLeavesTOCDefaults pins that a DISABLED HasReadme rule contributes
 // nothing: the synthesized ReadMeContainsTOC keeps the check's default names, so it still
-// recognizes readme.md.
+// recognizes README.md.
 func TestRuleDisabledReadmeLeavesTOCDefaults(t *testing.T) {
 	dir := t.TempDir()
-	readme := filepath.Join(dir, "readme.md")
+	readme := filepath.Join(dir, "README.md")
 	testkit.WriteFile(t, readme, []byte("lists nothing\n"))
 	plan, err := loadAndCompile(t, anchors("HasReadme")+`
 [[rule]]
@@ -626,7 +626,7 @@ enabled = false
 		t.Fatalf("compile: %v", err)
 	}
 	files := []model.File{
-		{Path: readme, Name: "readme.md", RelPath: "readme.md"},
+		{Path: readme, Name: "README.md", RelPath: "README.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},
 	}
 	toc := 0
@@ -636,7 +636,7 @@ enabled = false
 		}
 	}
 	if toc != 1 {
-		t.Fatalf("the default names must recognize readme.md and report the missing file, got %d TOC findings", toc)
+		t.Fatalf("the default names must recognize README.md and report the missing file, got %d TOC findings", toc)
 	}
 }
 

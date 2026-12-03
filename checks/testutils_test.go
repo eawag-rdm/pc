@@ -221,15 +221,10 @@ func planEntry(t *testing.T, from interface{ scope(Scope) []PlanEntry }, name st
 	return PlanEntry{}
 }
 
-// readmeTestConfig builds the REQUIRED HasReadme rule the readme checks read
-// their filename list from.
+// readmeTestConfig builds the REQUIRED HasReadme rule with the default readme
+// names, which the readme checks read.
 func readmeTestConfig() config.Config {
-	return config.Config{Rules: []config.RuleSpec{{
-		Name: "HasReadme", Check: "HasReadme", Enabled: true,
-		Params: []map[string]interface{}{
-			{"readme_names": []string{"readme.md", "readme.txt"}},
-		},
-	}}}
+	return config.Config{Rules: []config.RuleSpec{{Name: "HasReadme", Check: "HasReadme", Enabled: true}}}
 }
 
 // asciiRule is one [[rule]] for the parameterless name check, as the config

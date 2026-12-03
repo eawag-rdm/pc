@@ -43,7 +43,7 @@
     h:'<p>The token in this file is a fake, put there for the demo. pc names the kind of secret and the line. It never prints the secret itself.</p>',
     x:'<i>4</i>\n<i>5</i>  GITHUB_TOKEN = "<mark>ghp_…</mark>"\n<i>6</i>'},
    {p:'the package as a whole',kind:'repository checks',tag:['f','1 finding'],pk:1,
-    c:[['f','HasReadme','No ReadMe file at the top level of the repository.']],
+    c:[['f','HasReadme','No README.md, README.txt or README.html at the top level. Please add one.']],
     h:'<p>The repository checks run once, on the whole package. This package has no readme, so <code>ReadMeContainsTOC</code> has nothing to compare.</p>'},
    {p:'Scan finished',kind:'9 files, 3 archive members',
     h:'<p>7 findings in 5 files, 1 finding for the package, 1 file skipped.</p><p>The same result can be shown in the terminal view, printed as plain text or JSON, or written as an HTML report. Select any file on the left to see its step again.</p>'}

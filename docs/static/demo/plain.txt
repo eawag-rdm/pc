@@ -25,12 +25,12 @@ Files scanned: 9
   • [Must fix] Possible secret detected: github-pat (line 5)
 
 📁 Repository Issues:
-  • [Must fix] No ReadMe file at the top level of the repository.
+  • [Must fix] No README.md, README.txt or README.html at the top level. Please add one.
 
 What the rules mean:
   • ascii-names: Use only ASCII letters, digits, dashes and underscores in names.
   • no-junk-files: Delete tool and editor files before you publish the package.
-  • readme-present: Every package needs a readme at the top level that explains its files.
+  • readme-present: A data package should have one main README file as an entry point for fellow scientists. Accepted are README.md, README.txt and README.html; .md and .html allow for better structure and are recommended.
   • secret-scan: Remove the credential from the file and revoke it with its issuer.
 
 === Summary ===

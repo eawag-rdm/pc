@@ -196,7 +196,7 @@ func TestCommandLine(t *testing.T) {
 
 func TestFileOutputs(t *testing.T) {
 	const keywordHit = "Test security check 'password', 'secret'"
-	const noReadme = "No ReadMe file at the top level of the repository."
+	const noReadme = "No readme.md or readme.txt at the top level. Please add one."
 	tempDir := t.TempDir()
 	configPath := writeConfig(t, tempDir, "LocalCollector", localTail)
 	testDir := writeTestFiles(t, tempDir)

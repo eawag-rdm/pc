@@ -159,7 +159,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <header>
   <span class="logo">pc<small>Package Checker</small></span>
   <div class="hd">
-    <div class="stamp">Generated on 2026-12-02 13:56:38</div>
+    <div class="stamp">Generated on 2026-12-03 11:04:15</div>
     <button type="button" class="sbtn" id="theme">Theme: auto</button>
   </div>
 </header>
@@ -212,7 +212,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <script>
 
 const scanData = {
-  "timestamp": "2026-12-02T13:56:38Z",
+  "timestamp": "2026-12-03T11:04:15Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
@@ -363,7 +363,7 @@ const scanData = {
           "readme-present"
         ],
         "priority": "must",
-        "message": "No ReadMe file at the top level of the repository."
+        "message": "No README.md, README.txt or README.html at the top level. Please add one."
       }
     ],
     "skipped": [],
@@ -432,7 +432,7 @@ const scanData = {
       "check": "HasReadme",
       "priority": "must",
       "findings": 1,
-      "message": "Every package needs a readme at the top level that explains its files."
+      "message": "A data package should have one main README file as an entry point for fellow scientists. Accepted are README.md, README.txt and README.html; .md and .html allow for better structure and are recommended."
     },
     {
       "rule": "secret-scan",

@@ -222,13 +222,13 @@ func TestKeywordScanZeroContentLimitIsDefault(t *testing.T) {
 func TestTopLevelGatesAtTheLimit(t *testing.T) {
 	body := []byte("password; see file1.txt\n")
 	for _, over := range []int64{0, 1} {
-		path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "readme.md"), body)
+		path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "README.md"), body)
 		cfg := readmeTestConfig()
 		cfg.General = &config.GeneralConfig{MaxFileSize: int64(len(body)) - over}
 		kw := keywordConfig([]string{"password"})
 		kw.General = cfg.General
-		keywords := runRule(t, "IsFreeOfKeywords", kw, ScopeFile, model.NewFile(path, "readme.md", -1, ""))
-		toc := runRepoRule(t, "ReadMeContainsTOC", cfg, model.Repository{Files: []model.File{{Name: "readme.md", Path: path}, {Name: "file1.txt"}, {Name: "file2.txt"}}})
+		keywords := runRule(t, "IsFreeOfKeywords", kw, ScopeFile, model.NewFile(path, "README.md", -1, ""))
+		toc := runRepoRule(t, "ReadMeContainsTOC", cfg, model.Repository{Files: []model.File{{Name: "README.md", Path: path}, {Name: "file1.txt"}, {Name: "file2.txt"}}})
 		wants := map[string]string{
 			"keywords": "Content scan skipped: larger than maxFileSize (23 bytes).",
 			"toc":      "Table-of-contents check skipped: the ReadMe is larger than maxFileSize (23 bytes).",
