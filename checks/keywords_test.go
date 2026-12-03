@@ -1242,6 +1242,24 @@ func TestTopLevelPDFOutcomes(t *testing.T) {
 	}
 }
 
+func TestTopLevelPDFWithoutEnding(t *testing.T) {
+	tests := []struct {
+		name, data, want string
+	}{
+		{"read as a PDF", string(testkit.PDF(strings.Repeat("clean ", 1500), "the password lives here")), "password"},
+		{"unparsable is binary", "%PDF-1.4\n\x00\x01 garbage password\n", "binary file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := namedFile(t, "attachment", []byte(tt.data))
+			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password", "helvetica"}), ScopeFile, file)
+			if len(msgs) != 1 || !strings.Contains(msgs[0].Content, tt.want) || strings.Contains(strings.ToLower(msgs[0].Content), "helvetica") {
+				t.Errorf("want one message with %q and no font name, got %+v", tt.want, msgs)
+			}
+		})
+	}
+}
+
 // packageArchive writes members as package.<format> ("zip", "tar" or
 // "tar.gz") and returns it as the archive the walk is handed.
 func packageArchive(t *testing.T, format string, members ...testkit.Member) model.File {

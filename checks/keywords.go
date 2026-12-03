@@ -102,21 +102,23 @@ func lowerInto(dst, src []byte) []byte {
 }
 
 // isTextFile reports whether a file is text, by the one rule top-level files
-// and archive members share (parsers.IsText).
-func isTextFile(filePath, name string) (bool, error) {
-	return parsers.IsText(name, func() ([]byte, error) {
+// and archive members share (parsers.IsText). sample: the bytes it read, if any.
+func isTextFile(filePath, name string) (isText bool, sample []byte, err error) {
+	isText, err = parsers.IsText(name, func() ([]byte, error) {
 		file, err := os.Open(filePath)
 		if err != nil {
 			return nil, err
 		}
 		defer file.Close()
-		sample := make([]byte, config.TextSniff)
-		n, err := io.ReadFull(file, sample)
+		buf := make([]byte, config.TextSniff)
+		n, err := io.ReadFull(file, buf)
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			return nil, err
 		}
-		return sample[:n], nil
+		sample = buf[:n]
+		return sample, nil
 	})
+	return isText, sample, err
 }
 
 // keywordSet is one bound keyword parameter set: the matcher built at load and
@@ -417,25 +419,14 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	}
 
 	// Top-level OOXML and PDF containers are scanned through their extracted
-	// text, before the text sniff.
+	// text: by name before the text sniff, a PDF by content after it.
 	text, held, skips, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits, batch.pool)
 	defer held.Release()
-	batch.run.offerText(ctx, batch, file, text, skips, ok)
 	if ok {
-		notes := model.CauseNotes(model.ContentScan, file, skips)
-		if len(text) == 0 {
-			return notes
-		}
-		// An xlsx, docx or PDF reports like a text file: its blocks or pages
-		// are one body, joined as an archive member's are, so a rule reports
-		// once per file and not once per block or page.
-		body := [][]byte{bytes.Join(text, []byte("\n"))}
-		lowered := lowerAll(body)
-		var src model.Source // the file boxed once, shared by every finding
-		return scanUnits(ctx, notes, file, batch, rules, body, lowered, &src)
+		return scanExtracted(ctx, file, batch, rules, text, skips)
 	}
 
-	isText, err := isTextFile(file.Path, file.Name)
+	isText, sample, err := isTextFile(file.Path, file.Name)
 	if err != nil {
 		batch.logger.WarnFile(file, "Error reading file '%s': %v", file.Path, err)
 		return append(messages, fileReadSkip(file, err)...)
@@ -461,10 +452,33 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		var src model.Source // the file boxed once, shared by every finding
 		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
 	} else if !file.IsArchive {
-		// A binary file is not scanned; an archive is left to the archive pass.
+		// A PDF by its content is extracted; any other binary file is not
+		// scanned, and an archive is left to the archive pass.
+		text, held, skips, ok := parsers.ExtractPDF(ctx, batch.logger, file, batch.limits, batch.pool, sample)
+		defer held.Release()
+		if ok {
+			return scanExtracted(ctx, file, batch, rules, text, skips)
+		}
 		messages = append(messages, model.NewSkip(file, model.ContentScan, model.Cause{Reason: model.ReasonBinary}))
 	}
 	return messages
+}
+
+// scanExtracted scans the text extracted from a top-level xlsx, docx or PDF,
+// and offers it to the secrets scan.
+func scanExtracted(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule, text [][]byte, skips []model.Cause) []model.Message {
+	batch.run.offerText(ctx, batch, file, text, skips)
+	notes := model.CauseNotes(model.ContentScan, file, skips)
+	if len(text) == 0 {
+		return notes
+	}
+	// An xlsx, docx or PDF reports like a text file: its blocks or pages
+	// are one body, joined as an archive member's are, so a rule reports
+	// once per file and not once per block or page.
+	body := [][]byte{bytes.Join(text, []byte("\n"))}
+	lowered := lowerAll(body)
+	var src model.Source // the file boxed once, shared by every finding
+	return scanUnits(ctx, notes, file, batch, rules, body, lowered, &src)
 }
 
 // streamUnit is one keyword unit of a streamed file's walk, resolved before the

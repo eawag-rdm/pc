@@ -25,9 +25,19 @@ func ExtractText(ctx context.Context, logger *model.Logger, file model.File, lim
 		}
 	}
 	if strings.EqualFold(filepath.Ext(file.Name), ".pdf") {
-		return extractPDFFile(ctx, logger, file, limits, pool)
+		return extractPDFFile(ctx, logger, file, limits, pool, nil)
 	}
 	return nil, Reservation{}, nil, false
+}
+
+// ExtractPDF is ExtractText for a top-level file found to be a PDF by its
+// content: head is its first bytes, as sniffed. ok false: no PDF magic in head,
+// or the PDF reader cannot parse it - a binary file then, as in an archive.
+func ExtractPDF(ctx context.Context, logger *model.Logger, file model.File, limits config.Limits, pool *MemoryPool, head []byte) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
+	if !pdf.HasMagic(head) {
+		return nil, Reservation{}, nil, false
+	}
+	return extractPDFFile(ctx, logger, file, limits, pool, head)
 }
 
 // ReserveFile reserves n bytes of pool for one read. ok false: do not read;
@@ -42,7 +52,7 @@ func ReserveFile(ctx context.Context, pool *MemoryPool, n int64) (held Reservati
 
 // ExtractsText reports whether ExtractText tries to extract a file of this
 // name: an xlsx/docx or a pdf. A file so named that is no such container is
-// then scanned where it is.
+// then scanned where it is; a PDF by content only is ExtractPDF's.
 func ExtractsText(name string) bool {
 	return office.Kind(name) != "" || strings.EqualFold(filepath.Ext(name), ".pdf")
 }
@@ -174,10 +184,10 @@ func totalTextLen(pages [][]byte) int {
 	return n
 }
 
-// extractPDFFile reads a top-level PDF. ok = false means the bytes carry no PDF
-// magic (PDFium accepts "%PDF" at any offset up to 1024 - a prefix-only check
-// would be a one-byte-prepend evasion vector).
-func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
+// extractPDFFile reads a top-level PDF; head: its first bytes when found by content,
+// nil to read them here. ok = false: no PDF magic (PDFium accepts "%PDF" up to offset
+// 1024), or found by content and unparsable, a binary file as in an archive.
+func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool, head []byte) (text [][]byte, held Reservation, skips []model.Cause, ok bool) {
 	// The effective PDF extraction bounds: the page knob, the text cap per
 	// page the pool reservation assumes, and the internal wall-time backstop.
 	limits := pdf.Limits{
@@ -197,14 +207,19 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	}
 	defer f.Close()
 
-	head := make([]byte, pdf.MagicWindow)
-	n, err := io.ReadFull(f, head)
-	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+	byContent := head != nil
+	if !byContent {
+		head = make([]byte, pdf.MagicWindow)
+		n, err := io.ReadFull(f, head)
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			return nil, Reservation{}, readAck(err), true
+		}
+		head = head[:n]
+		if !pdf.HasMagic(head) {
+			return nil, Reservation{}, nil, false
+		}
+	} else if _, err := f.Seek(int64(len(head)), io.SeekStart); err != nil {
 		return nil, Reservation{}, readAck(err), true
-	}
-	head = head[:n]
-	if !pdf.HasMagic(head) {
-		return nil, Reservation{}, nil, false
 	}
 
 	// The document is a PDF, so this file is ours to report on - but a scan
@@ -255,6 +270,9 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		case model.ReasonPDFEngine:
 			logger.WarnFile(file, "PDF engine unavailable: %v", err)
 		case model.ReasonPDFUnparsable:
+			if byContent {
+				return nil, Reservation{}, nil, false
+			}
 			logger.WarnFile(file, "Error reading PDF '%s': %v", file.Path, err)
 		}
 		return nil, Reservation{}, []model.Cause{s}, true

@@ -160,7 +160,7 @@ A keyword matches anywhere in the text, also inside a longer word: `root` is fou
 | Text files | Read as they are. |
 | `.xlsx` | The text of the cells. |
 | `.docx` | Body text, tables, headers, footers, footnotes, endnotes, comments, text boxes, tracked deletions, field instructions and the targets of external links. A finding can therefore point at text that Word does not show. |
-| `.pdf` | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). |
+| PDF files | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). A PDF is also found by its content when its name does not end in `.pdf`. |
 | Archive members | The same, for each member within the [archive limits](../configuration/#archive-limits). |
 | Other binary files | Not read. Listed as skipped, at the top level and inside an archive: `Content scan skipped: binary file.` |
 
@@ -234,7 +234,7 @@ On the command line, `betterleaks` must be installed. The Docker image of the se
 
 ### How it works
 
-pc writes what the scanner should read into a temporary folder: the text members of archives, and the text of `.pdf`, `.xlsx` and `.docx` files. All other files outside archives are given to the scanner as they are, binary files included. A binary member of an archive never reaches the scanner. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
+pc writes what the scanner should read into a temporary folder: the text members of archives, and the text of PDF, `.xlsx` and `.docx` files (a PDF also without the `.pdf` ending). All other files outside archives are given to the scanner as they are, binary files included. A binary member of an archive never reaches the scanner. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
 
 The scanner itself leaves out some of the files it gets, and pc does not note this:
 

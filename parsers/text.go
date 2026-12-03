@@ -20,7 +20,8 @@ var textExtensions = map[string]bool{
 	".bat": true, ".ps1": true, ".rb": true, ".php": true, ".pl": true,
 }
 
-// IsText reports whether a top-level file named name is text.
+// IsText reports whether a top-level file named name is text. As in an
+// archive, a sample that holds the PDF magic and is not sniffed as text is a PDF.
 func IsText(name string, sample func() ([]byte, error)) (bool, error) {
 	if hasTextExtension(name) {
 		return true, nil
@@ -29,7 +30,7 @@ func IsText(name string, sample func() ([]byte, error)) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return isTextSample(b), nil
+	return isTextSample(b) && !isPDFSample(b), nil
 }
 
 func hasTextExtension(name string) bool {

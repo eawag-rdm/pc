@@ -288,6 +288,7 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 		{model.File{Path: docx, Name: "notes.docx"}, "token in docx"},
 		{model.File{Path: "../testdata/test.xlsx", Name: "test.xlsx"}, "column2"},
 		{pdf, "token in pdf"},
+		{namedFile(t, "attachment", testkit.PDF("clean page", "token in a renamed pdf")), "token in a renamed pdf"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file.Name, func(t *testing.T) {
@@ -317,25 +318,28 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 }
 
 // TestIsFreeOfSecretsTopLevelNonContainers pins the fall-through: a file named
-// like a container that is not one (no zip, no %PDF magic) reaches the scanner
-// as itself, with no acknowledgement.
+// like a container that is not one (no zip, no %PDF magic), or a PDF by content
+// that cannot be parsed, reaches the scanner as itself, with no acknowledgement.
 func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	dir := t.TempDir()
 	fakeDOCX := filepath.Join(dir, "fake.docx")
 	fakePDF := filepath.Join(dir, "fake.pdf")
+	unparsable := filepath.Join(dir, "attachment")
 	for _, p := range []string{fakeDOCX, fakePDF} {
 		testkit.WriteFile(t, p, []byte("token = abc\n"))
 	}
+	testkit.WriteFile(t, unparsable, []byte("%PDF-1.4\n\x00\x01 token = abc\n"))
 	files := []model.File{
 		{Path: fakeDOCX, Name: "fake.docx", Size: 12},
 		{Path: fakePDF, Name: "fake.pdf", Size: 12},
+		{Path: unparsable, Name: "attachment", Size: 24},
 	}
 	fake := &goScanner{}
 	msgs := runSecretsRule(t, context.Background(), secretsTestConfig(nil), model.Repository{Files: files}, fake)
 	if len(msgs) != 0 {
 		t.Errorf("want no message, got %v", msgs)
 	}
-	if want := []string{fakeDOCX, fakePDF}; !slices.Equal(fake.paths, want) {
+	if want := []string{unparsable, fakeDOCX, fakePDF}; !slices.Equal(fake.paths, want) {
 		t.Errorf("each must reach the scanner as itself: got %v, want %v", fake.paths, want)
 	}
 }

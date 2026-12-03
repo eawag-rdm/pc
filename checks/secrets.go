@@ -286,8 +286,8 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 }
 
 // stageFile hands the top-level file in.files[i] to the scanner and returns the
-// acknowledgements: a pdf/xlsx/docx as extracted text, any other regular file
-// where it is.
+// acknowledgements: a pdf/xlsx/docx (a PDF also by content) as extracted text,
+// any other regular file where it is.
 func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
@@ -303,6 +303,17 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 		return nil
 	}
 	text, held, skips, ok := parsers.ExtractText(ctx, in.logger, f, limits, in.run.pool)
+	if !ok && !parsers.ExtractsText(f.Name) && !in.run.spool.failed() {
+		// Named like no container, it may still be a PDF by its content.
+		isText, sample, err := isTextFile(f.Path, f.Name)
+		if err != nil {
+			in.logger.WarnFile(f, "IsFreeOfSecrets: cannot read '%s': %v", f.Path, err)
+			return []model.Message{model.NewSkip(f, model.SecretsScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err)})}
+		}
+		if !isText {
+			text, held, skips, ok = parsers.ExtractPDF(ctx, in.logger, f, limits, in.run.pool, sample)
+		}
+	}
 	defer held.Release()
 	if !ok {
 		if err := in.addFile(i); err != nil {

@@ -23,6 +23,8 @@ func TestMembersAndFilesAreTextAlike(t *testing.T) {
 		{"mostly.dat", append(bytes.Repeat([]byte("a"), 95), bytes.Repeat([]byte{0x01}, 5)...), true},
 		{"less.dat", append(bytes.Repeat([]byte("a"), 94), bytes.Repeat([]byte{0x01}, 6)...), false},
 		{"late-nul.dat", append(bytes.Repeat([]byte("a"), 8000), 0), false},
+		{"attachment", []byte("%PDF-1.4\n" + strings.Repeat("1 0 obj << /Type /Page >> endobj\n", 10)), false}, // a PDF
+		{"readme-pdf", []byte("This file explains the %PDF-1.4 header.\n"), true},
 	}
 	w := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), WalkRequest{Limits: testLimits(1 << 20)})
 	for _, tt := range tests {
@@ -39,12 +41,6 @@ func TestMembersAndFilesAreTextAlike(t *testing.T) {
 				t.Errorf("file text %v, member text %v, want %v", file, member, tt.text)
 			}
 		})
-	}
-
-	// A PDF without its extension: text by its printable share at the top level, a PDF in an archive.
-	pdf := []byte("%PDF-1.4\n" + strings.Repeat("1 0 obj << /Type /Page >> endobj\n", 10))
-	if member, _, _, _ := w.sniffThenRead(bytes.NewReader(pdf), "attachment", int64(len(pdf))); member {
-		t.Error("a member holding a PDF must not be read as text")
 	}
 }
 
