@@ -36,9 +36,11 @@ test:
     - curl -fsSL -o /tmp/betterleaks.tar.gz "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
     - echo "${BETTERLEAKS_SHA256}  /tmp/betterleaks.tar.gz" | sha256sum -c -
     - tar -xzf /tmp/betterleaks.tar.gz -C /usr/local/bin betterleaks
+    # Root ignores file permissions, so vet and the tests run as an ordinary user that owns the checkout.
+    - useradd --create-home tester && chown -R tester "$CI_PROJECT_DIR"
   script:
-    - go vet ./...
-    - go test ./...
+    - runuser -u tester -- go vet ./...
+    - runuser -u tester -- go test ./...
 
 build:
   extends: .release-tag
