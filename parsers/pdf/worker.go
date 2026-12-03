@@ -115,12 +115,9 @@ func RunWorker() {
 	}
 }
 
-// runPDFWorker greets the parent, then answers framed extraction jobs on stdin
-// with gob-encoded results on stdout until the parent closes the pipe.
+// runPDFWorker greets the parent, then answers framed jobs on stdin with gob results on stdout.
 func runPDFWorker() {
-	// Results own fd 1 from here on: any stray write to os.Stdout - a logger, a
-	// library banner - would corrupt the stream mid-message. Stderr is where
-	// the parent collects worker chatter.
+	// Results own fd 1: a stray write to os.Stdout would corrupt the stream, so it goes to stderr.
 	results := os.Stdout
 	os.Stdout = os.Stderr
 
@@ -142,8 +139,6 @@ func runPDFWorker() {
 		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 			return // the parent closed the pipe or died: nothing left to answer
 		case err != nil:
-			// A stream this worker cannot make sense of - only a protocol fault
-			// gets here.
 			fmt.Fprintf(os.Stderr, "pdf worker: %v\n", err)
 			os.Exit(2)
 		}
@@ -154,17 +149,14 @@ func runPDFWorker() {
 	}
 }
 
-// readPDFJob reads one framed job into a buffer that outlives it: documents are
-// read back to back, and the parent retires a worker whose document was big
-// enough for the buffer to be worth freeing.
+// readPDFJob reads one framed job into a buffer that outlives it, as documents arrive back to back.
 func readPDFJob(r io.Reader, buf *[]byte) (pdfJob, error) {
 	var hdr [pdfJobHeaderBytes]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return pdfJob{}, err
 	}
 	dataLen := int64(binary.LittleEndian.Uint64(hdr[0:]))
-	// A length outside the parent's own admission gate means the stream is not
-	// what this worker thinks it is; answering would be worse than dying.
+	// A length past the parent's admission gate means the stream is wrong: dying beats answering.
 	if dataLen < 0 || dataLen > config.PDFInputMax {
 		return pdfJob{}, fmt.Errorf("job declares %d bytes, past the %d-byte admission gate", dataLen, int64(config.PDFInputMax))
 	}
@@ -186,35 +178,28 @@ func readPDFJob(r io.Reader, buf *[]byte) (pdfJob, error) {
 // wasmPage is the size of one wasm memory page (bytes).
 const wasmPage = 64 << 10
 
-// initPDFWorkerRuntime builds the worker's one wasm instance. CloseOnContextDone
-// is off (checkpoints cost ~2.3x; the parent's SIGKILL interrupts); ReuseWorkers
-// is on (pdfium's ~18 MB is zeroed once per process).
+// initPDFWorkerRuntime builds the worker's one wasm instance: CloseOnContextDone stays off
+// (checkpoints cost ~2.3x), ReuseWorkers is on (pdfium's ~18 MB is zeroed once per process).
 func initPDFWorkerRuntime() (pdfium.Pool, string, error) {
 	runtimeConfig := wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(config.PDFWasmMemory / wasmPage)
 	var note string
 	cache, err := pdfCompilationCache()
 	if err != nil {
-		// Not fatal, but not free either: every worker then recompiles the
-		// module, and the parent is the only place that can say so.
 		note = fmt.Sprintf("compilation cache unavailable: %v; compiling in memory", err)
 	} else {
 		runtimeConfig = runtimeConfig.WithCompilationCache(cache)
 	}
 	pool, err := webassembly.Init(webassembly.Config{
 		RuntimeConfig: runtimeConfig,
-		// One instance, pre-created at init so the first job does not pay for
-		// it, and never destroyed: this process handles one job at a time.
-		MinIdle:      1,
-		MaxIdle:      1,
-		MaxTotal:     1,
-		ReuseWorkers: true,
-		// Empty FSConfig: the library default would mount the HOST ROOT into
-		// the sandbox. Input is bytes-only; no filesystem.
+		MinIdle:       1,
+		MaxIdle:       1,
+		MaxTotal:      1,
+		ReuseWorkers:  true,
+		// Empty FSConfig: the library default would mount the HOST ROOT into the sandbox.
 		FSConfig: wazero.NewFSConfig(),
-		// pdfium chatter must never reach the result pipe.
-		Stdout: io.Discard,
-		Stderr: io.Discard,
+		Stdout:   io.Discard,
+		Stderr:   io.Discard,
 	})
 	return pool, note, err
 }
@@ -267,13 +252,10 @@ func sweepStaleCacheTemps(root string) {
 	}
 }
 
-// runPDFJob answers one job. The instance is borrowed per job and handed back
-// (ReuseWorkers keeps it alive), which is also what closes whatever pdfium
-// still holds from the document just read.
+// runPDFJob answers one job; handing the instance back closes what pdfium still holds from the document.
 func runPDFJob(pool pdfium.Pool, job pdfJob) pdfResult {
 	start := time.Now()
-	// The pool holds exactly one instance for this process alone, so there is
-	// nothing to queue behind and no wait to bound.
+	// One instance for this process alone: nothing to queue behind.
 	instance, err := pool.GetInstanceWithContext(context.Background())
 	if err != nil {
 		return pdfResult{ExtractNanos: int64(time.Since(start)), ErrCode: pdfErrRuntime, Detail: err.Error()}
@@ -290,8 +272,7 @@ func runPDFJob(pool pdfium.Pool, job pdfJob) pdfResult {
 	}
 }
 
-// extractPDF is the extraction itself: the page-count gate, the page loop and
-// the text cap per page, on one pdfium instance.
+// extractPDF runs the page-count gate, the page loop and the per-page text cap on one pdfium instance.
 func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [][]byte, cut Cut, code uint8, detail string) {
 	expired := func() bool { return !time.Now().Before(deadline) }
 	if expired() {
@@ -316,9 +297,7 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 		}
 		return nil, Cut{}, pdfErrOther, err.Error()
 	}
-	// All-or-nothing: reject before loading a single page. The count is ~1% of
-	// an extraction, so a long document is cheap to turn away, and the caller
-	// never has to reason about a partially-scanned report.
+	// All-or-nothing before any page: the count is ~1% of an extraction, so a long document is cheap to refuse.
 	if countRes.PageCount > job.MaxPages {
 		return nil, Cut{}, pdfErrTooManyPages, fmt.Sprintf("%d pages", countRes.PageCount)
 	}
@@ -335,14 +314,11 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 			if expired() {
 				return nil, Cut{}, pdfErrTimeout, ""
 			}
-			// Unreadable page: scan the rest, but keep its placeholder so
-			// later pages keep their index.
 			pages = append(pages, nil)
 			continue
 		}
 
-		// Raw single-call extraction: the convenience GetPageText crosses the
-		// wasm boundary once PER CHARACTER.
+		// Raw single-call extraction: the convenience GetPageText crosses the wasm boundary once PER CHARACTER.
 		var pageText string
 		capped := false
 		if cc, err := instance.FPDFText_CountChars(&requests.FPDFText_CountChars{TextPage: tp.TextPage}); err == nil && cc.Count > 0 {
@@ -358,8 +334,6 @@ func extractPDF(instance pdfium.Pdfium, job pdfJob, deadline time.Time) (pages [
 		_, _ = instance.FPDFText_ClosePage(&requests.FPDFText_ClosePage{TextPage: tp.TextPage})
 
 		if pageText == "" {
-			// Keep page indexes aligned with the document even when a page
-			// carries no text.
 			pages = append(pages, nil)
 			continue
 		}

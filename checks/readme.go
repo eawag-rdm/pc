@@ -130,16 +130,14 @@ func oneOf(names []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
 }
 
-// readMeContainsTOC reports the package files whose names the top-level readme
-// does not mention; a readme it cannot read gets a note. A readme over
-// maxFileSize, or over the memory pool, is not read.
+// readMeContainsTOC reports files the top-level readme does not mention; an unreadable readme gets a note.
+// Over maxFileSize or the memory pool, the readme is not read.
 func readMeContainsTOC(ctx context.Context, repository model.Repository, names []string, batch *Batch) []model.Message {
 	readmeFile, ok := packageReadme(repository.Files, names)
 	if !ok {
 		return nil
 	}
 
-	// A stat error is left to the read below, which reports it.
 	var size int64
 	if info, err := os.Stat(readmeFile.Path); err == nil {
 		if maxFileSize := batch.limits.MaxFileSize; info.Size() > maxFileSize {
@@ -164,8 +162,7 @@ func readMeContainsTOC(ctx context.Context, repository model.Repository, names [
 		if !isReadMe(file, names) {
 			nameWithoutSuffix := strings.TrimSuffix(file.Name, filepath.Ext(file.Name))
 			if nameWithoutSuffix == "" {
-				// A dotfile (.gitignore) is all suffix: an empty search
-				// string would always be found, so look for the full name.
+				// A dotfile is all suffix: an empty search string would always match, so search the full name.
 				nameWithoutSuffix = file.Name
 			}
 			if !bytes.Contains(content, []byte(nameWithoutSuffix)) {

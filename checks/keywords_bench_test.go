@@ -159,10 +159,8 @@ func benchmarkIsFreeOfKeywordsStream(b *testing.B, ruleCount, size int, nonASCII
 	}
 }
 
-// The Large pair pins the size-INDEPENDENT acquisition budget: at 8 chunks
-// the chunk count is ~6x the fixture above's, so a per-chunk allocation
-// regression multiplies here while staying invisible at two chunks.
 func BenchmarkIsFreeOfKeywordsStreamLarge(b *testing.B) {
+	// 8 chunks: a per-chunk allocation regression multiplies here but is invisible at two chunks.
 	benchmarkIsFreeOfKeywordsStream(b, 1, 8*config.StreamChunk, false)
 }
 

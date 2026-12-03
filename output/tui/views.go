@@ -166,15 +166,12 @@ func (a *App) writeRules(p *page) {
 		return
 	}
 
-	// hit is one subject a rule flagged (nil: the repository) and the number
-	// of its findings that name the rule.
+	// hit is a subject a rule flagged (nil: the repository) and how many findings name the rule.
 	type hit struct {
 		subject *report.Subject
 		n       int
 	}
-	// The subjects of each rule, in the report's order, and the number of
-	// findings that name a rule (one finding of two rules counts once): one
-	// pass over the findings.
+	// A finding of two rules counts once for each, and once in the total.
 	hits := make(map[string][]hit, len(a.data.Rules))
 	more := make(map[string]int)
 	counts := make(map[string]int)

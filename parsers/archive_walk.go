@@ -518,8 +518,7 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 	}
 }
 
-// read runs one gated member through the shared classify -> read ->
-// note-or-yield tail.
+// read runs one gated member through classify, read, then note or yield.
 func (w *walker) read(name string, declared int64, r io.Reader) {
 	defer w.release()
 	if kind := office.Kind(name); kind != "" {
@@ -538,8 +537,7 @@ func (w *walker) read(name string, declared int64, r io.Reader) {
 		return
 	}
 	if !isText {
-		// A PDF without the .pdf extension would classify as binary: route it
-		// by its magic bytes.
+		// A PDF without the .pdf extension looks binary: route it by its magic bytes.
 		if prefix := w.sniff[:w.sniffLen]; pdf.HasMagic(prefix) {
 			w.readPDF(name, declared, r, prefix, false)
 			return
@@ -575,12 +573,8 @@ func readDeclaredMember(r io.Reader, declared int64, prefix []byte) ([]byte, err
 	return data, nil
 }
 
-// readOOXML yields an xlsx/docx member's text as one block (no per-sheet index), capped at
-// the declared size of its parts (xlsx: every entry, docx: the parts read), so shared strings
-// cannot blow past it. That size, text or not, and the text count toward MaxUnpackedSize.
+// readOOXML yields an xlsx/docx member's text as one block; its size and its text count toward MaxUnpackedSize.
 func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string) {
-	// Text-less members never reach yield, so a cancelled caller is only seen
-	// here: end the walk silently, as the PDF path does.
 	if w.ctx.Err() != nil {
 		w.stop = true
 		return
@@ -589,8 +583,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		w.recordReadFailure(name, declared, err)
 		return
 	}
-	// Its parts are known only once it is read: it holds its size, then grows
-	// by three copies of its parts (a misnamed text member: to 4x its size).
+	// Its parts are known only once it is read: it holds its size, then grows by 3 copies of them.
 	if err := w.pool.enterLane(w.ctx); err != nil {
 		w.stop = true
 		return
@@ -626,9 +619,7 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 		content, truncated, incomplete, err = office.Read(zr, limits, kind)
 	}
 	if errors.Is(err, office.ErrNotZip) {
-		// Misnamed member: its first bytes decide by the text rule, as for any
-		// member whose name is no text one. A PDF named as OOXML is no text
-		// either, however printable its start: it is skipped as binary.
+		// Misnamed member: its first bytes decide by the text rule; a PDF named as OOXML is binary.
 		if sample := data[:min(len(data), len(w.sniff))]; isPDFSample(sample) || !isTextSample(sample) {
 			w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared)
 			return
@@ -793,19 +784,16 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 	c, ok := pdfCause(err, limits)
 	switch {
 	case !ok:
-		// The scan was abandoned, not the member: silent, because a note
-		// would blame a readable document for the caller giving up.
+		// Abandoned scan: a note would blame a readable document.
 		return
 	case c.Reason == model.ReasonPDFEngine:
-		// One honest archive-level cause beats one bogus per-member parse
-		// failure for every PDF in the archive.
+		// One archive-level note beats a bogus parse failure per PDF.
 		if !w.pdfNoted {
 			w.pdfNoted = true
 			w.addArchiveCause(model.ReasonPDFEngineMembers, 0).Transient = true
 		}
 		return
 	case c.Reason == model.ReasonPDFTimeout && limits.Timeout < config.PDFTimeout:
-		// Cut short by the archive's PDF time: the archive's note covers it.
 		w.pdfBudgetUsed()
 		return
 	case c.Reason == model.ReasonPDFUnparsable && !byName:
@@ -823,17 +811,13 @@ func (w *walker) pdfBudgetUsed() {
 	}
 }
 
-// sniffThenRead classifies member name by the rule top-level files follow
-// (IsText), on its name and first config.TextSniff bytes; a sample holding the PDF magic is
-// a PDF.
+// sniffThenRead classifies a member like a top-level file: its name, then its first TextSniff bytes.
 func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isText bool, content []byte, overrun bool, err error) {
 	n, err := io.ReadFull(rc, w.sniff[:])
 	w.sniffLen = n
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return false, nil, false, err
 	}
-	// A PDF found by its content is no text, whatever its printable share:
-	// the caller extracts it.
 	if sample := w.sniff[:n]; !hasTextExtension(name) && (isPDFSample(sample) || !isTextSample(sample)) {
 		return false, nil, false, nil
 	}
@@ -853,7 +837,6 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 	if int64(n) < declared {
 		m, err := io.ReadFull(rc, content[n:])
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			// Stream ended early (7z members may be shorter than declared).
 			read := n + m
 			if int64(cap(content))-int64(read) >= config.ShortMemberTrim {
 				trimmed := make([]byte, read)
@@ -867,8 +850,7 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 		}
 	}
 
-	// Probe one byte past declared: detects lying streams and, for zip, drives
-	// the reader to EOF so its CRC check still runs.
+	// Probe one byte past declared: catches lying streams and lets zip run its CRC check.
 	var probe [1]byte
 	m, err := rc.Read(probe[:])
 	if m > 0 {

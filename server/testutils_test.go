@@ -84,9 +84,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// testPlan compiles the rule plan newHandler requires, the way server.New
-// does at boot. A handler test that never analyses still needs one: a nil
-// plan would dispatch nothing and report every package clean.
+// testPlan compiles the rule plan newHandler requires, the way server.New does.
 func testPlan(pcConfig *config.Config) *checks.Plan {
 	cfg := config.Config{}
 	if pcConfig != nil {
@@ -180,8 +178,7 @@ func decodeEnvelope(t *testing.T, rr *httptest.ResponseRecorder) errorResponse {
 	return resp
 }
 
-// fakeCKAN returns an httptest server that answers package_show with a
-// package containing only external-link resources (no uploads).
+// fakeCKAN answers package_show with a package of external-link resources only.
 func fakeCKAN(t *testing.T, mu *sync.Mutex, seen map[string]string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

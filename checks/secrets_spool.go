@@ -152,9 +152,8 @@ func (s *spool) removed() bool {
 	return s.closed
 }
 
-// write is the one writer of a temp file: parts joined by "\n", named by
-// sequence number and name. It flushes a full batch first, and refuses every
-// write after a failure.
+// write is the one writer of a temp file (parts joined by "\n"). It flushes a full batch first,
+// and refuses every write after a failure.
 func (s *spool) write(ctx context.Context, name string, parts [][]byte, wants []bool) (string, error) {
 	size := copySize(parts)
 	s.mu.Lock()
@@ -238,9 +237,8 @@ func (s *spool) refusal() error {
 	return nil
 }
 
-// flushBatch flushes, with mu held, released while flush runs: it waits for the
-// writes in flight, hands every copy kept to flush, deletes them and counts
-// their bytes free. Unlike remove, it waits only for writes in flight.
+// flushBatch hands every kept copy to flush (mu released while it runs), deletes them and frees their bytes.
+// Unlike remove, it waits only for writes in flight.
 func (s *spool) flushBatch(ctx context.Context) {
 	s.flushing = true
 	for s.inflight > 0 {
@@ -273,8 +271,7 @@ func (s *spool) flushBatch(ctx context.Context) {
 		}
 		s.flushing = false
 		s.idle.Broadcast()
-		// A panic in the scan must not leave the spool locked or flushing:
-		// every write would wait for it for good.
+		// A panic in the scan must not leave the spool locked or flushing: every write would wait for good.
 		if r := recover(); r != nil {
 			s.mu.Unlock()
 			panic(r)
@@ -500,14 +497,13 @@ func (s *Session) scanBatch(ctx context.Context, rs *ruleScan, paths []string) {
 	}
 }
 
-// scan runs rs's scanner over dir within what is left of its time limit, and
-// takes the time it ran off it. timedOut says a failure is the time limit's.
+// scan runs rs's scanner over dir within what is left of its time limit and takes the time off it.
+// timedOut says a failure is the time limit's.
 func (rs *ruleScan) scan(ctx context.Context, dir string) (findings []secretFinding, timedOut bool, err error) {
 	if rs.left <= 0 {
 		return nil, true, errTimeSpent
 	}
-	// The scan's own timeout nests under the caller's ctx, so a cancelled
-	// request also cancels a running scanner.
+	// The scan's timeout nests under the caller's ctx, so a cancelled request cancels the scanner.
 	scanCtx, cancel := context.WithTimeout(ctx, rs.left)
 	defer cancel()
 	start := time.Now()

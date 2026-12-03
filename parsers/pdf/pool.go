@@ -61,8 +61,7 @@ func pdfPoolSlow() (*pdfWorkerPool, error) {
 	}
 
 	pool, err := initFn()
-	// Stamped after the attempt: a slow init must not burn its own cooldown
-	// (a failure taking longer than the window would be retried immediately).
+	// Stamped after the attempt: a slow init must not burn its own cooldown.
 	pdfRuntime.lastAttempt = time.Now()
 	if err == nil && pool == nil {
 		err = errors.New("pdf runtime returned no pool")
@@ -72,8 +71,7 @@ func pdfPoolSlow() (*pdfWorkerPool, error) {
 		pdfRuntime.cooldown = min(max(2*pdfRuntime.cooldown, pdfInitCooldown), config.PDFInitCooldownMax)
 		return nil, err
 	}
-	// Clear the memoized failure and the backoff: a retry that succeeded must
-	// not keep serving the stale error, nor mis-arm a future re-init.
+	// A retry that succeeded must not keep serving the stale error.
 	pdfRuntime.err = nil
 	pdfRuntime.cooldown = 0
 	pdfRuntime.pool = pool
@@ -81,16 +79,13 @@ func pdfPoolSlow() (*pdfWorkerPool, error) {
 	return pool, nil
 }
 
-// defaultInit resolves the worker binary and builds the pool around it. The
-// pool itself cannot fail - the processes it manages start lazily, on the first
-// PDF - so the one init failure left is a binary that cannot name itself.
+// defaultInit builds the pool around this binary; its worker processes start lazily, on the first PDF.
 func defaultInit() (*pdfWorkerPool, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("pdf worker binary: %w", err)
 	}
-	// Small fixed pool, not one worker per check worker: check workers block on
-	// acquisition as backpressure, and each live worker costs a wasm runtime.
+	// Small fixed pool: check workers wait on acquisition as backpressure, each worker costs a wasm runtime.
 	return newPDFWorkerPool(exe, min(config.PDFWorkersMax, runtime.GOMAXPROCS(0)), defaultPDFPoolTimings()), nil
 }
 
@@ -154,16 +149,13 @@ func newPDFWorkerPool(exe string, size int, timings pdfPoolTimings) *pdfWorkerPo
 	return p
 }
 
-// acquire blocks until a worker is free, the pool may start one, or the caller
-// gives up.
+// acquire blocks until a worker is free, may be started, or the caller gives up.
 func (p *pdfWorkerPool) acquire(ctx context.Context, logger *model.Logger) (*pdfWorker, error) {
 	for {
 		if p.isClosed() {
 			return nil, errPDFPoolClosed
 		}
-		// Started workers first, and only then the choice between waiting and
-		// starting one: a single select would pick either at random and grow
-		// the pool to its full size under a workload that never needed two.
+		// Idle workers first: one select would pick at random and grow the pool needlessly.
 		select {
 		case w := <-p.idle:
 			if p.stale(w, time.Now()) {
@@ -197,9 +189,8 @@ func (p *pdfWorkerPool) acquire(ctx context.Context, logger *model.Logger) (*pdf
 	}
 }
 
-// startWorker starts one worker under the pool's spawn policy: no attempt
-// inside the backoff window, none at all after Close, and a failure recorded
-// before the permit goes back, so the next holder is refused with it.
+// startWorker starts one worker under the spawn policy: none inside the backoff window or after Close;
+// a failure is recorded before the permit goes back, so the next holder is refused with it.
 func (p *pdfWorkerPool) startWorker(ctx context.Context, logger *model.Logger) (*pdfWorker, error) {
 	p.mu.Lock()
 	switch {
@@ -220,9 +211,7 @@ func (p *pdfWorkerPool) startWorker(ctx context.Context, logger *model.Logger) (
 	case err == nil:
 		p.spawnErr, p.spawnCooldown, p.noSpawnBefore = nil, 0, time.Time{}
 	case ctx.Err() == nil:
-		// Doubling per consecutive failure: a machine that cannot start a
-		// worker at all must not be asked once per PDF, and one that recovers
-		// must not stay locked out for config.PDFSpawnBackoffMax.
+		// Doubling per consecutive failure: a machine that cannot start a worker is not asked once per PDF.
 		p.spawnErr = err
 		p.spawnCooldown = min(max(2*p.spawnCooldown, p.timings.spawnBackoff), config.PDFSpawnBackoffMax)
 		p.noSpawnBefore = time.Now().Add(p.spawnCooldown)
@@ -421,9 +410,7 @@ type pdfWorker struct {
 }
 
 func spawnPDFWorker(ctx context.Context, logger *model.Logger, exe string, helloTimeout time.Duration) (*pdfWorker, error) {
-	// A binary that never installed the sentinel would re-run its own program
-	// instead of extracting, and one already running as a worker would fork a
-	// tree of them.
+	// Without the sentinel the binary would re-run its own program; a worker would fork a tree of them.
 	if !pdfWorkerSentinelInstalled.Load() {
 		return nil, errors.New("this binary does not dispatch the pdf worker sentinel")
 	}
@@ -442,23 +429,17 @@ func spawnPDFWorker(ctx context.Context, logger *model.Logger, exe string, hello
 	}
 
 	w := &pdfWorker{
-		cmd:  exec.Command(exe, pdfWorkerArg),
-		jobs: jobW,
-		res:  resR,
-		// Buffered: gob reads a message header a byte at a time, which is a
-		// syscall each on a bare pipe.
+		cmd:    exec.Command(exe, pdfWorkerArg),
+		jobs:   jobW,
+		res:    resR,
 		dec:    gob.NewDecoder(bufio.NewReader(resR)),
 		exited: make(chan struct{}),
 	}
 	w.cmd.Stdin = jobR
 	w.cmd.Stdout = resW
-	// Stderr is kept, bounded, rather than discarded: it is the only channel a
-	// worker has for the cause of its own death.
 	w.cmd.Stderr = &w.log
-	// One job at a time, so a worker's runtime needs no more than a core.
 	w.cmd.Env = append(os.Environ(), "GOMAXPROCS=1")
-	// A parent killed outright (SIGKILL, OOM killer) closes no pipes, so a
-	// worker wedged inside wasm would never see EOF and would outlive it.
+	// A parent killed outright closes no pipes: a worker wedged in wasm would outlive it.
 	setPDFWorkerDeathSignal(w.cmd)
 	if err := w.cmd.Start(); err != nil {
 		_ = jobR.Close()
@@ -467,8 +448,7 @@ func spawnPDFWorker(ctx context.Context, logger *model.Logger, exe string, hello
 		_ = resW.Close()
 		return nil, err
 	}
-	// The child owns its ends now. The parent must drop them, or the worker
-	// never sees EOF and its death never closes the result pipe.
+	// The parent must drop the child's ends, or the worker never sees EOF.
 	_ = jobR.Close()
 	_ = resW.Close()
 	go func() {
@@ -476,9 +456,6 @@ func spawnPDFWorker(ctx context.Context, logger *model.Logger, exe string, hello
 		close(w.exited)
 	}()
 
-	// The handshake waits on its own goroutine so the caller's context bounds it
-	// too: a worker still compiling must not hold a scan that has ended for the
-	// rest of the hello timeout. Killing the worker is what ends the decode.
 	hello := make(chan error, 1)
 	go func() { hello <- w.waitHello(helloTimeout, logger) }()
 	select {

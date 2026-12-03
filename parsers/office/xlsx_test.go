@@ -48,8 +48,8 @@ func TestReadXLSXCrossingCellPrefix(t *testing.T) {
 	assert.Len(t, content[0], 654)
 }
 
-// XlsxWriter counts every write, so a count far above the items it holds is ordinary.
 func TestReadXLSXSharedStringsCount(t *testing.T) {
+	// XlsxWriter counts every write, so a count far above the items it holds is ordinary.
 	sst := `<sst count="20001" uniqueCount="2"><si><t>yes</t></si><si><t>no</t></si></sst>`
 	data := testkit.XLSX(t, zip.Deflate, sst, []string{`<row r="1"><c t="s"><v>0</v></c></row><row r="2"><c t="s"><v>1</v></c></row>`}, 1)
 	content, _, _, err := text("xlsx", bytes.NewReader(data), int64(len(data)), testLimits)

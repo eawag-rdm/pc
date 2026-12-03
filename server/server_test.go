@@ -91,8 +91,8 @@ func TestNew_RefusesBadConfig(t *testing.T) {
 	}
 }
 
-// The wipe at start is the only invalidation a config or binary change gets.
 func TestNew_ResultCacheEnabled_ClearsEntriesAtBoot(t *testing.T) {
+	// The wipe at start is the only invalidation a config or binary change gets.
 	cacheDir := t.TempDir()
 	previous, err := newResultCache(cacheDir, 10, 0)
 	if err != nil {
@@ -249,7 +249,6 @@ func send(t *testing.T, method, url string, header http.Header, body string) (in
 	return resp.StatusCode, env.Error.Code, resp.Header
 }
 
-// recoverPanics is not pinned here: no handler behind it can panic.
 func TestNewWiresTheMiddlewareChain(t *testing.T) {
 	const analyze = "/api/v1/analyze"
 	const origin = "https://portal.example.org"
@@ -258,8 +257,7 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 		started, release := make(chan struct{}, 1), make(chan struct{})
 		var releaseOnce sync.Once
 		unblock := func() { releaseOnce.Do(func() { close(release) }) }
-		// Before the cleanups: a held package_show would keep the fake CKAN
-		// from closing.
+		// Before the cleanups: a held package_show would keep the fake CKAN open.
 		defer unblock()
 		srv, ts := chainServer(t, `allowedOrigins = ["`+origin+`"]`, started, release)
 		srv.handler.analysisBusyWait = 10 * time.Millisecond
@@ -291,7 +289,6 @@ func TestNewWiresTheMiddlewareChain(t *testing.T) {
 			t.Errorf("malformed Authorization: %d %q, want 400 %q", status, code, codeInvalidRequest)
 		}
 
-		// One analysis holds the slot; a second is turned away busy.
 		inflight := make(chan int, 1)
 		go func() {
 			resp, err := http.Post(ts.URL+analyze, "application/json", strings.NewReader(`{"package_id":"slow"}`))

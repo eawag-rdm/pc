@@ -48,8 +48,7 @@ func TestPackageFixtures(t *testing.T) {
 			map[string]int{"AuthorFormat": 1, "Required": 1, "Equals": 0, "TitleFormat": 0, "DateExpired": 0},
 		},
 		{
-			// Title without "Data for: "; status "incomplete" + 6 resources
-			// "same_organization"; reviewed_by empty; first author well-formed.
+			// Title without "Data for: "; status "incomplete" + 6 "same_organization" resources; reviewed_by empty.
 			"incomplete package", "package_show_incomplete.json", 8,
 			map[string]int{"TitleFormat": 1, "Equals": 7, "Required": 1, "AuthorFormat": 0, "DateExpired": 0},
 		},

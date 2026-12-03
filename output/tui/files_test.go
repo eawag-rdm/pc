@@ -247,8 +247,8 @@ func TestFilesListAtEverySize(t *testing.T) {
 	}
 }
 
-// Only the repository row has two digits and a mark here.
 func TestRepositoryCountHasRoom(t *testing.T) {
+	// Only the repository row has two digits and a mark here.
 	msgs := []model.Message{found(localFile(strings.Repeat("long-name-", 12)+".csv"), "IsValidName", "bad name")}
 	for i := range 12 {
 		msgs = append(msgs, found(model.Repository{}, "ReadMeContainsTOC", fmt.Sprintf("not in the readme: %d", i)))

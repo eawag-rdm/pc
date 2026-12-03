@@ -40,8 +40,8 @@ func TestListZipReservesItsIndex(t *testing.T) {
 	assert.Equal(t, model.ReasonPool, stop)
 }
 
-// A one-byte unpack limit stops only the tar.gz listing: the others decompress nothing.
 func TestListArchive(t *testing.T) {
+	// A one-byte unpack limit stops only the tar.gz listing: the others decompress nothing.
 	for _, name := range []string{"test.zip", "test.tar", "test.7z", "test.tar.gz"} {
 		t.Run(name, func(t *testing.T) {
 			f := model.File{Path: "../testdata/archives/" + name, Name: name}
@@ -112,8 +112,8 @@ func poisonedTar(t *testing.T, memberCount int, intactMembers int, payloadSize i
 	return raw
 }
 
-// Members past the cap are 0xff: the list must stop at the cap without reading them.
 func TestListArchiveStopsAtMemberCap(t *testing.T) {
+	// Members past the cap are 0xff: the list must stop at the cap without reading them.
 	raw := poisonedTar(t, 100, 11, 1024)
 	var gz bytes.Buffer
 	gw := gzip.NewWriter(&gz)
@@ -156,8 +156,8 @@ func poisonedZip(t *testing.T, memberCount int) []byte {
 	return raw
 }
 
-// 70000 members take a zip64 end record whose 16-bit count reads 0xffff.
 func TestListZipChecksTheCountFirst(t *testing.T) {
+	// 70000 members take a zip64 end record whose 16-bit count reads 0xffff.
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "capped.zip"), poisonedZip(t, 70000))
 	f := model.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip"}
 	list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 66000, MaxUnpackedSize: 100 << 20}, nil, nil)

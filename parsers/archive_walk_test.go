@@ -135,8 +135,8 @@ func (r *sniffTrapReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// The rest of a binary member is not unpacked, so it does not count toward maxUnpackedSize.
 func TestBinaryMemberReadOnlyForItsSample(t *testing.T) {
+	// The rest of a binary member is not unpacked, so it does not count toward maxUnpackedSize.
 	w := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), WalkRequest{Limits: testLimits(10 * 1024 * 1024)})
 	isText, content, _, err := w.sniffThenRead(&sniffTrapReader{t: t, data: make([]byte, config.TextSniff)}, "m", 1<<20)
 	assert.NoError(t, err)
@@ -144,8 +144,8 @@ func TestBinaryMemberReadOnlyForItsSample(t *testing.T) {
 	assert.Nil(t, content)
 }
 
-// Opening a 7z member decodes, and counts, what lies before it in its folder.
 func TestSevenZipUnpackLimit(t *testing.T) {
+	// Opening a 7z member decodes, and counts, what lies before it in its folder.
 	members := []namedText{{"a.txt", strings.Repeat("a", 100)}, {"big.txt", strings.Repeat("b", 2000)}, {"c.txt", strings.Repeat("c", 100)}}
 	walk := func(path, name string, limit int64) ([]string, []model.Cause, int64) {
 		w := newWalker(context.Background(), nil, archiveAt(path, name),
@@ -225,8 +225,8 @@ func TestUnpackLimitEachFormat(t *testing.T) {
 	}
 }
 
-// The holes are stored as a map, not as data, but are handed on as zeros.
 func TestSparseTarMembersCountTheirHoles(t *testing.T) {
+	// The holes are stored as a map, not as data, but are handed on as zeros.
 	lim := config.Limits{MaxFileSize: 2 << 20, MaxUnpackedSize: 1536 << 10, MaxArchiveMemberCount: 1000}
 	w := newWalker(context.Background(), nil, archiveAt("../testdata/archives/sparse_gnu.tar", "sparse_gnu.tar"), WalkRequest{Limits: lim})
 	members := w.drain(nil)
@@ -254,8 +254,8 @@ func TestTarGzExactFitHasNoNote(t *testing.T) {
 	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: exact - 1}}, w.causes)
 }
 
-// Each member breaks on a different read path; a wrong checksum shows only when the read reaches the end.
 func TestDamagedMemberReadPaths(t *testing.T) {
+	// Each member breaks on a different read path.
 	corrupt := func(zw *zip.Writer, name string, prefix []byte, declared int) {
 		var raw bytes.Buffer
 		fw, err := flate.NewWriter(&raw, flate.BestSpeed)
@@ -819,8 +819,8 @@ func TestPDFMemberTextCapTruncates(t *testing.T) {
 	assert.Equal(t, []model.Cause{{Reason: model.ReasonUnpackLimit, Level: model.CauseArchive, Limit: limits.MaxUnpackedSize}}, u.causes)
 }
 
-// In a child process, so the closed PDF pool dies with it.
 func TestPDFEngineDownIsOneArchiveNote(t *testing.T) {
+	// In a child process, so the closed PDF pool dies with it.
 	if !testkit.RunInChild(t) {
 		return
 	}
@@ -1110,8 +1110,8 @@ func TestReaderCauses(t *testing.T) {
 	}
 }
 
-// One byte less than a member's need is the pool note; a PDF keeps only its text's copies.
 func TestWalkReservesPerMember(t *testing.T) {
+	// One byte less than a member's need is the pool note; a PDF keeps only its text's copies.
 	text := strings.Repeat("plain text line\n", 40)
 	four := func(s int64) int64 { return 4 * s }
 	body := testkit.DOCXBody(`<w:p><w:r><w:t>pw</w:t></w:r></w:p>`)

@@ -31,32 +31,20 @@ type Server struct {
 
 // New creates a new server instance from the PC config loaded from configPath.
 func New(pcConfig *config.Config, configPath string) (*Server, error) {
-	// Fail fast at boot if the required CkanCollector attrs are missing or
-	// wrong-typed: otherwise a bad/absent TOML key only surfaces as
-	// an opaque internal_error 500 on the FIRST /analyze request.
 	ckan, err := sources.NewCKANClient(pcConfig.CKAN)
 	if err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
-	// Compile the rules once, here: an include/exclude pattern that does not
-	// compile, an unknown section or a wrong-typed parameter is an operator
-	// error.
 	plan, err := checks.Compile(pcConfig, checks.NewRegistry())
 	if err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
-	// The listen address comes from the [server] config (the server takes no
-	// flags); fail fast if it - or any other [server] setting - is invalid, so
-	// a bad value is caught at boot rather than at bind time or per request.
 	if err := validateServerSettings(pcConfig); err != nil {
 		return nil, fmt.Errorf("invalid PC config: %w", err)
 	}
 
-	// slog JSON handler to stdout for request/access logging. A run's
-	// diagnostics and its notes' details reach it as scan_diagnostic
-	// records (logDiagnostics).
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	handler, err := newHandler(pcConfig, logger, plan, ckan)
@@ -64,17 +52,13 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 		return nil, err
 	}
 
-	// The TOML collector token is CLI-only. Blank it so the server can never
-	// authenticate upstream with it: per-request Bearer tokens (or anonymous
-	// access) are the only auth paths (see scrubConfigToken).
+	// The TOML collector token is CLI-only: blank it so the server never authenticates upstream with it.
 	scrubConfigToken(pcConfig)
 	logger.Info("ignoring [collector.CkanCollector] token: the server authenticates CKAN calls with per-request Bearer tokens only")
 	if len(handler.allowedClients) > 0 {
 		logger.Info("client allow-list enabled", slog.Int("entries", len(handler.allowedClients)))
 	}
 
-	// Optional per-package result cache, keyed on CKAN's
-	// metadata_modified, and cleared here at startup.
 	if s := pcConfig.Server; s.ResultCacheDir != "" {
 		cache, err := newResultCache(
 			s.ResultCacheDir,
@@ -96,12 +80,8 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 
 	mux := http.NewServeMux()
 
-	// Liveness: cheap static 200, no auth, exempt from rate limiting and the
-	// concurrency semaphore.
 	mux.HandleFunc("GET /health", handler.health)
 
-	// Readiness: CKAN reachable (cached ~5s) AND storage mount readable.
-	// Also exempt from the limiter and semaphore so health-check polling is free.
 	mux.HandleFunc("GET /ready", handler.ready)
 
 	analyze := http.Handler(extractToken(handler.analyze))
@@ -112,14 +92,10 @@ func New(pcConfig *config.Config, configPath string) (*Server, error) {
 	}
 	mux.Handle("POST /api/v1/analyze", analyze)
 
-	// Full middleware chain (outer -> inner): recover -> request_id ->
-	// access-log -> CORS -> route-guard -> routes. The route guard turns the
-	// mux's plain-text 404/405 defaults into catalogue envelopes.
+	// Chain, outer to inner: recover, request_id, access-log, CORS, route-guard, routes.
 	chain := handler.requestContext(handler.accessLog(handler.cors(enforceKnownRoutes(mux))))
 	chain = handler.recoverPanics(chain)
 
-	// Derive the socket WriteTimeout from the same request-timeout source the
-	// handler uses for its analysis context deadline, plus a margin.
 	writeTimeout := paddedRequestTimeout(pcConfig)
 
 	return &Server{
@@ -156,9 +132,7 @@ func (s *Server) ListenAndServe() error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.handler.beginDraining()
 	err := s.httpServer.Shutdown(ctx)
-	// Close the admin alerter only after Shutdown returns, so in-flight requests
-	// that fault during the drain can still enqueue their alerts. Close is
-	// nil-safe (alerts disabled). The Shutdown error is what we return.
+	// Closed only after Shutdown returns, so requests that fault during the drain can still alert.
 	s.handler.alerter.Close()
 	return err
 }

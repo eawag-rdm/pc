@@ -27,8 +27,7 @@ func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (Ch
 	return bindTestRuleIn(t, NewRegistry(), name, cfg, scope)
 }
 
-// bindTestRuleIn is bindTestRule against registry, for a fixture that swaps
-// one check's Bind (the secrets check's scanner).
+// bindTestRuleIn is bindTestRule against registry, for a fixture that swaps one check's Bind.
 func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
 	t.Helper()
 	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
@@ -45,8 +44,7 @@ func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Con
 		}
 	}
 
-	// The scope is empty: name WHICH of the three reasons, so a fixture that
-	// forgot Enabled: true does not read like a missing declaration.
+	// The scope is empty: name WHICH of the three reasons, so a forgotten Enabled: true does not read as missing.
 	specs, _ := ruleSpecs(&cfg, registry) // its error, if any, already failed the compile
 	assembled, live := 0, 0
 	for _, spec := range specs {
@@ -286,14 +284,11 @@ func planRule(t *testing.T, plan *Plan, name string, scope Scope) *BoundRule {
 	return nil
 }
 
-// mockEntry wraps a plain per-file function as a one-rule plan entry - the shape
-// every dispatch function takes - so a dispatch test can exercise the dispatch
-// rather than a real check.
+// mockEntry wraps a per-file function as a one-rule plan entry, so a dispatch test exercises dispatch, not a check.
 func mockEntry(name string, run func(model.File) []model.Message) PlanEntry {
 	ct := CheckType{
 		Name: name,
-		// The dispatch asserts the scope it hands RunFile against these, so a
-		// mock has to declare the phases the dispatch tests drive it through.
+		// The dispatch asserts the scope it hands RunFile against these: a mock declares the phases it runs in.
 		Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList, ScopeArchiveMember),
 		RunFile: func(_ context.Context, file model.File, _ Scope, _ *Batch, rules []*BoundRule) []model.Message {
 			var messages []model.Message
@@ -501,9 +496,7 @@ type goScanner struct {
 // copyNumber is the sequence number the spool puts before a copy's name.
 var copyNumber = regexp.MustCompile(`^[0-9]+_`)
 
-// Scan walks dir as betterleaks does: every regular file, and every symlink
-// to one, is read - its target for a symlink - and handed to report by the
-// path it is read at.
+// Scan walks dir as betterleaks does: every regular file and symlink target is read and reported by the read path.
 func (s *goScanner) Scan(ctx context.Context, dir string) ([]secretFinding, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

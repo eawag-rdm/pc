@@ -73,8 +73,6 @@ func secretsRuleSpec(t *testing.T, cfg *config.Config) *config.RuleSpec {
 	return found
 }
 
-// TestIsFreeOfSecretsFindingWordedByCount pins the singular for one finding
-// and the plural for two, also when both are one rule's.
 func TestIsFreeOfSecretsFindingWordedByCount(t *testing.T) {
 	content := tempFile(t, []byte("x\n"))
 	defer os.Remove(content)
@@ -132,8 +130,6 @@ func TestIsFreeOfSecretsPlainFileFindings(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsSizeGate pins the two whole-file size caps and how they combine.
-// The lower of the two applies, and each oversized file gets a note naming it.
 func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	small := tempFile(t, []byte("small"))
 	big := tempFile(t, []byte(strings.Repeat("x", 2048)))
@@ -186,10 +182,8 @@ func TestIsFreeOfSecretsSizeGate(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsSizeGateReadsTheDisk: the gate measures the file on
-// disk, not the size the collector recorded - for CKAN, resource metadata that
-// may understate the FileStore file.
 func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
+	// Measured on disk: for CKAN the recorded size is resource metadata and may understate the file.
 	big := filepath.Join(t.TempDir(), "big.txt")
 	testkit.WriteFile(t, big, []byte(strings.Repeat("x", 2048)))
 	cfg := secretsTestConfig(&config.GeneralConfig{
@@ -208,10 +202,8 @@ func TestIsFreeOfSecretsSizeGateReadsTheDisk(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsRuleSizeGateArchive: the rule's cap does not apply to an
-// archive container (its type's package total does): a small member of an
-// archive over the cap is scanned.
 func TestIsFreeOfSecretsRuleSizeGateArchive(t *testing.T) {
+	// The rule's cap does not apply to an archive container; its type's package total does.
 	dir := t.TempDir()
 	zipPath := testkit.WriteZip(t, filepath.Join(dir, "data.zip"), []testkit.Member{{"inner/secret.txt", "token = abc\n"}}...)
 	plain := filepath.Join(dir, "notes.txt")
@@ -324,9 +316,6 @@ func TestIsFreeOfSecretsTopLevelContainers(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsTopLevelNonContainers pins the fall-through: a file named
-// like a container that is not one (no zip, no %PDF magic), or a PDF by content
-// that cannot be parsed, reaches the scanner as itself, with no note.
 func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	dir := t.TempDir()
 	fakeDOCX := filepath.Join(dir, "fake.docx")
@@ -351,9 +340,6 @@ func TestIsFreeOfSecretsTopLevelNonContainers(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsHandsOnlyRegularFiles pins what never reaches the scanner:
-// directories, FIFOs and paths that cannot be stat'ed. Only the last is
-// noted, as Transient: a retry may clear the error.
 func TestIsFreeOfSecretsHandsOnlyRegularFiles(t *testing.T) {
 	dir := t.TempDir()
 	// A folder named like an archive is listed as one too (IsArchive by name);
@@ -456,8 +442,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	brokenArchive := model.File{Path: broken, Name: "broken.zip", Size: 9, IsArchive: true}
 	general := &config.GeneralConfig{MaxFileSize: 1024, MaxUnpackedSize: 1 << 20}
 
-	// Cancelled up front: the missing file is not stat'ed and the broken
-	// archive not opened, so neither is noted, and nothing is scanned.
+	// Cancelled up front: the missing file is not stat'ed and the broken archive not opened, so no note.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, f := range []model.File{missing, brokenArchive} {
@@ -497,9 +482,6 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 	})
 }
 
-// TestIsFreeOfSecretsDamagedContainer pins the note: a docx pc cannot
-// parse gives the keyword check's note and is not passed raw, where the
-// scanner would read nothing of it and say nothing.
 func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	dir := t.TempDir()
 	// Two word/document.xml parts: refused as unparsable.
@@ -529,9 +511,6 @@ func TestIsFreeOfSecretsDamagedContainer(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsTempDirUnavailable pins the one note for a
-// temp dir that cannot be created: it counts the unscanned files, and the
-// scanner does not run. It is Transient, so a retry is not served the cache.
 func TestIsFreeOfSecretsTempDirUnavailable(t *testing.T) {
 	dir := t.TempDir()
 	docx := testkit.WriteZip(t, filepath.Join(dir, "notes.docx"), []testkit.Member{{"word/document.xml", docxXML("token")}}...)
@@ -573,9 +552,6 @@ func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	}
 }
 
-// TestSecretFilterGatesFilesAndMembers is the wiring test: ONE compiled
-// selector filters top-level files and archive members within a single scan,
-// so a pattern like `secret.*\.txt$` drops both.
 func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 	dir := t.TempDir()
 	dropped := filepath.Join(dir, "secret-notes.txt")
@@ -593,8 +569,7 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 	cfg := secretsTestConfig(nil)
 	secretsRuleSpec(t, &cfg).Exclude = []string{`secret.*\.txt$`, `^sub/`}
 
-	// RelPath is what the file gate matches; the collectors set it (here by
-	// hand, since the repository is built without one).
+	// RelPath is what the file gate matches; the collectors set it, here by hand.
 	files := []model.File{
 		{Path: dropped, Name: "secret-notes.txt", RelPath: "secret-notes.txt", Size: model.FileSize(dropped)},
 		{Path: kept, Name: "public.txt", RelPath: "public.txt", Size: model.FileSize(kept)},
@@ -607,8 +582,7 @@ func TestSecretFilterGatesFilesAndMembers(t *testing.T) {
 	if fake.runs != 1 {
 		t.Fatalf("want one scanner run, got %d", fake.runs)
 	}
-	// Extracted members are written as "<idx>_<base>", so "_x.txt" identifies a
-	// member and the bare path identifies a top-level file.
+	// Extracted members are written as "<idx>_<base>": "_x.txt" identifies a member, the bare path a top-level file.
 	suffix := func(s string) func(string) bool { return func(p string) bool { return strings.HasSuffix(p, s) } }
 	for _, want := range []string{"/public.txt", "_other.txt", "_SECRET.txt"} {
 		if !fake.handed(suffix(want)) {
@@ -633,8 +607,8 @@ func TestFormatSecretLinesCap(t *testing.T) {
 	}
 }
 
-// The scanner is a separate process: it inherits nothing from GOMAXPROCS.
 func TestSecretScannerSettings(t *testing.T) {
+	// The scanner is a separate process: it inherits nothing from GOMAXPROCS.
 	for _, tc := range []struct {
 		name   string
 		params map[string]interface{}
@@ -654,9 +628,6 @@ func TestSecretScannerSettings(t *testing.T) {
 	}
 }
 
-// TestSecretScanChildInheritsMaxCores pins the wiring, not the clamp: the
-// bind must take the cap from the config it is handed, so the child scanner
-// honours [general] maxCores however the rule was written.
 func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 	content := tempFile(t, []byte("nothing to find\n"))
 	defer os.Remove(content)
@@ -681,9 +652,6 @@ func TestSecretScanChildInheritsMaxCores(t *testing.T) {
 	}
 }
 
-// TestSecretParamsRefuseEnabled pins that "enabled" stays the RULE's own key:
-// a parameter set carrying it is a load error, not a second switch over the
-// scan that the rule's own one would silently disagree with.
 func TestSecretParamsRefuseEnabled(t *testing.T) {
 	cfg := secretsTestConfig(nil)
 	spec := secretsRuleSpec(t, &cfg)
@@ -702,8 +670,6 @@ func TestSecretParamsRefuseEnabled(t *testing.T) {
 	}
 }
 
-// TestSecretScannerProbedAtLoad pins that an enabled scan whose scanner is
-// missing fails at load, while a disabled one still loads.
 func TestSecretScannerProbedAtLoad(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "no-such-betterleaks")
 	tests := []struct {
@@ -814,9 +780,6 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsRealBinaryLinkedFiles pins the files scanned where they
-// are, with the real scanner, through each way the run's folder links them:
-// a symlink, and on Windows a hard link or a copy.
 func TestIsFreeOfSecretsRealBinaryLinkedFiles(t *testing.T) {
 	testkit.Tool(t, "betterleaks")
 	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
@@ -878,9 +841,6 @@ func failLink(target, link string) error {
 	return &os.LinkError{Op: "link", Old: target, New: link, Err: syscall.EXDEV}
 }
 
-// TestIsFreeOfSecretsLinkFallbacks pins the other ways the run's folder links its
-// inputs on a file system without hard links: a symlink, or on Windows a copy.
-// Each finding still maps back to its File.
 func TestIsFreeOfSecretsLinkFallbacks(t *testing.T) {
 	setLinkers(t, hardLinkOrCopy, failLink)
 	t.Setenv("TMPDIR", t.TempDir())
@@ -911,9 +871,6 @@ func TestIsFreeOfSecretsLinkFallbacks(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsRelativePaths pins a repository listed by relative paths, as a
-// relative -location gives: the scanner is handed absolute paths only, and each
-// finding maps back to its File, in place or as an archive member's copy.
 func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Chdir(t.TempDir())
@@ -949,9 +906,6 @@ func TestIsFreeOfSecretsRelativePaths(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsCopiesInOneFolder pins the hand-over of the copies: one scanner
-// run gets them as ONE folder holding exactly those copies, and a finding maps
-// back to the member or file each copy came from.
 func TestIsFreeOfSecretsCopiesInOneFolder(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
@@ -992,9 +946,6 @@ func TestIsFreeOfSecretsCopiesInOneFolder(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsSymlinks pins a file listed by a symlink: the scanner,
-// which skips a symlink, is handed the target, and a finding there maps back
-// to the link's File.
 func TestIsFreeOfSecretsSymlinks(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "target.txt")
 	testkit.WriteFile(t, outside, []byte("token = abc\n"))
@@ -1048,9 +999,6 @@ func TestSecretParamErrors(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsExtractedMemberNames pins which member copies end in .txt: PDF
-// text, also for a PDF found by its content under another name, but not a text
-// member that is only named .pdf.
 func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 	dir := t.TempDir()
 	pdf := string(testkit.PDF("token in a renamed pdf"))
@@ -1079,9 +1027,6 @@ func TestIsFreeOfSecretsExtractedMemberNames(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfSecretsWriteFailure pins a temp dir that takes no write: the files left
-// unscanned are counted in ONE repository-level, Transient note, and a
-// walk that fails ends there, its archive counting as one.
 func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 	dir := t.TempDir()
 	docxBytes := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("words")})
@@ -1115,7 +1060,6 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 		{"failure in a walk", []model.File{zipFile}, "1 file", 1},
 		// notes.docx fails; the archive is then not walked.
 		{"archive after the failure", []model.File{docxFile, zipFile}, "2 files", 0},
-		// notes.docx fails; odd.xlsx is then not extracted.
 		{"container after the failure", []model.File{docxFile, oddFile}, "2 files", 0},
 	}
 	for _, tt := range tests {
@@ -1151,7 +1095,6 @@ func TestIsFreeOfSecretsWriteFailure(t *testing.T) {
 		})
 	}
 
-	// A link that could not be made is worded apart from a copy.
 	setLinkers(t, failLink, failLink)
 	t.Setenv("TMPDIR", t.TempDir())
 	plain := model.NewFile(write("plain.txt", []byte("token = abc\n")), "", -1, "")
@@ -1178,8 +1121,6 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 	}
 }
 
-// TestSecretsExtractionUsesPool: the secrets scan's own extraction draws from
-// the run's pool and words its note as a secrets-scan skip.
 func TestSecretsExtractionUsesPool(t *testing.T) {
 	pdf := namedFile(t, "a.pdf", testkit.PDF("text"))
 	in := testInput(t, newSpool(0, nil), pdf)

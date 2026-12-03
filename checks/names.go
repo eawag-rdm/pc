@@ -66,9 +66,7 @@ func folderName(name string) string {
 // sets no maxLength.
 const defaultMaxFileNameLength = 64
 
-// bindFileNameTooLong binds the name-length rule: its limit, type-checked here
-// and closed over, so a scan compares and does nothing else. A rule carries the
-// limit as its one parameter set; a rule without one takes the default.
+// bindFileNameTooLong binds the name-length rule; a rule without a limit takes the default.
 func bindFileNameTooLong(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, error) {
 	sets, err := ruleSets(spec, "maxLength")
 	if err != nil {
@@ -122,8 +120,7 @@ func hasNoWhiteSpace(file model.File) []model.Message {
 	return []model.Message{}
 }
 
-// bindValidName binds one name rule: one unit per parameter set, over the
-// disallowed-name list type-checked here and never asserted again.
+// bindValidName binds one name rule: one unit per parameter set of disallowed names.
 func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, error) {
 	sets, err := ruleSets(spec, "disallowed_names")
 	if err != nil {
@@ -144,9 +141,7 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 			scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
 				return isValidNameCore(file, disallowed)
 			},
-			// The list itself, quoted at load: two rules forbidding the same
-			// names are one unit. Quoting is what keeps that faithful - a
-			// separator alone spells ["a,b"] and ["a", "b"] the same way.
+			// The list is quoted as the key: a bare separator would spell ["a,b"] and ["a", "b"] alike.
 			key: unitKeyOf(fmt.Sprintf("%q", disallowed)),
 		})
 	}

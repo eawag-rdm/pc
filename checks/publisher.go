@@ -46,9 +46,8 @@ func bindPublisherPDF(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule
 	}, nil
 }
 
-// runPublisherPDF is RunFile for IsNotPublisherPDF: at file scope it reads the
-// two ends of a file named .pdf once and hands them to the entry's unit, with
-// the name. A file it cannot read is checked by its name, with a note.
+// runPublisherPDF is RunFile for IsNotPublisherPDF: it reads the two ends of a .pdf file once.
+// An unreadable file is checked by its name, with a note.
 func runPublisherPDF(ctx context.Context, file model.File, scope Scope, batch *Batch, rules []*BoundRule) []model.Message {
 	if !strings.EqualFold(filepath.Ext(file.Name), ".pdf") {
 		return nil
@@ -121,8 +120,7 @@ func scanPublisherPDF(_ context.Context, file model.File, ends, _ [][]byte) []mo
 	return nil
 }
 
-// publisherDOI returns the DOI of a listed publisher that a PDF's own metadata
-// names, or "". ends are raw bytes of the PDF; nothing is decompressed.
+// publisherDOI returns the DOI of a listed publisher named in a PDF's metadata, or "".
 func publisherDOI(ends [][]byte) string {
 	var doi string
 	for _, end := range ends {
@@ -154,9 +152,7 @@ func publisherDOI(ends [][]byte) string {
 	var buf [config.InfoStringMax]byte // one decoded Info string at a time
 	for _, key := range infoKeys {
 		for _, end := range ends {
-			// The scan resumes after the bytes a string was decoded from: a key
-			// inside a string is the string's, and crafted strings full of keys
-			// cost one decode of the window, not one per key.
+			// The scan resumes after the bytes a string was decoded from: a key inside a string is the string's.
 			for i := bytes.Index(end, key); i >= 0; i = bytes.Index(end, key) {
 				var s []byte
 				s, end = pdfString(buf[:0], end[i+len(key):])

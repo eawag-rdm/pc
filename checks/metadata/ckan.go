@@ -2,9 +2,8 @@ package metadata
 
 import "github.com/eawag-rdm/pc/sources"
 
-// FromCKAN maps a CKAN package_show result to one "package" entity plus one
-// "resource" entity per resource, with the Eawag publication checks
-// registered against them.
+// FromCKAN maps a CKAN package_show result to one "package" entity plus one "resource" entity per resource,
+// with the Eawag publication checks registered against them.
 func FromCKAN(p *sources.Package) *Package {
 	m := &Package{}
 
@@ -17,8 +16,7 @@ func FromCKAN(p *sources.Package) *Package {
 	pkg.Field("reviewed_by", one(p.ReviewedBy.Text()), Required())
 	pkg.Field("usage_contact", one(p.UsageContact.Text()), Required())
 
-	// embargo: when set, the date must already have passed. The exact CKAN key
-	// is assumed to be "embargo" - confirm against a real embargoed package.
+	// embargo: when set the date must have passed; the key "embargo" is assumed, unconfirmed against a real package.
 	pkg.Field("embargo", one(p.Embargo.Text()), dateExpired())
 
 	for _, r := range p.Resources {

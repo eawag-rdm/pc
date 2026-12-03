@@ -102,8 +102,6 @@ check   = "HasOnlyASCII"
 	}
 }
 
-// TestRuleSpecsIgnoresPriority: two rules that differ only in their priority
-// are one rule, and the error says why.
 func TestRuleSpecsIgnoresPriority(t *testing.T) {
 	_, err := assembleRuleSpecs(
 		config.RuleSpec{Name: "a", Check: "HasOnlyASCII", Enabled: true},
@@ -117,8 +115,6 @@ func TestRuleSpecsIgnoresPriority(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsRefusesTwinsAtThePathDefault pins that at the member scope an omitted
-// subject and subject = "path" compile to one selector, so they are one rule.
 func TestRuleSpecsRefusesTwinsAtThePathDefault(t *testing.T) {
 	_, err := assembleRuleSpecs(
 		config.RuleSpec{Name: "members", Check: "IsFreeOfKeywords", Enabled: true, Scope: []string{"archive-member"}, Include: []string{"data/"}},
@@ -132,8 +128,6 @@ func TestRuleSpecsRefusesTwinsAtThePathDefault(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsRefusesDisabledTwins pins that disabling a rule is no exemption: the
-// load validates disabled rules, so a duplicate is caught before it is re-enabled.
 func TestRuleSpecsRefusesDisabledTwins(t *testing.T) {
 	_, err := assembleRuleSpecs(
 		config.RuleSpec{Name: "off-a", Check: "HasOnlyASCII", Include: []string{`\.csv$`}},
@@ -193,8 +187,7 @@ func TestRuleSpecsRefusesSiblingsDrivingOneScan(t *testing.T) {
 			`rules "skip-csv" and "only-csv" bind the same parameters at the same scope`,
 		},
 		{
-			// The repeated [[rule.params]] form declares several sets, and
-			// sharing ONE of them is the scan both rules drive.
+			// The repeated [[rule.params]] form declares several sets; sharing ONE of them is the scan both rules drive.
 			"one shared group among several",
 			[]config.RuleSpec{
 				{Name: "credentials", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{`\.csv$`},
@@ -205,8 +198,7 @@ func TestRuleSpecsRefusesSiblingsDrivingOneScan(t *testing.T) {
 			`rules "credentials" and "internals" bind the same parameters at the same scope`,
 		},
 		{
-			// A check serving both scope classes reads the subjects once per class:
-			// at the file scope an undeclared subject means the name, as the sibling says.
+			// A check serving both scope classes reads the subjects once per class.
 			"they meet where an undeclared subject means the name",
 			[]config.RuleSpec{
 				{Name: "by-path", Check: "IsFreeOfKeywords", Enabled: true, Include: []string{"data/"}},
@@ -272,8 +264,7 @@ func TestRuleSpecsKeepsSiblingsOnDifferentScans(t *testing.T) {
 			},
 		},
 		{
-			// Groups are compared as WRITTEN: a field spelled differently is two
-			// parameter sets, whatever the compiled scans end up sharing.
+			// Groups are compared as written: a field spelled differently is two parameter sets.
 			"the same keywords under a different info",
 			"IsFreeOfKeywords",
 			[]config.RuleSpec{
@@ -284,8 +275,7 @@ func TestRuleSpecsKeepsSiblingsOnDifferentScans(t *testing.T) {
 			},
 		},
 		{
-			// "No group at all" is no set the other can share: only a check taking
-			// no parameters would make the two one scan.
+			// No group at all is no set the other can share; only a parameterless check makes them one scan.
 			"a rule declaring no group beside one that declares one",
 			"IsFreeOfKeywords",
 			[]config.RuleSpec{
@@ -343,9 +333,6 @@ func TestRuleSpecsKeepsSiblingsOnDifferentScans(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsRefusesARepeatedParamsGroup pins the same contract inside ONE
-// rule: a [[rule.params]] group declared twice buys that rule the second
-// scan a sibling would have bought it.
 func TestRuleSpecsRefusesARepeatedParamsGroup(t *testing.T) {
 	_, err := assembleRuleSpecs(
 		config.RuleSpec{Name: "twice", Check: "IsFreeOfKeywords", Enabled: true,
@@ -376,8 +363,6 @@ func TestRuleSpecsRefusesARepeatedParamsGroup(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsRefusesAParkedDuplicate pins that a rule with enabled = false still binds
-// its parameters, so the duplicate is refused now, not when it is re-enabled.
 func TestRuleSpecsRefusesAParkedDuplicate(t *testing.T) {
 	keywords := []map[string]any{{"keywords": []string{"password"}, "info": "found"}}
 	_, err := assembleRuleSpecs(
@@ -392,9 +377,6 @@ func TestRuleSpecsRefusesAParkedDuplicate(t *testing.T) {
 	}
 }
 
-// TestRuleSpecsReportsEveryDuplicatePairAtOnce pins the aggregation the rest
-// of this file promises: a check binding two of its parameter sets twice is
-// told about both pairs, rather than one refusal per load.
 func TestRuleSpecsReportsEveryDuplicatePairAtOnce(t *testing.T) {
 	credentials := []map[string]any{{"keywords": []string{"password"}, "info": "found"}}
 	internals := []map[string]any{{"keywords": []string{"Q:"}, "info": "found"}}
@@ -502,10 +484,8 @@ exclude = [".*"]
 	}
 }
 
-// TestRuleDisabledLeavesPlan pins the new surface's off switch: enabled = false
-// validates like a live rule but is dispatched nowhere, and no default rule is
-// synthesized in its place - the operator said off.
 func TestRuleDisabledLeavesPlan(t *testing.T) {
+	// enabled = false validates like a live rule, is dispatched nowhere, and no default is synthesized in its place.
 	plan, err := loadAndCompile(t, anchors("HasReadme")+`
 [[rule]]
 name    = "no-readme-check"
@@ -522,9 +502,6 @@ enabled = false
 	}
 }
 
-// TestRuleAnchorsRequired pins the restored pre-rules contract: the keyword,
-// name and readme checks are load-bearing enough that a config silent about
-// them refuses the load instead of running defaults.
 func TestRuleAnchorsRequired(t *testing.T) {
 	mustFail(t, "",
 		`check "IsFreeOfKeywords" is not configured`,
@@ -532,9 +509,8 @@ func TestRuleAnchorsRequired(t *testing.T) {
 		`check "HasReadme" is not configured`)
 }
 
-// TestRuleDuplicateScope pins that a scope named twice is a load error: the
-// rule would enter that scope's plan twice and double its findings.
 func TestRuleDuplicateScope(t *testing.T) {
+	// A scope named twice would enter the plan twice and double the findings.
 	mustFail(t, `
 [[rule]]
 name  = "twice-scoped"
@@ -562,10 +538,8 @@ check = "ReadMeContainsTOC"
 `, "toc-one", "toc-two", "takes no parameters")
 }
 
-// TestRuleAmbiguousReadmeBlamesOnlyDeclaredRules pins the other order of the refused pair:
-// two declared readme rules elect neither, so the synthesized TOC rule keeps its defaults
-// and only the two rules written by the operator are blamed, each for its bad key.
 func TestRuleAmbiguousReadmeBlamesOnlyDeclaredRules(t *testing.T) {
+	// Two declared readme rules elect neither, so only those two rules are blamed, each for its bad key.
 	for _, tc := range []struct {
 		name   string
 		second string
@@ -607,9 +581,6 @@ check = "HasReadme"
 	}
 }
 
-// TestRuleDisabledReadmeLeavesTOCDefaults pins that a DISABLED HasReadme rule contributes
-// nothing: the synthesized ReadMeContainsTOC keeps the check's default names, so it still
-// recognizes README.md.
 func TestRuleDisabledReadmeLeavesTOCDefaults(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "README.md")
@@ -640,10 +611,8 @@ enabled = false
 	}
 }
 
-// TestRuleNameMayShadowCheckName pins the synthesized rules' namespace: a
-// [[rule]] reusing a check's name for ANOTHER check must not collide with the
-// default rule synthesized for that check.
 func TestRuleNameMayShadowCheckName(t *testing.T) {
+	// A [[rule]] reusing a check's name for another check must not collide with that check's default rule.
 	plan, err := loadAndCompile(t, anchors()+`
 [[rule]]
 name  = "HasNoWhiteSpace"
@@ -657,8 +626,6 @@ check = "HasOnlyASCII"
 	planRule(t, plan, "HasNoWhiteSpace", ScopeArchiveFileList)
 }
 
-// TestRuleRepositorySubjectDefaultsToPath pins that the repository scope selects by the
-// collection-relative PATH unless the rule declares a subject, as the legacy lists did.
 func TestRuleRepositorySubjectDefaultsToPath(t *testing.T) {
 	plan, err := loadAndCompile(t, anchors("HasReadme")+`
 [[rule]]
@@ -699,15 +666,11 @@ include = ["^data"]
 	}
 }
 
-// TestCompileSynthesizesDefaultRules is the guard against silently deleting
-// a check no rule names: the shipped configs leave ReadMeContainsTOC (and,
-// in testdata, three name checks) undeclared.
 func TestCompileSynthesizesDefaultRules(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "myreadme.md")
 	testkit.WriteFile(t, readme, []byte("only lists itself\n"))
 	cfg := planConfig([]config.RuleSpec{
-		// No rule for ReadMeContainsTOC, none for HasOnlyASCII.
 		{Name: "HasReadme", Check: "HasReadme", Enabled: true, Params: []map[string]interface{}{
 			{"readme_names": []string{"myreadme.md"}},
 		}},
@@ -725,9 +688,7 @@ func TestCompileSynthesizesDefaultRules(t *testing.T) {
 		}
 	}
 
-	// The synthesized TOC rule is bound to the CONFIGURED readme name, not to
-	// some default: it must recognise myreadme.md as the readme and report the
-	// file missing from it.
+	// The synthesized TOC rule is bound to the configured readme name, not a default.
 	repo := model.Repository{Files: []model.File{
 		{Path: readme, Name: "myreadme.md", RelPath: "myreadme.md"},
 		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "data.csv"},

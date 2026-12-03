@@ -86,9 +86,8 @@ func (p *Plan) spools() bool {
 	return false
 }
 
-// newSecretStage is the run's empty stage, with what the secrets side reads:
-// one gate per enabled secrets rule, the limits its walks run under, and
-// whether every rule wants every member of an archive.
+// newSecretStage is the run's empty stage: one gate per enabled secrets rule, the limits its walks run under,
+// and whether every rule wants every member of an archive.
 func (p *Plan) newSecretStage() *secretStage {
 	st := &secretStage{wantsAllMembers: true, files: map[string]*stagedFile{}, archives: map[string]*stagedFile{}}
 	for _, entry := range p.scopes[ScopeRepository] {

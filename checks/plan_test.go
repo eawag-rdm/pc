@@ -110,11 +110,8 @@ func TestCompileRejectsUnsupportedScope(t *testing.T) {
 	}
 }
 
-// TestScopeResolutionAgreesAcrossIdentityAndPlan pins one reading of a declared scope list:
-// the duplicate refusal and the plan resolve it alike, so an unknown scope is reported once,
-// never also as a duplicate.
 func TestScopeResolutionAgreesAcrossIdentityAndPlan(t *testing.T) {
-	// One pair of rules, spelled two ways.
+	// Refusal and plan resolve a scope list alike: an unknown scope is reported once, not also as a duplicate.
 	pair := func(scope string) config.Config {
 		return anchoredConfig([]config.RuleSpec{
 			{Name: "keywords-by-name", Check: "IsFreeOfKeywords", Scope: []string{scope}, Enabled: true, Include: []string{"data/"}},
@@ -134,8 +131,7 @@ func TestScopeResolutionAgreesAcrossIdentityAndPlan(t *testing.T) {
 		t.Errorf("two rules the misspelled scope left unresolved must not be reported as duplicates: %v", err)
 	}
 
-	// The premise of the arm above: spelled correctly, the scope decides the
-	// subject reading and the pair is two DIFFERENT rules.
+	// Spelled correctly, the scope decides the subject reading and the pair is two different rules.
 	cfg = pair("file")
 	if _, err := Compile(&cfg, NewRegistry()); err != nil {
 		t.Errorf("the same pair under a scope that resolves gates two different subjects, so both must load: %v", err)
@@ -165,8 +161,6 @@ func TestCompileAggregatesLoadErrors(t *testing.T) {
 	}
 }
 
-// TestCompileReportsTwinsWithSiblingFaults pins that a twin does not take the check's other
-// rules out of the load: a sibling's fault is reported in the same run. Only Compile shows it.
 func TestCompileReportsTwinsWithSiblingFaults(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "ascii-a", Check: "HasOnlyASCII", Scope: []string{"file"}, Enabled: true, Include: []string{`\.csv$`}},
@@ -211,8 +205,6 @@ func TestPlanRuleInfo(t *testing.T) {
 	}
 }
 
-// TestCompileRejectsBadPriority: an unknown priority fails the load on an
-// enabled and on a disabled rule, joined with the rule's other faults.
 func TestCompileRejectsBadPriority(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		cfg := anchoredConfig([]config.RuleSpec{
@@ -235,18 +227,14 @@ func TestCompileRejectsBadPriority(t *testing.T) {
 	}
 }
 
-// TestCompileRejectsMissingGeneral pins that the scan bounds are never fabricated: a zero
-// GeneralConfig would skip every file as oversized, so it is a load error.
 func TestCompileRejectsMissingGeneral(t *testing.T) {
+	// A zero GeneralConfig would skip every file as oversized, so a missing one is a load error.
 	cfg := config.Config{Rules: []config.RuleSpec{{Name: "HasOnlyASCII", Check: "HasOnlyASCII", Enabled: true}}}
 	if _, err := Compile(&cfg, NewRegistry()); err == nil {
 		t.Fatal("a config without [general] must fail the compile")
 	}
 }
 
-// TestCompileShippedConfigs runs every shipped config through LoadConfig and Compile. It lives
-// here because LoadConfig alone rejects neither an unknown check, a bad parameter type, nor
-// an unsupported scope.
 func TestCompileShippedConfigs(t *testing.T) {
 	for _, path := range []string{
 		"../pc.toml.example",
@@ -261,8 +249,7 @@ func TestCompileShippedConfigs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile config: %v", err)
 			}
-			// Every shipped config carries ONE keyword rule, so the archive path takes the
-			// single-member-rule admission: the iterator gets that rule's own selector.
+			// Every shipped config carries one keyword rule, so the archive path takes the single-member-rule admission.
 			entry := planEntry(t, plan, "IsFreeOfKeywords", ScopeArchiveMember)
 			if len(entry.Rules) != 1 || entry.Batch.perRule {
 				t.Errorf("shipped configs must keep the single-member-rule fast path: %d rules, perRule %v", len(entry.Rules), entry.Batch.perRule)
@@ -271,9 +258,6 @@ func TestCompileShippedConfigs(t *testing.T) {
 	}
 }
 
-// TestCompileValidatesDisabledRules pins that a disabled rule still binds its parameters and
-// compiles its selectors, so a config the scan could not honour fails at load. Only then is it
-// left out of the plan.
 func TestCompileValidatesDisabledRules(t *testing.T) {
 	cfg := anchoredConfig([]config.RuleSpec{
 		{Name: "IsFreeOfSecrets", Check: "IsFreeOfSecrets", Enabled: false, Include: []string{"("}},
@@ -290,12 +274,10 @@ func TestCompileValidatesDisabledRules(t *testing.T) {
 	}
 }
 
-// TestCompileRefusesMoreThan64RulesOfOneCheck pins the merge mask's edge: contributor bits
-// are a uint64, so a 65th rule of one check in one scope is a load error, while 64 still compiles.
 func TestCompileRefusesMoreThan64RulesOfOneCheck(t *testing.T) {
-	// Rules of one check that bind the same parameters where their gates meet
-	// are refused, so each rule scans for a keyword of its own - which a
-	// parameter-less check has no room for, its rules all binding its one scan.
+	// Rules of one check binding the same parameters at one gate are refused, so each needs a keyword of its own,
+	// which a parameter-less check cannot offer.
+	// Contributor bits are a uint64: a 65th rule of one check in one scope is a load error.
 	specs := func(n int) []config.RuleSpec {
 		rules := make([]config.RuleSpec, 0, n)
 		for i := 0; i < n; i++ {

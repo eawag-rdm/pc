@@ -248,8 +248,6 @@ func TestPublisherDownloadNames(t *testing.T) {
 	}
 }
 
-// TestPublisherDownloadNameAnywhere pins that a download name is reported the
-// same at the top level and inside an archive.
 func TestPublisherDownloadNameAnywhere(t *testing.T) {
 	dir := t.TempDir()
 	files := []model.File{
@@ -304,10 +302,8 @@ func TestIsNotPublisherPDFOptIn(t *testing.T) {
 	}
 }
 
-// TestPublisherPrefixes pins the table's shape: every key is a DOI prefix, and
-// the prefixes of preprint servers, open-access-only publishers and data
-// repositories stay out of it.
 func TestPublisherPrefixes(t *testing.T) {
+	// Prefixes of preprint servers, open-access-only publishers and data repositories stay out of the table.
 	prefix := regexp.MustCompile(`^10\.\d{4,9}$`)
 	for p, name := range publishers {
 		if !prefix.MatchString(p) {

@@ -55,7 +55,6 @@ func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 			PackageID: "broken-pkg", Code: codeResourceUnreadable, Time: now}
 	}
 
-	// First fault delivers immediately, with nothing suppressed yet.
 	a.Notify(unreadable("REQ-1"))
 	first := receiveAlert(t, got)
 	if first.RequestID != "REQ-1" {
@@ -83,8 +82,7 @@ func TestAlerter_ResourceUnreadableCooldown(t *testing.T) {
 		t.Errorf("second delivery Suppressed = %d, want 2", second.Suppressed)
 	}
 
-	// The counter is read AND reset at gate-pass time: the delivery after the
-	// following window must not re-report the same two.
+	// The counter is reset at delivery: the same two must not be reported again.
 	now = now.Add(config.AlertCooldown)
 	a.Notify(unreadable("REQ-5"))
 	third := receiveAlert(t, got)

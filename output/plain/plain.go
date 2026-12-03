@@ -7,8 +7,7 @@ import (
 	"github.com/eawag-rdm/pc/output/report"
 )
 
-// Render formats the report as a concise plain text summary, in the
-// report's order: files, the repository, metadata, then warnings and errors.
+// Render formats the report as plain text, in the report's order.
 func Render(location string, r *report.Report) string {
 	var output strings.Builder
 	s := r.Summary
@@ -31,13 +30,11 @@ func Render(location string, r *report.Report) string {
 
 	output.WriteString(fmt.Sprintf("\n❌ Found %s:\n\n", report.Plural(totalFindings, "finding")))
 
-	// File findings, one block per file or archive member, grouped by check.
 	for _, file := range r.Files {
 		if len(file.Findings) == 0 {
 			continue
 		}
 		output.WriteString(fmt.Sprintf("📄 %s (%s):\n", report.TermSafe(report.Label(file.Archive, file.Path)), report.Plural(len(file.Findings), "finding")))
-		// The findings are sorted by check: each run of one check is a group.
 		for i := 0; i < len(file.Findings); {
 			j := i + 1
 			for j < len(file.Findings) && file.Findings[j].Check == file.Findings[i].Check {
@@ -75,8 +72,6 @@ func Render(location string, r *report.Report) string {
 		output.WriteString("\n")
 	}
 
-	// The messages of the rules that found something (r.Rules holds only
-	// those), in rule order.
 	header := false
 	for _, rc := range r.Rules {
 		if rc.Message == "" {
@@ -101,7 +96,6 @@ func Render(location string, r *report.Report) string {
 	output.WriteString(fmt.Sprintf("Metadata findings: %d\n", s.MetadataFindings))
 	writeNoteCounts(&output, s)
 
-	// File and repository findings per check.
 	if len(r.Checks) > 0 {
 		output.WriteString("\nFindings by check:\n")
 		for _, c := range r.Checks {
@@ -109,9 +103,7 @@ func Render(location string, r *report.Report) string {
 		}
 	}
 
-	// Rule breakdown: which CONFIGURED rules reported, as opposed to which
-	// check. A finding several rules produced counts under each; a finding
-	// with no rule of its own is not counted.
+	// A finding several rules produced counts under each; one with no rule is not counted.
 	if len(r.Rules) > 0 {
 		output.WriteString("\nRules:\n")
 		for _, rc := range r.Rules {

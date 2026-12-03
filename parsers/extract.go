@@ -179,12 +179,9 @@ func totalTextLen(pages [][]byte) int {
 	return n
 }
 
-// extractPDFFile reads a top-level PDF; head: its first bytes when found by content,
-// nil to read them here. ok = false: no PDF magic (PDFium accepts "%PDF" up to offset
-// 1024), or found by content and unparsable, a binary file as in an archive.
+// extractPDFFile reads a top-level PDF; head: its first bytes when found by content (nil: read here).
+// ok = false: no PDF magic (PDFium accepts "%PDF" up to offset 1024), or unparsable when found by content.
 func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool, head []byte) (text [][]byte, held Reservation, causes []model.Cause, ok bool) {
-	// The effective PDF extraction bounds: the page knob, the text cap per
-	// page the pool reservation assumes, and the internal wall-time backstop.
 	limits := pdf.Limits{
 		MaxFileBytes: al.MaxPDFFileSize,
 		MaxPages:     al.MaxPDFPages,
@@ -216,20 +213,14 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		return nil, Reservation{}, readCause(err), true
 	}
 
-	// The document is a PDF, so this file is ours to report on - but a scan
-	// nobody is waiting for must not pay the whole-document read below.
 	if ctx.Err() != nil {
 		return nil, Reservation{}, nil, true
 	}
 
-	// Stat failure is fail-closed: without a size the oversize gate cannot
-	// run, and an unbounded read is exactly what it exists to prevent.
 	st, serr := f.Stat()
 	if serr != nil {
 		return nil, Reservation{}, readCause(serr), true
 	}
-	// Gate on size before reading the body at all: an over-limit PDF costs
-	// one stat, not a full read.
 	if st.Size() > limits.MaxFileBytes {
 		return nil, Reservation{}, []model.Cause{{Reason: model.ReasonPDFTooLarge, Limit: limits.MaxFileBytes}}, true
 	}
@@ -241,9 +232,7 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		return nil, Reservation{}, poolCauses, true
 	}
 	defer func() { holdWithText(&text, &held, r) }() // r as shrunk below
-	// Exact-size buffer, filled in one read: bytes.Buffer.ReadFrom would
-	// reallocate to 2x and memcpy the whole document (it always grows by
-	// MinRead past the end).
+	// Exact-size buffer: bytes.Buffer.ReadFrom would reallocate to 2x and copy the whole document.
 	data := make([]byte, st.Size())
 	copy(data, head)
 	if int64(len(head)) < st.Size() {
@@ -266,7 +255,6 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 		return nil, Reservation{}, []model.Cause{c}, true
 	}
 	textLen := totalTextLen(pages)
-	// The bytes and the helper are done with: only the text's copies stay.
 	r.shrink(config.PDFTextCopies * int64(textLen))
 	if c, ok := pdfTextCause(textLen, cut, limits); ok {
 		if textLen == 0 {

@@ -10,8 +10,6 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// TestRunItems_CancelStopsTakingItems pins the cancellation contract: once ctx is done
-// no item starts, running items finish, and runItems returns after its workers exit.
 func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const workers = 2

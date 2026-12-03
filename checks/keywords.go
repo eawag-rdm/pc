@@ -16,8 +16,7 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 )
 
-// streamChunks reads a file too large to hold in one piece and hands each chunk
-// to scan together with its lowercase copy.
+// streamChunks hands each chunk of a file too large to hold, with its lowercase copy, to scan.
 func streamChunks(ctx context.Context, filePath string, size int64, scan func(chunk, lowered []byte)) error {
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -29,8 +28,7 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 	buffer := make([]byte, config.StreamChunk)
 	var overlapBuf [config.StreamOverlap]byte // Dedicated tail copy so the combined buffer can be reused
 	overlap := overlapBuf[:0]
-	// Reused across chunks: rebuilding and re-lowering combined per chunk
-	// allocated ~2MB of garbage per 1MB read.
+	// Reused across chunks: rebuilding and re-lowering per chunk allocated ~2MB of garbage per 1MB read.
 	combined := make([]byte, 0, config.StreamChunk+len(overlapBuf))
 	lowerScratch := make([]byte, 0, config.StreamChunk+len(overlapBuf))
 
@@ -50,12 +48,11 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 		lowerScratch = lowerInto(lowerScratch, combined)
 		scan(combined, lowerScratch)
 
-		// Keep the last StreamOverlap bytes for the next chunk to ensure patterns spanning chunks are caught
+		// Keep the last StreamOverlap bytes so patterns spanning two chunks are caught.
 		overlapSize := len(overlapBuf)
 		if n < overlapSize {
 			overlapSize = n
 		}
-		// overlapSize <= n <= len(combined), so the tail slice is always valid.
 		overlap = overlapBuf[:overlapSize]
 		copy(overlap, combined[len(combined)-overlapSize:])
 
@@ -69,14 +66,11 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 	return nil
 }
 
-// lowerInto lowercases src into dst's backing array (reused across chunks,
-// grown by append only when the output outgrows it) and returns the result,
-// byte-identical to bytes.ToLower.
+// lowerInto lowercases src into dst's backing array, byte-identical to bytes.ToLower.
 func lowerInto(dst, src []byte) []byte {
 	dst = dst[:0]
 	for i := 0; i < len(src); {
 		if src[i] < utf8.RuneSelf {
-			// Bulk-copy the ASCII run, then lower it in place.
 			j := i + 1
 			for j < len(src) && src[j] < utf8.RuneSelf {
 				j++
@@ -92,8 +86,7 @@ func lowerInto(dst, src []byte) []byte {
 			i = j
 			continue
 		}
-		// Mirrors bytes.Map(unicode.ToLower, src): utf8.DecodeRune yields one
-		// RuneError of width 1 per invalid byte.
+		// Like bytes.Map(unicode.ToLower): each invalid UTF-8 byte becomes one RuneError of width 1.
 		r, wid := utf8.DecodeRune(src[i:])
 		dst = utf8.AppendRune(dst, unicode.ToLower(r))
 		i += wid
@@ -455,17 +448,14 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	return messages
 }
 
-// scanExtracted scans the text extracted from a top-level xlsx, docx or PDF,
-// and offers it to the secrets scan.
+// scanExtracted scans text extracted from a top-level xlsx, docx or PDF and offers it to the secrets scan.
 func scanExtracted(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule, text [][]byte, causes []model.Cause) []model.Message {
 	batch.run.offerText(ctx, batch, file, text, causes)
 	notes := model.CauseNotes(model.ContentScan, file, causes)
 	if len(text) == 0 {
 		return notes
 	}
-	// An xlsx, docx or PDF reports like a text file: its blocks or pages
-	// are one body, joined as an archive member's are, so a rule reports
-	// once per file and not once per block or page.
+	// Blocks or pages are one body, as for an archive member, so a rule reports once per file.
 	body := [][]byte{bytes.Join(text, []byte("\n"))}
 	lowered := lowerAll(body)
 	var src model.Source // the file boxed once, shared by every finding
@@ -482,8 +472,7 @@ type streamUnit struct {
 	seen  map[string]struct{}
 }
 
-// streamKeywords scans a text file too large to hold: it is read ONCE, chunk by
-// chunk, and every unit sees every chunk.
+// streamKeywords scans a text file too large to hold: one read, every unit sees every chunk.
 func streamKeywords(ctx context.Context, file model.File, size int64, batch *Batch, rules []*BoundRule) []model.Message {
 	merged := batch.merged
 	active := merged.active(rules)
@@ -503,9 +492,7 @@ func streamKeywords(ctx context.Context, file model.File, size int64, batch *Bat
 				continue // every keyword of the set is found: later chunks add nothing
 			}
 			for _, match := range s.set.matcher.find(chunk, lowered) {
-				// Keyed on the LOWERED match: "Admin" in one chunk and "ADMIN"
-				// in a later one are one keyword, kept as first found - the
-				// spelling the whole-file scan quotes.
+				// Keyed on the lowered match; the first spelling found is kept, as the whole-file scan quotes it.
 				key := strings.ToLower(match)
 				if _, dup := s.seen[key]; dup {
 					continue

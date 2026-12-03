@@ -219,9 +219,8 @@ func compilePattern(src string, ignoreCase bool) (pattern, error) {
 	}
 	p := pattern{re: probe}
 	if ignoreCase {
-		// Prefix form, not "(?i:" + src + ")": the group form appends a ")"
-		// that an unterminated \Q in src would swallow, failing the load with a
-		// parse error about an expression the operator never wrote.
+		// Prefix form, not "(?i:" + src + ")": an unterminated \Q in src would
+		// swallow the appended ")" and fail with an error about text never written.
 		folded, err := regexp.Compile("(?i)" + src)
 		if err != nil {
 			return pattern{}, err
@@ -229,8 +228,7 @@ func compilePattern(src string, ignoreCase bool) (pattern, error) {
 		p.re = folded
 	}
 
-	// The literal text comes from the unfolded pattern: a FoldCase literal
-	// stores its runes case-folded, which is not what the subject contains.
+	// From the unfolded pattern: a FoldCase literal stores its runes folded.
 	lit, complete := probe.LiteralPrefix()
 	if !complete || lit == "" || !isPlainLiteral(src, ignoreCase) {
 		return p, nil
@@ -241,8 +239,6 @@ func compilePattern(src string, ignoreCase bool) (pattern, error) {
 	case isASCII(lit):
 		p.litLo, p.mode = lowerASCII(lit), modeLiteralFold
 	default:
-		// A non-ASCII literal cannot be found in an ASCII-folded scratch, so
-		// the engine keeps this one.
 	}
 	return p, nil
 }

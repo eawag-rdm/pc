@@ -366,8 +366,8 @@ func TestScreenGolden(t *testing.T) {
 	}
 }
 
-// Only meaningful under -race: the scan goroutine reports while keys arrive.
 func TestUpdatesFromScanGoroutineWhileKeysArrive(t *testing.T) {
+	// Only meaningful under -race.
 	a := NewScanningApp()
 	screen := tcell.NewSimulationScreen("UTF-8")
 	a.app.SetScreen(screen)

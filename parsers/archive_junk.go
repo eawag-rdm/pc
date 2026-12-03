@@ -24,22 +24,19 @@ func newJunkFolders(junk func(folder string) bool) *junkFolders {
 	return &junkFolders{junk: junk}
 }
 
-// visit decides one member, named as it is listed (folderEntry). drop reports
-// that the member is not listed.
+// visit decides one member, named as it is listed; drop reports that it is not listed.
 func (j *junkFolders) visit(name string) (drop bool, folder string) {
 	if j == nil {
 		return false, ""
 	}
 	if j.last != "" && strings.HasPrefix(name, j.last) {
-		return true, "" // below the junk folder of the member before, or its entry again
+		return true, ""
 	}
 	dir := name[:strings.LastIndexAny(name, `/\`)+1]
 	if dir == "" {
 		return false, ""
 	}
-	// The folders dir shares with the clean one were tested with it: only the
-	// ones past that prefix are tested, so a deep path costs no more than its
-	// length.
+	// Folders shared with the last clean path were tested already: a deep path costs only its length.
 	common := 0
 	for common < len(dir) && common < len(j.clean) && dir[common] == j.clean[common] {
 		common++
@@ -53,7 +50,7 @@ func (j *junkFolders) visit(name string) (drop bool, folder string) {
 			continue
 		}
 		if i == 0 || dir[i-1] == '/' || dir[i-1] == '\\' {
-			continue // an empty element names no folder
+			continue
 		}
 		f := dir[:i+1]
 		if !j.junk(f) {
@@ -69,7 +66,7 @@ func (j *junkFolders) visit(name string) (drop bool, folder string) {
 		}
 		j.listed[slashed] = struct{}{}
 		if f == name {
-			return false, "" // the folder's own entry: listed, and reported
+			return false, ""
 		}
 		return true, f
 	}

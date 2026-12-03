@@ -131,8 +131,8 @@ func TestReadDOCXPartOrderAndRels(t *testing.T) {
 		[]byte("https://header.example"), []byte("https://doc.example")}, content)
 }
 
-// Each entry is malformed XML that would fail the container if it were read.
 func TestReadDOCXPartsNotRead(t *testing.T) {
+	// Each entry is malformed XML that would fail the container if it were read.
 	members := []testkit.Member{{testkit.DOCXDocument, testkit.DOCXPara("document")}}
 	for _, name := range []string{
 		"word/styles.xml", "word/glossary/document.xml", "header1.xml", "word/header1.xml.bak", "word/_rels/header1.xml",
@@ -192,8 +192,8 @@ func TestReadDOCXDamagedParts(t *testing.T) {
 	}
 }
 
-// Each input ends in malformed XML that would set incomplete if it were read.
 func TestReadDOCXTextCap(t *testing.T) {
+	// Each input ends in malformed XML that would set incomplete if it were read.
 	const open = `<w:document><w:body>`
 	para := func(text string) string { return `<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>` }
 	tests := []struct {

@@ -39,8 +39,7 @@ func listZip(ctx context.Context, filePath string, archiveDisplayName string, ma
 	if err != nil {
 		return nil, 0, err
 	}
-	// The end record first: archive/zip reads the whole central directory,
-	// O(entries) in memory, before len(reader.File) is known.
+	// End record first: archive/zip reads the whole central directory before the count is known.
 	if n, dirBytes, ok := zipDeclaredEntries(f, info.Size()); ok {
 		if dirBytes > config.ZipDirectoryMax {
 			return nil, model.ReasonZipDirectory, nil
@@ -62,8 +61,7 @@ func listZip(ctx context.Context, filePath string, archiveDisplayName string, ma
 		return nil, 0, err
 	}
 
-	// Still needed: the end record's count is only a lower bound (it may
-	// hold just the low 16 bits of the real count).
+	// The end record's count is a lower bound: it may hold only the low 16 bits.
 	if junk == nil && len(reader.File) > maxMembers {
 		return nil, model.ReasonMemberCount, nil
 	}
@@ -170,9 +168,7 @@ func listTar(filePath string, archiveDisplayName string, maxMembers int, junk *j
 	return fileList, 0, nil
 }
 
-// listTarGz reads the file list with archive display name, bounded by
-// maxMembers and, as the content walk is, by maxUnpacked
-// (config.Limits.MaxUnpackedSize).
+// listTarGz reads the file list, bounded by maxMembers and, like the content walk, by maxUnpacked.
 func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUnpacked int64, junk *junkFolders) ([]model.File, model.Reason, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -202,9 +198,7 @@ func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUn
 		if err != nil {
 			return nil, 0, err
 		}
-		// Stop before decompressing a member body that would pass the limit;
-		// headers and padding count but stop the list only past config.HeaderSlack.
-		// A header-only entry may carry a negative size: it unpacks nothing.
+		// Stop before a member body would pass the limit; headers count only past HeaderSlack.
 		if !unpacked.fits(uint64(max(header.Size, 0))) {
 			return nil, model.ReasonUnpackLimit, nil
 		}

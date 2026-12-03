@@ -12,9 +12,6 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// TestBetterleaksScanArgsAndCap pins how the adapter runs the child: the fixed
-// safety flags, the one folder after them, and the CPU cap, which arrives as
-// an environment variable rather than an argument.
 func TestBetterleaksScanArgsAndCap(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "fake-betterleaks")
@@ -41,8 +38,6 @@ func TestBetterleaksScanArgsAndCap(t *testing.T) {
 	}
 }
 
-// TestBetterleaksReportCap pins the cap on the report: a report over it
-// aborts the scan, and one that fills it exactly is read.
 func TestBetterleaksReportCap(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow: runs without -short (merge gate, CI)")
@@ -83,7 +78,6 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 	scan := func(binary string, dir string) ([]secretFinding, error) {
 		return betterleaks{binary: binary, maxProcs: 1}.Scan(context.Background(), dir)
 	}
-	// A failing binary surfaces stderr.
 	dir := t.TempDir()
 	failing := filepath.Join(dir, "failing")
 	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
@@ -111,7 +105,6 @@ func TestBetterleaksScanEdgeCases(t *testing.T) {
 	if err != nil || !slices.Equal(fs, want) {
 		t.Errorf("got %v, %v; want %v", fs, err, want)
 	}
-	// JSON `null` means no findings.
 	null := filepath.Join(dir, "null")
 	if err := os.WriteFile(null, []byte("#!/bin/sh\necho null\n"), 0o755); err != nil {
 		t.Fatal(err)

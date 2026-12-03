@@ -77,8 +77,7 @@ func benchPipelinePlan(b *testing.B, cfg config.Config) *Plan {
 	return plan
 }
 
-// benchPipelineTree writes n real files: the content checks read from disk,
-// so the fixture cannot be synthetic.
+// benchPipelineTree writes n real files: the content checks read from disk.
 func benchPipelineTree(b *testing.B, n int) []model.File {
 	b.Helper()
 	dir := b.TempDir()
@@ -115,10 +114,8 @@ func benchPipelineTree(b *testing.B, n int) []model.File {
 	return files
 }
 
-// BenchmarkRunAll runs the four phases over a 1000-file tree, without and with a progress
-// callback, for benchstat A/B runs. The tree is written outside the timed loop.
-// The secrets sub-benchmark walks the containers once; see TestSharedBenchWorkload for the counts.
 func BenchmarkRunAll(b *testing.B) {
+	// Four phases over 1000 files, without and with a progress callback; the tree is written outside the timed loop.
 	const fileCount = 1000
 	files := benchPipelineTree(b, fileCount)
 	cfg := benchPipelineConfig()
@@ -295,9 +292,8 @@ func requireNoNotes(b *testing.B, msgs []model.Message) {
 	}
 }
 
-// BenchmarkArchiveZip1000 runs the engine over one 1000-member zip, alone (names) and
-// with the keyword content walk (keywords). The name walk must reach the name checks.
 func BenchmarkArchiveZip1000(b *testing.B) {
+	// One 1000-member zip, alone (names) and with the keyword content walk; the name walk must reach the name checks.
 	files := []model.File{benchArchiveFile(b)}
 
 	b.Run("names", func(b *testing.B) {
@@ -322,9 +318,8 @@ func BenchmarkArchiveZip1000(b *testing.B) {
 	})
 }
 
-// BenchmarkArchiveZipBinary1000 runs the keyword content walk over one zip of 1000
-// binary members of 64 KiB that hardly compress: the cost of telling them binary.
 func BenchmarkArchiveZipBinary1000(b *testing.B) {
+	// 1000 binary members of 64 KiB that hardly compress: the cost of telling them binary.
 	rng := rand.New(rand.NewSource(1))
 	members := make([]testkit.Member, 1000)
 	for i := range members {
@@ -353,7 +348,6 @@ func benchCores(b *testing.B) {
 	b.Cleanup(func() { runtime.GOMAXPROCS(prev) })
 }
 
-// BenchmarkRunPDFs200Pages runs the keyword check over 8 top-level PDFs of 200 pages each.
 func BenchmarkRunPDFs200Pages(b *testing.B) {
 	benchCores(b)
 	dir := b.TempDir()
@@ -375,9 +369,8 @@ func BenchmarkRunPDFs200Pages(b *testing.B) {
 	}
 }
 
-// BenchmarkArchiveOfficeMembers runs the keyword check over 2 zips of 20 docx
-// members, each declaring about 1 MiB of text.
 func BenchmarkArchiveOfficeMembers(b *testing.B) {
+	// 2 zips of 20 docx members, each declaring about 1 MiB of text.
 	benchCores(b)
 	dir := b.TempDir()
 	text := strings.Repeat("lorem ipsum dolor sit amet ", 1<<20/27)

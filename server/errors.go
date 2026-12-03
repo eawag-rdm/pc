@@ -88,9 +88,7 @@ func writeErrorMessage(w http.ResponseWriter, r *http.Request, code, message str
 	renderError(w, r, code, message)
 }
 
-// renderError is the single envelope renderer shared by writeError and
-// writeErrorMessage: it resolves the catalogue entry (unknown codes fall back
-// to internal_error).
+// renderError renders the error envelope; unknown codes fall back to internal_error.
 func renderError(w http.ResponseWriter, r *http.Request, code string, messageOverride string) {
 	entry, ok := errorCatalogue[code]
 	if !ok {
@@ -101,16 +99,13 @@ func renderError(w http.ResponseWriter, r *http.Request, code string, messageOve
 
 	requestID := requestIDOf(r)
 	if requestID == "" {
-		// recoverPanics is the outermost middleware and holds the original
-		// request, without a request id: fall back to the response header
-		// requestContext set.
+		// recoverPanics runs outermost, without a request id: fall back to the response header.
 		requestID = w.Header().Get("X-Request-Id")
 	}
 
 	message := entry.Message
 	switch {
 	case code == codeInternalError:
-		// internal_error cites the request_id in its message and omits contact.
 		message = "Something went wrong on our side. Please quote reference " + requestID + " if you contact us."
 	case messageOverride != "":
 		message = messageOverride
@@ -132,8 +127,7 @@ func renderError(w http.ResponseWriter, r *http.Request, code string, messageOve
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(errorResponse{Error: body})
 
-	// Email the admin list for server faults only: internal_error and
-	// resource_unreadable.
+	// Admin mail for server faults only.
 	if code == codeInternalError || code == codeResourceUnreadable {
 		a := alerterFromContext(r.Context())
 		a.Notify(alertPayload{

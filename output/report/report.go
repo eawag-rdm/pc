@@ -186,13 +186,10 @@ type ruleSet struct {
 	priority model.Priority
 }
 
-// Build makes the report. files is the collected file list; pdfs the PDFs the
-// run saw; rules the rules' own data by rule name (checks.Plan.RuleInfo; nil:
-// none). Build only reads rules. now is the report's timestamp.
+// Build makes the report; rules maps a rule name to the rule's own data (nil: none).
 func Build(msgs []model.Message, files []model.File, pdfs []model.File, rules map[string]model.RuleInfo, now time.Time) *Report {
 	r := &Report{Timestamp: now, Repository: Block{Findings: []Finding{}, Warnings: []Note{}, Errors: []Note{}},
 		Metadata: []Entity{}, Checks: []Count{}, Rules: []RuleCount{}}
-	// Most runs have about one subject per file: a hint, not a bound.
 	b := &builder{files: files, index: make(map[key]int, len(files)), entries: make([]entry, 0, len(files)), info: rules}
 	var entities map[*model.Entity]int
 
@@ -207,13 +204,10 @@ func Build(msgs []model.Message, files []model.File, pdfs []model.File, rules ma
 			e := b.subject(file)
 			e.Findings = append(e.Findings, b.finding(m))
 		case m.Kind != model.Finding:
-			// The repository's own notes, and any note without a file.
 			addNote(&r.Repository.Warnings, &r.Repository.Errors, m)
 		default:
 			ent, ok := m.Source.(*model.Entity)
 			if !ok {
-				// model.Repository, or a source no check produces today: it is
-				// the repository's.
 				r.Repository.Findings = append(r.Repository.Findings, b.finding(m))
 				continue
 			}
@@ -257,7 +251,7 @@ func Build(msgs []model.Message, files []model.File, pdfs []model.File, rules ma
 		}
 	}
 
-	// A file counts once with its members, by the absolute path they share. A
+	// A file counts once with its members, by their shared absolute path; a
 	// directory counts for warnings and errors only.
 	withFindings, withWarnings, withErrors := make(map[string]bool, len(files)), make(map[string]bool), make(map[string]bool)
 	r.Files = make([]Subject, 0, len(order))
@@ -435,9 +429,7 @@ func (b *builder) archive(m model.File) *archive {
 	}
 	a := b.archives[m.Path]
 	if a == nil {
-		// The archive is not among the collected files: only a caller that
-		// passes an incomplete file list gets here. Its display name is the
-		// best relative name left, and it is never a path.
+		// Not among the collected files (an incomplete list): use the best name left.
 		a = &archive{rel: relative(m.ArchiveName)}
 		b.archives[m.Path] = a
 	}

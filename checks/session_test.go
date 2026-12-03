@@ -57,9 +57,8 @@ type lifetimeRun struct {
 	files []model.File
 }
 
-// newLifetimeRun compiles secretsRules (none: the secrets check off) with the
-// fake scanner, whose runs call onScan, over a plain file and a zip whose
-// member the secrets scan copies to its temp directory.
+// newLifetimeRun compiles secretsRules (none: the secrets check off) with the fake scanner (runs call onScan),
+// over a plain file and a zip whose member is copied to the temp directory.
 func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Context, dir string)) lifetimeRun {
 	t.Helper()
 	tmp := t.TempDir()
@@ -73,8 +72,7 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 
 	var rules []config.RuleSpec
 	for i := range secretsRules {
-		// Each its own maxFileSize, all above the files: Compile refuses
-		// two rules that bind the same parameters.
+		// Each its own maxFileSize, all above the files: Compile refuses two rules that bind the same parameters.
 		rules = append(rules, config.RuleSpec{
 			Name: "secrets-" + string(rune('a'+i)), Check: "IsFreeOfSecrets", Enabled: true,
 			Params: []map[string]interface{}{{"maxFileSize": int64(1<<20 + i)}},
@@ -156,9 +154,6 @@ func secretFindings(messages []model.Message) int {
 	return n
 }
 
-// TestSessionLifetimeNormalRun pins the normal end: the scanner sees the
-// member's copy in the run's one directory, and the directory is gone when
-// runAll returns.
 func TestSessionLifetimeNormalRun(t *testing.T) {
 	var copies []int
 	var r lifetimeRun
@@ -175,8 +170,6 @@ func TestSessionLifetimeNormalRun(t *testing.T) {
 	assertNoSpool(t, r.tmp)
 }
 
-// TestSessionLifetimeCancelled pins a run cancelled mid-phase, with copies on
-// disk: the directory goes with the run.
 func TestSessionLifetimeCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -193,8 +186,6 @@ func TestSessionLifetimeCancelled(t *testing.T) {
 	assertNoSpool(t, r.tmp)
 }
 
-// TestSessionSecretsOffCreatesNothing pins that with no secrets rule a run
-// creates no directory at any point.
 func TestSessionSecretsOffCreatesNothing(t *testing.T) {
 	r := newLifetimeRun(t, 0, nil)
 	sess := r.plan.Begin(nil)
@@ -340,8 +331,6 @@ func runShared(t *testing.T, o sharedOpts, files []model.File) sharedResult {
 	return res
 }
 
-// TestSharedPackageTotals: a zip over maxSizeZip is walked by neither content
-// check, with the keyword check or without, and one note says so.
 func TestSharedPackageTotals(t *testing.T) {
 	files := sharedFiles(t)
 	for _, o := range []sharedOpts{{secrets: true, maxSizeZip: 1}, {keywords: true, secrets: true, maxSizeZip: 1}} {
@@ -357,9 +346,6 @@ func TestSharedPackageTotals(t *testing.T) {
 	}
 }
 
-// TestSharedSecretsFollowInputOrder pins the order of the secrets scan's findings:
-// repository order, and an archive's members in walk order, however the keyword
-// check's workers wrote the copies.
 func TestSharedSecretsFollowInputOrder(t *testing.T) {
 	files := sharedFiles(t)
 	want := []string{">notes.docx", ">scan.pdf", ">plain.txt", "data.zip>inner.txt", "data.zip>memo.docx", "data.zip>last.txt", "tree.tar.gz>a/inner.txt", "tree.tar.gz>a/memo.docx"}
@@ -376,9 +362,6 @@ func TestSharedSecretsFollowInputOrder(t *testing.T) {
 	}
 }
 
-// TestSharedInvariantMatrix runs every combination of the keyword check and the secrets
-// scan, off, on or narrowed. Each check reports the same whatever the other does, and
-// each container is extracted once per check that needs it, once in all when shared.
 func TestSharedInvariantMatrix(t *testing.T) {
 	files := sharedFiles(t)
 	keywordVariants := []sharedOpts{
@@ -395,9 +378,7 @@ func TestSharedInvariantMatrix(t *testing.T) {
 		{secrets: true, secretsExclude: []string{"^blank", "^tree"}},
 		{secrets: true, secretsExclude: []string{"^blank", "^tree"}, maxFileSize: 600},
 	}
-	// The containers extracted and the archives walked, per [keyword][secrets]
-	// variant: the keyword check's own, and the secrets scan's for what it
-	// reads and was not handed.
+	// Containers extracted and archives walked per [keyword][secrets] variant.
 	wantCounts := [4][5][2]int64{
 		{{0, 0}, {4, 2}, {3, 2}, {3, 1}, {2, 1}},
 		{{0, 0}, {4, 2}, {4, 2}, {4, 3}, {4, 3}},
@@ -440,9 +421,6 @@ func TestSharedInvariantMatrix(t *testing.T) {
 	}
 }
 
-// TestSecretsRulesSeeOnlyTheirOwnFiles pins two secrets rules with selectors of their own:
-// each scanner run's folder holds only what its rule selected, so no finding reaches
-// a rule that did not select its file.
 func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
@@ -460,8 +438,7 @@ func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 	}
 	keywordParams := []map[string]interface{}{{"keywords": []string{"token"}, "info": "found"}}
 	cfg := config.Config{General: sharedGeneral(), Rules: []config.RuleSpec{
-		// The keyword check stages the docx text for both rules in the run's
-		// one temp directory.
+		// The keyword check stages the docx text for both rules in the run's one temp directory.
 		{Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true, Params: keywordParams},
 		{Name: "secrets-a", Check: "IsFreeOfSecrets", Enabled: true, Subject: "name", Include: []string{"^a"}, Params: []map[string]interface{}{{"maxFileSize": int64(1 << 20)}}},
 		{Name: "secrets-b", Check: "IsFreeOfSecrets", Enabled: true, Subject: "name", Include: []string{"^b"}, Params: []map[string]interface{}{{"maxFileSize": int64(1<<20 + 1)}}},
@@ -469,8 +446,7 @@ func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
 	for _, name := range AnchoredChecks() {
 		cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: name, Check: name})
 	}
-	// The files each run's folder holds, by name: a symlink's target's, a
-	// copy's without its number.
+	// The files each run's folder holds, by name: a symlink's target's, a copy's without its number.
 	var mu sync.Mutex
 	var runs [][]string
 	plan, err := Compile(&cfg, hookRegistry(func(_ context.Context, folder string) {
@@ -564,8 +540,8 @@ func TestAddPDF(t *testing.T) {
 	}
 }
 
-// TestAddPDF_Concurrent: archive workers add members at once; the list loses none.
 func TestAddPDF_Concurrent(t *testing.T) {
+	// Archive workers add members at once; the list loses none.
 	var sess Session
 	var wg sync.WaitGroup
 	for i := range 100 {

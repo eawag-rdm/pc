@@ -87,7 +87,6 @@ func bindSecretsWith(spec config.RuleSpec, general *config.GeneralConfig, newSca
 		Rules:   []string{spec.Name},
 		secrets: &bound,
 		applyRepo: func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message {
-			// &bound is the rule's secrets: the run finds the rule's batches by it.
 			return isFreeOfSecrets(ctx, repository, &bound, batch, sel)
 		},
 	}, nil
@@ -279,9 +278,7 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 	return append(messages, in.unscannedMessages()...)
 }
 
-// stageFile hands the top-level file in.files[i] to the scanner, a pdf/xlsx/docx
-// (a PDF also by content) as extracted text and any other regular file where it
-// is, and returns its notes.
+// stageFile hands in.files[i] to the scanner: pdf/xlsx/docx as extracted text, any other regular file as it is.
 func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
@@ -365,9 +362,8 @@ func dropUnscanned(causes []model.Cause, failed string) []model.Cause {
 // out (see archiveStage.end).
 func isBinaryCause(c model.Cause) bool { return c.Reason == model.ReasonBinary }
 
-// condenseSecretFindings folds the scanner's per-secret findings into one
-// message per file: every rule listed once with its match lines (capped at
-// config.SecretLinesShown), so a file with many hits stays one readable issue.
+// condenseSecretFindings folds the per-secret findings into one message per file, each rule once with
+// its match lines (capped at config.SecretLinesShown).
 func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Message {
 	type fileHits struct {
 		pos    int // in in.inputs; len(in.inputs) for a path it never held
@@ -383,11 +379,9 @@ func condenseSecretFindings(findings []secretFinding, in *scanInput) []model.Mes
 			if pos, ok := in.links[fd.Path]; ok {
 				hits.pos, hits.source = pos, in.source(pos)
 			} else if pos, ok := in.index[fd.Path]; ok {
-				// A copy an earlier batch scanned, named by its own path.
 				hits.pos, hits.source = pos, in.source(pos)
 			} else {
-				// Never name the path: it may be a temp copy, which means
-				// nothing to the reader and is gone once the run ends.
+				// Never name the path: it may be a temp copy, meaningless to the reader and gone after the run.
 				in.logger.Warn("IsFreeOfSecrets: finding for unexpected path '%s'", fd.Path)
 				hits.pos, hits.source = len(in.inputs), model.Repository{}
 			}

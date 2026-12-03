@@ -18,19 +18,14 @@ import (
 )
 
 func main() {
-	// Before anything else, including flag parsing: the PDF pool extracts in
-	// worker processes that are this binary re-executed with an argv sentinel,
-	// and such a process runs the worker loop instead of a server.
+	// First, before flag parsing: a PDF worker is this binary re-executed.
 	pdf.RunWorker()
 
-	// The server is configured entirely from the TOML file - no tunable flags.
 	configPath := flag.String("config", "", "Path to PC config file (pc.toml); if omitted, standard locations are searched")
 	help := flag.Bool("help", false, "Show usage information")
 	showVersion := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
 
-	// Parsing stops at the first positional argument, so it and every flag
-	// after it would be dropped silently; refuse it like an unknown flag.
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unexpected argument %q: pc-server takes no positional arguments\n", flag.Arg(0))
 		printUsage()
@@ -46,7 +41,6 @@ func main() {
 		return
 	}
 
-	// Find config file if not specified
 	if *configPath == "" {
 		*configPath = config.FindConfigFile()
 		if *configPath == "" {
@@ -54,8 +48,6 @@ func main() {
 		}
 	}
 
-	// Pin the CPU budget HERE, at the composition root, before anything sizes
-	// itself from it: every pool reads the budget per pass.
 	pcConfig, err := config.LoadConfig(*configPath)
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
@@ -70,23 +62,17 @@ func main() {
 	memLimit := config.ApplyMemoryLimit(pcConfig.General.Limits().MaxMemory)
 	log.Printf("Go memory limit: %d bytes ([general] maxMemory + 256 MiB unless GOMEMLIMIT is set)", memLimit)
 
-	// Create the server from the config read above, so the cap and the rules
-	// come from one read. The listen address comes from the TOML ([server]
-	// listenAddress), not a flag; the path is for the startup log.
 	srv, err := server.New(pcConfig, *configPath)
 	if err != nil {
 		log.Fatalf("Failed to create server: %v", err)
 	}
 
-	// Graceful shutdown: a signal starts a drain.
 	shutdownComplete := make(chan struct{})
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
 	go func() {
 		<-quit
-		// A drain can outlast the operator's patience, so a second signal must
-		// end the process.
 		go func() {
 			<-quit
 			log.Println("second signal received, forcing exit")
@@ -99,11 +85,9 @@ func main() {
 
 		if err := srv.Shutdown(ctx); err != nil {
 			log.Printf("Could not gracefully shutdown the server: %v", err)
-			// The process exits with an analysis still running, whose own
-			// cleanup would never run: remove its temp copies now.
+			// An analysis still running would never clean up: remove its temp copies.
 			checks.RemoveTempDirs()
 		} else {
-			// Only on a drain that finished: then no worker is mid-job.
 			pdf.Close()
 		}
 		close(shutdownComplete)
@@ -114,15 +98,12 @@ func main() {
 		log.Fatalf("Server failed to start: %v", err)
 	}
 
-	// Graceful path: ListenAndServe returned ErrServerClosed because Shutdown was
-	// called. Wait for the drain to finish before exiting.
 	<-shutdownComplete
 	log.Println("Server stopped")
 }
 
-// forceExit ends the process at once, on a second signal: it removes the temp
-// copies of a secrets scan still running - os.Exit runs no deferred cleanup -
-// and calls exit(1). exit is os.Exit outside the tests.
+// forceExit ends the process on a second signal; os.Exit runs no deferred cleanup,
+// so the temp copies of a running secrets scan are removed first.
 func forceExit(exit func(int)) {
 	checks.RemoveTempDirs()
 	exit(1)

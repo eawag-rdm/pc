@@ -14,8 +14,7 @@ import (
 	"github.com/eawag-rdm/pc/output/report"
 )
 
-// Write writes r as a static HTML file: the page embeds r's JSON
-// document (the one -json prints) and its JavaScript renders it.
+// Write writes r as a static HTML file that embeds r's JSON document.
 func Write(r *report.Report, outputPath string) error {
 	data, err := jsonformatter.Render(r)
 	if err != nil {
@@ -68,9 +67,7 @@ func priorities() (template.JS, error) {
 	return template.JS(out), err
 }
 
-// htmlTemplate is the page: a file list beside a panel with what pc found in
-// the selected file, and the other views below. Nothing loads from the network.
-// Not named *.html: .gitignore and .dockerignore exclude those.
+// htmlTemplate is the page. Not named *.html: .gitignore and .dockerignore exclude those.
 //
 //go:embed report.gohtml
 var htmlTemplate string

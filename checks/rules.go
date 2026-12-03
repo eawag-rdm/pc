@@ -84,8 +84,7 @@ func duplicateRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
 	for i, rule := range rules {
 		scopes, err := ruleScopes(rule, ct)
 		if err != nil {
-			// An unresolved scope list gives no identity to compare; Compile
-			// reports the ruleScopes error.
+			// An unresolved scope list gives no identity to compare; Compile reports the ruleScopes error.
 			continue
 		}
 		identities[i], resolved[i] = ruleIdentityOf(rule, scopes), true
@@ -95,9 +94,7 @@ func duplicateRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
 		if !resolved[j] {
 			continue
 		}
-		// An unresolved i needs no guard of its own: its identity is the zero
-		// value, which no resolved identity equals - Check is the check's name
-		// and Scope a non-nil slice.
+		// An unresolved identity is the zero value, which no resolved one equals.
 		for i := 0; i < j; i++ {
 			if reflect.DeepEqual(identities[i], identities[j]) {
 				note := ""
@@ -129,8 +126,7 @@ type ruleIdentity struct {
 	PathSubject string
 }
 
-// ruleIdentityOf reads one declared spec into its identity key: empty equals
-// omitted, scopes are resolved and sorted, the subject is read per scope class.
+// ruleIdentityOf reads a spec into its identity key: empty equals omitted, scopes resolved and sorted.
 func ruleIdentityOf(spec config.RuleSpec, scopes []Scope) ruleIdentity {
 	id := ruleIdentity{
 		Check:      spec.Check,
@@ -152,8 +148,7 @@ func ruleIdentityOf(spec config.RuleSpec, scopes []Scope) ruleIdentity {
 	}
 	sort.Strings(names)
 	id.Scope = names
-	// The scopes are walked over the same switch compileRuleSelectors compiles
-	// by, so the key records the reading each of them is actually gated on.
+	// Scopes are walked over the switch compileRuleSelectors uses, so the key records each gate's real reading.
 	declared, resolved := declaredSubject(spec), resolvedSubject(spec, scopes)
 	for _, scope := range scopes {
 		switch scope {
@@ -199,13 +194,12 @@ func declaredSubject(spec config.RuleSpec) string {
 	return subject.String()
 }
 
-// duplicateParamsSiblingErrors refuses one check's rules that bind the same
-// parameters where they gate the same strings (same scope, same subject).
+// duplicateParamsSiblingErrors refuses rules of one check that bind the same parameters
+// where they gate the same strings (same scope, same subject).
 func duplicateParamsSiblingErrors(rules []config.RuleSpec, ct CheckType) []error {
 	gates := make([]ruleGate, len(rules))
 	for i, rule := range rules {
-		// An unresolved rule meets nothing; Compile reports the ruleScopes
-		// error.
+		// An unresolved rule meets nothing; Compile reports the ruleScopes error.
 		scopes, err := ruleScopes(rule, ct)
 		if err != nil {
 			continue
@@ -218,8 +212,6 @@ func duplicateParamsSiblingErrors(rules []config.RuleSpec, ct CheckType) []error
 			if !gates[i].meets(gates[j]) || !bindsSameParams(rule, rules[j]) {
 				continue
 			}
-			// bindsSameParams pairs a rule declaring no group only with another
-			// one, so one side decides which of the two the message is about.
 			if len(rule.Params) == 0 {
 				errs = append(errs, fmt.Errorf("check %q: rules %q and %q both drive its only scan (no parameters declared); one rule per scope", ct.Name, rule.Name, rules[j].Name))
 				continue
@@ -354,9 +346,8 @@ type ruleSelectors struct {
 	BaseNames bool
 }
 
-// compileRuleSelectors compiles one rule's file filters for the scopes it
-// serves; the result is parallel to scopes. An archive-member rule gates
-// members, never the container; its undeclared subject is "path".
+// compileRuleSelectors compiles one rule's file filters per scope, parallel to scopes.
+// An archive-member rule gates members, never the container; its undeclared subject is "path".
 func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors, error) {
 	sel, err := config.CompileSelector(ruleSelectorSpec(spec, spec.Subject))
 	if err != nil {
@@ -364,8 +355,7 @@ func compileRuleSelectors(spec config.RuleSpec, scopes []Scope) ([]ruleSelectors
 	}
 	pathSel := sel
 	if subject := resolvedSubject(spec, scopes); subject != sel.Subject().String() {
-		// The scope set resolves an undeclared subject to one sel was not
-		// compiled for, so the scopes that address the path get their own.
+		// An undeclared subject resolves to a sel not compiled for it, so path scopes get their own.
 		pathSel, err = config.CompileSelector(ruleSelectorSpec(spec, subject))
 		if err != nil {
 			return nil, err // unreachable: same patterns as above, valid subject

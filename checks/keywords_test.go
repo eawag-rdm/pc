@@ -72,10 +72,8 @@ func TestIsFreeOfKeywords(t *testing.T) {
 	}
 }
 
-// TestIsArchiveFreeOfKeywordsMemberFilterWiring guards the call site: the keyword rules'
-// exclude patterns must reach the iterator in the right role. one_of_each holds
-// "password" in both members, so an exclude naming .blst silences exactly one.
 func TestIsArchiveFreeOfKeywordsMemberFilterWiring(t *testing.T) {
+	// one_of_each holds "password" in both members, so an exclude naming .blst silences exactly one.
 	const (
 		blacklisted = "black/to_be_blacklisted.blst"
 		whitelisted = "white/to_be_whitelisted.wlst"
@@ -265,7 +263,6 @@ func TestTopLevelOOXMLOutcomes(t *testing.T) {
 		// A valid zip, not a valid xlsx: the parse fails after the container opened.
 		{"odd.xlsx", testkit.Zip(t, testkit.Member{"not-an-xlsx.txt", "hello"}),
 			false, "Content scan failed: the document could not be read as docx/xlsx.", false, false},
-		// An empty header is skipped: the body's finding stays.
 		{"notes.docx", testkit.Zip(t, testkit.Member{"word/document.xml", doc}, testkit.Member{"word/header1.xml", ""}),
 			false, "Content scan incomplete: some parts of the document could not be read; the rest was scanned.", false, true},
 		{"locked.xlsx", xlsx,
@@ -420,32 +417,26 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 		expect   []string // non-skipped message contents, as a multiset
 	}{
 		{
-			// Chunk 1 ends with "pass", the 2KB overlap replays it in front of
-			// chunk 2 where the full keyword matches - exactly once.
+			// Chunk 1 ends with "pass"; the 2KB overlap replays it in chunk 2, matching exactly once.
 			name:     "keyword straddling the first chunk boundary is found once",
 			keywords: []string{"password"},
 			plants:   map[int]string{config.StreamChunk - 4: "password"},
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
-			// The same keyword in two chunks is named once.
 			name:     "same keyword in two chunks deduplicates to one message",
 			keywords: []string{"password"},
 			plants:   map[int]string{1000: "password", config.StreamChunk + 200*1024: "password"},
 			expect:   []string{"Keywords found: 'password'"},
 		},
 		{
-			// Keywords found in different chunks are one finding, joined
-			// and sorted, exactly as the whole-file path reports them.
 			name:     "two different keywords in two chunks are one finding",
 			keywords: []string{"secretkey", "password"},
 			plants:   map[int]string{1000: "secretkey", config.StreamChunk + 200*1024: "password"},
 			expect:   []string{"Keywords found: 'password', 'secretkey'"},
 		},
 		{
-			// Casings of one keyword are one keyword, named with the casing of the
-			// chunk it was first found in. The second keyword keeps the set searched
-			// in the later chunk, where the first one repeats.
+			// Casings of one keyword are one keyword, named as first found.
 			name:     "differently cased repeats collapse to the first chunk's casing",
 			keywords: []string{"admin", "root"},
 			plants:   map[int]string{1000: "Admin", config.StreamChunk + 200*1024: "ADMIN root"},
@@ -493,8 +484,6 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 				}
 			}
 
-			// A file reports the same whatever its size: the whole-file scan
-			// of the same bytes gives the same findings.
 			content, err := os.ReadFile(file.Path)
 			if err != nil {
 				t.Fatal(err)
@@ -510,14 +499,11 @@ func TestIsFreeOfKeywords_StreamedLargeFile(t *testing.T) {
 	}
 }
 
-// TestStreamedDedupIsPerUnit pins that the streamed scan collects matches
-// per unit.
 func TestStreamedDedupIsPerUnit(t *testing.T) {
-	// The keyword sits in both chunks, so the counts below also prove the dedup
-	// still spans the file: one finding per unit, not one per unit per chunk.
+	// The keyword sits in both chunks: one finding per unit, not per chunk.
 	file := streamTestFile(t, config.StreamChunk+512*1024, map[int]string{1000: "password", config.StreamChunk + 200*1024: "password"})
-	// Two keyword lists with one info differ, so the rules bind two units, while only
-	// "password" is in the file: the findings stay identical, which the unit key must separate.
+	// Two rules with different keyword lists bind two units; only "password" is in the file,
+	// so their findings are identical and only the unit key keeps them apart.
 	cfg := config.Config{
 		General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
 		Rules: []config.RuleSpec{
@@ -548,12 +534,8 @@ func TestStreamedDedupIsPerUnit(t *testing.T) {
 	}
 }
 
-// TestStreamedSharedUnitNamesEveryMatchingRule covers the merge on the streamed path:
-// two rules with the same keywords bind ONE unit, so a file both gates admit is
-// scanned once and reports one finding naming both rules.
 func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
-	// Same parameters, different selectors: that is what makes these two rules
-	// one unit.
+	// Same parameters, different selectors: that is what makes the two rules one unit.
 	params := []map[string]interface{}{{"keywords": []string{"password"}, "info": "Keywords found:"}}
 	cfg := config.Config{
 		General: &config.GeneralConfig{MaxFileSize: 1024 * 1024 * 1024},
@@ -567,8 +549,7 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 		t.Fatalf("two rules that bound the same parameters must be one unit, got %d", got)
 	}
 
-	// The keyword sits in both chunks, so one finding per file also proves the
-	// dedup still spans the file.
+	// The keyword sits in both chunks, so one finding also proves dedup spans the file.
 	plants := map[int]string{1000: "password", config.StreamChunk + 200*1024: "password"}
 	cases := []struct {
 		file model.File
@@ -579,8 +560,6 @@ func TestStreamedSharedUnitNamesEveryMatchingRule(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.file.Name, func(t *testing.T) {
-			// The selection the dispatch runs per (file, rule) before it
-			// invokes the check.
 			var subjects gateSubjects
 			subjects.set(tc.file)
 			var matched []*BoundRule
@@ -686,9 +665,8 @@ func TestMemberFindingNamesItsRules(t *testing.T) {
 	}
 }
 
-// An ignoreCase member rule turns off the pre-filter on the walk, so the
-// per-rule filters alone must keep out a member no rule addresses.
 func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
+	// An ignoreCase member rule turns off the walk's pre-filter: only per-rule filters keep out an unaddressed member.
 	cfg := memberKeywordConfig(
 		testkit.MemberRule("data-members", []string{"data/"}, false),
 		testkit.MemberRule("raw-members", []string{"raw/"}, true),
@@ -714,8 +692,7 @@ func TestArchiveMemberGateSkipsUnadmittedMember(t *testing.T) {
 		}
 		scanned[src.Name]++
 	}
-	// The admitted members carry the same keyword, so their findings are what
-	// says the member below was gated out rather than merely unscanned.
+	// The admitted members carry the same keyword, so their findings show the member below was gated out.
 	for _, member := range []string{"data/one.csv", "raw/two.csv"} {
 		if scanned[member] != 1 {
 			t.Errorf("member %q produced %d findings, want the one its gate's scan yields", member, scanned[member])
@@ -758,9 +735,8 @@ func TestIsFreeOfKeywords_BinaryFileEmitsSkipMessage(t *testing.T) {
 	}
 }
 
-// TestIsFreeOfKeywords_RoutesOnNameNotPath pins content routing on the file
-// name: a CKAN FileStore path has no extension, only the resource name does.
 func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
+	// A CKAN FileStore path has no extension; only the resource name does.
 	read := func(path string) []byte {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -813,9 +789,7 @@ func TestIsFreeOfKeywords_RoutesOnNameNotPath(t *testing.T) {
 func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 	textPath := filepath.Join(t.TempDir(), "notes.txt")
 	testkit.WriteFile(t, textPath, []byte("the password lives here, hunter2 too, and secretkey as well\n"))
-	// Several scans over ONE acquisition: two parameter sets of one rule and a
-	// second rule beside it. Every finding must carry the box the first one
-	// made, so a stamp that only reaches the first scan's findings fails here.
+	// Several scans over ONE acquisition: every finding must carry the box the first one made.
 	shared := keywordConfig([]string{"password"})
 	shared.Rules[0].Name = "credentials"
 	shared.Rules[0].Params = append(shared.Rules[0].Params, map[string]interface{}{
@@ -865,8 +839,7 @@ func TestKeywordFindingsCarryTheScannedFile(t *testing.T) {
 			findings: 1,
 		},
 		{
-			// The member file the walk builds, not the archive: its Path is
-			// still the archive's, which is what the assertion below reads.
+			// The member file the walk builds; its Path is still the archive's, which the assertion reads.
 			name:     "archive member",
 			file:     model.File{Path: "../testdata/archives/one_of_each.zip", Name: "one_of_each.zip", DisplayName: "one_of_each.zip", IsArchive: true},
 			scope:    ScopeArchiveMember,
@@ -921,10 +894,8 @@ func TestLowerIntoMatchesBytesToLower(t *testing.T) {
 	}
 }
 
-// TestStreamReadsNoFurtherThanTheGatedSize: the streamed read stops at the size
-// the content-scan gate passed, so a file that grew after the gate - here, by a
-// keyword past that size - is scanned as it was.
 func TestStreamReadsNoFurtherThanTheGatedSize(t *testing.T) {
+	// The read stops at the size the gate passed, so a keyword added past it after the gate is not seen.
 	_, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 	file := streamTestFile(t, 2*config.StreamChunk, map[int]string{2*config.StreamChunk - 100: "password"})
 	if msgs := streamKeywords(context.Background(), file, config.StreamChunk+1, batch, rules); len(msgs) != 0 {
@@ -983,9 +954,6 @@ func (c *errAfter) Err() error {
 	return nil
 }
 
-// TestKeywordScanStopsOnCancellation pins the ctx exits of the keyword scan
-// - the archive-member walk and the body-entry loop - through the exported
-// RunFile contract.
 func TestKeywordScanStopsOnCancellation(t *testing.T) {
 	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
@@ -997,8 +965,7 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 		}
 	}
 
-	// Five small members, each holding the keyword "password", so a cut between
-	// members is observable as a shorter finding list.
+	// Five small members each hold "password", so a cut between members shows as a shorter finding list.
 	var members []testkit.Member
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
 		members = append(members, testkit.Member{name, "the password of " + name + "\n"})
@@ -1027,8 +994,7 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 		expected[finding]++
 	}
 
-	// One cancellation point per member plus one per (keyword set, body entry);
-	// this bound clears the fixture's members with room for more keyword sets.
+	// One cancellation point per member plus one per (keyword set, body entry); the bound leaves room for more sets.
 	sawStrictSubset := false
 	for limit := 1; limit <= 4*len(full)+16; limit++ {
 		got := findings(&errAfter{Context: context.Background(), limit: limit})
@@ -1053,9 +1019,7 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 		t.Fatal("no cut yielded a strict non-empty subset: the ctx.Err() exits in the archive walk and the keyword scan are unobservable, so deleting them would keep this suite green")
 	}
 
-	// The strict subset above proves the SCAN stops finding; it does not prove
-	// the WALK stops, because a scan that returns nothing per member looks the
-	// same from the findings.
+	// The subset above shows the scan stops finding, not that the walk stops: an empty scan looks the same.
 	units := 0
 	for _, rule := range rules {
 		units += len(rule.units)
@@ -1068,8 +1032,6 @@ func TestKeywordScanStopsOnCancellation(t *testing.T) {
 	}
 }
 
-// TestArchiveBudgetIndependentOfRuleCount pins that an archive is opened and walked once per
-// file and check, so its member cap and unpack limit count once however many rules match.
 func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	path := testkit.WriteZip(t, filepath.Join(t.TempDir(), "budget.zip"),
 		testkit.Member{"small_a.txt", "password in a small member\n"},
@@ -1079,9 +1041,7 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	)
 	archive := model.NewFile(path, "budget.zip", -1, "")
 
-	// A member cap of 1KB leaves the two big members unscanned, so the iterator
-	// records one note each - the per-archive budget made
-	// visible.
+	// A 1KB member cap leaves the two big members unscanned; one note each makes the per-archive budget visible.
 	general := benchGeneral()
 	general.MaxFileSize = 1024
 
@@ -1125,9 +1085,6 @@ func TestArchiveBudgetIndependentOfRuleCount(t *testing.T) {
 	}
 }
 
-// TestBindKeywordsMultipleParamSets pins the [[rule.params]] batching: ONE
-// rule carries N parameter sets, each matched and reported with its own info -
-// exactly as a legacy section's keywordArguments list bound.
 func TestBindKeywordsMultipleParamSets(t *testing.T) {
 	path := tempFile(t, []byte("the password sits next to Q:\\share\n"))
 	defer os.Remove(path)
@@ -1153,9 +1110,6 @@ func TestBindKeywordsMultipleParamSets(t *testing.T) {
 	}
 }
 
-// TestTopLevelPDFReportsLikeTextFile: a top-level PDF is reported like a text
-// file with the same text - one finding per rule, each keyword quoted once, no
-// page cited - however many pages the keywords are spread over.
 func TestTopLevelPDFReportsLikeTextFile(t *testing.T) {
 	text := findingsOf(t, "notes.txt", []byte("a Password here\nnothing\nPASSWORD again\nroot and password\n"))
 	if len(text) != 1 {
@@ -1167,8 +1121,8 @@ func TestTopLevelPDFReportsLikeTextFile(t *testing.T) {
 	}
 }
 
-// PDFium accepts the "%PDF" magic up to offset 1024, not 1025.
 func TestTopLevelPDFOutcomes(t *testing.T) {
+	// PDFium accepts the "%PDF" magic up to offset 1024, not 1025.
 	threePages := testkit.PDF("password on page one", "page two", "page three")
 	big := testkit.PDF("password inside a big pdf")
 	tests := []struct {
@@ -1374,8 +1328,6 @@ func findingsOf(t *testing.T, name string, data []byte) []string {
 	return out
 }
 
-// TestTopLevelOOXMLReportsLikeTextFile pins that a top-level docx or xlsx is reported like
-// a text file with the same text: one finding per rule, each keyword quoted once.
 func TestTopLevelOOXMLReportsLikeTextFile(t *testing.T) {
 	text := findingsOf(t, "notes.txt", []byte("a Password here\nnothing\nPASSWORD again\nroot and password\n"))
 	if len(text) != 1 {
@@ -1399,8 +1351,6 @@ func TestTopLevelOOXMLReportsLikeTextFile(t *testing.T) {
 	}
 }
 
-// TestTextFileReservesFlat: a top-level text file reserves config.TextFileReserve
-// (one byte less is the ReasonPool note); a binary file reserves nothing.
 func TestTextFileReservesFlat(t *testing.T) {
 	def, rules, batch := bindTestRule(t, "IsFreeOfKeywords", keywordConfig([]string{"password"}), ScopeFile)
 	b := *batch

@@ -169,15 +169,12 @@ func (sr *statusRecorder) Write(b []byte) (int, error) {
 	return sr.ResponseWriter.Write(b)
 }
 
-// accessLog emits exactly one structured (slog JSON) access record per request
-// at completion.
+// accessLog emits one access record per request at completion.
 func (h *handler) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: 0}
 
-		// Install a mutable package_id holder before invoking the handler so
-		// the handler's setPackageID write is visible here after it returns.
 		r = withPackageIDHolder(r)
 
 		next.ServeHTTP(rec, r)
@@ -187,8 +184,7 @@ func (h *handler) accessLog(next http.Handler) http.Handler {
 			status = http.StatusOK
 		}
 
-		// Successful probe hits are pure noise (a healthcheck every 30s would
-		// dominate the log); probes are logged only when they fail.
+		// Successful probe hits are noise: probes are logged only when they fail.
 		if (r.URL.Path == "/health" || r.URL.Path == "/ready") && status < 400 {
 			return
 		}
@@ -203,9 +199,8 @@ func (h *handler) accessLog(next http.Handler) http.Handler {
 		}
 		if h.logClientIP {
 			attrs = append(attrs, slog.String("client_ip", clientIP(r)))
-			// Untrusted: any client can set this header. Not the limiter key - see rateLimiter.clientIP.
+			// Untrusted: any client can set this header.
 			if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-				// 45 = longest IPv6 text form; caps attacker-controlled log volume.
 				if len(realIP) > 45 {
 					realIP = realIP[:45]
 				}
@@ -269,22 +264,18 @@ func (h *handler) clientAllowed(r *http.Request) bool {
 	return containsAddr(h.allowedClients, hostIP(r.RemoteAddr))
 }
 
-// enterAnalysisSlot takes the single analysis slot (concurrency = 1):
-// one analysis at a time.
+// enterAnalysisSlot takes the single analysis slot: one analysis at a time.
 func (h *handler) enterAnalysisSlot(ctx context.Context, w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
 	if h.sem == nil {
 		return func() {}, true
 	}
 	release = func() { <-h.sem }
-	// Fast path: slot free right now.
 	select {
 	case h.sem <- struct{}{}:
 		return release, true
 	default:
 	}
-	// Busy: wait up to analysisBusyWait for the slot, honouring client
-	// cancellation and the deadline. The timer is always stopped so it cannot
-	// leak.
+	// Busy: wait up to analysisBusyWait, honouring cancellation and the deadline.
 	timer := time.NewTimer(h.analysisBusyWait)
 	defer timer.Stop()
 	select {
@@ -293,16 +284,12 @@ func (h *handler) enterAnalysisSlot(ctx context.Context, w http.ResponseWriter, 
 	case <-ctx.Done():
 		h.limiter.refund(rateChargeFrom(r))
 		if r.Context().Err() != nil {
-			// Client went away while waiting: nothing to serve, nothing charged.
 			writeError(w, r, codeServiceBusy)
 		} else {
-			// The request's deadline fell during the wait: no time is left to
-			// analyze in, so it is turned away as busy, as below.
 			writeServiceBusy(w, r)
 		}
 	case <-timer.C:
-		// Still busy after the grace period: reject with a backoff hint, and
-		// refund the rate-limit charge as no analysis ran.
+		// No analysis ran: the rate-limit charge is refunded.
 		h.limiter.refund(rateChargeFrom(r))
 		writeServiceBusy(w, r)
 	}
@@ -347,8 +334,7 @@ func (h *handler) recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				// recoverPanics is the outermost middleware, so r's context
-				// predates requestContext and carries no request_id.
+				// Outermost: r's context predates requestContext, so it has no request_id and no alerter.
 				rid := requestIDOf(r)
 				if rid == "" {
 					rid = w.Header().Get("X-Request-Id")
@@ -360,8 +346,6 @@ func (h *handler) recoverPanics(next http.Handler) http.Handler {
 					slog.Any("panic", rec),
 					slog.String("stack", string(debug.Stack())),
 				)
-				// recoverPanics is the outermost middleware, so r's context
-				// predates requestContext and carries no alerter.
 				r = r.WithContext(withAlerter(r.Context(), h.alerter))
 				writeError(w, r, codeInternalError)
 			}
@@ -370,14 +354,11 @@ func (h *handler) recoverPanics(next http.Handler) http.Handler {
 	})
 }
 
-// cors applies the cross-origin policy: it allows the configured
-// allowedOrigins (an allow-list of exact origin URLs), the methods GET/POST/
-// OPTIONS, and the Authorization (plus Content-Type) request headers.
+// cors allows the configured allowedOrigins (exact URLs), GET/POST/OPTIONS and the Authorization header.
 func (h *handler) cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		// Vary on Origin even for disallowed origins, or a cache can replay a
-		// response to the wrong origin.
+		// Vary on Origin even for disallowed origins, or a cache can replay a response to the wrong one.
 		w.Header().Add("Vary", "Origin")
 		if origin != "" && h.originAllowed(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -387,7 +368,6 @@ func (h *handler) cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
 
-		// Preflight: answer OPTIONS here without invoking the route handler.
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -467,19 +447,15 @@ func (h *handler) beginDraining() {
 // Crockford's base32 alphabet, used by ULID (no I, L, O, U to avoid ambiguity).
 const ulidAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
-// newRequestID returns a ULID-style identifier: a 48-bit big-endian millisecond
-// timestamp followed by 80 bits of cryptographic randomness, encoded as 26
-// Crockford base32 characters.
+// newRequestID returns a ULID-style identifier: a 48-bit millisecond timestamp and 80 random bits,
+// as 26 Crockford base32 characters.
 func newRequestID() string {
 	var buf [16]byte
 
 	ms := uint64(time.Now().UnixMilli())
-	// 48-bit timestamp in the first 6 bytes (big-endian).
 	binary.BigEndian.PutUint64(buf[:8], ms<<16)
 
-	// 80 bits of randomness in the last 10 bytes. crypto/rand should never
-	// fail; if it somehow does, buf keeps the timestamp with zeroed randomness
-	// rather than panicking inside a request.
+	// If crypto/rand fails, buf keeps the timestamp with zeroed randomness rather than panicking.
 	_, _ = rand.Read(buf[6:])
 
 	return encodeULID(buf)

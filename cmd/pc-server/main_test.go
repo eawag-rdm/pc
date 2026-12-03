@@ -13,9 +13,6 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// TestForceExitRemovesScanTempDirs pins the second-signal path: the temp
-// directory of a run still in flight is removed before exit is called, with
-// 1.
 func TestForceExitRemovesScanTempDirs(t *testing.T) {
 	if !testkit.RunInChild(t) {
 		return
@@ -46,9 +43,6 @@ func TestForceExitRemovesScanTempDirs(t *testing.T) {
 	}
 }
 
-// TestCommandLine pins that a positional argument is refused like an
-// unknown flag: exit 2, the reason and the usage on stderr, nothing on
-// stdout.
 func TestCommandLine(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "pc-server")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {

@@ -10,10 +10,8 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-// BenchmarkLargeReport draws a report of 100 000 findings and walks the list and the tabs, to
-// measure the view's time and memory. "files", "archives" and "one archive" differ in where the
-// findings sit: in files, in members of many archives, or in the members of one archive.
 func BenchmarkLargeReport(b *testing.B) {
+	// The cases differ in where the findings sit: files, many archives, or one archive.
 	const files = 50_000
 	plainFiles := func(n int) ([]model.Message, []model.File) {
 		msgs := make([]model.Message, 0, 2*n)

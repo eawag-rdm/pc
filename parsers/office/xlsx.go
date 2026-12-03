@@ -114,8 +114,7 @@ func readXLSXZip(zr *zip.Reader, limits Limits) (content [][]byte, truncated boo
 }
 
 // checkSharedStringsCount rejects a sharedStrings count that would make xlsxreader pre-allocate
-// past maxDeclared: negative, or above maxDeclared/config.SharedStringBytes. Part lookup and attribute parsing mirror
-// the library; anything it tolerates (no part, no attribute, unparsable value) passes.
+// past maxDeclared. Anything the library tolerates (no part, no attribute, unparsable value) passes.
 func checkSharedStringsCount(zr *zip.Reader, maxDeclared int64) error {
 	var part *zip.File
 	for _, f := range zr.File {
@@ -154,8 +153,7 @@ func checkSharedStringsCount(zr *zip.Reader, maxDeclared int64) error {
 			}
 			count = n
 		}
-		// config.SharedStringBytes per pre-allocated element; not tied to the file's size,
-		// because writers such as XlsxWriter count every write.
+		// Not tied to the file's size: writers such as XlsxWriter count every write.
 		if count < 0 {
 			return fmt.Errorf("xlsx sharedStrings count %d is negative", count)
 		}

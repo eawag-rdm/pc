@@ -93,12 +93,10 @@ func progressLine(p *model.Progress, frame int, elapsed time.Duration, width int
 	return fmt.Sprintf("[yellow]%s[-] %s%s %3d%%  %s  %s", spin, bar, count, 100*current/p.Total, label, clock)
 }
 
-// progressLabel words one progress report for the progress line.
 func progressLabel(p model.Progress) string {
 	switch p.Phase {
 	case model.PhaseFileChecks:
-		// The phase announces itself before anything of it has run, then
-		// reports the tests it has behind it.
+		// The phase announces itself before anything of it has run.
 		if p.Start {
 			return "Running file checks..."
 		}
@@ -112,7 +110,7 @@ func progressLabel(p model.Progress) string {
 	case model.PhaseFinalizing:
 		return "Finalizing results..."
 	default:
-		// A phase this build does not know still has to leave the line labelled.
+		// A phase this build does not know still gets a label.
 		return "Scanning..."
 	}
 }

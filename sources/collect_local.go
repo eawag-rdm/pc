@@ -10,13 +10,11 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// CollectLocal reads all files from a local directory; what it cannot read
-// gets a note. A folder junk reports is collected but not entered; a nil junk
-// enters every folder. A folder below maxFolderDepth is listed with a note, not entered.
+// CollectLocal reads all files from a local directory; what it cannot read gets a note.
+// A junk folder or one below maxFolderDepth is listed but not entered (nil junk: none is junk).
 func CollectLocal(path string, attrs config.LocalConfig, junk func(model.File) bool) ([]model.File, []model.Message, error) {
 	cleanPath := filepath.Clean(path)
 
-	// Check if the path exists before attempting to walk it
 	if _, err := os.Stat(cleanPath); err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil, fmt.Errorf("path does not exist: %s", cleanPath)
@@ -26,9 +24,7 @@ func CollectLocal(path string, attrs config.LocalConfig, junk func(model.File) b
 
 	foundFiles := []model.File{}
 	var notes []model.Message
-	// Walk paths are built as root + separator + entry, so cutting this prefix
-	// yields the repo-relative path as a slice of the walk path - no allocation
-	// per entry, and never filepath.Rel (which allocates and canonicalizes).
+	// Cutting this prefix gives the relative path as a slice: no allocation per entry.
 	sep := string(os.PathSeparator)
 	rootPrefix := ""
 	if cleanPath != "." {
@@ -43,7 +39,6 @@ func CollectLocal(path string, attrs config.LocalConfig, junk func(model.File) b
 		dir.RelPath, dir.IsDir = rel, true
 		return dir
 	}
-	// full notes that an entry is left out at maxFileCount; SkipAll then bounds the walk's I/O.
 	full := func() bool {
 		if attrs.MaxFileCount <= 0 || int64(len(foundFiles)) < attrs.MaxFileCount {
 			return false
@@ -59,10 +54,9 @@ func CollectLocal(path string, attrs config.LocalConfig, junk func(model.File) b
 				src = folder(currentPath, d.Name(), rel)
 			}
 			notes = append(notes, model.NewNote(src, model.FolderContents, model.Cause{Reason: model.ReasonFolderUnreadable, Err: err}))
-			return nil // Continue walking despite errors
+			return nil
 		}
 
-		// Skip the root directory itself
 		if currentPath == cleanPath {
 			return nil
 		}
@@ -70,14 +64,13 @@ func CollectLocal(path string, attrs config.LocalConfig, junk func(model.File) b
 		if d.IsDir() {
 			dir := folder(currentPath, d.Name(), rel)
 			if attrs.MaxFolderDepth != 0 {
-				// Top-level-only mode (depth 0) lists no directory.
 				if full() {
 					return filepath.SkipAll
 				}
 				foundFiles = append(foundFiles, dir)
 			}
 			if junk != nil && junk(dir) {
-				return filepath.SkipDir // listed but not descended
+				return filepath.SkipDir
 			}
 			if attrs.MaxFolderDepth >= 0 && strings.Count(rel, "/") >= attrs.MaxFolderDepth {
 				notes = append(notes, model.NewNote(dir, model.FolderContents, model.Cause{Reason: model.ReasonFolderDepth, Limit: int64(attrs.MaxFolderDepth)}))

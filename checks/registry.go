@@ -45,8 +45,7 @@ func (r Registry) checkDefs() []CheckType {
 // len returns the number of registered checks.
 func (r Registry) len() int { return len(r.defs) }
 
-// NewRegistry returns the check registry: a constructed value, never an
-// init()-populated global, so a caller always knows where it came from.
+// NewRegistry returns the check registry as a constructed value, not an init()-populated global.
 func NewRegistry() Registry {
 	defs := []CheckType{
 		{Name: OnlyASCII, Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindNoParams(hasOnlyASCII), RunFile: runNameRules},

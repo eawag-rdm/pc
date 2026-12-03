@@ -323,12 +323,10 @@ func (r rows) GetColumnCount() int {
 	return 2
 }
 
-// GetCell is a row's label, its count (findings, or without one "error" or
-// "warning") and its mark. A long label is cut off, the count and mark never.
+// GetCell is a row's label, count and mark; only a long label is cut off.
 func (r rows) GetCell(row, column int) *tview.TableCell {
 	_, _, width, _ := r.a.list.GetInnerRect()
 	wordy := width >= wordyWidth
-	// The widest count: "warning" or the digits, with words " findings" after them.
 	countWidth := max(r.a.digits[r.a.tab], len("warning"))
 	if wordy {
 		countWidth = r.a.digits[r.a.tab] + len(" findings")
@@ -352,8 +350,7 @@ func (r rows) GetCell(row, column int) *tview.TableCell {
 	}
 	switch {
 	case column == 0:
-		// The label leaves room for a blank, the count, the marks with their
-		// blank and the blank the table keeps after its last column.
+		// The label leaves room for the count, the marks and the table's trailing blank.
 		if r.GetColumnCount() == 3 {
 			countWidth += 1 + r.a.markWidth
 		}
@@ -363,8 +360,7 @@ func (r rows) GetCell(row, column int) *tview.TableCell {
 	case column == 2:
 		return tview.NewTableCell(markCell[notes][:r.a.markWidth]).SetTextColor(tcell.GetColor(markColor[notes]))
 	}
-	// The colour is the cell's, not a tag in its text: the table measures
-	// and parses every visible cell at every draw.
+	// The colour is the cell's, not a tag in its text: the table parses every cell at every draw.
 	cell := tview.NewTableCell(strconv.Itoa(findings)).SetAlign(tview.AlignRight)
 	if findings == 0 {
 		return cell.SetText(markWord[notes]).SetTextColor(tcell.GetColor(markColor[notes]))
@@ -381,9 +377,7 @@ func (r rows) GetCell(row, column int) *tview.TableCell {
 	return cell
 }
 
-// writeFile writes what pc found in the selected row of the Files list: its
-// findings, its warnings and errors, and an archive's members. They are
-// the entries of one page: its cap counts them together.
+// writeFile writes what pc found in the selected Files row; the page cap counts all entries together.
 func (a *App) writeFile(p *page) {
 	row := a.row()
 	if row < 0 {

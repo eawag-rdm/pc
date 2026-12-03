@@ -30,9 +30,6 @@ import (
 	"github.com/eawag-rdm/pc/testkit"
 )
 
-// TestRunAll_NoFilesNotice pins the single "no files to analyse" notice for an
-// empty file set: the repository scope may report its own findings there, but nothing
-// else may turn up beside the notice.
 func TestRunAll_NoFilesNotice(t *testing.T) {
 	plan := compilePlan(t, config.Config{})
 	repositoryChecks := map[string]bool{}
@@ -73,9 +70,6 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 	}
 }
 
-// TestArchiveFileListChecks_WalkCapSkipsArchive: an archive past the member
-// limit yields exactly one note and NO checks over its partial
-// member list; the same archive under the limit is checked normally.
 func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	path := buildNamedZip(t, []string{"a file.txt", "b file.txt", "c file.txt"})
 	archive := model.File{Path: path, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
@@ -96,9 +90,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	if msgs[0].Kind == model.Finding || msgs[0].Content == "" {
 		t.Errorf("walk-cap message must be a note with a reason: %+v", msgs[0])
 	}
-	// The full sentence: a zip walk has no byte budget to bust, so its
-	// note names the member cap and nothing else - and cannot be
-	// satisfied by the content pass's own member-count message.
+	// A zip walk has no byte budget, so the note names the member cap alone, not the content pass's message.
 	if want := fmt.Sprintf("Member-name checks skipped: more members than maxArchiveMemberCount (%d).", memberLimit); msgs[0].Content != want {
 		t.Errorf("note is\n %q\nwant %q", msgs[0].Content, want)
 	}
@@ -113,8 +105,7 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 		t.Fatalf("expected one whitespace issue per member, got %d: %v", len(msgs), msgs)
 	}
 
-	// A zip whose end record puts its file list over the fixed cap: a sparse
-	// file, the end record after config.ZipDirectoryMax bytes.
+	// Sparse file with the end record after config.ZipDirectoryMax bytes: the file list is over the fixed cap.
 	end := make([]byte, 22)
 	binary.LittleEndian.PutUint32(end, 0x06054b50)
 	binary.LittleEndian.PutUint16(end[10:], 1)
@@ -134,10 +125,8 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	}
 }
 
-// TestArchiveFileListChecks_UnpackLimitSkipsTarGz: a tar.gz listing that runs out
-// of unpacked data is noted for the unpack limit alone, never "member
-// count ... or limit" in one sentence.
 func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
+	// A tar.gz listing that runs out of unpacked data is noted for the unpack limit alone.
 	path := filepath.Join(t.TempDir(), "members.tar.gz")
 	body := strings.Repeat("A", 4096)
 	testkit.WriteTarGz(t, path, testkit.Member{"a file.txt", body}, testkit.Member{"b file.txt", body}, testkit.Member{"c file.txt", body})
@@ -157,10 +146,8 @@ func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
 	}
 }
 
-// TestArchiveFileListSelectionReadsSubjects drives the real archive-file-list walk over
-// members in directories: a "name" subject gates the base name, a "path" subject the
-// full path. Nothing else in dispatch extracts them, so a wrong subject selects nothing.
 func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
+	// Nothing else in dispatch extracts the members, so a wrong subject selects nothing.
 	archivePath := buildNamedZip(t, []string{"data/report file.csv", "docs/notes file.csv"})
 	archive := model.File{Path: archivePath, Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
 	const selected = "data/report file.csv"
@@ -339,10 +326,8 @@ func TestRun_DrainsDiagnosticsAndNotesCarryTheError(t *testing.T) {
 	}
 }
 
-// TestRun_PDFFilesPerRun pins that the PDF list is the run's own: two runs in a
-// row each report only their own PDFs, with no reset in between. The plan runs
-// no check, so no PDF is ever opened - the list is taken by name.
 func TestRun_PDFFilesPerRun(t *testing.T) {
+	// The plan runs no check, so no PDF is opened: the list is taken by name.
 	plan := NewPlan(nil)
 	for _, name := range []string{"first.pdf", "second.pdf"} {
 		files := []model.File{
@@ -356,8 +341,6 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 	}
 }
 
-// TestRun_Transient pins Result.Transient: true exactly when a message of the
-// run is Transient - the flag the server's cache gate reads.
 func TestRun_Transient(t *testing.T) {
 	for _, transient := range []bool{false, true} {
 		ct := CheckType{
@@ -380,12 +363,8 @@ func TestRun_Transient(t *testing.T) {
 	}
 }
 
-// TestRunFileChecks_CancelledMidScan_ReturnsPromptly pins that a context cancelled
-// while the pool is busy ends the collect loop once the workers exit: a hang here
-// would stall the one-analysis server slot.
 func TestRunFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
-	// No files are created on disk: the mock check below never opens them, and
-	// dispatch selects on the name alone.
+	// No files on disk: the mock check never opens them and dispatch selects on the name.
 	files := make([]model.File, 0, 200)
 	for i := 0; i < 200; i++ {
 		name := fmt.Sprintf("file%03d.txt", i)
@@ -414,9 +393,7 @@ func TestRunFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("runFileChecks did not return after mid-scan cancellation")
 	}
-	// Returning is not enough: it must have returned because the scan was cut
-	// short. Only the items already running when the cancel landed can finish,
-	// which is a small fraction of the file set.
+	// A return is not enough: it must be because the scan was cut short; only running items finish.
 	if ran := run.Load(); ran >= int32(len(files)) {
 		t.Fatalf("cancellation did not cut the scan short: %d of %d files were checked", ran, len(files))
 	}
@@ -486,9 +463,8 @@ type progressCall struct {
 	total   int
 }
 
-// assertEngineParity runs the engine over files without and with a progress
-// callback and asserts the two runs agree. Message order is not part of the contract - the parallel path finishes files
-// out of order - so the comparison is over multisets.
+// assertEngineParity runs the engine over files without and with a progress callback; the runs must agree.
+// Message order is no contract (files finish out of order), so the comparison is over multisets.
 func assertEngineParity(t *testing.T, cfg config.Config, files []model.File) {
 	t.Helper()
 
@@ -496,15 +472,12 @@ func assertEngineParity(t *testing.T, cfg config.Config, files []model.File) {
 
 	plain, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 
-	// Ticks are emitted from the pool's collect loop, which is this goroutine,
-	// so an unguarded slice is safe here. Ticking from a worker breaks it.
+	// Ticks come from the collect loop, this goroutine; ticking from a worker breaks the unguarded slice.
 	var calls []progressCall
 	withProgress, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 
-	// Anti-vacuity: the repository checks alone (HasReadme fires on any fixture)
-	// must not keep this test green - the file pipeline has to produce messages.
 	fileMessages := 0
 	for _, m := range plain {
 		if _, ok := m.Source.(model.File); ok {
@@ -559,8 +532,6 @@ func assertProgressAccounting(t *testing.T, calls []progressCall) {
 	}
 }
 
-// TestRunAll_ProgressParity pins that progress reporting does not change
-// results: a nil and a non-nil callback must produce the same messages.
 func TestRunAll_ProgressParity(t *testing.T) {
 	cfg, err := config.LoadConfig("../testdata/test_config.toml")
 	if err != nil {
@@ -571,21 +542,16 @@ func TestRunAll_ProgressParity(t *testing.T) {
 	// Multi-file: runFileChecks takes its parallel branch.
 	assertEngineParity(t, *cfg, files)
 
-	// Single file: the same branch goes sequential (threshold is 2 files), which
-	// the run above never reaches.
+	// Single file: the sequential branch (threshold is 2 files), never reached above.
 	assertEngineParity(t, *cfg, files[:1])
 
-	// A .tar.gz over the content-scan cap: dispatch takes it away from both archive
-	// passes, so only the note is produced - pinned on the progress path.
+	// A .tar.gz over the content-scan cap, then under it with a member rule: both walks, pinned on the progress path.
 	capped := *cfg
 	general := *cfg.General
 	general.MaxFileSize = 1
 	capped.General = &general
 	assertEngineParity(t, capped, append(files, tarGzFixture(t)))
 
-	// The same .tar.gz under the cap, with a member-scope keyword rule admitting it:
-	// dispatch fuses the content scan and the name walk into one decompression, pinned
-	// here on the progress path.
 	fused := planConfig([]config.RuleSpec{{
 		Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true,
 		Params: []map[string]interface{}{
@@ -595,8 +561,8 @@ func TestRunAll_ProgressParity(t *testing.T) {
 	assertEngineParity(t, fused, []model.File{tarGzFixture(t)})
 }
 
-// A file no file-scope check admits is not counted, or the bar stops below 100%.
 func TestRunAll_ProgressTotalCountsDispatchedItems(t *testing.T) {
+	// A file no file-scope check admits is not counted, or the bar stops below 100%.
 	const excluded = "naïve_data.csv"
 	exclude := []string{"^" + regexp.QuoteMeta(excluded) + "$"}
 	cfg := planConfig([]config.RuleSpec{
@@ -612,9 +578,7 @@ func TestRunAll_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	})
 	plan := compilePlan(t, cfg)
 
-	// Anti-vacuity: EVERY file-scope rule must refuse the file - a check
-	// entering as an unfiltered default rule, or one more rule beside a
-	// filtering one, would dispatch it again.
+	// Every file-scope rule must refuse the file, or an unfiltered default rule would dispatch it again.
 	naive := model.File{Name: excluded, RelPath: excluded}
 	var subjects gateSubjects
 	subjects.set(naive)
@@ -658,17 +622,13 @@ func progressFiles(n int) []model.File {
 	return files
 }
 
-// TestRunAll_ReportsPhasesAndFileCounts pins what the engine reports: the
-// phase of each report, the Start flag, and the file phase's counts, which open at
-// nothing done and end on the size of the dispatched work list.
 func TestRunAll_ReportsPhasesAndFileCounts(t *testing.T) {
 	files := progressFiles(6)
 	plan := NewPlan(map[Scope][]PlanEntry{
 		ScopeFile: {mockEntry("counted", func(model.File) []model.Message { return nil })},
 	})
 
-	// Reports arrive on the collect loop's goroutine, which is this one, so an
-	// unguarded slice is safe here.
+	// Reports arrive on the collect loop's goroutine, this one, so an unguarded slice is safe.
 	var reports []model.Progress
 	runAll(context.Background(), &model.Logger{}, plan, files, func(p model.Progress) {
 		reports = append(reports, p)
@@ -772,8 +732,6 @@ func TestArchiveGuardPanicNotesEveryCheckOfThePass(t *testing.T) {
 	}
 }
 
-// TestRepositoryRuleNarrowsFileSet pins that a repository rule's selector narrows the
-// file set seen by HasReadme and by ReadMeContainsTOC, which share that rule.
 func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 	dir := t.TempDir()
 	readme := filepath.Join(dir, "readme.md")
@@ -799,8 +757,7 @@ func TestRepositoryRuleNarrowsFileSet(t *testing.T) {
 		t.Fatalf("without a selector both checks must see every file: %v", got)
 	}
 
-	// Narrowed to raw/: the readme is no longer in the set, so HasReadme reports
-	// it missing and the TOC check has nothing to check.
+	// Narrowed to raw/: the readme leaves the set, so HasReadme reports it missing; the TOC check has nothing.
 	narrow := compilePlan(t, planConfig([]config.RuleSpec{
 		{
 			Name: "HasReadme", Check: "HasReadme", Enabled: true,
@@ -899,9 +856,6 @@ func tarGzFixture(t *testing.T) model.File {
 	return model.NewFile(path, "data.tar.gz", -1, "")
 }
 
-// TestArchiveTotals pins the package totals: per type, first fit in RelPath
-// order, a stat error counting 0; only archives with content work count, a
-// tar.gz also with name checks alone.
 func TestArchiveTotals(t *testing.T) {
 	dir := t.TempDir()
 	file := func(name string, size int) model.File {
@@ -978,8 +932,6 @@ func runPipeline(t *testing.T, cfg config.Config, files []model.File) ([]model.M
 	return messages, opens
 }
 
-// TestAtCapTarGzWalkedOnce pins that at the cap, not over it, a .tar.gz is walked once
-// for both archive scopes and nothing about it is noted as skipped.
 func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	archive := tarGzFixture(t)
 	info, err := os.Stat(archive.Path)
@@ -988,8 +940,7 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 	}
 
 	cfg := fusedWalkConfig()
-	// At exactly the package total the archive is still walked; maxFileSize
-	// binds its member, not the container.
+	// At exactly the package total the archive is still walked; maxFileSize binds its member, not the container.
 	cfg.General.MaxSizeTarGz, cfg.General.MaxFileSize = info.Size(), int64(len("a password inside"))
 
 	messages, opens := runPipeline(t, cfg, []model.File{archive})
@@ -1008,8 +959,7 @@ func TestAtCapTarGzWalkedOnce(t *testing.T) {
 			found[m.Check]++
 		}
 	}
-	// The whitespace in the member name is a file-list finding, the keyword in
-	// its body a member-scope one - both off the single walk that produced them.
+	// The whitespace in the member name is a file-list finding, the keyword in its body a member-scope one.
 	if found["HasNoWhiteSpace"] != 1 {
 		t.Errorf("expected the member name to be checked once, got %d findings: %v", found["HasNoWhiteSpace"], found)
 	}
@@ -1056,15 +1006,12 @@ func tarGzTree(t *testing.T, dirs, members int) model.File {
 	return model.NewFile(path, "tree.tar.gz", -1, "")
 }
 
-// TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar: a tar.gz walk the
-// unpack limit stops part-way has seen the names before that point.
 func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 	const members = 20
 	archive := tarGzTree(t, 0, members)
 
 	cfg := fusedWalkConfig()
-	// Each member costs ~1 KiB of tar stream: the 4 KiB limit stops the walk
-	// after a few of them.
+	// Each member costs ~1 KiB of tar stream: the 4 KiB limit stops the walk after a few.
 	cfg.General.MaxUnpackedSize = 4096
 	cfg.General.MaxFileSize = 1024
 
@@ -1101,8 +1048,7 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 		t.Errorf("the archive's stream was decompressed %d times, want 1", opens)
 	}
 
-	// A transient problem in the walk makes the list note transient too: the
-	// server must not cache it.
+	// A transient problem in the walk makes the list note transient too: the server must not cache it.
 	reg := NewRegistry()
 	i := reg.index["IsFreeOfKeywords"]
 	run := reg.defs[i].RunFile
@@ -1153,9 +1099,6 @@ func TestFusedWalkStoppedByDamageChecksNamesSoFar(t *testing.T) {
 	}
 }
 
-// TestFusedWalkTruncatedMemberListChecksTheFirstNames: the fused walk's
-// member list is bounded like the file-list pass's: past the bound it keeps
-// the first names.
 func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 	const memberCap = 4
 	// Five headers over the cap, two unpack candidates under it.
@@ -1185,8 +1128,7 @@ func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
 	if content != 2 {
 		t.Errorf("the content walk counts unpack candidates, so both members must still be scanned, got %d findings", content)
 	}
-	// The first four headers: three folders and one member, every name with a
-	// space in it.
+	// The first four headers: three folders and one member, every name with a space in it.
 	if names != memberCap {
 		t.Errorf("the first %d names must be checked, got %d findings", memberCap, names)
 	}
@@ -1284,20 +1226,14 @@ func TestMissingBareGzipNotedOnce(t *testing.T) {
 	}
 }
 
-// TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries: the cheap listing
-// of a zip has one observable outside its own findings, the pdf_files report
-// - an archive's PDF members reach it from that walk alone.
 func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
-	// The PDF list classifies by name, so the member only has to be NAMED like a
-	// PDF - buildNamedZip's one-byte bodies are what it holds.
+	// The PDF list classifies by name, so the member only needs to be named like a PDF.
 	const member = "inner.pdf"
 	archive := model.NewFile(buildNamedZip(t, []string{member}), "bundle.zip", -1, "")
 
-	// The checks that read an archive's member NAMES: switching all of them off
-	// is what empties the file-list scope, one of them back on is what fills it.
+	// The checks that read member names: all off empties the file-list scope, one back on fills it.
 	fileListChecks := []string{"IsValidName", "HasOnlyASCII", "HasNoWhiteSpace", "HasFileNameSpecialChars", "IsFileNameTooLong"}
 
-	// The loop variable is the one name check left on, empty for none.
 	for _, enabled := range []string{"", "HasNoWhiteSpace"} {
 		name, wantEntries := "no list entries", 0
 		if enabled != "" {
@@ -1305,8 +1241,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 		}
 		wantTracked := enabled != ""
 		t.Run(name, func(t *testing.T) {
-			// The keyword check is declared off, so nothing content-scans the
-			// archive either and the listing walk is the only way to its members.
+			// The keyword check is off, so only the listing walk can reach the members.
 			cfg := planConfig([]config.RuleSpec{{Name: "keywords", Check: "IsFreeOfKeywords", Enabled: false}})
 			for _, check := range fileListChecks {
 				cfg.Rules = append(cfg.Rules, config.RuleSpec{Name: check, Check: check, Enabled: check == enabled})
@@ -1468,8 +1403,6 @@ func writePeakTarGzOf(b testing.TB, dir, name string, from, to int) []model.File
 	})
 }
 
-// TestPoolReachesEveryWalk: a run's pool reaches the keyword walk and the
-// secrets scan's own walk (secrets alone): each words the member's pool note.
 func TestPoolReachesEveryWalk(t *testing.T) {
 	zip := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.zip"), testkit.Zip(t, testkit.Member{"m.txt", strings.Repeat("x", 1000)})), "", -1, "")
 	for _, keywords := range []bool{true, false} {
@@ -1497,9 +1430,6 @@ func poolPackage(t *testing.T) []model.File {
 	return append(files, model.NewFile(testkit.WriteFile(t, filepath.Join(dir, "docs.zip"), testkit.Zip(t, members...)), "", -1, ""))
 }
 
-// TestPoolResultsDoNotDependOnCores: one package at maxMemory 128 MiB gives the
-// same messages on 1 core and on 8, and the pool is empty at the end of
-// either run.
 func TestPoolResultsDoNotDependOnCores(t *testing.T) {
 	files := poolPackage(t)
 	cfg := batchConfig(true, config.RuleSpec{Name: "one"})
@@ -1529,10 +1459,8 @@ func TestPoolResultsDoNotDependOnCores(t *testing.T) {
 	}
 }
 
-// TestPoolBoundsPeakHeap: 16 text members of 9 MiB in eight zips, then eight
-// tar.gz, walked by eight workers at maxMemory 64 MiB, keep the heap (garbage
-// included) under the limit plus 64 MiB; without the pool they pass it.
 func TestPoolBoundsPeakHeap(t *testing.T) {
+	// 16 text members of 9 MiB in eight zips, then eight tar.gz; without the pool the heap passes the limit.
 	if os.Getenv("PC_HEAVY_TESTS") != "1" {
 		t.Skip("heavy (writes 2 x 144 MiB): set PC_HEAVY_TESTS=1")
 	}

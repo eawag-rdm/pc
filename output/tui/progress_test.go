@@ -35,8 +35,8 @@ func TestProgressLine(t *testing.T) {
 	}
 }
 
-// No event loop runs here: a report that queued a redraw would block.
 func TestProgressReportsDoNotDraw(t *testing.T) {
+	// No event loop runs here: a report that queued a redraw would block.
 	a := NewScanningApp()
 	before := a.progressBar.GetText(false)
 	for i := range 1000 {

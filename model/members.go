@@ -29,18 +29,14 @@ func (c *MemberList) BeginFill() bool {
 	return true
 }
 
-// Note records one member HEADER, called once per header the walk sees -
-// directories and zero-size members included, because that is what the name
-// checks see too.
+// Note records one member header; directories and zero-size members count too.
 func (c *MemberList) Note(f File) {
 	if len(c.names) >= c.max {
 		c.truncated = true
 		return
 	}
 	if c.names == nil {
-		// Sized for the common archive rather than for the cap: growing from nil
-		// costs a copy per doubling, sizing to a millions-wide cap costs the
-		// whole array up front.
+		// Sized for the common archive, not for a cap that may be millions wide.
 		c.names = make([]File, 0, min(c.max, 64))
 	}
 	c.names = append(c.names, f)

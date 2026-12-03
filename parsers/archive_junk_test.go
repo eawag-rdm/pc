@@ -191,8 +191,8 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 	})
 }
 
-// Junk met after the tar.gz name list is full is no longer known, so its contents are read.
 func TestJunkAfterTruncatedNames(t *testing.T) {
+	// Junk met after the tar.gz name list is full is no longer known, so its contents are read.
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.tar.gz"), testkit.TarGz(t,
 		testkit.Member{"venv/early.py", "x"}, testkit.Member{"a.txt", "x"}, testkit.Member{"__pycache__/late.pyc", "x"}))
 	names := model.NewMemberList(2) // venv/ and a.txt

@@ -25,9 +25,8 @@ func TestApply(t *testing.T) {
 	}
 }
 
-// A cap equal to the budget must still call GOMAXPROCS: that call stops the
-// runtime raising the budget past the cap later.
 func TestApplyPinsEqualBudget(t *testing.T) {
+	// A cap equal to the budget must still call GOMAXPROCS, or the runtime could raise the budget later.
 	start := runtime.GOMAXPROCS(0)
 	orig := runtime.GOMAXPROCS
 	pinned := []int{}

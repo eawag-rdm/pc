@@ -25,12 +25,9 @@ type resultCache struct {
 // entriesDirName is the cache-owned subdirectory of the configured cache dir.
 const entriesDirName = "entries"
 
-// clearEntriesDir removes and recreates entriesDir, so a restart is a full
-// cache invalidation (config and binary changes both require one).
+// clearEntriesDir removes and recreates entriesDir: a restart invalidates the whole cache.
 func clearEntriesDir(entriesDir string) error {
-	// Lstat, not Stat: a symlink parked under the reserved name must neither be
-	// followed nor unlinked. A failing Lstat (not-exist, unreadable parent) falls
-	// through - RemoveAll/MkdirAll then produce the actionable error.
+	// Lstat, not Stat: a symlink under the reserved name must be neither followed nor unlinked.
 	if fi, err := os.Lstat(entriesDir); err == nil && !fi.Mode().IsDir() {
 		return fmt.Errorf("cannot clear result cache entries dir %s: not a directory (the name %q is reserved for the result cache; move it aside)", entriesDir, entriesDirName)
 	}
@@ -75,14 +72,11 @@ func (c *resultCache) entryPath(packageID, metadataModified string) string {
 	return filepath.Join(c.dir, packageID+"."+modifiedTimestampToken(canonical)+".json")
 }
 
-// normalizeModifiedTimestamp canonicalizes a CKAN metadata_modified string to
-// millisecond-precision UTC, so package_search and package_show values compare
-// equal.
+// normalizeModifiedTimestamp canonicalizes a metadata_modified string to millisecond UTC, so values compare equal.
 func normalizeModifiedTimestamp(s string) (string, bool) {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		// The isoformat side carries no zone at all; CKAN writes it in UTC,
-		// which is also what a zone-less layout yields.
+		// CKAN writes the zone-less isoformat in UTC.
 		t, err = time.Parse("2006-01-02T15:04:05.999999999", s)
 		if err != nil {
 			return "", false
@@ -142,8 +136,7 @@ func (c *resultCache) has(packageID string) bool {
 	return false
 }
 
-// get returns the cached body for packageID if the entry stored for exactly
-// this metadataModified exists and is within the TTL.
+// get returns the cached body if an entry for exactly this metadataModified is within the TTL.
 func (c *resultCache) get(packageID, metadataModified string) ([]byte, bool) {
 	if c == nil {
 		return nil, false
@@ -162,8 +155,7 @@ func (c *resultCache) get(packageID, metadataModified string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	// An entry is served unparsed, so this is its whole validation: anything
-	// that does not open a JSON object is torn or foreign, and a miss rewrites it.
+	// An entry is served unparsed: anything not opening a JSON object is torn or foreign.
 	if len(body) == 0 || body[0] != '{' {
 		return nil, false
 	}
@@ -174,15 +166,12 @@ func (c *resultCache) get(packageID, metadataModified string) ([]byte, bool) {
 // - missing, or parsing as neither CKAN spelling.
 var errUncacheableTimestamp = errors.New("metadata_modified is not cacheable")
 
-// put stores body verbatim as the cached analysis for packageID and enforces
-// the entry bound. Failures are returned for logging; caching is best-effort
-// and must never fail the request.
+// put stores body verbatim and enforces the entry bound; caching is best-effort, errors are only for logging.
 func (c *resultCache) put(packageID, metadataModified string, body []byte) error {
 	if c == nil {
 		return nil
 	}
-	// The id is checked here rather than left to entryPath so that the two
-	// reasons a path can come back empty stay apart.
+	// Checked here so the two reasons for an empty path stay apart.
 	if !packageIDPattern.MatchString(packageID) {
 		return fmt.Errorf("package id %q is not cacheable", packageID)
 	}
@@ -190,8 +179,7 @@ func (c *resultCache) put(packageID, metadataModified string, body []byte) error
 	if path == "" {
 		return errUncacheableTimestamp
 	}
-	// Same-dir temp + rename: the entry is either the old file or the complete
-	// new one, never a torn write.
+	// Same-dir temp + rename: the entry is the old file or the complete new one, never torn.
 	tmp, err := os.CreateTemp(c.dir, "put-*.tmp")
 	if err != nil {
 		return err
@@ -231,8 +219,7 @@ func (c *resultCache) removeSupersededEntries(packageID, keep string) {
 	}
 }
 
-// prune enforces maxEntries by removing the oldest-modified entries. Called
-// after each put; best-effort (an unreadable dir just skips pruning).
+// prune removes the oldest-modified entries beyond maxEntries; best-effort.
 func (c *resultCache) prune() {
 	if c.maxEntries <= 0 {
 		return
@@ -247,9 +234,7 @@ func (c *resultCache) prune() {
 	}
 	var files []fileAge
 	for _, de := range dirEntries {
-		// The subdir holds only our files, so a .json filter is enough - it
-		// keeps a crashed put's leftover put-*.tmp from being counted or
-		// evicted as an entry.
+		// Only .json counts: a crashed put's put-*.tmp is neither counted nor evicted.
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
 			continue
 		}

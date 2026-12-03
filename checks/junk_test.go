@@ -124,8 +124,6 @@ func junkReadByScanner(fake *goScanner) bool {
 	return false
 }
 
-// TestJunkFolders pins, per folder and per configuration, that a folder is reported
-// exactly when everything below it is left out of every check.
 func TestJunkFolders(t *testing.T) {
 	names := []string{"venv", "__pycache__", "junkdir", "nested", "__MACOSX"}
 	junkRule := func(mod func(*config.RuleSpec)) config.RuleSpec {
@@ -192,8 +190,7 @@ func TestJunkFolders(t *testing.T) {
 				t.Errorf("folders reported\n got %q\nwant %q", got, want)
 			}
 
-			// Dropped exactly when reported: nothing below a reported folder
-			// reaches any check, and below every other one the probe is read.
+			// Dropped exactly when reported: nothing below a reported folder reaches any check.
 			for key := range seen {
 				for _, r := range tt.reported {
 					if key != r && junkBelow(key, r) {
@@ -207,7 +204,6 @@ func TestJunkFolders(t *testing.T) {
 					t.Errorf("%s: dropped %v, but its file %s read %v", folder, dropped, probe, seen[probe])
 				}
 			}
-			// The secrets scanner reads what the keyword scan reads.
 			if want := tt.name != "enabled"; junkReadByScanner(fake) != want {
 				t.Errorf("secrets scanner read a file below a junk folder: %v, want %v", !want, want)
 			}
@@ -218,8 +214,6 @@ func TestJunkFolders(t *testing.T) {
 		})
 	}
 
-	// A secrets rule with a selector of its own walks the archives itself,
-	// the tar.gz one after the keyword walk listed it.
 	t.Run("secrets scan with its own selector", func(t *testing.T) {
 		secrets := junkSecretsRule
 		secrets.Exclude = []string{"^nothing$"}
@@ -229,8 +223,6 @@ func TestJunkFolders(t *testing.T) {
 		}
 	})
 
-	// Without a keyword rule the secrets scan walks the archives itself, with
-	// the same junk test, and reads the top-level files itself.
 	t.Run("secrets scan alone", func(t *testing.T) {
 		_, fake := runJunk(t, root, junkRule(nil), config.RuleSpec{Name: "kw", Check: "IsFreeOfKeywords", Enabled: false})
 		if junkReadByScanner(fake) {
@@ -242,8 +234,6 @@ func TestJunkFolders(t *testing.T) {
 	})
 }
 
-// TestJunkNotDroppedWhenListingRefused: a folder is dropped only where its
-// archive's name listing reports it.
 func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
 	members := []testkit.Member{{"venv/", ""}, {"venv/secret.py", "password JUNK"}, {"data.txt", "password KEEP"}}
 	for i := range 4 {

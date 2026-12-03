@@ -93,8 +93,8 @@ func TestBuildOrder(t *testing.T) {
 	}
 }
 
-// 40 findings: below 12 the sort is stable by accident.
 func TestBuildFindingOrder(t *testing.T) {
+	// 40 findings: below 12 the sort is stable by accident.
 	file := top("f.txt")
 	var msgs []model.Message
 	for i := range 40 {

@@ -41,10 +41,8 @@ func benchWalkTarGz(b *testing.B, names []string) string {
 	return path
 }
 
-// BenchmarkArchiveContentWalkTarGz1000 drains a 1000-member tar.gz of small
-// text members, unfiltered: the stream walk's per-member cost (header, sniff,
-// read, hand-over), which the zip benchmarks above do not reach.
 func BenchmarkArchiveContentWalkTarGz1000(b *testing.B) {
+	// Unfiltered: the per-member cost the zip benchmarks above do not reach.
 	names := make([]string, 1000)
 	for i := range names {
 		names[i] = fmt.Sprintf("campaign/site_%03d/report_%04d.txt", i%20, i)

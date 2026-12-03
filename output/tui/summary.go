@@ -50,11 +50,9 @@ func newSummaryGenerator(data *report.Report, location, introText string, maxSho
 	}
 }
 
-// generate creates the plain-text summary grouped by check type
 func (sg *summaryGenerator) generate() string {
 	var sb strings.Builder
 
-	// Introductory text (only if configured)
 	if sg.introText != "" {
 		sb.WriteString(sg.introText)
 		sb.WriteString("\n\n")
@@ -83,8 +81,6 @@ func (sg *summaryGenerator) generate() string {
 		return strings.TrimSuffix(sb.String(), "\n")
 	}
 
-	// One section per priority, most urgent first; a level without findings has
-	// none.
 	for _, level := range counts.ByPriority {
 		if level.Findings == 0 {
 			continue
@@ -123,7 +119,6 @@ func (sg *summaryGenerator) generate() string {
 	sg.writeNotes(&sb, "Warnings", warnings)
 	sg.writeNotes(&sb, "Errors", errors)
 
-	// Summary footer: the report's counts, one per category.
 	sb.WriteString("---\n")
 	sb.WriteString(fmt.Sprintf("Total: %s in %d of %d file%s, %s, %s, %s, %s\n",
 		report.Plural(counts.FileFindings, "finding"), counts.FilesWithFindings, counts.Files, pluralS(counts.Files),

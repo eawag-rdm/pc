@@ -111,8 +111,7 @@ func (t *docxText) add(block []byte) bool {
 	return true
 }
 
-// readTextPart streams a text part with RawToken, which keeps no
-// element stack, matching local names only so any prefix (w:, a:, m:) counts.
+// readTextPart streams a part with RawToken, matching local names only so any prefix counts.
 func (t *docxText) readTextPart(f *zip.File) error {
 	rc, err := f.Open()
 	if err != nil {

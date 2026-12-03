@@ -49,9 +49,8 @@ func packageLabel(pkg *Package) string {
 	return "<unknown>"
 }
 
-// ckanResources returns the package's upload resources as files, each still
-// carrying its CKAN download URL as Path, the resource ids in the same order,
-// and a note naming each resource that is no upload.
+// ckanResources returns the upload resources as files (Path is still the CKAN download
+// URL), their ids in the same order, and a note for each resource that is no upload.
 func ckanResources(pkg *Package) ([]model.File, []string, []model.Message, error) {
 	files := []model.File{}
 	ids := []string{}
@@ -63,8 +62,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, []model.Message, error
 			continue
 		}
 
-		// A resource missing BOTH url_type and url is malformed: stop collection
-		// and tell the user exactly which resource so they can fix it.
+		// A resource without url_type and url is malformed: stop and name it.
 		if res.URLType.empty() && res.URL.empty() {
 			return nil, nil, nil, &MalformedResourceError{Msg: fmt.Sprintf(
 				"The resource '%s' in package '%s' is malformed and can not be processed. "+
@@ -78,7 +76,6 @@ func ckanResources(pkg *Package) ([]model.File, []string, []model.Message, error
 		if urlType, _ := res.URLType.Str(); urlType != "upload" {
 			notes = append(notes, model.NewNote(model.Repository{}, model.Resource, model.Cause{Reason: model.ReasonLinkResource, Name: resourceDisplayLabel(res)}))
 		} else {
-			// An "upload" resource must carry name, url and size.
 			name, okName := res.Name.Str()
 			resURL, okURL := res.URL.Str()
 			size, okSize := res.Size.number()
@@ -90,14 +87,13 @@ func ckanResources(pkg *Package) ([]model.File, []string, []model.Message, error
 					resourceDisplayLabel(res), pkgName,
 				)}
 			}
-			// Use NewNamedFile to preserve CKAN resource name as DisplayName
 			file := model.NewNamedFile(
-				resURL, // path (will be converted to local path later)
-				name,   // name
-				name,   // displayName (CKAN resource name)
+				resURL,
+				name,
+				name,
 				int64(size),
 				"",
-				"", // archiveName (not in archive)
+				"",
 			)
 			files = append(files, file)
 			id, _ := res.ID.Str()
@@ -110,8 +106,7 @@ func ckanResources(pkg *Package) ([]model.File, []string, []model.Message, error
 	return files, ids, notes, nil
 }
 
-// localPath translates a CKAN resource download URL into the local
-// FileStore path (resources/<id[:3]>/<id[3:6]>/<id[6:]>).
+// localPath turns a CKAN download URL into the FileStore path resources/<id[:3]>/<id[3:6]>/<id[6:]>.
 func localPath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	parsedURL, err := neturl.Parse(resourceURL)
@@ -124,7 +119,6 @@ func localPath(resourceURL string, ckanStoragePath string) (string, error) {
 	}
 	resourceID := parts[4]
 
-	// Sharding needs at least 6 characters.
 	if len(resourceID) < 6 {
 		return "", nil
 	}
@@ -135,9 +129,8 @@ func localPath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	localResourcePath := fmt.Sprintf("%s/%s/%s", rsc1, rsc2, rsc3)
 
-	// CKANConfig.Validate (CollectCKAN) already refuses such a root; checked
-	// again here as a second layer: an empty, relative or filesystem root would
-	// let resource paths resolve outside any mounted share.
+	// Second layer after CKANConfig.Validate: a relative or filesystem root would
+	// let resource paths resolve outside the mounted share.
 	root := filepath.Clean(ckanStoragePath)
 	if !filepath.IsAbs(root) || filepath.Dir(root) == root {
 		return "", fmt.Errorf(
@@ -150,8 +143,6 @@ func localPath(resourceURL string, ckanStoragePath string) (string, error) {
 	}
 	resolved := root + "/" + localResourcePath
 
-	// Path containment: clean the resolved path and verify it stays
-	// under the storage root.
 	clean, ok := containWithinRoot(root, resolved)
 	if !ok {
 		return "", fmt.Errorf(

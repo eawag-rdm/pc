@@ -107,9 +107,7 @@ func TestFind_MatchesReference(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow: runs without -short (merge gate, CI)")
 	}
-	// Units that are their own lower case (ASCII is lowered byte for byte),
-	// and rarer ones whose lower case differs: longer, shorter or the same
-	// length, U+FFFD and invalid bytes.
+	// Units that are their own lower case, and rarer ones whose lower case differs in width.
 	common := []string{
 		"a", "S", "e", "c", "R", "t", " ", "K", "y", "ı", "I", "i", "\u0307", "ß",
 		"ς", "σ", "é", "\u0301", "\ufffd", "日本", "😀",
@@ -120,7 +118,6 @@ func TestFind_MatchesReference(t *testing.T) {
 	// Units that change width when lowered, planted before half the matches.
 	widthChanging := []string{"İ", "ẞ", "\u212A", "\u2126", "Ⱥ", "\xff", "\xc3"}
 	patterns := []string{"secret", "key", "is", "ıs", "straße", "ⱥa", "ωσ", "\ufffd"}
-	// Case variants planted verbatim, so every pattern is present in most texts.
 	plants := map[string][]string{
 		"secret": {"SECRET", "SeCrEt", "secret"},
 		"key":    {"KEY", "\u212AEY", "kEy"},
@@ -167,8 +164,7 @@ func TestFind_MatchesReference(t *testing.T) {
 				continue
 			}
 			found++
-			// The quote is an occurrence; the first unless a unit before the
-			// first changed width.
+			// The quote is an occurrence; the first unless a unit before it changed width.
 			q, ok := quotes[p]
 			if !ok {
 				t.Fatalf("text %q: no quote for %q in %q", text, p, got)

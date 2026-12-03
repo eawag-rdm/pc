@@ -43,9 +43,8 @@ func reportPerMatch(b *testing.B, matches int) {
 
 var benchInclude = []string{"temp", `\.log`, "backup"}
 
-// BenchmarkSelectorLiteral1000 is the gate: 1000 literal matches per iteration
-// over member-path shaped subjects, 0 allocs/op and <= 150 ns per match.
 func BenchmarkSelectorLiteral1000(b *testing.B) {
+	// Gate: 0 allocs/op and <= 150 ns per match.
 	sel := benchSelector(b, SelectorSpec{Rule: "bench", Include: benchInclude})
 	subjects := benchSubjects(b, 1000, pathForms)
 	hits := 0

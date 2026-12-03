@@ -12,9 +12,7 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// validateServerSettings fails fast at boot if a [server] value is invalid, so
-// a bad TOML setting is caught before the server starts rather than surfacing
-// as a runtime failure (or a silent mis-binding).
+// validateServerSettings fails at boot if a [server] value is invalid.
 func validateServerSettings(pcConfig *config.Config) error {
 	if pcConfig.Server == nil {
 		return fmt.Errorf("server configuration is missing")
@@ -22,8 +20,6 @@ func validateServerSettings(pcConfig *config.Config) error {
 	s := pcConfig.Server
 	addr := s.ListenAddress
 
-	// Listen address: required, must be a valid host:port (an empty host like
-	// ":8080" is allowed and means all interfaces; the port is mandatory).
 	if strings.TrimSpace(addr) == "" {
 		return fmt.Errorf("server listenAddress is required (set [server] listenAddress in the config)")
 	}
@@ -31,8 +27,6 @@ func validateServerSettings(pcConfig *config.Config) error {
 		return fmt.Errorf("server listenAddress %q is not a valid host:port: %w", addr, err)
 	}
 
-	// Rate-limit budgets: a value of 0 means "no limit for this scope"; negative
-	// is nonsensical.
 	if s.PerIPRequestsPerHour < 0 {
 		return fmt.Errorf("server perIPRequestsPerHour must be >= 0, got %d", s.PerIPRequestsPerHour)
 	}
@@ -55,11 +49,8 @@ func validateServerSettings(pcConfig *config.Config) error {
 		return fmt.Errorf("server ckanRequestTimeoutSeconds (%d) must not exceed requestTimeoutSeconds (%d): the CKAN call runs inside the whole-analysis deadline", s.CKANRequestTimeoutSeconds, s.RequestTimeoutSeconds)
 	}
 
-	// Result cache: settings only matter when a cache dir is set (empty = the
-	// safe disabled default).
 	if s.ResultCacheDir != "" {
-		// Absolute only: the dir drives a startup delete of its entries subdir,
-		// which a relative path would resolve against the process working dir.
+		// Absolute only: a relative dir would delete entries below the working dir at start.
 		if !filepath.IsAbs(s.ResultCacheDir) {
 			return fmt.Errorf("server resultCacheDir %q must be an absolute path (its entries subdirectory is deleted at every start)", s.ResultCacheDir)
 		}
@@ -71,8 +62,6 @@ func validateServerSettings(pcConfig *config.Config) error {
 		}
 	}
 
-	// Allowed origins must be absolute URLs (scheme + host) so CORS matching is
-	// well-defined.
 	for _, origin := range s.AllowedOrigins {
 		u, err := url.Parse(origin)
 		if err != nil || u.Scheme == "" || u.Host == "" {
@@ -80,8 +69,7 @@ func validateServerSettings(pcConfig *config.Config) error {
 		}
 	}
 
-	// SMTP admin alerts: validate only when ENABLED (host set). An empty host
-	// disables alerts, so from/to are not required and are not checked.
+	// Validated only when enabled (host set).
 	if s.SMTP != nil && strings.TrimSpace(s.SMTP.Host) != "" {
 		if s.SMTP.Port < 1 || s.SMTP.Port > 65535 {
 			return fmt.Errorf("server smtp port must be between 1 and 65535, got %d", s.SMTP.Port)

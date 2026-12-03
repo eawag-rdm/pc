@@ -215,7 +215,6 @@ func (a *alerter) Notify(p alertPayload) {
 		a.mu.Unlock()
 	default:
 		a.mu.Unlock()
-		// Backlog full (pathological): deliver out-of-band so nothing is lost.
 		a.logger.LogAttrs(context.Background(), slog.LevelWarn, "admin_alert_queue_full",
 			slog.String("request_id", p.RequestID),
 			slog.String("code", p.Code),
@@ -289,8 +288,7 @@ func (a *alerter) smtpSend(p alertPayload) error {
 // SMTP headers or message lines (header-injection defence-in-depth).
 var crlfStripper = strings.NewReplacer("\r", "", "\n", "")
 
-// buildMessage renders the RFC 5322 alert mail. It contains only non-secret
-// fields; the full cause/stack lives in the server logs, keyed by request_id.
+// buildMessage renders the RFC 5322 alert mail with only non-secret fields.
 func (a *alerter) buildMessage(p alertPayload) string {
 	code := crlfStripper.Replace(p.Code)
 	requestID := crlfStripper.Replace(p.RequestID)
@@ -316,8 +314,7 @@ func (a *alerter) buildMessage(p alertPayload) string {
 	crlf("path:        " + path)
 	crlf("package_id:  " + packageID)
 	if p.Suppressed > 0 {
-		// Only resource_unreadable is ever gated, so this line appears only there.
-		// The value is an int, so it cannot carry CRLF.
+		// Only resource_unreadable is gated; an int cannot carry CRLF.
 		crlf(fmt.Sprintf("suppressed:  %d further occurrences since last alert", p.Suppressed))
 	}
 	crlf("")

@@ -53,12 +53,8 @@ func TestMergedFindingNamesEveryContributingRule(t *testing.T) {
 	}
 }
 
-// TestMergedAttributionExcludesNonMatchingRules is the other half: a merged
-// unit runs for whoever matched, and names only them.
 func TestMergedAttributionExcludesNonMatchingRules(t *testing.T) {
-	// Three rules of a check without parameters bind its one scan. What keeps the loader from
-	// refusing them is the case folding and the subject: every fixture name is its own RelPath
-	// and lower case, so all three gates read what they read today.
+	// Three rules of a parameterless check share one scan; fixture names equal their RelPath and are lower case.
 	cfg := config.Config{Rules: []config.RuleSpec{
 		{Name: "ascii-csv", Check: "HasOnlyASCII", Enabled: true, Include: []string{`\.csv$`}},
 		{Name: "ascii-messwerte", Check: "HasOnlyASCII", Enabled: true, IgnoreCase: true, Include: []string{`^messwerte`}},
@@ -75,8 +71,6 @@ func TestMergedAttributionExcludesNonMatchingRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		file := model.File{Name: tc.name, RelPath: tc.name}
-		// The selection the dispatch runs per (file, rule) before it invokes
-		// the check.
 		var subjects gateSubjects
 		subjects.set(file)
 		var matched []*BoundRule

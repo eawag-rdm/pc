@@ -32,8 +32,8 @@ func TestReadPDFTextCapPerPage(t *testing.T) {
 	assert.Contains(t, string(pages[2]), "secret on page three", "the pages after a cut one are read")
 }
 
-// A PDF holds its full need first, then only its text's copies; a failed one holds nothing.
 func TestExtractTextReserves(t *testing.T) {
+	// A PDF holds its full need first, then only its text's copies; a failed one holds nothing.
 	docx, pdf := testkit.DOCXBody(`<w:p><w:r><w:t>password</w:t></w:r></w:p>`), testkit.PDF("pdf text")
 	for _, c := range []struct {
 		name string

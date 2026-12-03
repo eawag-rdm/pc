@@ -52,15 +52,11 @@ func (e *CKANError) Error() string {
 	return fmt.Sprintf("ckan request failed with status %d", e.StatusCode)
 }
 
-// actionErrorStatus returns the effective HTTP status a success:false body
-// implies by its error.__type. CKAN may answer HTTP 200 with success:false, so
-// the body must be parsed, not just the status.
+// actionErrorStatus is the HTTP status a success:false body implies by its error.__type.
 func actionErrorStatus(errType string) int {
 	switch errType {
 	case "Authorization Error":
-		// CKAN uses this for both "not authorized" and "not found" under the
-		// default reveal_private_datasets=false; treat it as 404 so it maps to
-		// the combined package_not_found message.
+		// CKAN uses this for both "not authorized" and "not found" (reveal_private_datasets=false).
 		return http.StatusNotFound
 	case "Not Found Error":
 		return http.StatusNotFound
@@ -158,7 +154,7 @@ func (r *result) UnmarshalJSON(b []byte) error {
 	return r.v.UnmarshalJSON(b)
 }
 
-// call performs an Action API GET and decodes the "result" object into dst.
+// call performs an Action API GET and decodes "result" into dst.
 func (c *CKANClient) call(ctx context.Context, a action, query, token string, dst json.Unmarshaler) error {
 	url := fmt.Sprintf("%s/api/3/action/%s?%s", c.baseURL, a.name, query)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -171,43 +167,29 @@ func (c *CKANClient) call(ctx context.Context, a action, query, token string, ds
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// Transport/connection failure (including a context deadline/cancel
-		// aborting the in-flight call): no usable HTTP response.
 		return &CKANError{Transport: true}
 	}
 	defer resp.Body.Close()
 
-	// Read one byte past the cap so an oversized response is detectable below.
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, config.CKANResponseMax+1))
 
 	if resp.StatusCode != http.StatusOK {
-		// The status code only: never the URL (it carries the package id query)
-		// or the token (exfiltration vector).
+		// Never the URL or the token in the error.
 		return &CKANError{StatusCode: resp.StatusCode}
 	}
 	if readErr != nil {
-		// The connection died mid-body: same failure class as a failed dial - no
-		// usable response. Never embed the underlying error (URL/token hygiene,
-		// see above).
 		return &CKANError{Transport: true}
 	}
 	if int64(len(body)) > config.CKANResponseMax {
-		// A response DID arrive - it is simply too big to use. That is an unusable
-		// body, not a transport failure (nothing failed at the socket level).
 		return &CKANError{Unusable: true, Detail: unusableDetailOversized}
 	}
 
-	// A 200 whose body is not the document we asked for is an UPSTREAM condition,
-	// not a fault of ours: CKAN answered, but with something unusable. Never wrap
-	// the parse error (it can quote the body) - the Detail is a fixed string.
+	// A 200 with the wrong body is CKAN's fault; the parse error can quote the body, so it is not wrapped.
 	env := envelope{Result: result{v: dst}}
 	if err := json.Unmarshal(body, &env); err != nil {
 		return &CKANError{Unusable: true, Detail: a.malformed}
 	}
-	// HTTP 200 may still carry a CKAN Action API failure (success:false).
 	if bytes.Equal(env.Success, []byte("false")) {
-		// An error that is not an object, or a __type that is not a string, has
-		// no type.
 		var errObj map[string]json.RawMessage
 		var errType string
 		if json.Unmarshal(env.Error, &errObj) == nil {
@@ -223,9 +205,6 @@ func (c *CKANClient) call(ctx context.Context, a action, query, token string, ds
 
 // PackageShow performs the single CKAN package_show call for a package.
 func (c *CKANClient) PackageShow(ctx context.Context, packageID, token string) (*Package, error) {
-	// Always escape the package id when building the CKAN URL: the id
-	// is validated upstream, but escaping is a defence-in-depth invariant of URL
-	// construction here.
 	var pkg Package
 	if err := c.call(ctx, packageShow, "id="+neturl.QueryEscape(packageID), token, &pkg); err != nil {
 		return nil, err
@@ -275,12 +254,9 @@ func (h *searchHit) UnmarshalJSON(b []byte) error {
 	})
 }
 
-// ModifiedAt asks package_search (private datasets included) for one package's
-// metadata_modified. ok is true only when exactly the asked package matched; a
-// false ok is not an error for the caller.
+// ModifiedAt asks package_search (private datasets included) for a package's
+// metadata_modified; ok is true only when exactly that package matched.
 func (c *CKANClient) ModifiedAt(ctx context.Context, packageID, token string) (string, bool, error) {
-	// Both spellings, quoted: package_show accepts an id or a name, so the
-	// probe must resolve whichever the caller passed.
 	term := solrPhraseEscaper.Replace(packageID)
 	fq := neturl.QueryEscape(fmt.Sprintf(`(name:"%s" OR id:"%s")`, term, term))
 
@@ -289,7 +265,6 @@ func (c *CKANClient) ModifiedAt(ctx context.Context, packageID, token string) (s
 		return "", false, err
 	}
 
-	// Exactly one match, or the probe cannot say which package it is looking at.
 	if n, ok := res.Count.number(); !ok || n != 1 {
 		return "", false, nil
 	}
@@ -297,9 +272,7 @@ func (c *CKANClient) ModifiedAt(ctx context.Context, packageID, token string) (s
 		return "", false, nil
 	}
 	hit := res.Results[0]
-	// The filter query is a request, not a promise: a mangled query or an
-	// analysed Solr field can match a neighbouring package, whose timestamp
-	// would then be trusted as this package's freshness signal.
+	// Solr may match a neighbouring package: its timestamp must not count as this one's.
 	id, _ := hit.ID.Str()
 	name, _ := hit.Name.Str()
 	if id != packageID && name != packageID {

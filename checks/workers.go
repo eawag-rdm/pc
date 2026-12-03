@@ -32,8 +32,6 @@ func runItems(ctx context.Context, items []workItem, workers int, tick func(int)
 	var messages []model.Message
 	if workers = min(workers, len(items)); workers < 2 {
 		for i, item := range items {
-			// Stop between items once the deadline fired / the caller cancelled
-			// (coarse-grained: an item in progress finishes).
 			if ctx.Err() != nil {
 				break
 			}
@@ -78,9 +76,7 @@ func runItems(ctx context.Context, items []workItem, workers int, tick func(int)
 			tick(collected) // the final report must be exact
 		} else if collected >= nextTick {
 			nextTick += stride
-			// Count alone fires 100-199 times regardless of duration, which on a
-			// millisecond pass is thousands of redraws a second, each stalling
-			// this loop and back-pressuring the workers. Rate-limit by wall clock.
+			// Rate-limit ticks by wall clock: counting alone fires thousands of redraws a second on a fast pass.
 			if now := time.Now(); now.Sub(lastTick) > 50*time.Millisecond {
 				lastTick = now
 				tick(collected)
@@ -144,9 +140,8 @@ func stampCheck(messages []model.Message, name string) []model.Message {
 	return messages
 }
 
-// safeRunCheck runs one check over one file and stamps its name on the
-// messages; a panic yields one note of the check for the file. Label and note
-// are built only on panic: up front they would allocate on every check.
+// safeRunCheck runs one check over one file and stamps its name on the messages; a panic yields one note.
+// Label and note are built only on panic: up front they would allocate on every check.
 func safeRunCheck(ctx context.Context, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -156,9 +151,7 @@ func safeRunCheck(ctx context.Context, entry PlanEntry, file model.File, scope S
 		}
 	}()
 	if !entry.Def.Scopes.has(scope) {
-		// Wrong-phase dispatch would silently swap the acquisition (a file's own
-		// content for an archive's members). The guard is one bit test; safeRun's
-		// recover turns it into a logged internal error rather than bad results.
+		// Wrong-phase dispatch would swap the acquisition silently; safeRun's recover logs it as an error.
 		panic("check " + entry.Def.Name + " does not serve scope " + scope.String())
 	}
 	return stampCheck(entry.Def.RunFile(ctx, file, scope, entry.Batch, entry.Rules), entry.Def.Name), false

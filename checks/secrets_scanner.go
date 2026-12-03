@@ -81,10 +81,8 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Scan scans the folder dir in one run and returns the parsed findings.
 func (b betterleaks) Scan(ctx context.Context, dir string) ([]secretFinding, error) {
-	// An absolute path only: a relative name could be parsed as a flag by
-	// the scanner and is ambiguous against pc-server's working directory.
+	// An absolute path only: a relative name could be read as a flag, and depends on the working directory.
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("betterleaks: refusing non-absolute path %q", dir)
 	}
@@ -117,7 +115,6 @@ func (b betterleaks) Scan(ctx context.Context, dir string) ([]secretFinding, err
 	report := bytes.TrimSpace(stdout.buf.Bytes())
 	// No findings: betterleaks writes `[]` (v1.9.0+) or `null` (older); both yield none.
 	if len(report) == 0 || string(report) == "null" {
-		// An empty buffer of a run that wrote output is a spent budget.
 		if stdout.truncated {
 			return nil, fmt.Errorf("betterleaks: report exceeded %d bytes", config.SecretsReportMax)
 		}
@@ -132,8 +129,7 @@ func (b betterleaks) Scan(ctx context.Context, dir string) ([]secretFinding, err
 	}
 	out := make([]secretFinding, len(findings))
 	for i, fd := range findings {
-		// A file found through a symlink is named by the link: File is the
-		// resolved target, which pc never handed on as such.
+		// A symlinked file is named by the link: File is the resolved target, which pc never handed on.
 		path := fd.SymlinkFile
 		if path == "" {
 			path = fd.File

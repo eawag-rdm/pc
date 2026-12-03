@@ -130,10 +130,8 @@ func TestIsValidName(t *testing.T) {
 	}
 }
 
-// TestValidNameRefusesTheEmptyName: disallowed_names = [""] would flag every
-// file - "" ends every name - and drop the contents of every folder, so it is
-// refused at load. The empty list forbids nothing and loads.
 func TestValidNameRefusesTheEmptyName(t *testing.T) {
+	// disallowed_names = [""] would flag every file and drop every folder's contents, so load refuses it.
 	def, _ := NewRegistry().lookup("IsValidName")
 	bind := func(names []string) error {
 		_, err := def.Bind(config.RuleSpec{Name: "n", Check: "IsValidName", Enabled: true,
@@ -148,9 +146,6 @@ func TestValidNameRefusesTheEmptyName(t *testing.T) {
 	}
 }
 
-// TestBindValidNameMultipleParamSets is the same pin for the check that
-// reads no content: ONE rule carries N disallowed-name lists, and the file
-// is matched against every one of them.
 func TestBindValidNameMultipleParamSets(t *testing.T) {
 	general := &config.GeneralConfig{}
 	def, _ := NewRegistry().lookup("IsValidName")
@@ -175,8 +170,6 @@ func TestBindValidNameMultipleParamSets(t *testing.T) {
 	}
 }
 
-// TestBindFileNameTooLongMaxLength pins the bound limit: a rule's maxLength is
-// what the scan compares against, and a rule without one takes 64.
 func TestBindFileNameTooLongMaxLength(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -239,8 +232,6 @@ func TestBindFileNameTooLongDistinctLimits(t *testing.T) {
 // name, and one ending in "~".
 var longFolder = strings.Repeat("f", 80) + "~"
 
-// TestNameChecksSeeFolderNames pins that name checks read a folder's name without its
-// trailing separator, and that a finding names the folder as the archive stores it.
 func TestNameChecksSeeFolderNames(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, data []byte) model.File {

@@ -8,8 +8,8 @@ import (
 	"github.com/eawag-rdm/pc/config"
 )
 
-// The alert must carry the package id: the resource_unreadable cooldown is keyed on it.
 func TestRenderError_AlertsOnlyOnServerFaults(t *testing.T) {
+	// The alert must carry the package id: the resource_unreadable cooldown is keyed on it.
 	alerts := []struct {
 		code      string
 		wantAlert bool

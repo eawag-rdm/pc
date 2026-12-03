@@ -55,9 +55,8 @@ func benchWalkZip(b *testing.B, names []string) string {
 	return path
 }
 
-// BenchmarkArchiveNameWalk1000 is the reference cost the member filter is
-// judged against: one file-list walk over a 1000-member archive.
 func BenchmarkArchiveNameWalk1000(b *testing.B) {
+	// Reference cost the member filter is judged against.
 	names := benchMemberNames(1000)
 	path := benchWalkZip(b, names)
 	archive := model.NewFile(path, "walk1000.zip", -1, "")

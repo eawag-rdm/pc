@@ -73,9 +73,6 @@ func TestSecretBatchesFindSameAsOneBatch(t *testing.T) {
 	}
 }
 
-// TestSecretBatchesRulesSeeOwnFiles pins that a batch hands each rule's
-// scanner only the copies that rule reads, and that the files scanned where
-// they are go to each rule's last batch alone.
 func TestSecretBatchesRulesSeeOwnFiles(t *testing.T) {
 	fake := batchScanners(nil)
 	runBatched(t, context.Background(), batchConfig(true, ruleOne, ruleTwo), batchFiles(t), 300, fake)
@@ -147,9 +144,6 @@ func failRun(n int) func(context.Context, int) error {
 	}
 }
 
-// TestSecretBatchFailureLosesOnlyItsFiles pins a scanner failure in one
-// batch: the files of that batch are reported as not scanned, Transient, and
-// the batches after it still run and report their findings.
 func TestSecretBatchFailureLosesOnlyItsFiles(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	archives := []model.File{zipOf(t, 4, 50), zipOf(t, 4, 50), zipOf(t, 4, 50)}
@@ -183,8 +177,6 @@ func TestOneBatchFailureNote(t *testing.T) {
 	}
 }
 
-// TestSecretBatchTimeoutIsTotal pins timeoutSeconds as the time of all the rule's
-// batches together: a batch that runs out is reported, and the later ones do not run.
 func TestSecretBatchTimeoutIsTotal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("TMPDIR", t.TempDir())
@@ -250,9 +242,6 @@ func TestSecretBatchFileCountedOnce(t *testing.T) {
 	})
 }
 
-// TestSecretBatchCancelledMidFlush pins a run cancelled while a flush scans:
-// the scan ends, the writers waiting for the flush go on, and the run returns
-// without a deadlock.
 func TestSecretBatchCancelledMidFlush(t *testing.T) {
 	files := batchFiles(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -277,8 +266,6 @@ func TestSecretBatchCancelledMidFlush(t *testing.T) {
 	}
 }
 
-// TestSpoolBatchesConcurrentWriters pins the spool's batches under many writers: no
-// batch passes the budget and no two flushes overlap.
 func TestSpoolBatchesConcurrentWriters(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	const budget, size = 100, 30
@@ -351,9 +338,6 @@ func TestSpoolBatchesConcurrentWriters(t *testing.T) {
 	}
 }
 
-// TestSecretBatchesRealBinary pins, with the real scanner, that a run in many
-// small batches reports what a run in one batch reports: tokens in archive
-// members, in a docx's text and in a plain file, each on its own File.
 func TestSecretBatchesRealBinary(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow: runs without -short (merge gate, CI)")
@@ -418,10 +402,8 @@ func TestSecretBatchesRealBinary(t *testing.T) {
 	}
 }
 
-// TestScanFileName pins the one temp-file name: the sanitised base, ".txt"
-// after extracted text, and a cap that keeps the tail so that any sequence
-// prefix plus the name stays within NAME_MAX.
 func TestScanFileName(t *testing.T) {
+	// The name cap keeps the tail so any sequence prefix plus the name stays within NAME_MAX.
 	long := strings.Repeat("a", 300) + ".env"
 	tests := []struct {
 		name      string

@@ -143,9 +143,8 @@ func (a *App) reveal() {
 	}
 }
 
-// layout fits the view to the screen size, the open tab and inDetails. The
-// counts, the tab bar and the key hints are flowed to the width and get the
-// rows they need; a small screen drops what it has no room for.
+// layout fits the view to the screen size, the open tab and inDetails; a small
+// screen drops what it has no room for.
 func (a *App) layout() {
 	a.root.Clear()
 

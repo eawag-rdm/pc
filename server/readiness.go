@@ -45,23 +45,18 @@ func newReadinessChecker(h *handler) *readinessChecker {
 	return rc
 }
 
-// isReady returns the cached verdict while fresh. One caller probes without the
-// lock, others get the last verdict; the probe uses context.Background(), so a
-// poller hanging up cannot cache ready=false.
+// isReady returns the cached verdict while fresh; one caller probes without the lock.
+// The probe uses context.Background(), so a poller hanging up cannot cache ready=false.
 func (rc *readinessChecker) isReady() bool {
 	rc.mu.Lock()
 	now := rc.now()
 	fresh := rc.hasResult && now.Sub(rc.checkedAt) < rc.ttl
 	if fresh || rc.inFlight {
-		// Either the cache is fresh, or another goroutine is already refreshing
-		// it. In both cases return the last known verdict without blocking.
 		ready := rc.ready
 		rc.mu.Unlock()
 		return ready
 	}
 
-	// We are the elected prober: run the probe with the lock released so other
-	// /ready callers are never serialized behind it.
 	rc.inFlight = true
 	rc.mu.Unlock()
 
@@ -87,9 +82,7 @@ func probeCKAN(ctx context.Context, c *sources.CKANClient) bool {
 	return c.Ping(ctx)
 }
 
-// probeStorage reports whether the configured CKAN storage mount is readable.
-// An empty path is treated as not ready (the server cannot read resource
-// files). The path must exist, be a directory, and be listable.
+// probeStorage reports whether the CKAN storage mount is a readable directory.
 func probeStorage(storagePath string) bool {
 	if storagePath == "" {
 		return false
@@ -98,15 +91,13 @@ func probeStorage(storagePath string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	// Confirm the directory is actually readable (a stale NFS mount can stat but
-	// fail to open).
+	// A stale NFS mount can stat but fail to open.
 	f, err := os.Open(storagePath)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
 	if _, err := f.ReadDir(1); err != nil && !errors.Is(err, io.EOF) {
-		// An empty but readable directory returns io.EOF, which is fine.
 		return false
 	}
 	return true

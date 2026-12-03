@@ -277,9 +277,7 @@ func (p *Plan) buildMergeNodes() []error {
 	return errs
 }
 
-// mergeUnits folds one entry's rules into its merge node: every rule's units in
-// declared order, each either a new unit or a contributor bit on the unit whose
-// parameters it repeats. It also stamps each rule with its bit.
+// mergeUnits folds one entry's rules into its merge node, each unit new or a contributor bit on an equal one.
 func mergeUnits(rules []*BoundRule) (*mergeNode, error) {
 	if len(rules) > config.MergedRulesMax {
 		return nil, fmt.Errorf("%d rules exceed the %d one check may hold in one scope", len(rules), config.MergedRulesMax)
@@ -296,8 +294,7 @@ func mergeUnits(rules []*BoundRule) (*mergeNode, error) {
 			node.units = append(node.units, u)
 		}
 	}
-	// Attribution is interned once every contributor of a unit is known, so a
-	// finding is tagged with a slice built here rather than one per message.
+	// Attribution is interned once all contributors are known, so findings share one tagged slice.
 	for i := range node.units {
 		u := &node.units[i]
 		u.single = make([][]string, len(rules))
@@ -307,8 +304,7 @@ func mergeUnits(rules []*BoundRule) (*mergeNode, error) {
 			}
 		}
 		if bits.OnesCount64(u.mask) == 1 {
-			// One contributor: its own interned names, nil for a synthesized
-			// default rule - which is how a default's findings stay untagged.
+			// One contributor: its own interned names; nil for a default rule keeps its findings untagged.
 			u.names = u.single[bits.TrailingZeros64(u.mask)]
 			continue
 		}

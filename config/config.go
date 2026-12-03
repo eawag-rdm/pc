@@ -50,31 +50,25 @@ type CKANConfig struct {
 	missing []string
 }
 
-// Validate refuses a [collector.CkanCollector] section the CKAN calls cannot
-// run on; a nil section is a missing one.
+// Validate refuses a [collector.CkanCollector] section the CKAN calls cannot run on.
 func (cc *CKANConfig) Validate() error {
 	if cc == nil {
 		return fmt.Errorf("CkanCollector configuration is missing: add a [collector.CkanCollector] section with url, token, verify and ckan_storage_path attrs")
 	}
-	// url: required, non-empty string. Single source of the CKAN base URL.
 	if strings.TrimSpace(cc.URL) == "" {
 		return fmt.Errorf("CkanCollector.attrs.url is required and must be a non-empty string (the CKAN base URL)")
 	}
-	// token: required to be present. An empty value is allowed (it means "no
-	// server-side token / public-package access").
+	// An empty token is allowed (public packages); a missing one is not.
 	if slices.Contains(cc.missing, "token") {
 		return fmt.Errorf("CkanCollector.attrs.token is required and must be a string (use \"\" for no server-side token)")
 	}
-	// verify: required (TLS-verification policy for CKAN calls).
 	if slices.Contains(cc.missing, "verify") {
 		return fmt.Errorf("CkanCollector.attrs.verify is required and must be a bool")
 	}
-	// ckan_storage_path: required, non-empty string (the mounted FileStore root).
 	if strings.TrimSpace(cc.StoragePath) == "" {
 		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path is required and must be a non-empty string (the mounted CKAN storage root)")
 	}
-	// A relative root resolves against the working directory, and the
-	// filesystem root contains every path: neither confines resource paths.
+	// A relative root or the filesystem root would not confine resource paths.
 	if root := filepath.Clean(cc.StoragePath); !filepath.IsAbs(root) || filepath.Dir(root) == root {
 		return fmt.Errorf("CkanCollector.attrs.ckan_storage_path must be an absolute path below the filesystem root, got %q", cc.StoragePath)
 	}
@@ -532,9 +526,8 @@ func sortedKeys(m map[string]interface{}) []string {
 	return keys
 }
 
-// parseRuleSpec decodes one [[rule]] table. name and check are required; every
-// key is typed fail-fast and an unknown key is a load error, so a typo like
-// "includ" cannot silently disable a filter.
+// parseRuleSpec decodes one [[rule]] table; an unknown key is a load error, so a
+// typo like "includ" cannot silently disable a filter.
 func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	label := fmt.Sprintf("[[rule]] #%d", index+1)
 	if name, ok := table["name"].(string); ok && name != "" {
@@ -549,7 +542,7 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	for key := range table {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys) // map order is random; the reported key must not be
+	sort.Strings(keys)
 	for _, key := range keys {
 		if !known[key] {
 			return RuleSpec{}, fmt.Errorf("%s: unknown key %q", label, key)
@@ -557,8 +550,7 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	}
 
 	spec := RuleSpec{Enabled: true}
-	// Every decode step runs; their faults are joined, so a rule with several
-	// wrong-typed keys reports all of them in one load.
+	// Every decode step runs, so all wrong-typed keys are reported in one load.
 	l := label + ":"
 	if err := errors.Join(
 		tomlString(l, table, "name", &spec.Name), tomlString(l, table, "check", &spec.Check),
@@ -579,14 +571,10 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 	if spec.Check == "" {
 		return RuleSpec{}, fmt.Errorf("%s: check is required", label)
 	}
-	// An empty Priority means "not set"; a written priority = "" must not
-	// pass for that.
 	if _, set := table["priority"]; set && spec.Priority == "" {
 		return RuleSpec{}, fmt.Errorf("%s: priority must not be empty", label)
 	}
 
-	// [rule.params] declares one parameter set; the repeated [[rule.params]]
-	// form declares N, which the check's runner batches.
 	if paramsRaw, present := table["params"]; present {
 		var paramsTables []map[string]interface{}
 		switch pv := paramsRaw.(type) {
@@ -595,8 +583,6 @@ func parseRuleSpec(index int, table map[string]interface{}) (RuleSpec, error) {
 		case []map[string]interface{}:
 			paramsTables = pv
 		case []interface{}:
-			// The inline form params = [{...}, {...}] - one line's spelling of
-			// the repeated [[rule.params]] form - decodes as []interface{}.
 			paramsTables = make([]map[string]interface{}, 0, len(pv))
 			for _, item := range pv {
 				m, ok := item.(map[string]interface{})
