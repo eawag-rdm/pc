@@ -47,7 +47,7 @@
 maxFileSize = 1073741824
 # Most data unpacked from one archive (bytes) - 2GB; past it the archive's scan stops (0 = default, not unlimited)
 maxUnpackedSize = 2147483648
-# RAM pool for file content held at once, whole run (bytes) - 2GB; must hold one PDF and its worker, ~68MB at the default PDF limits, ~91MB with a secrets rule (0 = default 1GB); Go's soft memory limit is this + 256MB
+# RAM pool for file content held at once, whole run (bytes) - 2GB; must hold one PDF and its worker, ~112MB at the default PDF limits, ~149MB with a secrets rule (0 = default 1GB); Go's soft memory limit is this + 256MB
 maxMemory = 2147483648
 # Package total of zip archives whose content is scanned (bytes, on disk) - 5GB; past it, in path order, an archive's content is skipped (0 = default)
 maxSizeZip = 5368709120
@@ -59,10 +59,10 @@ maxSizeTar = 5368709120
 maxSizeTarGz = 524288000
 # Max members per archive: content scan counts unpack candidates, name walk counts all entries (0 = default 1000, not unlimited)
 maxArchiveMemberCount = 1000
-# Page ceiling per PDF; a longer PDF is skipped whole (0 = default 10, not unlimited)
-maxPDFPages = 10
-# Max PDF size (bytes) - 1MB; a larger PDF is not read at all (0 = default, not unlimited)
-maxPDFFileSize = 1048576
+# Page ceiling per PDF; a longer PDF is skipped whole (0 = default 40, not unlimited)
+maxPDFPages = 40
+# Max PDF size (bytes) - 5MB; a larger PDF is not read at all (0 = default, not unlimited)
+maxPDFFileSize = 5242880
 # CPU cores this process may use (0 = default 4); see docs/content/docs/configuration.md
 maxCores = 4
 # Introductory text shown at the top of the summary (set to "" to disable)

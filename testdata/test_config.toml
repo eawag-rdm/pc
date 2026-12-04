@@ -18,9 +18,9 @@
 # Max members per archive: content scan counts unpack candidates, name walk counts all entries
 maxArchiveMemberCount = 1000
 # Page ceiling per PDF (longer PDFs are skipped whole)
-maxPDFPages = 10
+maxPDFPages = 40
 # Max PDF size in bytes (larger PDFs are not read)
-maxPDFFileSize = 1048576
+maxPDFFileSize = 5242880
 summaryIntroText = "Test config intro text."
 summaryMaxIssuesBeforeTruncation = 5
 summaryMinGroupSizeForTruncation = 3

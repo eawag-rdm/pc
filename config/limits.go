@@ -7,12 +7,12 @@ import (
 
 // Default scan limits of [general]. Limits is the only place they apply.
 const (
-	defaultMaxFileSize           = 20 << 20    // largest file or member whose content is read (bytes)
-	defaultMaxUnpackedSize       = 2 << 30     // per archive (bytes)
-	defaultMaxMemory             = 1 << 30     // RAM pool for file content, whole run (bytes)
-	defaultMaxArchiveMemberCount = 1000        // unpack candidates per archive
-	defaultMaxPDFFileSize        = 1024 * 1024 // PDF admission gate (bytes); larger PDFs are not read at all
-	defaultMaxPDFPages           = 10          // page ceiling per PDF; a longer document is skipped whole, not truncated
+	defaultMaxFileSize           = 20 << 20 // largest file or member whose content is read (bytes)
+	defaultMaxUnpackedSize       = 2 << 30  // per archive (bytes)
+	defaultMaxMemory             = 1 << 30  // RAM pool for file content, whole run (bytes)
+	defaultMaxArchiveMemberCount = 1000     // unpack candidates per archive
+	defaultMaxPDFFileSize        = 5 << 20  // PDF admission gate (bytes); larger PDFs are not read at all
+	defaultMaxPDFPages           = 40       // page ceiling per PDF; a longer document is skipped whole, not truncated
 
 	defaultMaxSizeZip, defaultMaxSize7z    = 5 << 30, 1 << 30 // package totals per archive type (bytes)
 	defaultMaxSizeTar, defaultMaxSizeTarGz = 5 << 30, 500 << 20

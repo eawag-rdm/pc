@@ -12,7 +12,7 @@ Usage:
   scripts/build-complex-test-case.sh -help
 
 <directory> is created if it is missing. It must be empty, or hold an earlier
-build of this script (that build is replaced). About 90 MB are written:
+build of this script (that build is replaced). About 110 MB are written:
 
   tree/           about 80 files in folders: text, csv, json, docx, xlsx, PDFs
                   (small, too large, too many pages, publisher PDFs), a 3 MiB
@@ -242,12 +242,12 @@ want("reports/inventory.xlsx", KW, contains="superuser")
 # ---- PDFs ----------------------------------------------------------------------------
 put("reports/protocol.pdf", pdf(["Sampling protocol", "Data stored under /home/lab/protocols"]))
 want("reports/protocol.pdf", KW, contains="/home/")
-big = pdf(["Large report admin appendix"], pad=1_200_000)
-assert len(big) > 1 << 20
+big = pdf(["Large report admin appendix"], pad=5_300_000)
+assert len(big) > 5 << 20
 put("reports/large_report.pdf", big)
-want("reports/large_report.pdf", KW, "skip", note="over maxPDFFileSize (1 MiB): not read")
-put("reports/long_report.pdf", pdf([f"page {i} admin" for i in range(12)]))
-want("reports/long_report.pdf", KW, "skip", note="12 pages, over maxPDFPages (10)")
+want("reports/large_report.pdf", KW, "skip", note="over maxPDFFileSize (5 MiB): not read")
+put("reports/long_report.pdf", pdf([f"page {i} admin" for i in range(42)]))
+want("reports/long_report.pdf", KW, "skip", note="42 pages, over maxPDFPages (40)")
 put("reports/fake.pdf", "This is plain text named .pdf; root\n")
 want("reports/fake.pdf", KW, "maybe", note="not a real PDF")
 

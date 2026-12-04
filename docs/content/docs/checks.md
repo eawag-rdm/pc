@@ -393,7 +393,7 @@ The sentence starts with what was not checked: `Content scan` is `IsFreeOfKeywor
 ```text {title="warnings"}
 Content scan skipped: binary file.
 Content scan skipped: larger than maxFileSize (20 MiB).
-Content scan skipped: PDF has more pages than maxPDFPages (10).
+Content scan skipped: PDF has more pages than maxPDFPages (40).
 Content scan incomplete: more members than maxArchiveMemberCount (1000); the remaining members were not scanned.
 Secrets scan skipped for 3 files: the scanner took longer than timeoutSeconds (2 min).
 Table-of-contents check skipped: the ReadMe is larger than maxFileSize (20 MiB).

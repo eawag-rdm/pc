@@ -35,11 +35,11 @@ Sizes are in bytes. The column "Built-in" is the value pc uses when the key is m
 |---|---|---|
 | `maxFileSize` | 20 MiB | Largest file whose content is read, at the top level and in archives. A larger one is skipped; its name is still checked. Archives themselves fall under the package totals instead. |
 | `maxUnpackedSize` | 2 GiB | Most data unpacked from one archive. |
-| `maxMemory` | 1 GiB | Memory for file content held at once, for the whole run. It must hold one PDF and its worker process (about 68 MiB at the default PDF limits, about 91 MiB with a secrets rule). See [Memory](#memory). |
+| `maxMemory` | 1 GiB | Memory for file content held at once, for the whole run. It must hold one PDF and its worker process (about 112 MiB at the default PDF limits, about 149 MiB with a secrets rule). See [Memory](#memory). |
 | `maxSizeZip`, `maxSize7z`, `maxSizeTar`, `maxSizeTarGz` | 5 GiB, 1 GiB, 5 GiB, 500 MiB | Package totals: size on disk of all archives of one type whose content is scanned (`maxSizeTarGz` also covers `.tgz`). See [Package totals](#package-totals). |
 | `maxArchiveMemberCount` | 1000 | Most members per archive. |
-| `maxPDFPages` | 10 | A PDF with more pages is skipped whole. |
-| `maxPDFFileSize` | 1 MiB | A larger PDF is not read at all. |
+| `maxPDFPages` | 40 | A PDF with more pages is skipped whole. |
+| `maxPDFFileSize` | 5 MiB | A larger PDF is not read at all. |
 | `maxCores` | 4 | CPU cores pc may use. |
 | `summaryIntroText` | a standard text | First paragraph of the copy-and-paste summary in the terminal view. `""` leaves it out. |
 | `summaryMaxIssuesBeforeTruncation` | 5 | Lines shown per group of like lines (same folder, same message) before "... and X more". It shortens the findings, the warnings and the errors alike. |
@@ -57,8 +57,8 @@ maxSize7z = 1073741824
 maxSizeTar = 5368709120
 maxSizeTarGz = 524288000
 maxArchiveMemberCount = 1000
-maxPDFPages = 10
-maxPDFFileSize = 1048576
+maxPDFPages = 40
+maxPDFFileSize = 5242880
 maxCores = 4
 ```
 
@@ -66,7 +66,7 @@ maxCores = 4
 
 `maxPDFFileSize` and `maxPDFPages` decide whether a PDF is read at all. A PDF over either limit is skipped whole, and the warning names the limit. The PDF reader cannot read a PDF over 512 MiB, whatever `maxPDFFileSize` says: such a PDF is skipped too, and the warning names 512 MiB. Only the text cap per page below can cut a PDF short.
 
-The defaults are low: 1 MiB and 10 pages. Longer reports are not checked with them. Raise the limits if your packages contain longer PDFs. Reading more pages costs more CPU time in proportion.
+The defaults are 5 MiB and 40 pages. pc reads most journal papers with them. A longer report or a thesis is skipped. Raise the limits if your packages contain such PDFs. Reading more pages costs more CPU time in proportion.
 
 pc reads up to 128 KiB of text from each page. The rest of a longer page is not scanned, and pc goes on with the next page. The file gets a warning that names the page: `Content scan incomplete: page 4 has more than 128 KiB of text; the rest of that page was not scanned.`
 
@@ -120,7 +120,7 @@ A file that needs more than the memory for files is skipped, whatever its kind. 
 Content scan skipped: needs more memory than maxMemory allows (768 MiB).
 ```
 
-pc does not start when one PDF of the largest allowed size and page count, with its worker process, could not fit in the memory for files. One PDF needs 6 × `maxPDFFileSize`, plus 55 MiB, plus 674 KiB per page of `maxPDFPages`. With the defaults (1 MiB, 10 pages) that is about 68 MiB: `maxMemory` must be at least that, or about 91 MiB with a secrets rule. Inside a `.zip` or `.7z` with very many files, the archive's file list counts too, so a PDF there can still be skipped for memory.
+pc does not start when one PDF of the largest allowed size and page count, with its worker process, could not fit in the memory for files. One PDF needs 6 × `maxPDFFileSize`, plus 55 MiB, plus 674 KiB per page of `maxPDFPages`. With the defaults (5 MiB, 40 pages) that is about 112 MiB: `maxMemory` must be at least that, or about 149 MiB with a secrets rule. Inside a `.zip` or `.7z` with very many files, the archive's file list counts too, so a PDF there can still be skipped for memory.
 
 pc also sets Go's soft memory limit to `maxMemory` plus 256 MiB, unless the environment variable `GOMEMLIMIT` is set. The secrets scanner is a separate process: its memory is not part of `maxMemory`. A PDF worker process counts toward `maxMemory` while it reads a PDF. A worker that has been idle for a second or longer is ended when another read has to wait for memory.
 

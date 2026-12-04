@@ -48,10 +48,10 @@ maxFileSize = 20971520
 maxUnpackedSize = 2147483648
 # Max members per archive: content scan counts unpack candidates, name walk counts all entries (0 = default 1000, not unlimited)
 maxArchiveMemberCount = 1000
-# Page ceiling per PDF; a longer PDF is skipped whole (0 = default 10, not unlimited)
-maxPDFPages = 10
-# Max PDF size (bytes) - 1MB; a larger PDF is not read at all (0 = default, not unlimited)
-maxPDFFileSize = 1048576
+# Page ceiling per PDF; a longer PDF is skipped whole (0 = default 40, not unlimited)
+maxPDFPages = 40
+# Max PDF size (bytes) - 5MB; a larger PDF is not read at all (0 = default, not unlimited)
+maxPDFFileSize = 5242880
 # CPU cores this process may use (0 = default 4); see docs/content/docs/configuration.md
 maxCores = 4
 # Introductory text shown at the top of the summary (set to "" to disable)
