@@ -193,19 +193,12 @@ jobs:
 
   # Docs site: the demo files under docs/static/demo/ are committed, so this job needs
   # neither Go nor betterleaks (regenerate them with docs/scripts/make-demo-report.sh).
-  pages:
+  pages-build:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
+      pages: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -228,6 +221,21 @@ jobs:
         with:
           path: public
 
+  # A job of its own: GitHub lists a fresh upload with a delay, and a failed publish can be
+  # re-run alone without uploading the site a second time.
+  pages:
+    needs: pages-build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
       - name: Publish the site
         id: deploy
         uses: actions/deploy-pages@v5
