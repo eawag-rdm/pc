@@ -171,6 +171,11 @@ func TestPDFWorkerDeadlineKillsWedgedWorker(t *testing.T) {
 	// SIGSTOP stands in for a worker wedged inside wasm: only the parent's kill ends it.
 	w := <-pool.idle
 	require.NoError(t, w.cmd.Process.Signal(syscall.SIGSTOP))
+	// The stop lands later than the signal is sent: under load the worker could still answer a job.
+	var status syscall.WaitStatus
+	_, err = syscall.Wait4(w.cmd.Process.Pid, &status, syscall.WUNTRACED, nil)
+	require.NoError(t, err)
+	require.True(t, status.Stopped())
 	pool.idle <- w
 
 	limits := testPDFLimits
