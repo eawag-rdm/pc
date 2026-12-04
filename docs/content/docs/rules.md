@@ -168,8 +168,8 @@ Repeat the table to give one rule several groups, as in the first example. `IsFr
 Two rules of one check must differ in what they look for. pc compares the parameters, not the patterns:
 
 - Two keyword rules with different `keywords` are fine, also when they select the same files. A file that both select can then get a finding from each.
-- Two rules of one check with the same parameters, at the same scope, are refused. They would be one scan that reports under two names.
-- A check without parameters, such as `HasOnlyASCII`, can therefore have only one rule per scope. Two rules with different `include` lists do not help. Put both patterns into one rule instead.
+- Two rules of one check with the same parameters are refused when they also have the same scope, the same `subject` and the same `ignoreCase`. They would be one scan that reports under two names.
+- A check without parameters, such as `HasOnlyASCII`, can therefore have only one rule per scope, `subject` and `ignoreCase`. Two rules that differ only in their `include` or `exclude` lists do not help. Put both patterns into one rule instead.
 - `HasReadme` takes exactly one rule, because that rule defines what counts as the readme.
 - A rule with `enabled = false` counts in this comparison.
 
@@ -178,11 +178,11 @@ pc compares what is written, because it cannot know whether two different patter
 This is the error for a second `HasOnlyASCII` rule named `broken` that has no key besides `name` and `check`:
 
 ```text {title="error message"}
-Invalid config: rule "broken": resolves to the same rule as "ascii-names"; remove one
+Invalid config: rule "broken": resolves to the same rule as "ascii-names" (a different priority does not make a rule distinct); remove one
 check "HasOnlyASCII": rules "ascii-names" and "broken" both drive its only scan (no parameters declared); one rule per scope
 ```
 
-If the second rule has its own `include` list, only the second line is reported.
+The words in brackets are there because `ascii-names` has a `priority` in the template and `broken` has none. If the second rule has its own `include` list, only the second line is reported.
 
 ## The message
 
@@ -239,7 +239,7 @@ pc compiles all rules before it scans a file. It stops with an error that names 
 - an unknown check, an unknown scope, or a scope the check does not serve;
 - a pattern that does not compile;
 - a parameter the check does not know;
-- two rules of one check with the same parameters at the same scope;
+- two rules of one check with the same parameters, scope, `subject` and `ignoreCase`;
 - a rule name that is used twice or starts with `default:`.
 
 To test a configuration, run a scan without the terminal view:
