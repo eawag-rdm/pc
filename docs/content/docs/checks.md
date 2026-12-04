@@ -422,6 +422,6 @@ All checks failed: the file could not be read.
 
 ## Metadata checks for CKAN packages {#metadata}
 
-When pc scans a CKAN package, it also checks the package's metadata as used at Eawag: the format of title and author, the status, the review fields, the embargo and the restriction of resources. These checks are not configured in `pc.toml`.
+When pc scans a CKAN package, it also checks the package's metadata against built-in rules: the format of title and author, the status, the review fields, the embargo and the restriction of resources. These rules are fixed and are not configured in `pc.toml`.
 
 Their findings are in the `metadata` block of the JSON. The package and each resource get an entry there only when they have a finding. A local folder has no metadata, so the block is empty there. Their priority is always `must`.
