@@ -81,7 +81,7 @@ For a module under the MPL-2.0, the folder holds its whole source without tests,
 |---|---|
 | `ports: "127.0.0.1:8080:8080"` | The port in `listenAddress`. And `listenAddress` must listen on all interfaces, written `0.0.0.0:8080` or `:8080`. With `127.0.0.1` the server cannot be reached from outside the container. |
 | `./pc.toml:/etc/pc/pc.toml:ro` | The file itself. |
-| `/nfsmount/ckan/default:/nfsmount/ckan/default:ro` | The right side must be exactly `ckan_storage_path`. |
+| `/path/to/your/ckan/storage:/path/to/your/ckan/storage:ro` | A placeholder: replace both sides with the path of your CKAN file store. The right side must be exactly `ckan_storage_path`. |
 | `pc-cache:/var/lib/pc` | `resultCacheDir`, if you use the cache, must be inside it, for example `/var/lib/pc/cache`. |
 | `args: PC_UID, PC_GID` | The owner of the file store on the host. |
 
@@ -91,7 +91,7 @@ listenAddress  = "0.0.0.0:8080"
 resultCacheDir = "/var/lib/pc/cache"
 
 [collector.CkanCollector]
-attrs = {url = "https://ckan.example.org", token = "", verify = true, ckan_storage_path = "/nfsmount/ckan/default"}
+attrs = {url = "https://ckan.example.org", token = "", verify = true, ckan_storage_path = "/path/to/your/ckan/storage"}
 ```
 
 Start it:
@@ -107,7 +107,7 @@ What else the compose file sets, and why:
 - **`restart: unless-stopped`** and a **health check** on `/health`. `/health` does not depend on CKAN, so the container is not restarted when CKAN is down for a moment.
 - **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues, and the result has an error that says for how many files the secrets scan failed: `Secrets scan failed for 3 files: a temporary copy could not be written (retry later).`
 - **Logging** with the `json-file` driver, 10 MB per file, 5 files.
-- **The network `eric-webnet`.** An external Docker network with the name `eric_webnet`. Replace it with yours or remove it.
+- **The network `proxy-network`.** Its name `your_proxy_network` is a placeholder. Put in the name of an existing Docker network, or remove the block.
 
 ## Memory and CPU
 
@@ -222,14 +222,14 @@ These are fixed in the server and need no setting:
 
 ## Settings that are intentional
 
-Some settings of the Eawag installation look like mistakes but were chosen on purpose. Do not change them without asking the operators.
+Some values in the repository's files look like mistakes but are chosen on purpose.
 
 | Setting | Where | Effect |
 |---|---|---|
 | `stop_grace_period: 10s` | `docker-compose.yml` | Docker waits 10 seconds for the server to stop. An analysis that is still running after that is cut off, and the caller has to send the request again. To let analyses finish, the value would have to be longer than `requestTimeoutSeconds` plus 30 seconds. |
-| Port bound to `127.0.0.1` | `docker-compose.yml` | The server can be reached only from the host itself. nginx runs on the host and connects through the loopback address. |
+| Port bound to `127.0.0.1` | `docker-compose.yml` | The server can be reached only from the host itself, where nginx runs. |
 | `trustedProxies = ["127.0.0.1/32"]` | `pc.toml` | Only a connection from this address may set `X-Real-IP`. |
-| `verify = true` for the CKAN collector | the live `pc.toml` | The server checks the TLS certificate of CKAN. |
+| `verify = true` for the CKAN collector | `pc.toml` | The server checks the TLS certificate of CKAN. |
 
 Two more points are fixed by design, not by a setting:
 

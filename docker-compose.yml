@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
     networks:
       - default        # keep! naming networks explicitly removes the
-      - eric-webnet    # implicit default one otherwise
+      - proxy-network  # implicit default one otherwise
     ports:
       # host:container - the CONTAINER port must equal the [server] listenAddress
       # port in pc.toml. Bind on host-localhost when nginx terminates in front of
@@ -44,10 +44,10 @@ services:
     volumes:
       # 1) pc.toml - READ-ONLY. The server reads ALL configuration from here.
       - ./pc.toml:/etc/pc/pc.toml:ro
-      # 2) CKAN storage network share - READ-ONLY. The TARGET path here MUST
-      #    equal [collector.CkanCollector].attrs.ckan_storage_path in pc.toml.
-      #    Left side: where the network share is mounted on the host.
-      - /nfsmount/ckan/default:/nfsmount/ckan/default:ro
+      # 2) CKAN file store - READ-ONLY. Placeholder: replace both sides. The TARGET
+      #    path MUST equal [collector.CkanCollector].attrs.ckan_storage_path in pc.toml.
+      #    Left side: where the file store is on the host.
+      - /path/to/your/ckan/storage:/path/to/your/ckan/storage:ro
       # 3) Server state - named volume. Holds the result cache (only used when
       #    [server] resultCacheDir is set; it must then point INSIDE this
       #    target, e.g. resultCacheDir = "/var/lib/pc/cache"). The result cache
@@ -84,10 +84,12 @@ services:
         max-size: "10m"
         max-file: "5"
 
+# Placeholder: put in the name of an existing Docker network (for example your reverse
+# proxy's), or remove this block and the proxy-network entry above.
 networks:
-   eric-webnet:
+   proxy-network:
      external: true
-     name: eric_webnet    # from step 1
+     name: your_proxy_network
 
 # Named volume backing the result cache mount above.
 volumes:
@@ -98,7 +100,7 @@ volumes:
 # and must still equal ckan_storage_path in pc.toml.
 #
 #   volumes:
-#     - ckan-storage:/nfsmount/ckan/default:ro
+#     - ckan-storage:/path/to/your/ckan/storage:ro
 #
 # volumes:
 #   ckan-storage:

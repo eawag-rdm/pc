@@ -157,7 +157,7 @@ The demo configuration on this site uses `maxFolderDepth = 5`.
 
 ```toml
 [collector.CkanCollector]
-attrs = {url = "https://example.com", token = "", verify = true, ckan_storage_path = "/nfsmount/ckan/default"}
+attrs = {url = "https://example.com", token = "", verify = true, ckan_storage_path = "/path/to/your/ckan/storage"}
 ```
 
 | Key | Meaning |
