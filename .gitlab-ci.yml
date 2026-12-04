@@ -97,10 +97,14 @@ docker-image:
   extends: .release-tag
   stage: build
   image: docker:29.10.1
+  # No TLS between the job and its own Docker service: the certificates would need a volume that
+  # only the runner's configuration can share.
   services:
-    - docker:29.10.1-dind
+    - name: docker:29.10.1-dind
+      command: ["--tls=false"]
   variables:
-    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
   needs:
     - test
   script:
