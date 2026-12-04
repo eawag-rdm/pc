@@ -192,3 +192,55 @@ func tocIncomplete(missing []string) string {
 	return fmt.Sprintf("The ReadMe's table of contents is incomplete; %s not listed: '%s'%s.",
 		count, strings.Join(shown, "', '"), more)
 }
+
+// prepareReadmeRules refuses a second HasReadme rule, switched off or not: it
+// would be a second definition of what counts as the readme.
+func prepareReadmeRules(specs []config.RuleSpec) []error {
+	var errs []error
+	readme, declared := electReadme(specs)
+	if declared > 1 {
+		errs = append(errs, fmt.Errorf("check %q allows exactly one rule (it defines what counts as the readme), got %d", Readme, declared))
+		readme = nil
+	}
+	return append(errs, shareReadmeNames(specs, readme)...)
+}
+
+// shareReadmeNames makes every ReadMeContainsTOC spec read the parameters of
+// readme, the one enabled HasReadme rule; parameters on a TOC rule are refused.
+func shareReadmeNames(specs []config.RuleSpec, readme *config.RuleSpec) []error {
+	var errs []error
+	for i := range specs {
+		spec := &specs[i]
+		if spec.Check != ReadmeTOC {
+			continue
+		}
+		if len(spec.Params) > 0 {
+			errs = append(errs, fmt.Errorf("rule %q: ReadMeContainsTOC takes no parameters (what counts as the readme is the HasReadme rule's readme_names)", spec.Name))
+			continue
+		}
+		if readme == nil {
+			continue
+		}
+		spec.Params = readme.Params
+		if strings.HasPrefix(spec.Name, config.DefaultRulePrefix) {
+			spec.Include, spec.Exclude = readme.Include, readme.Exclude
+			spec.Subject, spec.IgnoreCase = readme.Subject, readme.IgnoreCase
+		}
+	}
+	return errs
+}
+
+// electReadme returns the last enabled HasReadme spec, nil when none is
+// enabled, and how many HasReadme specs there are.
+func electReadme(specs []config.RuleSpec) (readme *config.RuleSpec, declared int) {
+	for i := range specs {
+		if specs[i].Check != Readme {
+			continue
+		}
+		declared++
+		if specs[i].Enabled {
+			readme = &specs[i]
+		}
+	}
+	return readme, declared
+}

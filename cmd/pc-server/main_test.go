@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
 
@@ -19,25 +21,35 @@ func TestForceExitRemovesScanTempDirs(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	rules := testkit.WithAnchors([]config.RuleSpec{testkit.SilentSecretsRule(t)}, checks.AnchoredChecks())
+	code := -1
+	// The second signal comes while the run is in flight: from a repository check, with the temp directory live.
+	signaller := checks.CheckType{
+		Name:   "signaller",
+		Scopes: checks.ScopesOf(checks.ScopeRepository),
+		Bind: func(config.RuleSpec, *config.GeneralConfig) (*checks.BoundRule, error) {
+			return &checks.BoundRule{}, nil
+		},
+		RunRepository: func(context.Context, model.Repository, *checks.Batch, []*checks.BoundRule) []model.Message {
+			if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*")); len(dirs) != 1 {
+				t.Errorf("the fixture must hold one live directory, got %v", dirs)
+				return nil
+			}
+			forceExit(func(c int) {
+				code = c
+				if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*")); len(dirs) != 0 {
+					t.Errorf("exit called with the temp copies still there: %v", dirs)
+				}
+			})
+			return nil
+		},
+	}
+	rules := testkit.WithAnchors([]config.RuleSpec{testkit.SilentSecretsRule(t)})
 	cfg := config.Config{General: &config.GeneralConfig{MaxFileSize: 1 << 20}, Rules: rules}
-	plan, err := checks.Compile(&cfg, checks.NewRegistry())
+	plan, err := checks.Compile(&cfg, append(checks.NewRegistry(), signaller))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	sess := plan.Begin(nil) // a run in flight
-	defer sess.End()
-	if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*")); len(dirs) != 1 {
-		t.Fatalf("the fixture must hold one live directory, got %v", dirs)
-	}
-	code := -1
-	forceExit(func(c int) {
-		code = c
-		if dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*")); len(dirs) != 0 {
-			t.Errorf("exit called with the temp copies still there: %v", dirs)
-		}
-	})
+	checks.Run(context.Background(), &model.Logger{}, plan, nil, nil, nil)
 	if code != 1 {
 		t.Errorf("exit code %d, want 1", code)
 	}

@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
@@ -289,21 +288,12 @@ func TestHandler_Analyze_TransientNotCached(t *testing.T) {
 
 			var mu sync.Mutex
 			runs := 0
-			ct := checks.CheckType{
-				Name:   "skipRepo",
-				Scopes: checks.ScopesOf(checks.ScopeRepository),
-				RunRepository: func(_ context.Context, repo model.Repository, _ *checks.Batch, _ []*checks.BoundRule) []model.Message {
-					mu.Lock()
-					runs++
-					mu.Unlock()
-					return []model.Message{{Content: "skipped", Source: repo, Kind: model.Warning, Transient: tt.transient}}
-				},
-			}
-			plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
-				Def:   &ct,
-				Batch: &checks.Batch{},
-				Rules: []*checks.BoundRule{{}},
-			}}})
+			plan := repositoryPlan(repositoryCheck("skipRepo", func(repo model.Repository) []model.Message {
+				mu.Lock()
+				runs++
+				mu.Unlock()
+				return []model.Message{{Content: "skipped", Source: repo, Kind: model.Warning, Transient: tt.transient}}
+			}))
 			handler := testHandlerWithPlan(ckanPCConfig(ckan.URL), discardLogger(), plan)
 			cache, err := newResultCache(t.TempDir(), 10, 0)
 			if err != nil {
@@ -424,17 +414,10 @@ func TestHandler_Analyze_CancelledChecks_NotCached(t *testing.T) {
 	req := newAnalyzeRequest(pkg, "tok")
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
-	ct := checks.CheckType{
-		Name:   "cancelling",
-		Scopes: checks.ScopesOf(checks.ScopeRepository),
-		RunRepository: func(context.Context, model.Repository, *checks.Batch, []*checks.BoundRule) []model.Message {
-			cancel() // the client leaves while the checks run
-			return nil
-		},
-	}
-	plan := checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: {{
-		Def: &ct, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{}},
-	}}})
+	plan := repositoryPlan(repositoryCheck("cancelling", func(model.Repository) []model.Message {
+		cancel() // the client leaves while the checks run
+		return nil
+	}))
 	handler := testHandlerWithPlan(ckanPCConfig(ckan.URL), discardLogger(), plan)
 	handler.cache = cache
 

@@ -280,7 +280,7 @@ func TestPublisherDownloadNameAnywhere(t *testing.T) {
 
 func TestIsNotPublisherPDFOptIn(t *testing.T) {
 	compile := func(rules ...config.RuleSpec) (*Plan, error) {
-		cfg := config.Config{Rules: testkit.WithAnchors(rules, AnchoredChecks()), General: &config.GeneralConfig{}}
+		cfg := config.Config{Rules: testkit.WithAnchors(rules), General: &config.GeneralConfig{}}
 		return Compile(&cfg, NewRegistry())
 	}
 	planned := func(plan *Plan) bool {

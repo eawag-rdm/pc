@@ -18,11 +18,11 @@ import (
 )
 
 // runSecretsRule runs the secrets check over repository through the registry,
-// with its scanner replaced by fake, in a run of its own: Begin before, End
+// with its scanner replaced by fake, in a run of its own: begin before, end
 // after, as the engine runs it.
 func runSecretsRule(t *testing.T, ctx context.Context, cfg config.Config, repository model.Repository, fake *goScanner) []model.Message {
 	t.Helper()
-	return runRepoRuleIn(t, ctx, fakeSecretsRegistry(fake), "IsFreeOfSecrets", cfg, repository, nil)
+	return runRepoRuleIn(t, ctx, fakeSecretsRegistry(fake.factory), "IsFreeOfSecrets", cfg, repository, nil)
 }
 
 // testInput is the scanner input of a rule of its own over files, in a
@@ -545,7 +545,7 @@ func TestIsFreeOfSecretsScannerFailureText(t *testing.T) {
 	defer os.Remove(content)
 	file := model.File{Path: content, Name: "data.txt", Size: 8}
 	fake := &goScanner{err: fmt.Errorf("betterleaks: exit status 2 (stderr: open %s: permission denied)", serverPath)}
-	msgs := runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake), "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, &model.Logger{})
+	msgs := runRepoRuleIn(t, context.Background(), fakeSecretsRegistry(fake.factory), "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{file}}, &model.Logger{})
 
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Detail, serverPath) || strings.Contains(msgs[0].Content, serverPath) {
 		t.Errorf("got %+v, want one note with the scanner's error as detail, not in its text", msgs)
@@ -1124,15 +1124,55 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 func TestSecretsExtractionUsesPool(t *testing.T) {
 	pdf := namedFile(t, "a.pdf", testkit.PDF("text"))
 	in := testInput(t, newSpool(0, nil), pdf)
-	in.run.pool = parsers.NewMemoryPool(100)
+	in.run.sess.pool = parsers.NewMemoryPool(100)
 	msgs := stageFile(context.Background(), &in, 0, smallLimits)
 	want := "Secrets scan skipped: needs more memory than maxMemory allows (100 bytes)."
 	if len(msgs) != 1 || msgs[0].Content != want {
 		t.Errorf("want %q, got %+v", want, msgs)
 	}
-	in.run.pool = parsers.NewMemoryPool(1 << 30) // fits: released once staged
+	in.run.sess.pool = parsers.NewMemoryPool(1 << 30) // fits: released once staged
 	stageFile(context.Background(), &in, 0, smallLimits)
-	if n := in.run.pool.Used(); n != 0 {
+	if n := in.run.sess.pool.Used(); n != 0 {
 		t.Errorf("%d bytes still reserved", n)
+	}
+}
+
+func TestSecretsRulesSeeOnlyTheirOwnFiles(t *testing.T) {
+	dir := t.TempDir()
+	docx := testkit.Zip(t, testkit.Member{"word/document.xml", docxXML("token = abc")})
+	var files []model.File
+	for _, p := range []string{"a", "b"} {
+		write := func(name string, data []byte) {
+			path := filepath.Join(dir, name)
+			testkit.WriteFile(t, path, data)
+			files = append(files, model.NewFile(path, "", -1, ""))
+		}
+		write(p+".txt", []byte("token = abc\n"))
+		write(p+".docx", docx)
+		write(p+".zip", testkit.Zip(t, testkit.Member{p + "-member.txt", "token = abc\n"}))
+	}
+	// The keyword check stages the docx text for both rules in the run's one temp directory.
+	cfg := batchConfig(true,
+		config.RuleSpec{Name: "secrets-a", Subject: "name", Include: []string{"^a"}},
+		config.RuleSpec{Name: "secrets-b", Subject: "name", Include: []string{"^b"}})
+	run := runBatched(t, context.Background(), cfg, files, 0, &goScanner{report: echoFinding})
+
+	got := map[string][]string{}
+	for _, line := range run.secrets {
+		fields := strings.Split(line, " | ")
+		_, rules, _ := strings.Cut(fields[2], "rules=")
+		got[rules] = append(got[rules], fields[1])
+	}
+	want := map[string][]string{
+		"[secrets-a]": {">a.txt", ">a.docx", "a.zip>a-member.txt"},
+		"[secrets-b]": {">b.txt", ">b.docx", "b.zip>b-member.txt"},
+	}
+	for rule, w := range want {
+		if !slices.Equal(got[rule], w) {
+			t.Errorf("%s reported on %v, want %v", rule, got[rule], w)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("secrets messages of other rules: %v", got)
 	}
 }

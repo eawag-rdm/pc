@@ -11,23 +11,12 @@ import (
 	"os"
 	"path"
 	"strings"
-	"sync/atomic"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 
 	"github.com/bodgit/sevenzip"
 )
-
-// tarGzStreamOpens counts how often a gzip reader was built over a tar.gz
-// archive stream, in the file-list walk and in the content walk alike.
-var tarGzStreamOpens atomic.Int64
-
-// TarGzStreamOpens reports how many tar.gz streams this process has opened for
-// reading. Test instrumentation; see tarGzStreamOpens.
-func TarGzStreamOpens() int64 {
-	return tarGzStreamOpens.Load()
-}
 
 func listZip(ctx context.Context, filePath string, archiveDisplayName string, maxMembers int, junk *junkFolders, pool *MemoryPool) ([]model.File, model.Reason, error) {
 	f, err := os.Open(filePath)
@@ -181,7 +170,6 @@ func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUn
 		return nil, 0, err
 	}
 	defer gzipReader.Close()
-	tarGzStreamOpens.Add(1)
 
 	unpacked := &unpackCount{limit: maxUnpacked}
 	tarReader := tar.NewReader(&countingReader{r: gzipReader, count: unpacked, slack: config.HeaderSlack})

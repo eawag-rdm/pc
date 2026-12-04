@@ -71,7 +71,7 @@ type spool struct {
 }
 
 // spoolCopy is one copy the spool keeps: where, how large, and which secrets
-// rules of the run read it - wants[i] for the Session's scans[i]. Copies of one
+// rules of the run read it - wants[i] for the secretRun's scans[i]. Copies of one
 // file share one wants.
 type spoolCopy struct {
 	path  string
@@ -380,7 +380,7 @@ var errTimeSpent = errors.New("scanner time limit spent by the earlier batches")
 // runs, and what the batches before its last one left it.
 type ruleScan struct {
 	attrs *secretAttrs  // the rule's, by identity
-	index int           // its place in the Session's scans and in a copy's wants
+	index int           // its place in the secretRun's scans and in a copy's wants
 	own   []bool        // the wants of the copies its repository phase writes itself
 	left  time.Duration // of its timeoutSeconds: what its scans have not spent
 	done  bool          // its last batch has run: no flush scans for it any more
@@ -393,17 +393,17 @@ type ruleScan struct {
 	linkErr  error                // the first error linking a copy into an earlier batch's folder
 }
 
-func (s *Session) addScan(attrs *secretAttrs) *ruleScan {
-	i := len(s.scans)
+func (r *secretRun) addScan(attrs *secretAttrs) *ruleScan {
+	i := len(r.scans)
 	own := make([]bool, i+1)
 	own[i] = true
 	rs := &ruleScan{attrs: attrs, index: i, own: own, left: time.Duration(attrs.timeoutSeconds) * time.Second}
-	s.scans = append(s.scans, rs)
+	r.scans = append(r.scans, rs)
 	return rs
 }
 
-func (s *Session) scanFor(attrs *secretAttrs) *ruleScan {
-	for _, rs := range s.scans {
+func (r *secretRun) scanFor(attrs *secretAttrs) *ruleScan {
+	for _, rs := range r.scans {
 		if rs.attrs == attrs {
 			return rs
 		}
@@ -417,12 +417,12 @@ func (rs *ruleScan) reads(wants []bool) bool {
 
 // flushBatch is the spool's flush: every rule whose last batch has not run
 // scans the copies of the batch it reads, in a folder of its own.
-func (s *Session) flushBatch(ctx context.Context, copies []spoolCopy) {
+func (r *secretRun) flushBatch(ctx context.Context, copies []spoolCopy) {
 	next := 0 // the scans before it are through
 	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("IsFreeOfSecrets scan of a batch panicked: %v\n%s", r, debug.Stack())
-			for _, rs := range s.scans[next:] {
+		if v := recover(); v != nil {
+			log.Printf("IsFreeOfSecrets scan of a batch panicked: %v\n%s", v, debug.Stack())
+			for _, rs := range r.scans[next:] {
 				for _, p := range rs.batchPaths(copies) {
 					rs.flushed = true
 					rs.lose(p, lossFailed, nil)
@@ -430,10 +430,10 @@ func (s *Session) flushBatch(ctx context.Context, copies []spoolCopy) {
 			}
 		}
 	}()
-	for i, rs := range s.scans {
+	for i, rs := range r.scans {
 		if paths := rs.batchPaths(copies); len(paths) > 0 {
 			rs.flushed = true
-			s.scanBatch(ctx, rs, paths)
+			r.scanBatch(ctx, rs, paths)
 		}
 		next = i + 1
 	}
@@ -456,9 +456,9 @@ func (rs *ruleScan) batchPaths(copies []spoolCopy) []string {
 
 // scanBatch runs rs's scanner over the copies at paths, linked into a folder of
 // their own, and keeps what it finds for rs's repository phase.
-func (s *Session) scanBatch(ctx context.Context, rs *ruleScan, paths []string) {
+func (r *secretRun) scanBatch(ctx context.Context, rs *ruleScan, paths []string) {
 	links := make(map[string]string, len(paths)) // the link -> the copy
-	dir, err := s.spool.scanDir(func(dir string) {
+	dir, err := r.spool.scanDir(func(dir string) {
 		for _, p := range paths {
 			link, err := linkInput(dir, stagedItem{path: p})
 			if err != nil {

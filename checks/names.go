@@ -145,11 +145,11 @@ func bindValidName(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, e
 			key: unitKeyOf(fmt.Sprintf("%q", disallowed)),
 		})
 	}
-	return &BoundRule{
-		Rules:     []string{spec.Name},
-		units:     units,
-		junkNames: junkNames,
-	}, nil
+	rule := &BoundRule{Rules: []string{spec.Name}, units: units}
+	if junkNames != nil {
+		rule.junk = func(folder string) bool { return disallowedName(ownName(folder), junkNames) }
+	}
+	return rule, nil
 }
 
 // isValidNameCore judges a file or a folder by its own name, the last element
@@ -172,4 +172,23 @@ func isValidNameCore(file model.File, invalidFileNames []string) []model.Message
 		}
 	}
 	return messages
+}
+
+// ownName is the last element of a file's or folder's name, the folder's one
+// trailing separator aside. Both "/" and "\" separate: an archive written on
+// Windows may use "\".
+func ownName(name string) string {
+	name = folderName(name)
+	return name[strings.LastIndexAny(name, `/\`)+1:]
+}
+
+// disallowedName reports whether name equals or ends with one of the
+// disallowed names, ignoring case.
+func disallowedName(name string, disallowed []string) bool {
+	for _, d := range disallowed {
+		if parsers.HasSuffixFold(name, d) {
+			return true // equal is the suffix of the whole name
+		}
+	}
+	return false
 }

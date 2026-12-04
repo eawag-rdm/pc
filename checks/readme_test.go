@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -267,6 +268,79 @@ func TestPackageReadme(t *testing.T) {
 			msgs := runRepoRule(t, "ReadMeContainsTOC", readmeTestConfig(), model.Repository{Files: tt.files})
 			if tt.want == "" && msgs != nil || tt.want != "" && (len(msgs) != 1 || !strings.Contains(msgs[0].Content, tt.want)) {
 				t.Errorf("want a TOC finding naming %q (none if empty), got %+v", tt.want, msgs)
+			}
+		})
+	}
+}
+
+func TestReadmeRulesRefused(t *testing.T) {
+	names := func(key, name string) []map[string]interface{} {
+		return []map[string]interface{}{{key: []string{name}}}
+	}
+	for _, tt := range []struct {
+		name  string
+		rules []config.RuleSpec
+		want  []string
+	}{
+		{"TOC rules take no parameters", []config.RuleSpec{
+			{Name: "toc-one", Check: "ReadMeContainsTOC", Enabled: true, Params: names("readme_names", "a.md")},
+			{Name: "toc-two", Check: "ReadMeContainsTOC", Enabled: true, Params: names("readme_names", "b.md")},
+		}, []string{`rule "toc-one": ReadMeContainsTOC takes no parameters`, `rule "toc-two": ReadMeContainsTOC takes no parameters`}},
+		{"two readme rules blame only themselves", []config.RuleSpec{
+			{Name: "readme-one", Check: "HasReadme", Enabled: true, Params: names("readme_nmaes", "manual.rst")},
+			{Name: "readme-two", Check: "HasReadme", Enabled: true, Params: names("raedme_names", "handbook.rst")},
+		}, []string{`check "HasReadme" allows exactly one rule`, `rule "readme-one": params: unknown key "readme_nmaes"`, `rule "readme-two": params: unknown key "raedme_names"`}},
+		{"a disabled second readme rule counts too", []config.RuleSpec{
+			{Name: "readme-one", Check: "HasReadme", Enabled: true, Params: names("readme_nmaes", "manual.rst")},
+			{Name: "readme-two", Check: "HasReadme", Params: names("raedme_names", "handbook.rst")},
+		}, []string{`check "HasReadme" allows exactly one rule`, `rule "readme-one": params: unknown key "readme_nmaes"`, `rule "readme-two": params: unknown key "raedme_names"`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := anchoredConfig(tt.rules)
+			_, err := Compile(&cfg, NewRegistry())
+			if err == nil {
+				t.Fatal("expected a load error")
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error must name %q: %v", want, err)
+				}
+			}
+			if phantom := config.DefaultRulePrefix + "ReadMeContainsTOC"; strings.Contains(err.Error(), phantom) {
+				t.Errorf("no fault may be reported against %q, which no config declares: %v", phantom, err)
+			}
+		})
+	}
+}
+
+func TestReadmeTOCRuleSelectorAndNames(t *testing.T) {
+	dir := t.TempDir()
+	readme := testkit.WriteFile(t, filepath.Join(dir, "README.md"), []byte("lists nothing\n"))
+	manual := testkit.WriteFile(t, filepath.Join(dir, "MANUAL.md"), []byte("README, data\n"))
+	files := []model.File{
+		{Path: readme, Name: "README.md", RelPath: "README.md"},
+		{Path: manual, Name: "MANUAL.md", RelPath: "MANUAL.md"},
+		{Path: filepath.Join(dir, "data.csv"), Name: "data.csv", RelPath: "raw/data.csv"},
+	}
+	narrowed := config.RuleSpec{Name: "readme", Check: "HasReadme", Enabled: true, Include: []string{"^raw/"}}
+	for _, tt := range []struct {
+		name  string
+		rules []config.RuleSpec
+		want  int
+	}{
+		{"a synthesized TOC rule takes the readme rule's selector", []config.RuleSpec{narrowed}, 0},
+		{"a declared TOC rule keeps its own selector", []config.RuleSpec{narrowed, {Name: "toc", Check: "ReadMeContainsTOC", Enabled: true}}, 1},
+		{"a synthesized TOC rule reads the readme rule's names", []config.RuleSpec{
+			{Name: "manual", Check: "HasReadme", Enabled: true, Params: []map[string]interface{}{{"readme_names": []string{"MANUAL.md"}}}},
+		}, 0},
+		{"a disabled readme rule leaves the TOC rule the default names", []config.RuleSpec{
+			{Name: "readme-off", Check: "HasReadme", Params: []map[string]interface{}{{"readme_names": []string{"manual.rst"}}}},
+		}, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			res := Run(context.Background(), &model.Logger{}, compilePlan(t, planConfig(tt.rules)), files, nil, nil)
+			if got := countFindings(res.Messages, "ReadMeContainsTOC"); got != tt.want {
+				t.Errorf("%d TOC findings, want %d: %v", got, tt.want, res.Messages)
 			}
 		})
 	}

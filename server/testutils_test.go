@@ -93,23 +93,7 @@ func testPlan(pcConfig *config.Config) *checks.Plan {
 	if cfg.General == nil {
 		cfg.General = &config.GeneralConfig{}
 	}
-	// Compile refuses a config silent about the anchored checks; declare a rule
-	// for the missing ones, without touching a caller's own rules.
-	declared := func(name string) bool {
-		for _, rule := range cfg.Rules {
-			if rule.Check == name {
-				return true
-			}
-		}
-		return false
-	}
-	rules := append([]config.RuleSpec(nil), cfg.Rules...)
-	for _, name := range checks.AnchoredChecks() {
-		if !declared(name) {
-			rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: true})
-		}
-	}
-	cfg.Rules = rules
+	cfg.Rules = testkit.WithAnchors(cfg.Rules)
 	plan, err := checks.Compile(&cfg, checks.NewRegistry())
 	if err != nil {
 		panic("server test plan: " + err.Error())
@@ -300,19 +284,37 @@ func fixturePlan(f testkit.Fixture) *checks.Plan {
 		}
 		byCheck[m.Check] = append(byCheck[m.Check], m)
 	}
-	var entries []checks.PlanEntry
+	var registry checks.Registry
 	for _, name := range order {
 		msgs := byCheck[name]
-		ct := &checks.CheckType{
-			Name:   name,
-			Scopes: checks.ScopesOf(checks.ScopeRepository),
-			RunRepository: func(_ context.Context, _ model.Repository, _ *checks.Batch, _ []*checks.BoundRule) []model.Message {
-				return append([]model.Message(nil), msgs...)
-			},
-		}
-		entries = append(entries, checks.PlanEntry{Def: ct, Batch: &checks.Batch{}, Rules: []*checks.BoundRule{{}}})
+		registry = append(registry, repositoryCheck(name, func(model.Repository) []model.Message {
+			return append([]model.Message(nil), msgs...)
+		}))
 	}
-	return checks.NewPlan(map[checks.Scope][]checks.PlanEntry{checks.ScopeRepository: entries})
+	return repositoryPlan(registry...)
+}
+
+// repositoryCheck is a check of the whole repository that reports what run returns.
+func repositoryCheck(name string, run func(model.Repository) []model.Message) checks.CheckType {
+	return checks.CheckType{
+		Name:   name,
+		Scopes: checks.ScopesOf(checks.ScopeRepository),
+		Bind: func(config.RuleSpec, *config.GeneralConfig) (*checks.BoundRule, error) {
+			return &checks.BoundRule{}, nil
+		},
+		RunRepository: func(_ context.Context, repo model.Repository, _ *checks.Batch, _ []*checks.BoundRule) []model.Message {
+			return run(repo)
+		},
+	}
+}
+
+// repositoryPlan compiles a registry of repository checks, each under its default rule.
+func repositoryPlan(registry ...checks.CheckType) *checks.Plan {
+	plan, err := checks.Compile(&config.Config{General: &config.GeneralConfig{}}, registry)
+	if err != nil {
+		panic("server test plan: " + err.Error())
+	}
+	return plan
 }
 
 // contractHandler serves the fixture from the CKAN FileStore at storage.

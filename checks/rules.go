@@ -14,17 +14,6 @@ import (
 // This file owns the path from declared rules to bindable specs and compiled
 // selectors.
 
-// anchoredChecks must each be DECLARED or the load fails: these checks'
-// parameters are load-bearing enough that a config silent about them is a
-// mistake, not a default. Every other check synthesizes a default rule.
-var anchoredChecks = []string{FreeOfKeywords, ValidName, Readme}
-
-// AnchoredChecks returns, as a copy, the checks that must be explicitly
-// configured for a config to load.
-func AnchoredChecks() []string {
-	return append([]string(nil), anchoredChecks...)
-}
-
 // ruleSpecs assembles the rule specs of one config in the registry's declared
 // order: a check's [[rule]] sections, else a synthesized default. The specs are
 // returned beside a non-nil error.
@@ -39,36 +28,31 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 		byCheck[rule.Check] = append(byCheck[rule.Check], rule)
 	}
 
-	specs := make([]config.RuleSpec, 0, reg.len()+len(cfg.Rules))
-	tocSynthesized := false
-	for _, def := range reg.checkDefs() {
+	specs := make([]config.RuleSpec, 0, len(reg)+len(cfg.Rules))
+	for _, def := range reg {
 		rules, present := byCheck[def.Name]
 		switch {
 		case present:
 			errs = append(errs, declaredRuleErrors(rules, def)...)
 			specs = append(specs, rules...)
-		case slices.Contains(anchoredChecks, def.Name):
+		case def.required:
 			errs = append(errs, fmt.Errorf("check %q is not configured: declare a [[rule]] for it", def.Name))
 		default:
-			if def.Name == ReadmeTOC {
-				tocSynthesized = true
-			}
-			specs = append(specs, defaultRuleSpec(def.Name))
+			specs = append(specs, defaultRuleSpec(def))
 		}
 	}
-	errs = append(errs, shareReadmeNames(specs, tocSynthesized)...)
+	for _, def := range reg {
+		if def.prepare != nil {
+			errs = append(errs, def.prepare(specs)...)
+		}
+	}
 	return specs, errors.Join(errs...)
 }
 
 // declaredRuleErrors refuses what a check's declared rules get wrong. The refused rules
 // are assembled anyway, so their other faults are reported in the same load.
 func declaredRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
-	var errs []error
-	// A second HasReadme rule, switched off or not, would be a second definition of what counts as the readme.
-	if ct.Name == Readme && len(rules) > 1 {
-		errs = append(errs, fmt.Errorf("check %q allows exactly one rule (it defines what counts as the readme), got %d", ct.Name, len(rules)))
-	}
-	errs = append(errs, duplicateRuleErrors(rules, ct)...)
+	errs := duplicateRuleErrors(rules, ct)
 	errs = append(errs, duplicateParamsSiblingErrors(rules, ct)...)
 	return append(errs, repeatedParamsErrors(rules, ct)...)
 }
@@ -293,56 +277,10 @@ func (g ruleGate) meets(other ruleGate) bool {
 	return false
 }
 
-// shareReadmeNames makes every ReadMeContainsTOC spec read the parameters of
-// the one enabled HasReadme rule; parameters on a TOC rule are refused.
-func shareReadmeNames(specs []config.RuleSpec, tocSynthesized bool) []error {
-	var errs []error
-	readme := electReadme(specs)
-	for i := range specs {
-		spec := &specs[i]
-		if spec.Check != ReadmeTOC {
-			continue
-		}
-		if len(spec.Params) > 0 {
-			errs = append(errs, fmt.Errorf("rule %q: ReadMeContainsTOC takes no parameters (what counts as the readme is the HasReadme rule's readme_names)", spec.Name))
-			continue
-		}
-		if readme == nil {
-			continue
-		}
-		spec.Params = readme.Params
-		if tocSynthesized {
-			spec.Include, spec.Exclude = readme.Include, readme.Exclude
-			spec.Subject, spec.IgnoreCase = readme.Subject, readme.IgnoreCase
-		}
-	}
-	return errs
-}
-
-// electReadme returns the one enabled HasReadme spec, or nil when none is
-// enabled or more than one is declared.
-func electReadme(specs []config.RuleSpec) *config.RuleSpec {
-	var readme *config.RuleSpec
-	declared := 0
-	for i := range specs {
-		if specs[i].Check != Readme {
-			continue
-		}
-		declared++
-		if specs[i].Enabled {
-			readme = &specs[i]
-		}
-	}
-	if declared > 1 {
-		return nil
-	}
-	return readme
-}
-
 // defaultRuleSpec synthesizes the default rule of a check no config names,
 // under a name outside the operator's namespace.
-func defaultRuleSpec(name string) config.RuleSpec {
-	return config.RuleSpec{Name: config.DefaultRulePrefix + name, Check: name, Enabled: name != FreeOfSecrets && name != NotPublisherPDF}
+func defaultRuleSpec(def CheckType) config.RuleSpec {
+	return config.RuleSpec{Name: config.DefaultRulePrefix + def.Name, Check: def.Name, Enabled: !def.off}
 }
 
 // ruleSelectors is one rule's compiled filters for one scope: the dispatch

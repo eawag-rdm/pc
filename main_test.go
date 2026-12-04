@@ -21,6 +21,7 @@ import (
 
 	"github.com/eawag-rdm/pc/checks"
 	"github.com/eawag-rdm/pc/config"
+	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/output/report"
 	"github.com/eawag-rdm/pc/testkit"
 )
@@ -435,48 +436,61 @@ func TestScanContextSignals(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	rules := testkit.WithAnchors([]config.RuleSpec{testkit.SilentSecretsRule(t)}, checks.AnchoredChecks())
-	cfg := config.Config{General: &config.GeneralConfig{MaxFileSize: 1 << 20}, Rules: rules}
-	plan, err := checks.Compile(&cfg, checks.NewRegistry())
-	if err != nil {
-		t.Fatal(err)
-	}
-	sess := plan.Begin(nil) // a run in flight
-	defer sess.End()
 	live := func() int {
 		dirs, _ := filepath.Glob(filepath.Join(tmp, "pc-secrets-*"))
 		return len(dirs)
 	}
-
-	exited := make(chan int, 1)
+	exited, code := make(chan int, 1), -1
 	ctx, stop := scanContext(func(code int) { exited <- code })
 	defer stop() // gives SIGINT its default handling back
 
-	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-ctx.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the first signal did not cancel the scan's context")
-	}
-	if live() != 1 {
-		t.Error("the first signal must leave the temp directory to the run")
-	}
+	// The signals come while the run is in flight: from a repository check, with the temp directory live.
+	signaller := checks.CheckType{
+		Name:   "signaller",
+		Scopes: checks.ScopesOf(checks.ScopeRepository),
+		Bind: func(config.RuleSpec, *config.GeneralConfig) (*checks.BoundRule, error) {
+			return &checks.BoundRule{}, nil
+		},
+		RunRepository: func(context.Context, model.Repository, *checks.Batch, []*checks.BoundRule) []model.Message {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Error(err)
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+				t.Error("the first signal did not cancel the scan's context")
+				return nil
+			}
+			if live() != 1 {
+				t.Error("the first signal must leave the temp directory to the run")
+			}
 
-	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Error(err)
+				return nil
+			}
+			select {
+			case code = <-exited:
+			case <-time.After(5 * time.Second):
+				t.Error("the second signal did not exit")
+				return nil
+			}
+			if live() != 0 {
+				t.Error("the second signal must remove the temp directory before exit")
+			}
+			return nil
+		},
+	}
+	rules := testkit.WithAnchors([]config.RuleSpec{testkit.SilentSecretsRule(t)})
+	cfg := config.Config{General: &config.GeneralConfig{MaxFileSize: 1 << 20}, Rules: rules}
+	plan, err := checks.Compile(&cfg, append(checks.NewRegistry(), signaller))
+	if err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case code := <-exited:
-		if code != 1 {
-			t.Errorf("exit code %d, want 1", code)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the second signal did not exit")
-	}
-	if live() != 0 {
-		t.Error("the second signal must remove the temp directory before exit")
+	checks.Run(ctx, &model.Logger{}, plan, nil, nil, nil)
+	if code != 1 {
+		t.Errorf("exit code %d, want 1", code)
 	}
 }
 

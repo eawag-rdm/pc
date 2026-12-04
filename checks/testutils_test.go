@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,7 +29,7 @@ func bindTestRule(t testing.TB, name string, cfg config.Config, scope Scope) (Ch
 // bindTestRuleIn is bindTestRule against registry, for a fixture that swaps one check's Bind.
 func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Config, scope Scope) (CheckType, []*BoundRule, *Batch) {
 	t.Helper()
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
+	cfg.Rules = testkit.WithAnchors(cfg.Rules)
 	if cfg.General == nil {
 		cfg.General = &config.GeneralConfig{}
 	}
@@ -98,12 +97,12 @@ func runRepoRule(t testing.TB, name string, cfg config.Config, repository model.
 }
 
 // runRepoRuleIn is runRepoRule against registry and under ctx, in a run of
-// its own - Begin before, End after - as the engine runs it: the secrets
+// its own - begin before, end after - as the engine runs it: the secrets
 // check runs only in one.
 func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name string, cfg config.Config, repository model.Repository, logger *model.Logger) []model.Message {
 	t.Helper()
 	bindTestRuleIn(t, registry, name, cfg, ScopeRepository) // fails a fixture that plans no such rule, naming why
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
+	cfg.Rules = testkit.WithAnchors(cfg.Rules)
 	if cfg.General == nil {
 		cfg.General = &config.GeneralConfig{}
 	}
@@ -111,8 +110,8 @@ func runRepoRuleIn(t testing.TB, ctx context.Context, registry Registry, name st
 	if err != nil {
 		t.Fatalf("compile rules: %v", err)
 	}
-	sess := plan.Begin(logger)
-	defer sess.End()
+	sess := plan.begin(logger)
+	defer sess.end()
 	for _, entry := range sess.scope(ScopeRepository) {
 		if entry.Def.Name == name {
 			return entry.Def.RunRepository(ctx, repository, entry.Batch, entry.Rules)
@@ -202,20 +201,8 @@ func namedFile(t *testing.T, name string, data []byte) model.File {
 func anchoredConfig(rules []config.RuleSpec) config.Config {
 	return config.Config{
 		General: &config.GeneralConfig{},
-		Rules:   testkit.WithAnchors(rules, AnchoredChecks()),
+		Rules:   testkit.WithAnchors(rules),
 	}
-}
-
-// planEntry returns the entry of one check in one scope of plan.
-func planEntry(t *testing.T, plan *Plan, name string, scope Scope) PlanEntry {
-	t.Helper()
-	for _, entry := range plan.scopes[scope] {
-		if entry.Def.Name == name {
-			return entry
-		}
-	}
-	t.Fatalf("%s has no entry in scope %s", name, scope)
-	return PlanEntry{}
 }
 
 // readmeTestConfig builds the REQUIRED HasReadme rule with the default readme
@@ -233,15 +220,6 @@ func planConfig(rules []config.RuleSpec) config.Config {
 	}
 }
 
-// limitsOf is the archive limits Compile resolves for cfg; a cfg without
-// [general] gets the defaults.
-func limitsOf(cfg config.Config) config.Limits {
-	if cfg.General == nil {
-		return newPlan(&config.GeneralConfig{}).limits
-	}
-	return newPlan(cfg.General).limits
-}
-
 // newBatch is the batch Compile gives every entry under general.
 func newBatch(general *config.GeneralConfig) *Batch {
 	return &Batch{limits: newPlan(general).limits}
@@ -250,7 +228,7 @@ func newBatch(general *config.GeneralConfig) *Batch {
 // withRequiredAnchors is cfg with a bare rule for every anchored check it
 // leaves undeclared (testkit.WithAnchors).
 func withRequiredAnchors(cfg config.Config) config.Config {
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
+	cfg.Rules = testkit.WithAnchors(cfg.Rules)
 	return cfg
 }
 
@@ -269,59 +247,100 @@ func compilePlan(t *testing.T, cfg config.Config) *Plan {
 	return plan
 }
 
-// planRule returns the single bound rule of one check in one scope.
-func planRule(t *testing.T, plan *Plan, name string, scope Scope) *BoundRule {
-	t.Helper()
-	for _, entry := range plan.scopes[scope] {
-		if entry.Def.Name == name {
-			if len(entry.Rules) != 1 {
-				t.Fatalf("%s@%s: %d rules, want 1", name, scope, len(entry.Rules))
-			}
-			return entry.Rules[0]
+// fakeCheck is a check for the engine tests: it reports what run returns for
+// each file it is handed (at archive-member scope, the archive).
+func fakeCheck(name string, scopes ScopeSet, run func(model.File) []model.Message) CheckType {
+	return CheckType{Name: name, Scopes: scopes, Bind: bindNoParams(run), RunFile: runNameRules}
+}
+
+// fakeRepositoryCheck is fakeCheck at repository scope: run gets the files its rule admits.
+func fakeRepositoryCheck(name string, run func(model.Repository) []model.Message) CheckType {
+	return CheckType{Name: name, Scopes: ScopesOf(ScopeRepository), RunRepository: runRepositoryRules,
+		Bind: func(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, error) {
+			return &BoundRule{Rules: []string{spec.Name}, applyRepo: func(_ context.Context, repo model.Repository, _ *Batch, _ *config.Selector) []model.Message {
+				return run(repo)
+			}}, nil
+		}}
+}
+
+// wordCheck is a fake check with a "word" parameter (and an "info" one it
+// ignores): one unit per word, and a finding on each name that holds it.
+func wordCheck(name string, scopes ScopeSet) CheckType {
+	bind := func(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, error) {
+		sets, err := ruleSets(spec, "word", "info")
+		if err != nil {
+			return nil, err
 		}
-	}
-	t.Fatalf("%s has no rule in scope %s", name, scope)
-	return nil
-}
-
-// mockEntry wraps a per-file function as a one-rule plan entry, so a dispatch test exercises dispatch, not a check.
-func mockEntry(name string, run func(model.File) []model.Message) PlanEntry {
-	ct := CheckType{
-		Name: name,
-		// The dispatch asserts the scope it hands RunFile against these: a mock declares the phases it runs in.
-		Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList, ScopeArchiveMember),
-		RunFile: func(_ context.Context, file model.File, _ Scope, _ *Batch, rules []*BoundRule) []model.Message {
-			var messages []model.Message
-			for range rules {
-				messages = append(messages, run(file)...)
+		rule := &BoundRule{Rules: []string{spec.Name}}
+		for i, set := range sets {
+			word, err := stringParam(set, "word", i)
+			if err != nil {
+				return nil, err
 			}
-			return messages
-		},
+			rule.units = append(rule.units, unit{key: unitKeyOf(word), scan: func(_ context.Context, f model.File, _, _ [][]byte) []model.Message {
+				if !strings.Contains(f.Name, word) {
+					return nil
+				}
+				return []model.Message{model.NewFinding(f, word)}
+			}})
+		}
+		return rule, nil
 	}
-	return PlanEntry{
-		Def:   &ct,
-		Batch: &Batch{},
-		Rules: []*BoundRule{{}},
+	return CheckType{Name: name, Scopes: scopes, Bind: bind, RunFile: runNameRules}
+}
+
+func findingOnEach(f model.File) []model.Message { return []model.Message{model.NewFinding(f, "seen")} }
+
+// filesSeen is one finding naming the files the repository rule was handed.
+func filesSeen(repo model.Repository) []model.Message {
+	var names []string
+	for _, f := range repo.Files {
+		names = append(names, f.Name)
+	}
+	return []model.Message{model.NewFinding(repo, strings.Join(names, " "))}
+}
+
+// fakeRegistry is the registry of the engine tests: a name check without
+// parameters, a word check at file and archive-member scope, a repository check.
+func fakeRegistry() Registry {
+	return Registry{
+		fakeCheck("names", ScopesOf(ScopeFile, ScopeArchiveFileList), findingOnEach),
+		wordCheck("words", ScopesOf(ScopeFile, ScopeArchiveMember)),
+		fakeRepositoryCheck("repo", filesSeen),
 	}
 }
 
-// buildNamedZip writes a zip whose members all carry a check-triggering name.
-func buildNamedZip(t *testing.T, names []string) string {
-	t.Helper()
-	members := make([]testkit.Member, len(names))
-	for i, name := range names {
-		members[i] = testkit.Member{name, "x"}
-	}
-	return testkit.WriteZip(t, filepath.Join(t.TempDir(), "members.zip"), members...)
+// compileFakeRules compiles rules against fakeRegistry, with the default [general].
+func compileFakeRules(rules ...config.RuleSpec) (*Plan, error) {
+	return Compile(&config.Config{General: &config.GeneralConfig{}, Rules: rules}, fakeRegistry())
 }
 
-// assertPanicNote fails unless m notes, for reason, that check panicked
-// on source: a non-transient note, so the result is cached like any verdict.
-func assertPanicNote(t *testing.T, m model.Message, check string, source model.Source, reason string) {
+// runFakeRules runs the plan of rules (fakeRegistry) over files and returns the messages.
+func runFakeRules(t *testing.T, files []model.File, rules ...config.RuleSpec) []model.Message {
 	t.Helper()
-	if m.Kind == model.Finding || m.Transient || m.Check != check || m.Content != reason || !reflect.DeepEqual(m.Source, source) {
-		t.Errorf("expected a non-transient note of %s on %+v, got %+v", check, source, m)
+	plan, err := compileFakeRules(rules...)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
 	}
+	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+}
+
+// compileFakes compiles cfg (no [general]: the defaults) against a registry of checks.
+func compileFakes(t testing.TB, cfg config.Config, checks ...CheckType) *Plan {
+	t.Helper()
+	if cfg.General == nil {
+		cfg.General = &config.GeneralConfig{}
+	}
+	plan, err := Compile(&cfg, Registry(checks))
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	return plan
+}
+
+// registered is the named check of registry, to swap a part of it.
+func registered(registry Registry, name string) *CheckType {
+	return &registry[slices.IndexFunc(registry, func(def CheckType) bool { return def.Name == name })]
 }
 
 // secretLines is a goScanner report: one finding for each line of the file
@@ -407,7 +426,7 @@ func batchConfig(keywords bool, secrets ...config.RuleSpec) config.Config {
 		r.Params = []map[string]interface{}{params}
 		cfg.Rules = append(cfg.Rules, r)
 	}
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
+	cfg.Rules = testkit.WithAnchors(cfg.Rules)
 	return cfg
 }
 
@@ -416,16 +435,16 @@ func batchScanners(hook func(ctx context.Context, run int) error) *goScanner {
 	return &goScanner{report: secretLines, perRule: true, hook: hook}
 }
 
-// batchRun is one analysis: the secrets messages rendered in order, the
-// run's session.
+// batchRun is one analysis: the secrets messages and the package total notes
+// rendered in order, the secrets scan's state in the run.
 type batchRun struct {
-	secrets  []string
-	keywords []model.Message
-	sess     *Session
+	secrets, totals []string
+	keywords        []model.Message
+	state           *secretRun
 }
 
-// renderSecret is one secrets message as a comparable line.
-func renderSecret(m model.Message) string {
+// render is one message as a comparable line: content, source, flags.
+func render(m model.Message) string {
 	src := "repository"
 	if f, ok := m.Source.(model.File); ok {
 		src = f.ArchiveName + ">" + f.Name
@@ -438,27 +457,30 @@ func renderSecret(m model.Message) string {
 func runBatched(t *testing.T, ctx context.Context, cfg config.Config, files []model.File, budget int64, fake *goScanner) batchRun {
 	t.Helper()
 	t.Setenv("TMPDIR", t.TempDir())
-	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
+	registry := fakeSecretsRegistry(fake.factory)
+	var run batchRun
+	onSecretsStart(registry, func(state *secretRun) {
+		if budget > 0 {
+			state.spool.budget = budget
+		}
+		run.state = state
+		for _, r := range fake.rules {
+			r.spool = state.spool
+		}
+	})
+	plan, err := Compile(&cfg, registry)
 	if err != nil {
 		t.Fatalf("compile: %v", err)
-	}
-	var run batchRun
-	plan.onBegin = func(s *Session) {
-		if budget > 0 {
-			s.spool.budget = budget
-		}
-		run.sess = s
-		for _, r := range fake.rules {
-			r.spool = s.spool
-		}
 	}
 	msgs, _, _ := runAll(ctx, &model.Logger{}, plan, files, nil)
 	for _, m := range msgs {
 		switch m.Check {
 		case "IsFreeOfSecrets":
-			run.secrets = append(run.secrets, renderSecret(m))
+			run.secrets = append(run.secrets, render(m))
 		case "IsFreeOfKeywords":
 			run.keywords = append(run.keywords, m)
+		case "":
+			run.totals = append(run.totals, render(m))
 		}
 	}
 	return run
@@ -588,27 +610,37 @@ func echoFinding(p string) []secretFinding {
 	return []secretFinding{{Path: p, Rule: "fake-rule", Line: 1}}
 }
 
-// fakeSecretsRegistry is the real registry with the secrets check's scanner
-// replaced by fake.
-func fakeSecretsRegistry(fake *goScanner) Registry {
+// fakeSecretsRegistry is the real registry with the secrets check's scanners
+// built by factory.
+func fakeSecretsRegistry(factory scannerFactory) Registry {
 	registry := NewRegistry()
-	registry.defs[registry.index["IsFreeOfSecrets"]].Bind = func(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
-		return bindSecretsWith(spec, general, fake.factory)
+	registered(registry, "IsFreeOfSecrets").Bind = func(spec config.RuleSpec, general *config.GeneralConfig) (*BoundRule, error) {
+		return bindSecretsWith(spec, general, factory)
 	}
 	return registry
 }
 
-// testRun is a run for the tests that drive the secrets staging below the
-// registry: its spool is sp and its stage empty. The test's cleanup ends it.
-func testRun(t *testing.T, sp *spool) *Session {
+// testRun is the secrets scan's state for the tests that drive the staging below
+// the registry: its spool is sp and its stage empty. The test's cleanup ends it.
+func testRun(t *testing.T, sp *spool) *secretRun {
 	t.Helper()
-	s := &Session{spool: sp, stage: testStage()}
-	t.Cleanup(s.End)
-	return s
+	r := &secretRun{sess: &Session{}, spool: sp, stage: testStage()}
+	t.Cleanup(r.end)
+	return r
+}
+
+// onSecretsStart has the registry's secrets check hand started every state it
+// starts for a run.
+func onSecretsStart(registry Registry, started func(*secretRun)) {
+	registered(registry, "IsFreeOfSecrets").start = func(s *Session, entry PlanEntry) runState {
+		state := startSecrets(s, entry).(*secretRun)
+		started(state)
+		return state
+	}
 }
 
 // runScan runs the secrets scan of the rule with attrs over repo in in's run,
-// with the rule added to the run first, as Begin adds the plan's.
+// with the rule added to the run first, as begin adds the plan's.
 func runScan(ctx context.Context, in *scanInput, repo model.Repository, attrs *secretAttrs, limits config.Limits, memberFilter *config.Selector) []model.Message {
 	in.rs = in.run.addScan(attrs)
 	return runSecretsScan(ctx, in, repo, limits, memberFilter)
@@ -620,6 +652,17 @@ func testStage(gates ...secretGate) *secretStage {
 	return &secretStage{gates: gates, wantsAllMembers: true, files: map[string]*stagedFile{}, archives: map[string]*stagedFile{}}
 }
 
+// countFindings counts the findings (not notes) of check in msgs.
+func countFindings(msgs []model.Message, check string) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Check == check && m.Kind == model.Finding {
+			n++
+		}
+	}
+	return n
+}
+
 // docxXML is a minimal word/document.xml with one paragraph per text.
 func docxXML(paragraphs ...string) string {
 	var body strings.Builder
@@ -628,3 +671,25 @@ func docxXML(paragraphs ...string) string {
 	}
 	return `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body.String() + `</w:body></w:document>`
 }
+
+// mustFail asserts the error of a load names every want.
+func mustFail(t *testing.T, err error, want ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected a load error")
+	}
+	for _, sub := range want {
+		if !strings.Contains(err.Error(), sub) {
+			t.Errorf("error must name %q: %v", sub, err)
+		}
+	}
+}
+
+// refusal is the error Compile returns for rules against fakeRegistry.
+func refusal(rules ...config.RuleSpec) error {
+	_, err := compileFakeRules(rules...)
+	return err
+}
+
+// listNames is a check of archive member names only, a finding on each.
+var listNames = fakeCheck("names", ScopesOf(ScopeArchiveFileList), findingOnEach)

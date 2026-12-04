@@ -187,21 +187,6 @@ func (set keywordSet) finding(matches []string) model.Message {
 	return model.NewFinding(nil, set.info+" '"+joinMatches(matches)+"'")
 }
 
-// sourceAll stamps the file one acquisition scanned onto its findings, boxing
-// it at most once per acquisition however many rules reported.
-func sourceAll(src *model.Source, file model.File, found []model.Message) []model.Message {
-	if len(found) == 0 {
-		return found
-	}
-	if *src == nil {
-		*src = file
-	}
-	for i := range found {
-		found[i].Source = *src
-	}
-	return found
-}
-
 // joinMatches deduplicates the findings of one entry and formats them the way a
 // message lists them.
 func joinMatches(matches []string) string {
@@ -248,7 +233,7 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 		return append(messages, model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: model.IsTransientRead(err), Err: err}))
 	}
 
-	staging := batch.run.stageArchive(batch, file)
+	staging := secretsOf(batch).stageArchive(batch, file)
 	perRule := batch.perRule
 	merged := batch.merged
 	var active uint64
@@ -449,7 +434,7 @@ func binaryKeywords(ctx context.Context, file model.File, sample []byte, batch *
 
 // scanExtracted scans text extracted from a top-level xlsx, docx or PDF and offers it to the secrets scan.
 func scanExtracted(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule, text [][]byte, causes []model.Cause) []model.Message {
-	batch.run.offerText(ctx, batch, file, text, causes)
+	secretsOf(batch).offerText(ctx, batch, file, text, causes)
 	notes := model.CauseNotes(model.ContentScan, file, causes)
 	if len(text) == 0 {
 		return notes

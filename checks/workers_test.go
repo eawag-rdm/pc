@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
 
@@ -17,16 +18,17 @@ func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 		release := make(chan struct{})
 		var mu sync.Mutex
 		ran := 0
-		stuck := mockEntry("stuck", func(file model.File) []model.Message {
+		stuck := fakeCheck("stuck", ScopesOf(ScopeFile), func(file model.File) []model.Message {
 			mu.Lock()
 			ran++
 			mu.Unlock()
 			<-release
 			return []model.Message{{Content: "done", Source: file}}
 		})
+		entries := compileFakes(t, config.Config{}, stuck).scopes[ScopeFile]
 		var items []workItem
 		for i := range 10 {
-			items = append(items, workItem{File: model.File{Name: fmt.Sprintf("f%d", i)}, Checks: []PlanEntry{stuck}})
+			items = append(items, workItem{File: model.File{Name: fmt.Sprintf("f%d", i)}, Checks: entries})
 		}
 
 		done := make(chan []model.Message)

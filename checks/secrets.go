@@ -130,10 +130,11 @@ func checkSecretAttrs(attrs map[string]interface{}) error {
 // as extracted text, files over maxFileSize (or the rule's) skipped, archives over their package total
 // left out, the rest's members walked as the keyword check walks them. Outside a Session it panics.
 func isFreeOfSecrets(ctx context.Context, repo model.Repository, attrs *secretAttrs, batch *Batch, memberFilter *config.Selector) []model.Message {
-	if batch.run == nil || batch.run.spool == nil {
-		panic("checks: the secrets scan runs only in a Session (Plan.Begin)")
+	run := secretsOf(batch)
+	if run == nil {
+		panic("checks: the secrets scan runs only in a Session (Plan.begin)")
 	}
-	in := scanInput{run: batch.run, rs: batch.run.scanFor(attrs), logger: batch.logger, junk: batch.junk}
+	in := scanInput{run: run, rs: run.scanFor(attrs), logger: batch.logger, junk: batch.junk}
 	return runSecretsScan(ctx, &in, repo, batch.limits, memberFilter)
 }
 
@@ -198,7 +199,7 @@ func filesToRead(in *scanInput, files []model.File, limits config.Limits) ([]mod
 	sizeLimit, sizeReason := secretSizeLimit(*in.rs.attrs, limits.MaxFileSize)
 	read := make([]int, 0, len(files))
 	for i, f := range files {
-		if f.IsDir || in.run.refused[f.Path] {
+		if f.IsDir || in.run.sess.refused[f.Path] {
 			continue
 		}
 		if secretsOversized(f, sizeLimit) {
@@ -308,7 +309,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 		in.markLost(i)
 		return nil
 	}
-	text, held, causes, ok := parsers.ExtractText(ctx, in.logger, f, limits, in.run.pool)
+	text, held, causes, ok := parsers.ExtractText(ctx, in.logger, f, limits, in.run.sess.pool)
 	if !ok && !parsers.ExtractsText(f.Name) && !in.run.spool.failed() {
 		// Named like no container, it may still be a PDF by its content.
 		isText, sample, err := isTextFile(f.Path, f.Name)
@@ -316,7 +317,7 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 			return unreadableForSecrets(f, err)
 		}
 		if !isText {
-			text, held, causes, ok = parsers.ExtractPDF(ctx, in.logger, f, limits, in.run.pool, sample)
+			text, held, causes, ok = parsers.ExtractPDF(ctx, in.logger, f, limits, in.run.sess.pool, sample)
 		}
 	}
 	defer held.Release()
@@ -326,7 +327,6 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 		}
 		return nil
 	}
-	in.run.extractions.Add(1)
 	rec := stagedFile{wants: in.rs.own}
 	in.run.writeText(ctx, &rec, f, text, causes)
 	msgs, _ := in.addStaged(i, &rec) // its copy is new: never in the input yet
@@ -346,9 +346,8 @@ func walkArchive(ctx context.Context, in *scanInput, i int, limits config.Limits
 	if in.run.spool.failed() {
 		rec.lost = true
 	} else {
-		in.run.walks.Add(1)
 		a := in.run.newArchiveStage(&rec)
-		causes := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk.walkTest(archive), Pool: in.run.pool}, func(m parsers.Member) bool {
+		causes := parsers.WalkArchive(ctx, in.logger, archive, parsers.WalkRequest{Limits: limits, Admit: memberFilter, Junk: in.junk.walkTest(archive), Pool: in.run.sess.pool}, func(m parsers.Member) bool {
 			if ctx.Err() != nil {
 				return false
 			}

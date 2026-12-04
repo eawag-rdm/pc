@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"math/bits"
 	"path"
-	"slices"
-	"sort"
 	"strings"
 
 	"github.com/eawag-rdm/pc/config"
@@ -61,9 +59,8 @@ func ScopesOf(list ...Scope) ScopeSet {
 
 func (s ScopeSet) has(scope Scope) bool { return s&(1<<scope) != 0 }
 
-// CheckType describes one type of check built into pc, such as
-// IsFreeOfKeywords: its name, the levels it may run at, how a [[rule]] binds
-// its parameters, and the function that runs it.
+// CheckType describes one type of check built into pc: its name, the levels it
+// may run at, how a [[rule]] binds its parameters, and the function that runs it.
 type CheckType struct {
 	// Name is rendered verbatim by every renderer; renaming it changes user-facing output.
 	Name   string
@@ -81,6 +78,18 @@ type CheckType struct {
 	// RunRepository is RunFile's twin for the checks that need the whole file
 	// set rather than one file.
 	RunRepository func(ctx context.Context, repository model.Repository, batch *Batch, rules []*BoundRule) []model.Message
+
+	// required says a config must declare a rule for the check: its parameters
+	// matter too much for a default. off says the check's default rule is disabled.
+	required, off bool
+
+	// prepare, when set, runs once per load over every assembled spec, before
+	// any is bound: it may refuse them or fill them in.
+	prepare func(specs []config.RuleSpec) []error
+
+	// start, when set, begins the state a repository check keeps for one run,
+	// from the check's plan entry.
+	start func(s *Session, entry PlanEntry) runState
 }
 
 // Batch is the state one (check, scope) plan entry shares across all its rules.
@@ -107,10 +116,9 @@ type Batch struct {
 	// no junk.
 	junk *junkRun
 
-	// run is the analysis run the batch serves, which owns the secrets
-	// scan's temp directory. It is nil in the Plan, and in a Session that runs
-	// no secrets scan; only the batch copies such a Session serves carry it.
-	run *Session
+	// run is the state a check keeps for the run the batch serves (runState).
+	// It is nil in the Plan, and in a Session where no check keeps any.
+	run runState
 
 	// logger is the diagnostics of the run the batch serves: every batch copy
 	// a Session serves carries it. It is nil in the Plan, which discards.
@@ -121,8 +129,7 @@ type Batch struct {
 }
 
 // unit is one bound parameter set of one rule: the scan of that set alone,
-// closed over what the set binds - its matcher and info string, its
-// disallowed-name list.
+// closed over what the set binds.
 type unit struct {
 	// scan scans one acquisition and its shared lowercase copy. body and
 	// lowered are borrowed for the call and must not be retained. Archive
@@ -231,13 +238,12 @@ type BoundRule struct {
 	units     []unit
 	applyRepo func(ctx context.Context, repository model.Repository, batch *Batch, sel *config.Selector) []model.Message
 
-	// junkNames is every name an IsValidName rule disallows, over all its
-	// parameter sets (junkTest); nil for every other check.
-	junkNames []string
+	// junk reports whether a folder, named by its path, is junk to this rule
+	// (junkTest); nil when the rule finds no junk.
+	junk func(folder string) bool
 
-	// secrets is the secrets scan's knobs, nil for every other check. A rule
-	// that carries them writes temp copies: Plan.Begin then hands every
-	// entry's batch the run, and gates the run's shared extraction by them.
+	// secrets is the secrets scan's knobs, nil for every other check: its run
+	// state gates the run's shared extraction by them.
 	secrets *secretAttrs
 }
 
@@ -351,86 +357,45 @@ func scanUnits(ctx context.Context, messages []model.Message, file model.File, b
 	return messages
 }
 
-// noParams is the dedup key of a check that reads no parameters: every rule of
-// such a check binds the same scan, so all of them are one unit - the zero-size
-// key makes any two of them equal.
-type noParams struct{}
+// sourceAll stamps the file one acquisition scanned onto its findings, boxing
+// it at most once per acquisition however many rules reported.
+func sourceAll(src *model.Source, file model.File, found []model.Message) []model.Message {
+	if len(found) == 0 {
+		return found
+	}
+	if *src == nil {
+		*src = file
+	}
+	for i := range found {
+		found[i].Source = *src
+	}
+	return found
+}
 
-// bindNoParams binds a check that takes no parameters at all: the rule carries
-// nothing but its selector, and the zero RuleSpec is as good as any other.
-func bindNoParams(check func(model.File) []model.Message) func(config.RuleSpec, *config.GeneralConfig) (*BoundRule, error) {
-	return func(spec config.RuleSpec, _ *config.GeneralConfig) (*BoundRule, error) {
-		if err := rejectParams(spec); err != nil {
-			return nil, err
+// runNameRules is RunFile for the checks that read no content. It repeats
+// scanUnits' walk instead of calling it: the call frame is measurable here.
+func runNameRules(ctx context.Context, file model.File, _ Scope, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
+	merged := batch.merged
+	active := merged.active(rules)
+	for i := range merged.units {
+		u := &merged.units[i]
+		hit := u.mask & active
+		if hit == 0 {
+			continue
 		}
-		return &BoundRule{
-			Rules: []string{spec.Name},
-			units: []unit{{
-				scan: func(_ context.Context, file model.File, _, _ [][]byte) []model.Message {
-					return check(file)
-				},
-				key: unitKeyOf(noParams{}),
-			}},
-		}, nil
+		messages = append(messages, tag(u.attribution(hit), u.scan(ctx, file, nil, nil))...)
 	}
+	return messages
 }
 
-// ruleSets returns a rule's parameter sets, the unit the batched runners loop
-// over: each [rule.params] table, and each [[rule.params]] entry, is one set.
-func ruleSets(spec config.RuleSpec, allowed ...string) ([]map[string]interface{}, error) {
-	for _, set := range spec.Params {
-		keys := make([]string, 0, len(set))
-		for key := range set {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys) // map order is random; the reported key must not be
-		for _, key := range keys {
-			if !slices.Contains(allowed, key) {
-				if len(allowed) == 0 {
-					return nil, fmt.Errorf("check %q takes no parameters", spec.Check)
-				}
-				return nil, fmt.Errorf("params: unknown key %q (check %q takes %s)", key, spec.Check, strings.Join(allowed, ", "))
-			}
-		}
+// runRepositoryRules is RunRepository for every repository check: each rule
+// sees the repository narrowed by its own selector, and is handed that same
+// selector plus the batch's scan bounds - it never reads them back off itself.
+func runRepositoryRules(ctx context.Context, repository model.Repository, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
+	for _, rule := range rules {
+		messages = append(messages, tag(rule.Rules, rule.applyRepo(ctx, rule.narrow(repository), batch, &rule.sel))...)
 	}
-	return spec.Params, nil
-}
-
-// rejectParams refuses parameters on a check that takes none, so a typo in a
-// section name is a load error rather than a silently inert setting.
-func rejectParams(spec config.RuleSpec) error {
-	sets, err := ruleSets(spec)
-	if err != nil {
-		return err
-	}
-	if len(sets) > 0 {
-		return fmt.Errorf("check %q takes no parameters", spec.Check)
-	}
-	return nil
-}
-
-// stringList type-checks one list parameter of one set, once, at load.
-func stringList(set map[string]interface{}, key string, index int) ([]string, error) {
-	value, present := set[key]
-	if !present {
-		return nil, fmt.Errorf("parameter set %d: %q is required", index+1, key)
-	}
-	list, ok := value.([]string)
-	if !ok {
-		return nil, fmt.Errorf("parameter set %d: %q must be a list of strings, got %T", index+1, key, value)
-	}
-	return list, nil
-}
-
-// stringParam type-checks one string parameter of one set, once, at load.
-func stringParam(set map[string]interface{}, key string, index int) (string, error) {
-	value, present := set[key]
-	if !present {
-		return "", fmt.Errorf("parameter set %d: %q is required", index+1, key)
-	}
-	text, ok := value.(string)
-	if !ok {
-		return "", fmt.Errorf("parameter set %d: %q must be a string, got %T", index+1, key, value)
-	}
-	return text, nil
+	return messages
 }

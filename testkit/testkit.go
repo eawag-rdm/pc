@@ -266,11 +266,14 @@ func WriteTarGz(t testing.TB, path string, members ...Member) string {
 	return WriteFile(t, path, TarGz(t, members...))
 }
 
+// Anchors are the checks a config must declare a rule for, or Compile refuses it.
+var Anchors = []string{"IsFreeOfKeywords", "IsValidName", "HasReadme"}
+
 // WithAnchors returns rules plus a bare enabled rule, named after its check,
-// for every check in anchored that rules configure no rule for.
-func WithAnchors(rules []config.RuleSpec, anchored []string) []config.RuleSpec {
+// for every check in Anchors that rules configure no rule for.
+func WithAnchors(rules []config.RuleSpec) []config.RuleSpec {
 	filled := slices.Clip(slices.Clone(rules))
-	for _, check := range anchored {
+	for _, check := range Anchors {
 		if !slices.ContainsFunc(rules, func(r config.RuleSpec) bool { return r.Check == check }) {
 			filled = append(filled, config.RuleSpec{Name: check, Check: check, Enabled: true})
 		}

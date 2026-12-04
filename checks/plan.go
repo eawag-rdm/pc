@@ -35,20 +35,6 @@ type Plan struct {
 	// junkFiles and junkMembers are the junk tests (junkTest) of the file and
 	// the archive-file-list scope; nil finds no junk.
 	junkFiles, junkMembers *junkTest
-
-	// onBegin, when set, is handed every Session Begin starts: a test seam
-	// for tests, set before the plan's first run.
-	onBegin func(*Session)
-}
-
-// NewPlan builds a plan from ready-made entries, for tests only. Never use it
-// on a plan Compile returned: workers read plans without locks.
-func NewPlan(entries map[Scope][]PlanEntry) *Plan {
-	plan := newPlan(&config.GeneralConfig{})
-	for scope, scoped := range entries {
-		plan.scopes[scope] = scoped
-	}
-	return plan
 }
 
 // newPlan returns an empty plan with the scan limits of general resolved.
@@ -127,13 +113,13 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 }
 
 // checkInputs refuses what would compile to a plan that lies. A nil config is a caller
-// bug (a made-up empty one would scan nothing); a zero Registry{} would report every
+// bug (a made-up empty one would scan nothing); an empty Registry would report every
 // package clean and the server would cache that; [general] carries the scan bounds.
 func checkInputs(cfg *config.Config, reg Registry) error {
 	if cfg == nil {
 		return errors.New("config must not be nil")
 	}
-	if reg.len() == 0 {
+	if len(reg) == 0 {
 		return errors.New("check registry has no definitions (an empty plan would report every package clean)")
 	}
 	if cfg.General == nil {

@@ -270,17 +270,6 @@ func benchRun(b *testing.B, plan *Plan, files []model.File) Result {
 	return benchLimitsResult
 }
 
-// countFindings counts the findings (not notes) of check in msgs.
-func countFindings(msgs []model.Message, check string) int {
-	n := 0
-	for _, m := range msgs {
-		if m.Check == check && m.Kind == model.Finding {
-			n++
-		}
-	}
-	return n
-}
-
 // requireNoNotes fails b when the run left anything out: an archive or file
 // refused by a limit measures the refusal, not the work.
 func requireNoNotes(b *testing.B, msgs []model.Message) {
@@ -389,4 +378,14 @@ func BenchmarkArchiveOfficeMembers(b *testing.B) {
 	if got := countFindings(res.Messages, "IsFreeOfKeywords"); got != 40 {
 		b.Fatalf("%d keyword findings, want 40 - the docx members were not read", got)
 	}
+}
+
+// writeZipFixture writes dir/bundle.zip: one member with whitespace in its name and
+// one with a keyword in its content, so both archive walks have something to find.
+func writeZipFixture(tb testing.TB, dir string) string {
+	tb.Helper()
+	return testkit.WriteZip(tb, filepath.Join(dir, "bundle.zip"),
+		testkit.Member{"member one.txt", "harmless"},
+		testkit.Member{"b_member.txt", "password"},
+	)
 }

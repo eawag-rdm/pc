@@ -357,7 +357,6 @@ func (w *walker) tar(gz bool, names *model.MemberList) {
 			return
 		}
 		defer gzipReader.Close()
-		tarGzStreamOpens.Add(1)
 		w.counter = &countingReader{r: gzipReader, count: &w.unpacked, slack: config.HeaderSlack}
 		stream = w.counter
 		if names != nil && names.BeginFill() {

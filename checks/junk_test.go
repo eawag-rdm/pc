@@ -94,7 +94,7 @@ func runJunkUnder(t *testing.T, general config.GeneralConfig, root string, rules
 		rules = append(rules, junkSecretsRule)
 	}
 	cfg := withRequiredAnchors(config.Config{General: &general, Rules: rules})
-	plan, err := Compile(&cfg, fakeSecretsRegistry(fake))
+	plan, err := Compile(&cfg, fakeSecretsRegistry(fake.factory))
 	if err != nil {
 		t.Fatal(err)
 	}

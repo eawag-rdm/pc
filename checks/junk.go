@@ -2,27 +2,25 @@ package checks
 
 import (
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/eawag-rdm/pc/model"
-	"github.com/eawag-rdm/pc/parsers"
 )
 
-// junkTest decides whether a folder is junk: whether an enabled IsValidName
-// rule of one scope reports it - the folder's own name equals or ends with a
-// name the rule disallows, and its selector admits the folder entry.
+// junkTest decides whether a folder is junk: whether an enabled rule of one
+// scope reports it - the rule's own junk test says so, and its selector admits
+// the folder entry.
 type junkTest struct {
-	rules []*BoundRule // the IsValidName rules of the scope, as compiled for it
+	rules []*BoundRule // the rules of the scope with a junk test, as compiled for it
 }
 
 // newJunkTest returns the junk test of one scope's entries; nil when no rule
-// there disallows a name.
+// there has one.
 func newJunkTest(entries []PlanEntry) *junkTest {
 	var rules []*BoundRule
 	for _, entry := range entries {
 		for _, rule := range entry.Rules {
-			if rule.junkNames != nil {
+			if rule.junk != nil {
 				rules = append(rules, rule)
 			}
 		}
@@ -40,10 +38,9 @@ func (t *junkTest) folder(f model.File) bool {
 	if t == nil {
 		return false
 	}
-	name := ownName(f.Name)
 	var subjects *gateSubjects
 	for _, rule := range t.rules {
-		if !disallowedName(name, rule.junkNames) {
+		if !rule.junk(f.Name) {
 			continue
 		}
 		if subjects == nil {
@@ -64,8 +61,7 @@ func (t *junkTest) member(folder string) bool {
 	if t == nil {
 		return false
 	}
-	name := ownName(folder)
-	if !slices.ContainsFunc(t.rules, func(r *BoundRule) bool { return disallowedName(name, r.junkNames) }) {
+	if !slices.ContainsFunc(t.rules, func(r *BoundRule) bool { return r.junk(folder) }) {
 		return false
 	}
 	return t.folder(model.NewMember(model.File{}, folder, 0))
@@ -89,7 +85,7 @@ func (r *junkRun) listTest() func(folder string) bool {
 
 // listed records that archive's name listing completed under the test. The
 // file-list phase records before the content phase walks, the content phase
-// before the secrets scan walks.
+// before the repository phase walks.
 func (r *junkRun) listedInFull(archive model.File) {
 	if r == nil {
 		return
@@ -132,23 +128,4 @@ func junkOf(entries []PlanEntry) *junkRun {
 // collector lists it but does not enter it. False without a junk rule.
 func (p *Plan) JunkFolder(f model.File) bool {
 	return p.junkFiles.folder(f)
-}
-
-// ownName is the last element of a file's or folder's name, the folder's one
-// trailing separator aside. Both "/" and "\" separate: an archive written on
-// Windows may use "\".
-func ownName(name string) string {
-	name = folderName(name)
-	return name[strings.LastIndexAny(name, `/\`)+1:]
-}
-
-// disallowedName reports whether name equals or ends with one of the
-// disallowed names, ignoring case.
-func disallowedName(name string, disallowed []string) bool {
-	for _, d := range disallowed {
-		if parsers.HasSuffixFold(name, d) {
-			return true // equal is the suffix of the whole name
-		}
-	}
-	return false
 }

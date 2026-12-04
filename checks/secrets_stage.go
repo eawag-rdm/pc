@@ -17,6 +17,48 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 )
 
+// secretRun is the secrets scan's state for one run: the temp directory its copies
+// go to, what the keyword check staged for it, and one scan per rule.
+type secretRun struct {
+	sess  *Session
+	spool *spool
+	stage *secretStage
+	scans []*ruleScan // one per secrets rule: scans[i] is the stage's gates[i]
+}
+
+// startSecrets is the secrets check's start: one gate and one scan per rule, and the temp directory.
+func startSecrets(s *Session, entry PlanEntry) runState {
+	r := &secretRun{sess: s, stage: newSecretStage(entry)}
+	for _, g := range r.stage.gates {
+		r.addScan(g.rule.secrets)
+	}
+	r.spool = newSpool(entry.Batch.limits.SpoolBudget(), r.flushBatch)
+	return r
+}
+
+// newSecretStage is the run's empty stage: one gate per enabled secrets rule, the limits its walks run under,
+// and whether every rule wants every member of an archive.
+func newSecretStage(entry PlanEntry) *secretStage {
+	st := &secretStage{limits: entry.Batch.limits, wantsAllMembers: true, files: map[string]*stagedFile{}, archives: map[string]*stagedFile{}}
+	for _, r := range entry.Rules {
+		limit, _ := secretSizeLimit(*r.secrets, st.limits.MaxFileSize)
+		st.gates = append(st.gates, secretGate{rule: r, limit: limit})
+		// The selector is also the rule's member filter.
+		st.wantsAllMembers = st.wantsAllMembers && r.sel.Unfiltered()
+	}
+	return st
+}
+
+// secretsOf is the secrets scan's state in the run batch serves; nil when it has none.
+func secretsOf(batch *Batch) *secretRun {
+	r, _ := batch.run.(*secretRun)
+	return r
+}
+
+func (r *secretRun) reads(archive model.File) bool { return r.stage.admits(archive) != nil }
+
+func (r *secretRun) end() { r.spool.remove() }
+
 // stagedItem is one file the scanner reads: a temp copy the run wrote - a
 // top-level file's extracted text, or one archive member - or a file scanned
 // where it is.
@@ -100,12 +142,21 @@ func (st *secretStage) reserve(index map[string]*stagedFile, path string) *stage
 	return rec
 }
 
+// offerText hands the run the text the keyword check extracted from a top-level
+// file under batch - parsers.ExtractText's or ExtractPDF's results - for the
+// secrets scan to reuse. Nil-safe: nil stages nothing.
+func (r *secretRun) offerText(ctx context.Context, batch *Batch, f model.File, text [][]byte, causes []model.Cause) {
+	if r == nil {
+		return
+	}
+	r.stageText(ctx, batch, f, text, causes)
+}
+
 // stageText records the text the keyword check extracted from f under batch,
 // writing it to the spool when the extraction is the secrets side's - same
 // limits - and some secrets rule reads f.
-func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, causes []model.Cause) {
-	s.extractions.Add(1)
-	st := s.stage
+func (r *secretRun) stageText(ctx context.Context, batch *Batch, f model.File, text [][]byte, causes []model.Cause) {
+	st := r.stage
 	if batch.limits != st.limits {
 		return
 	}
@@ -118,20 +169,20 @@ func (s *Session) stageText(ctx context.Context, batch *Batch, f model.File, tex
 		return
 	}
 	rec.wants = wants
-	s.writeText(ctx, rec, f, text, causes)
+	r.writeText(ctx, rec, f, text, causes)
 	rec.done = ctx.Err() == nil
 }
 
 // writeText stages the text extracted from the top-level file f in rec, for the
 // secrets rules rec.wants names.
-func (s *Session) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, causes []model.Cause) {
+func (r *secretRun) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, causes []model.Cause) {
 	switch {
-	case s.spool.failed():
+	case r.spool.failed():
 		rec.lost = true
 	case len(text) == 0:
 		rec.causes = causes
 	default:
-		p, err := s.spool.write(ctx, scanFileName(f.Name, true), text, rec.wants)
+		p, err := r.spool.write(ctx, scanFileName(f.Name, true), text, rec.wants)
 		if err != nil {
 			rec.lost = true
 			return
@@ -155,7 +206,7 @@ func (st *secretStage) staged(index map[string]*stagedFile, path string) *staged
 // keyword check's, shared, or the secrets scan's own. The walk's worker owns
 // it alone.
 type archiveStage struct {
-	run *Session
+	run *secretRun
 	rec *stagedFile
 
 	stopped bool // no member is staged any more
@@ -169,19 +220,18 @@ type archiveStage struct {
 
 // newArchiveStage stages a walk into rec, for the secrets rules rec.wants
 // names; it is called before the walk.
-func (s *Session) newArchiveStage(rec *stagedFile) *archiveStage {
-	return &archiveStage{run: s, rec: rec}
+func (r *secretRun) newArchiveStage(rec *stagedFile) *archiveStage {
+	return &archiveStage{run: r, rec: rec}
 }
 
-// stageArchive counts the walk, and stages the archive when the walk can stand
-// for the secrets scan's own. Nil-safe: it returns nil when the run has no
+// stageArchive stages the archive when the walk can stand for the secrets
+// scan's own. Nil-safe: it returns nil when the run has no
 // secrets scan or the walk cannot serve it; add and end are then no-ops.
-func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
-	if s == nil {
+func (r *secretRun) stageArchive(batch *Batch, f model.File) *archiveStage {
+	if r == nil {
 		return nil
 	}
-	s.walks.Add(1)
-	st := s.stage
+	st := r.stage
 	if batch.limits != st.limits || !st.wantsAllMembers || (batch.admit != nil && !batch.admit.Unfiltered()) {
 		return nil
 	}
@@ -194,8 +244,8 @@ func (s *Session) stageArchive(batch *Batch, f model.File) *archiveStage {
 		return nil
 	}
 	rec.wants = wants
-	a := s.newArchiveStage(rec)
-	if s.spool.failed() {
+	a := r.newArchiveStage(rec)
+	if r.spool.failed() {
 		rec.lost, a.stopped, a.whole = true, true, true
 	}
 	return a
@@ -236,7 +286,7 @@ func (a *archiveStage) end(ctx context.Context, causes []model.Cause) {
 // scanInput is what one rule's scan sees: files scanned where they are, and
 // copies written to the run's spool, in the order the scan staged them.
 type scanInput struct {
-	run    *Session
+	run    *secretRun
 	rs     *ruleScan      // the rule's share of the run's batches
 	logger *model.Logger  // the run's diagnostics
 	files  []model.File   // the rule's files, in repository order: stagedItem.file indexes them

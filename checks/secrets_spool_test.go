@@ -115,9 +115,9 @@ func runAlone(t *testing.T, ctx context.Context, files []model.File, budget int6
 	if fake.report == nil {
 		fake.report = secretLines
 	}
-	sess := testRun(t, nil)
-	sess.spool = newSpool(budget, sess.flushBatch)
-	in := scanInput{run: sess}
+	run := testRun(t, nil)
+	run.spool = newSpool(budget, run.flushBatch)
+	in := scanInput{run: run}
 	return runScan(ctx, &in, model.Repository{Files: files}, &secretAttrs{timeoutSeconds: timeoutSeconds, scanner: fake}, smallLimits, nil)
 }
 
@@ -258,7 +258,7 @@ func TestSecretBatchCancelledMidFlush(t *testing.T) {
 	go func() { done <- runBatched(t, ctx, batchConfig(true, config.RuleSpec{Name: "one"}), files, 200, fake) }()
 	select {
 	case run := <-done:
-		if used, _ := spoolUsage(run.sess.spool.dir); used != 0 {
+		if used, _ := spoolUsage(run.state.spool.dir); used != 0 {
 			t.Errorf("the run left %d bytes of copies", used)
 		}
 	case <-time.After(30 * time.Second):
@@ -360,22 +360,23 @@ func TestSecretBatchesRealBinary(t *testing.T) {
 		model.NewFile(testkit.WriteFile(t, filepath.Join(dir, "plain.txt"), []byte("github_token = \""+token+"\"\n")), "", -1, ""),
 	}
 	cfg := keywordsAndSecrets(0)
-	cfg.Rules = testkit.WithAnchors(cfg.Rules, AnchoredChecks())
+	cfg.Rules = testkit.WithAnchors(cfg.Rules)
 	run := func(budget int64) (msgs []string, flushes int) {
 		t.Setenv("TMPDIR", t.TempDir())
-		plan, err := Compile(&cfg, NewRegistry())
-		if err != nil {
-			t.Fatalf("compile: %v", err)
-		}
-		plan.onBegin = func(s *Session) {
+		registry := NewRegistry()
+		onSecretsStart(registry, func(state *secretRun) {
 			if budget > 0 {
-				s.spool.budget = budget
+				state.spool.budget = budget
 			}
-			flush := s.spool.flush
-			s.spool.flush = func(ctx context.Context, copies []spoolCopy) {
+			flush := state.spool.flush
+			state.spool.flush = func(ctx context.Context, copies []spoolCopy) {
 				flushes++
 				flush(ctx, copies)
 			}
+		})
+		plan, err := Compile(&cfg, registry)
+		if err != nil {
+			t.Fatalf("compile: %v", err)
 		}
 		all, _, _ := runAll(context.Background(), &model.Logger{}, plan, files, nil)
 		for _, m := range all {
@@ -450,4 +451,162 @@ func secretsFound(msgs []model.Message) int {
 		}
 	}
 	return n
+}
+
+// The lifetime tests run whole analyses through Run with the
+// in-process fake scanner and $TMPDIR in the test's own directory, and assert
+// that no pc-secrets-* directory is left behind, whatever ended the run.
+
+// lifetimeRun is one analysis set up for a lifetime test.
+type lifetimeRun struct {
+	tmp   string // $TMPDIR for the run
+	plan  *Plan
+	files []model.File
+}
+
+// newLifetimeRun compiles secretsRules (none: the secrets check off) with the fake scanner (runs end with onScan),
+// over a plain file and a zip whose member is copied to the temp directory.
+func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Context, run int) error) lifetimeRun {
+	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+
+	data := t.TempDir()
+	plain := filepath.Join(data, "plain.txt")
+	testkit.WriteFile(t, plain, []byte("token = abc\n"))
+	archive := filepath.Join(data, "data.zip")
+	testkit.WriteZip(t, archive, testkit.Member{"inner.txt", "token = abc\n"})
+
+	var rules []config.RuleSpec
+	for i := range secretsRules {
+		// Each its own maxFileSize, all above the files: Compile refuses two rules that bind the same parameters.
+		rules = append(rules, config.RuleSpec{
+			Name: "secrets-" + string(rune('a'+i)), Check: "IsFreeOfSecrets", Enabled: true,
+			Params: []map[string]interface{}{{"maxFileSize": int64(1<<20 + i)}},
+		})
+	}
+	for _, name := range testkit.Anchors {
+		rules = append(rules, config.RuleSpec{Name: name, Check: name, Enabled: true})
+	}
+	cfg := config.Config{
+		General: &config.GeneralConfig{
+			MaxFileSize:     1 << 20,
+			MaxUnpackedSize: 1 << 24,
+		},
+		Rules: rules,
+	}
+	fake := &goScanner{report: echoFinding, hook: onScan}
+	plan, err := Compile(&cfg, fakeSecretsRegistry(fake.factory))
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	files := []model.File{
+		model.NewFile(plain, "", -1, ""),
+		model.NewFile(archive, "", -1, ""),
+	}
+	return lifetimeRun{tmp: tmp, plan: plan, files: files}
+}
+
+func (r lifetimeRun) run(ctx context.Context, progress ProgressFunc) []model.Message {
+	return Run(ctx, &model.Logger{}, r.plan, r.files, nil, progress).Messages
+}
+
+// spoolDirs returns the pc-secrets-* directories under tmp.
+func spoolDirs(t *testing.T, tmp string) []string {
+	t.Helper()
+	dirs, err := filepath.Glob(filepath.Join(tmp, "pc-secrets-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dirs
+}
+
+// assertNoSpool fails when a pc-secrets-* directory is left under tmp.
+func assertNoSpool(t *testing.T, tmp string) {
+	t.Helper()
+	if dirs := spoolDirs(t, tmp); len(dirs) != 0 {
+		t.Errorf("temp copies left behind: %v", dirs)
+	}
+}
+
+// copiesIn counts the copies in the one pc-secrets-* directory under tmp -
+// its files; the scanner runs' folders are not counted - or returns -1 when
+// there is not exactly one.
+func copiesIn(t *testing.T, tmp string) int {
+	t.Helper()
+	dirs := spoolDirs(t, tmp)
+	if len(dirs) != 1 {
+		return -1
+	}
+	entries, err := os.ReadDir(dirs[0])
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			n++
+		}
+	}
+	return n
+}
+
+// secretFindings counts the secrets scan's findings among messages.
+func secretFindings(messages []model.Message) int {
+	n := 0
+	for _, m := range messages {
+		if strings.HasPrefix(m.Content, "Possible secret") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTempDirSharedByRulesThenRemoved(t *testing.T) {
+	var copies []int
+	var r lifetimeRun
+	r = newLifetimeRun(t, 2, func(context.Context, int) error {
+		copies = append(copies, copiesIn(t, r.tmp))
+		return nil
+	})
+	messages := r.run(context.Background(), nil)
+	if len(copies) != 2 || copies[0] != 1 || copies[1] != 1 {
+		t.Errorf("want both rules' runs in one directory, holding the one copy; got %v", copies)
+	}
+	if got := secretFindings(messages); got != 4 {
+		t.Errorf("want 2 findings per rule, got %d in %v", got, messages)
+	}
+	assertNoSpool(t, r.tmp)
+}
+
+func TestTempDirRemovedOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	copies := -1
+	var r lifetimeRun
+	r = newLifetimeRun(t, 1, func(context.Context, int) error {
+		copies = copiesIn(t, r.tmp)
+		cancel()
+		return nil
+	})
+	r.run(ctx, nil)
+	if copies != 1 {
+		t.Fatalf("the fixture must have a copy on disk when it cancels, got %d", copies)
+	}
+	assertNoSpool(t, r.tmp)
+}
+
+func TestTempDirNotMadeWithSecretsOff(t *testing.T) {
+	r := newLifetimeRun(t, 0, nil)
+	seen := false
+	r.run(context.Background(), func(p model.Progress) {
+		if p.Phase == model.PhaseFinalizing {
+			seen = true
+			assertNoSpool(t, r.tmp)
+		}
+	})
+	if !seen {
+		t.Fatal("no finalizing report")
+	}
+	assertNoSpool(t, r.tmp)
 }

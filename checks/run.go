@@ -141,11 +141,11 @@ func runFileChecks(ctx context.Context, sess *Session, entries []PlanEntry, file
 
 // archiveTotals decides once, before any worker starts, which archives with content work stay out:
 // per type, first fit in RelPath order against the type's package total (a stat error counts 0).
-func archiveTotals(lim config.Limits, stage *secretStage, listEntries, memberEntries []PlanEntry, files []model.File) ([]model.Message, map[string]bool) {
+func archiveTotals(lim config.Limits, state runState, listEntries, memberEntries []PlanEntry, files []model.File) ([]model.Message, map[string]bool) {
 	var counted []model.File
 	scratch := newMatchScratch(memberEntries)
 	for _, f := range files {
-		if f.IsArchive && (len(scratch.match(memberEntries, f)) > 0 || stage != nil && stage.admits(f) != nil ||
+		if f.IsArchive && (len(scratch.match(memberEntries, f)) > 0 || state != nil && state.reads(f) ||
 			model.ArchiveKindOf(f.Name) == model.ArchiveTarGz && len(listEntries) > 0) {
 			counted = append(counted, f)
 		}
@@ -462,14 +462,14 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 		panic("checks: runAll requires a compiled *Plan")
 	}
 	var messages []model.Message
-	sess := plan.Begin(logger)
-	defer sess.End()
+	sess := plan.begin(logger)
+	defer sess.end()
 	fileChecks := sess.scope(ScopeFile)
 	listChecks := sess.scope(ScopeArchiveFileList)
 	memberChecks := sess.scope(ScopeArchiveMember)
 	repositoryChecks := sess.scope(ScopeRepository)
 
-	refusals, refused := archiveTotals(plan.limits, sess.stage, listChecks, memberChecks, files)
+	refusals, refused := archiveTotals(plan.limits, sess.state, listChecks, memberChecks, files)
 	sess.refused = refused
 	remaining := files
 	if refused != nil {
