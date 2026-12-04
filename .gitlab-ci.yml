@@ -209,6 +209,9 @@ pages:
     GIT_DEPTH: "1"
   script:
     - hugo version
+    # The docs show the latest release tag (shortcode "version").
+    - tags="$(git ls-remote --tags --refs --sort=-v:refname "$CI_REPOSITORY_URL" 'v*')"
+    - export HUGO_PARAMS_VERSION="$(printf '%s\n' "$tags" | sed -n -E 's|.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | head -n 1)"
     - hugo --source docs --destination "$CI_PROJECT_DIR/public" --minify --baseURL "$CI_PAGES_URL"
   artifacts:
     paths:

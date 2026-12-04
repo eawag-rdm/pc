@@ -32,7 +32,7 @@ pc takes flags only. A word without a flag, as in `pc ./my-data`, is refused wit
 | `-cpuprofile FILE` | none | Write a CPU profile, for developers. |
 | `-memprofile FILE` | none | Write a memory profile, for developers. |
 | `-help` | | Print the list of flags and exit. |
-| `-version` | | Print the version, e.g. `pc v0.6.0`, and exit. A build without a version stamp prints `pc dev`. |
+| `-version` | | Print the version, e.g. `pc {{< version >}}`, and exit. A build without a version stamp prints `pc dev`. |
 
 Go's flag parser accepts one or two dashes: `-json` and `--json` are the same.
 

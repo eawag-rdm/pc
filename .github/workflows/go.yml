@@ -218,7 +218,9 @@ jobs:
         env:
           BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          docker run --rm --volume "$PWD:/src" --workdir /src --entrypoint hugo hugomods/hugo:exts-0.131.0 \
+          tags="$(git ls-remote --tags --refs --sort=-v:refname origin 'v*')"
+          version="$(printf '%s\n' "$tags" | sed -n -E 's|.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | head -n 1)"
+          docker run --rm --volume "$PWD:/src" --workdir /src --env HUGO_PARAMS_VERSION="$version" --entrypoint hugo hugomods/hugo:exts-0.131.0 \
             --source docs --destination /src/public --minify --baseURL "$BASE_URL"
 
       - name: Upload the site

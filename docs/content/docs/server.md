@@ -20,7 +20,7 @@ go build -o pc-server ./cmd/pc-server
 ./pc-server -config ./pc.toml
 ```
 
-The only flags are `-config PATH`, `-help` and `-version`. `-version` prints the version, e.g. `pc-server v0.6.0`, and exits. Without `-config` the server reads `./pc.toml`. Every setting, also the listen address, comes from the `[server]` section of the file. The server checks the settings at start and does not start with a wrong value.
+The only flags are `-config PATH`, `-help` and `-version`. `-version` prints the version, e.g. `pc-server {{< version >}}`, and exits. Without `-config` the server reads `./pc.toml`. Every setting, also the listen address, comes from the `[server]` section of the file. The server checks the settings at start and does not start with a wrong value.
 
 The server needs a `[collector.CkanCollector]` section with the CKAN address and the path of the file store. See [Configuration](../configuration/#ckancollector).
 

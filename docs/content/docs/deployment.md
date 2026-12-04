@@ -47,7 +47,7 @@ The container starts `pc-server -config /etc/pc/pc.toml`.
 |---|---|---|
 | `PC_UID` | 503 | User id of the `pc` user in the container. |
 | `PC_GID` | 502 | Group id of the `pc` user. |
-| `PC_VERSION` | `dev` | The version `pc-server -version` prints, e.g. `docker compose build --build-arg PC_VERSION=v0.6.0`. |
+| `PC_VERSION` | `dev` | The version `pc-server -version` prints, e.g. `docker compose build --build-arg PC_VERSION={{< version >}}`. |
 
 Set `PC_UID` and `PC_GID` to the owner of the CKAN file store, so that the container can read the mount. The ids and the version are fixed when the image is built. After a change, build again with `docker compose build`.
 
