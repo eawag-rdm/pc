@@ -63,19 +63,32 @@ func (p *MemoryPool) Reserve(ctx context.Context, n int64) (Reservation, error) 
 	if n > p.capacity {
 		return Reservation{}, errExceedsPool
 	}
-	p.mu.Lock()
-	if len(p.waiters) == 0 && p.used+n <= p.capacity {
-		p.used += n
-		p.mu.Unlock()
-		return Reservation{pool: p, n: n}, nil
+	if r, ok := p.tryReserve(n); ok {
+		return r, nil
 	}
 	w := &poolWaiter{n: n, ready: make(chan struct{})}
+	p.mu.Lock()
 	p.waiters = append(p.waiters, w)
+	p.grantLocked() // bytes freed since tryReserve
 	p.mu.Unlock()
 	if err := p.wait(ctx, w); err != nil {
 		return Reservation{}, err
 	}
 	return Reservation{pool: p, n: n}, nil
+}
+
+// tryReserve takes n bytes only when they are free now and nobody waits.
+func (p *MemoryPool) tryReserve(n int64) (Reservation, bool) {
+	if p == nil || n <= 0 {
+		return Reservation{}, true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.waiters) > 0 || p.used+n > p.capacity {
+		return Reservation{}, false
+	}
+	p.used += n
+	return Reservation{pool: p, n: n}, true
 }
 
 // wait blocks until w, already queued, is granted; cancelled, it gives back

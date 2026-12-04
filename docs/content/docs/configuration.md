@@ -81,7 +81,7 @@ pc opens `.zip`, `.tar`, `.tar.gz`, `.tgz` and `.7z`. The extension is matched w
 - An archive with more than `maxArchiveMemberCount` members: the content scan stops at the limit and keeps what it found so far. The name checks do not run on a `.zip`, `.tar` or `.7z` with more members. A `.tar.gz` whose content a keyword rule scans is listed during that scan: its first `maxArchiveMemberCount` member names are checked, and a warning says the rest were not.
 - A damaged tar archive is read up to the damage.
 - The member names of a `.tar.gz` are read by unpacking it, under the same limit: the names before the stop are checked, and a warning says the rest were not. A member count alone would not stop an archive that unpacks to a huge size.
-- A PDF inside an archive must pass the same two PDF limits. All PDFs of one archive together may take 120 seconds; after that the remaining PDFs are not scanned.
+- A PDF inside an archive must pass the same two PDF limits. All PDFs of one archive together may take 120 seconds; after that the remaining PDFs are not scanned. pc reads several PDFs of one archive at the same time, one per PDF worker process (up to four). The 120 seconds are the sum of their read times, so they can be used up sooner on the clock.
 - A member that cannot be read gets an error, and the scan goes on with the next one.
 
 A limit that stops the work gives a warning. A damaged archive or a member that cannot be read gives an error. The sentence says `skipped` or `failed` when nothing of the member or archive was scanned, and `incomplete` when the scan stopped on the way. For example:

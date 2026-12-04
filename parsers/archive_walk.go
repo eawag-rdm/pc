@@ -114,7 +114,8 @@ func WalkArchive(ctx context.Context, logger *model.Logger, archive model.File, 
 	return w.causes
 }
 
-// walker is one walk over one archive, on one goroutine.
+// walker is one walk over one archive, on one goroutine; only the text of PDF members is
+// extracted beside it. Members and notes are handed over in member order.
 type walker struct {
 	ctx     context.Context
 	logger  *model.Logger // the run's diagnostics
@@ -149,6 +150,10 @@ type walker struct {
 	pdfTime  time.Duration
 	pdfNoted bool
 
+	queue    []*pending // what waits behind a PDF being extracted, in member order
+	pdfs     int        // the PDFs in queue
+	settling bool       // settle is handing the queue over: what it records goes in its turn
+
 	counter *countingReader   // tar.gz: counts the gzip stream into unpacked; nil otherwise
 	member  countingReader    // the member being read, reused: one per walk, not per member
 	names   *model.MemberList // a claimed fill, open until the end of the archive; nil otherwise
@@ -173,6 +178,7 @@ func newWalker(ctx context.Context, logger *model.Logger, archive model.File, re
 
 func (w *walker) walk(names *model.MemberList, yield func(Member) bool) {
 	w.yield = yield
+	defer w.discard()
 	switch kind := model.ArchiveKindOf(w.archive.Name); kind {
 	case model.ArchiveZip:
 		r, err := zip.OpenReader(w.archive.Path)
@@ -193,19 +199,24 @@ func (w *walker) walk(names *model.MemberList, yield func(Member) bool) {
 	case model.ArchiveTar, model.ArchiveTarGz:
 		w.tar(kind == model.ArchiveTarGz, names)
 	}
+	w.settle(0)
 }
 
-// addArchiveCause records that the archive as a whole was not content-scanned
-// in full; the caller sets any further field on the Cause it returns.
-func (w *walker) addArchiveCause(kind model.Reason, limit int64) *model.Cause {
-	w.causes = append(w.causes, model.Cause{Reason: kind, Level: model.CauseArchive, Limit: limit})
-	return &w.causes[len(w.causes)-1]
+// addArchiveCause records c, why the archive as a whole was not content-scanned
+// in full; nothing once the walk has stopped.
+func (w *walker) addArchiveCause(c model.Cause) {
+	if !w.settle(0) {
+		return
+	}
+	c.Level = model.CauseArchive
+	w.causes = append(w.causes, c)
 }
 
 // unpack counts n bytes of unpacked data. When they would pass
 // lim.MaxUnpackedSize it records the archive's one note instead and ends the
 // walk; what was scanned before stays.
 func (w *walker) unpack(n uint64) bool {
+	w.makeRoom(n)
 	if !w.unpacked.fits(n) {
 		w.stopUnpacking()
 		return false
@@ -217,6 +228,7 @@ func (w *walker) unpack(n uint64) bool {
 // room is errUnpackLimit when n more bytes of a member would pass
 // lim.MaxUnpackedSize: a member read whole is turned away before it is read.
 func (w *walker) room(n int64) error {
+	w.makeRoom(uint64(max(n, 0)))
 	if !w.unpacked.fits(uint64(max(n, 0))) {
 		return errUnpackLimit
 	}
@@ -226,7 +238,7 @@ func (w *walker) room(n int64) error {
 // stopUnpacking records that the archive passed lim.MaxUnpackedSize and ends
 // the walk.
 func (w *walker) stopUnpacking() {
-	w.addArchiveCause(model.ReasonUnpackLimit, w.unpacked.limit)
+	w.addArchiveCause(model.Cause{Reason: model.ReasonUnpackLimit, Limit: w.unpacked.limit})
 	w.stop = true
 }
 
@@ -234,10 +246,19 @@ func (w *walker) stopUnpacking() {
 // walk was cancelled), so the caller records nothing.
 var errNotHeld = errors.New("archive member not held in the memory pool")
 
-// hold reserves n bytes of the pool, plus the archive's index, for member name
-// before it is read. A member that could never fit is skipped (ReasonPool); a
-// cancelled walk stops.
+// hold reserves n bytes of the pool, plus the archive's index, for member name before it is read;
+// a member that could never fit is skipped (ReasonPool), a cancelled walk stops. While the queue
+// holds memory, only free memory is taken: the queue is handed over before any wait.
 func (w *walker) hold(name string, declared, n int64) bool {
+	if len(w.queue) > 0 {
+		if r, ok := w.pool.tryReserve(n + w.index); ok {
+			w.held = r
+			return true
+		}
+		if !w.settle(0) {
+			return false
+		}
+	}
 	r, causes, ok := ReserveFile(w.ctx, w.pool, n+w.index)
 	switch {
 	case ok:
@@ -270,21 +291,27 @@ func (w *walker) release() {
 }
 
 // addMemberCause records c, why one member was not content-scanned in full,
-// for member name of the declared size.
+// for member name of the declared size; nothing once the walk has stopped.
 func (w *walker) addMemberCause(c model.Cause, name string, size int64) {
 	c.Level, c.Member, c.Size = model.CauseMember, name, size
-	w.causes = append(w.causes, c)
+	switch {
+	case w.stop:
+	case len(w.queue) > 0 && !w.settling:
+		w.queue = append(w.queue, &pending{cause: c})
+	default:
+		w.causes = append(w.causes, c)
+	}
 }
 
 // recordUnreadableArchive records an archive that could not be opened, a tar
 // whose first header could not be read, or a tar read failure a retry may
 // clear.
 func (w *walker) recordUnreadableArchive(err error) {
-	c := w.addArchiveCause(model.ReasonCorrupt, 0)
-	c.Err = err
+	c := model.Cause{Reason: model.ReasonCorrupt, Err: err}
 	if model.IsTransientRead(err) {
 		c.Reason, c.Transient = model.ReasonUnreadable, true
 	}
+	w.addArchiveCause(c)
 }
 
 // recordReadFailure records a member dropped because reading it failed; a read
@@ -336,7 +363,12 @@ func (w *walker) memberReader(r io.Reader) *countingReader {
 // emit hands a member's content to yield. The caller has counted extracted text
 // toward MaxUnpackedSize before its notes: a stop there leaves no note on unscanned text.
 func (w *walker) emit(name string, content []byte, extracted bool) {
-	if !w.yield(Member{Name: name, Content: content, Extracted: extracted, Causes: len(w.causes)}) {
+	switch {
+	case w.stop:
+	case len(w.queue) > 0 && !w.settling:
+		w.queue = append(w.queue, &pending{name: name, text: content, extracted: extracted, held: w.held})
+		w.held = Reservation{}
+	case !w.yield(Member{Name: name, Content: content, Extracted: extracted, Causes: len(w.causes)}):
 		w.stop = true
 	}
 }
@@ -412,7 +444,7 @@ func (w *walker) endTar(err error, headerSeen bool) {
 			w.names.Fail()
 		}
 	default:
-		w.addArchiveCause(model.ReasonDamaged, 0).Err = err
+		w.addArchiveCause(model.Cause{Reason: model.ReasonDamaged, Err: err})
 		if w.names != nil {
 			w.names.Fail()
 		}
@@ -466,7 +498,7 @@ func sevenZipMeta(f *sevenzip.File) (string, uint64) { return f.Name, f.Uncompre
 // MaxArchiveMemberCount it records the stop: members already yielded stay scanned.
 func (w *walker) countCandidate() bool {
 	if w.candidates++; w.candidates > w.lim.MaxArchiveMemberCount {
-		w.addArchiveCause(model.ReasonMemberCountStop, int64(w.lim.MaxArchiveMemberCount))
+		w.addArchiveCause(model.Cause{Reason: model.ReasonMemberCountStop, Limit: int64(w.lim.MaxArchiveMemberCount)})
 		return false
 	}
 	return true
@@ -475,7 +507,7 @@ func (w *walker) countCandidate() bool {
 // walkIndexed walks a zip or 7z index; entry is the memory of one index entry.
 func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) (string, uint64), folderOf func(F) int) {
 	if w.index = int64(len(files)) * entry; w.index >= w.pool.Capacity() {
-		w.addArchiveCause(model.ReasonPool, w.pool.Capacity())
+		w.addArchiveCause(model.Cause{Reason: model.ReasonPool, Limit: w.pool.Capacity()})
 		return
 	}
 	var passed map[int]uint64 // 7z: per folder, declared bytes not yet counted
@@ -529,12 +561,15 @@ func walkIndexed[F indexedFile](w *walker, files []F, entry int64, meta func(F) 
 // read runs one gated member through classify, read, then note or yield.
 func (w *walker) read(name string, declared int64, r io.Reader) {
 	defer w.release()
-	if kind := office.Kind(name); kind != "" {
-		w.readOOXML(name, declared, r, kind)
-		return
-	}
+	w.makeRoom(config.TextSniff)
 	if strings.EqualFold(filepath.Ext(name), ".pdf") {
 		w.readPDF(name, declared, r, nil, true)
+		return
+	}
+	if kind := office.Kind(name); kind != "" {
+		if w.settle(0) { // its reading may wait for memory
+			w.readOOXML(name, declared, r, kind)
+		}
 		return
 	}
 	isText, content, overrun, err := w.sniffThenRead(r, name, declared)
@@ -743,9 +778,15 @@ func (w *walker) readMisnamedPDF(r io.Reader, name string, declared int64, prefi
 	}
 }
 
-// extractMemberPDF extracts a genuine PDF member within the archive's PDF time, one note once it is
-// spent. A cancelled walk ends here, silently: a note would blame a readable document.
+// extractMemberPDF reads a genuine PDF member and starts its extraction, within the archive's
+// PDF time: one note once it is spent. A cancelled walk ends here, silently: a note would blame
+// a readable document.
 func (w *walker) extractMemberPDF(r io.Reader, name string, declared int64, prefix []byte, byName bool) {
+	for w.pdfs > w.pdfsKept() {
+		if !w.settle(w.pdfs - 1) {
+			return
+		}
+	}
 	remainingBudget := config.ArchivePDFTime - w.pdfTime
 	if remainingBudget <= 0 {
 		w.pdfBudgetUsed()
@@ -762,15 +803,122 @@ func (w *walker) extractMemberPDF(r io.Reader, name string, declared int64, pref
 	if data == nil {
 		return
 	}
+	w.startPDF(&pending{name: name, declared: declared, byName: byName, held: w.held, done: make(chan struct{})}, data, w.pdfLimits(remainingBudget))
+	w.held = Reservation{}
+	w.makeRoom(0)
+}
+
+// pdfsKept is how many PDFs may stay in flight when the next one starts: one per helper, and only
+// while the archive's PDF time leaves PDFTimeout to each of them and the next, so the time check
+// at each one's turn decides as if they were read one by one.
+func (w *walker) pdfsKept() int {
+	return max(0, min(config.PDFWorkersMax-1, int((config.ArchivePDFTime-w.pdfTime)/config.PDFTimeout)-1))
+}
+
+// pending waits in the queue: a PDF member a helper extracts (done set), a note (cause set), or
+// the content of another member.
+type pending struct {
+	name      string
+	declared  int64
+	byName    bool
+	held      Reservation // a PDF's bytes and helper, then its text's copies; or the content's
+	done      chan struct{}
+	text      []byte // a PDF's text or the member's content
+	extracted bool
+	cause     model.Cause
+
+	cut      pdf.Cut
+	took     time.Duration // extraction only: waiting for a helper is not charged to the PDF time
+	err      error
+	panicked any // handed on to the walk, as if the walk had read the member itself
+}
+
+func (w *walker) startPDF(p *pending, data []byte, limits pdf.Limits) {
+	w.queue = append(w.queue, p)
+	w.pdfs++
+	ctx, logger, index := w.ctx, w.logger, w.index
+	go func() {
+		defer close(p.done)
+		defer func() { p.panicked = recover() }()
+		var pages [][]byte
+		pages, p.cut, p.took, p.err = pdf.ReadTimed(ctx, logger, data, limits)
+		if p.err == nil {
+			p.text = joinPages(pages)
+			p.held.shrink(config.PDFTextCopies*int64(len(p.text)) + index)
+		}
+	}()
+}
+
+// settle hands the queue over, in order, until at most keep PDFs are left in it and one of them is
+// first; false: the walk has stopped. What it records comes before what the caller records.
+func (w *walker) settle(keep int) bool {
+	if w.settling {
+		return !w.stop
+	}
+	w.settling = true
+	for len(w.queue) > 0 && (w.pdfs > keep || w.queue[0].done == nil) && !w.stop {
+		q := w.queue[0]
+		w.queue[0], w.queue = nil, w.queue[1:]
+		w.handOver(q)
+	}
+	w.settling = false
+	return !w.stop
+}
+
+func (w *walker) handOver(q *pending) {
+	switch {
+	case q.done != nil:
+		w.pdfs--
+		w.finishPDF(q)
+	case q.cause.Reason != 0:
+		w.causes = append(w.causes, q.cause)
+	default:
+		defer q.held.Release()
+		w.emit(q.name, q.text, q.extracted)
+	}
+}
+
+// finishPDF records a PDF member as if it had been read in its turn: against the archive's PDF
+// time as it stands now. Only a read charged more than its timeout can leave less than
+// PDFTimeout to a later one (see pdfsKept); that one is then cut as one-by-one reading would.
+func (w *walker) finishPDF(p *pending) {
+	<-p.done
+	defer p.held.Release()
+	if p.panicked != nil {
+		panic(p.panicked)
+	}
+	remainingBudget := config.ArchivePDFTime - w.pdfTime
 	limits := w.pdfLimits(remainingBudget)
-	// Only extraction is charged: queue time is the worker holder's, and would let a busy pool eat this budget.
-	pageBlocks, cut, extractTime, err := pdf.ReadTimed(w.ctx, w.logger, data, limits)
-	w.pdfTime += extractTime
-	if err != nil {
-		w.pdfFailed(err, limits, name, declared, byName)
+	w.pdfTime += p.took
+	if remainingBudget <= 0 || p.took > limits.Timeout && limits.Timeout < config.PDFTimeout {
+		w.pdfBudgetUsed()
 		return
 	}
-	w.emitPDFText(name, declared, pageBlocks, cut, limits)
+	if p.err != nil {
+		w.pdfFailed(p.err, limits, p.name, p.declared, p.byName)
+		return
+	}
+	w.emitPDFText(p.name, p.declared, p.text, p.cut, limits)
+}
+
+// discard waits for the PDFs still in the queue once the walk has ended, and drops the queue.
+func (w *walker) discard() {
+	for _, q := range w.queue {
+		if q.done != nil {
+			<-q.done
+		}
+		q.held.Release()
+	}
+	w.queue, w.pdfs = nil, 0
+}
+
+// makeRoom hands the queue over unless the archive has room for n more bytes beside the most text
+// its PDFs can add and HeaderSlack: maxUnpackedSize then decides as if they were read one by one.
+func (w *walker) makeRoom(n uint64) {
+	text := int64(w.pdfs) * (w.lim.PDFTextCap() + int64(w.lim.MaxPDFPages))
+	if text > 0 && !w.unpacked.fits(addSat(n, uint64(text+config.HeaderSlack))) {
+		w.settle(0)
+	}
 }
 
 // pdfLimits are one PDF member's limits, its timeout clamped to the archive's remaining PDF
@@ -787,9 +935,7 @@ func (w *walker) pdfLimits(remainingBudget time.Duration) pdf.Limits {
 
 // emitPDFText yields the text of a PDF member's pages. The bytes and the helper are done
 // with by now: only the text's copies and the index stay held.
-func (w *walker) emitPDFText(name string, declared int64, pageBlocks [][]byte, cut pdf.Cut, limits pdf.Limits) {
-	text := joinPages(pageBlocks)
-	w.held.shrink(config.PDFTextCopies*int64(len(text)) + w.index)
+func (w *walker) emitPDFText(name string, declared int64, text []byte, cut pdf.Cut, limits pdf.Limits) {
 	if len(text) > 0 && !w.unpack(uint64(len(text))) {
 		return
 	}
@@ -825,7 +971,7 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 		// One archive-level note beats a bogus parse failure per PDF.
 		if !w.pdfNoted {
 			w.pdfNoted = true
-			w.addArchiveCause(model.ReasonPDFEngineMembers, 0).Transient = true
+			w.addArchiveCause(model.Cause{Reason: model.ReasonPDFEngineMembers, Transient: true})
 		}
 		return
 	case c.Reason == model.ReasonPDFTimeout && limits.Timeout < config.PDFTimeout:
@@ -842,7 +988,7 @@ func (w *walker) pdfFailed(err error, limits pdf.Limits, name string, declared i
 func (w *walker) pdfBudgetUsed() {
 	if !w.pdfNoted {
 		w.pdfNoted = true
-		w.addArchiveCause(model.ReasonPDFTime, int64(config.ArchivePDFTime/time.Second))
+		w.addArchiveCause(model.Cause{Reason: model.ReasonPDFTime, Limit: int64(config.ArchivePDFTime / time.Second)})
 	}
 }
 
