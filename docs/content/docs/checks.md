@@ -124,8 +124,8 @@ scripts/.Rhistory
   File or Folder has an invalid name: .Rhistory
 module.pyc
   File has an invalid suffix: module.pyc
-proj/__pycache__/
-  Folder has an invalid name: proj/__pycache__/. Its contents were not checked.
+proj/__pycache__
+  Folder has an invalid name: __pycache__. Its contents were not checked.
 ```
 
 ## IsFreeOfKeywords
@@ -269,8 +269,8 @@ scripts/upload.py
 
 There is one finding per file. It names the kind of secret and the lines. **pc never prints the secret itself**, in any output. For a PDF, xlsx or docx the line number refers to the extracted text, not to a page or cell.
 
-{{< note kind="warn" title="Simple passwords are not found" >}}
-The scanner does not report short, simple passwords such as `password = hunter2`. They look too much like ordinary text. If you want those reported, add `password` as a keyword to an `IsFreeOfKeywords` rule.
+{{< note kind="warn" title="Not every password is found" >}}
+The scanner reports an assignment such as `password = hunter2`. It does not report a very short password, such as `password = 1234`, or a password in a sentence, such as `The password is hunter2`. If you want every mention reported, add `password` as a keyword to an `IsFreeOfKeywords` rule.
 {{< /note >}}
 
 ## IsNotPublisherPDF
@@ -294,7 +294,7 @@ papers/watres-2020.pdf
 ### What counts
 
 - Only a file whose name ends in `.pdf`, in any case.
-- The DOI must come from the PDF's own metadata: the document's XMP packet, the Info keys `/doi`, `/WPS-ARTICLEDOI`, `/Subject` and `/Keywords`, or the Crossmark link on the first page. A DOI in the text, in a reference list or in a `doi.org` link does not count, so a report that cites papers is not reported. The XMP packet of an embedded figure does not count either.
+- The DOI must come from the PDF's own metadata: the document's XMP packet, the Info keys `/doi`, `/WPS-ARTICLEDOI`, `/Subject` and `/Keywords`, or a Crossmark link in the part of the file that pc reads (its first and last 256 KiB). A DOI in the text, in a reference list or in a `doi.org` link does not count, so a report that cites papers is not reported. The XMP packet of an embedded figure does not count either.
 - The publisher must be in pc's built-in list of subscription and hybrid publishers, such as Elsevier, Springer Nature, Wiley, Taylor & Francis or the American Chemical Society. Open-access-only publishers (MDPI, Frontiers, PLOS, Copernicus, BMC), preprint servers and data repositories are not in the list.
 - A PDF whose XMP marks it as an accepted manuscript or an author's original (`jav:journal_article_version` `AM` or `AO`) is not reported. A proof (`P`) is.
 
@@ -424,4 +424,4 @@ All checks failed: the file could not be read.
 
 When pc scans a CKAN package, it also checks the package's metadata as used at Eawag: the format of title and author, the status, the review fields, the embargo and the restriction of resources. These checks are not configured in `pc.toml`.
 
-Their findings are in the `metadata` block of the JSON, one entry for the package and one per resource. A local folder has no metadata, so the block is empty there. Their priority is always `must`.
+Their findings are in the `metadata` block of the JSON. The package and each resource get an entry there only when they have a finding. A local folder has no metadata, so the block is empty there. Their priority is always `must`.
