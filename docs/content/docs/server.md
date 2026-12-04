@@ -103,7 +103,7 @@ Because the token travels in a header, callers must reach the server through HTT
 
 ## Errors
 
-Every error has the same form:
+Every error has this form:
 
 ```json {title="POST /api/v1/analyze with the body {}"}
 {"error":{"code":"missing_package","message":"Please provide a dataset name.","contact":"If you can't resolve this yourself, please contact rdm@eawag.ch.","request_id":"01M8EE68D2XVQ98JDGYGY8FME2"}}
@@ -138,7 +138,7 @@ Every error has the same form:
 | 503 | `server_restarting` | The server is shutting down. Sent only on a connection that was already open; see [Readiness and shutdown](#readiness-and-shutdown). |
 | 504 | `analysis_timeout` | The analysis took longer than `requestTimeoutSeconds` and was stopped. |
 
-Only `malformed_resource` has a message that changes from case to case. All other messages are fixed texts. Addresses, file paths and the answers of CKAN never appear in an error; they are in the server log.
+Two messages change from case to case: the one of `malformed_resource`, and the one of `internal_error`, which quotes the request id. All other messages are fixed texts. `internal_error` is also the only error without the `contact` key. Addresses, file paths and the answers of CKAN never appear in an error; they are in the server log.
 
 ## One analysis at a time
 
@@ -245,7 +245,8 @@ from = "pc-server@example.org"
 to   = ["rdm@example.org"]
 ```
 
-- Mails are off while `host` is empty or `to` has no address.
+- Mails are off while `host` is empty.
+- With `host` set, `to` needs at least one address. Without one the server does not start.
 - With `host` set, the server checks the settings at start: `port` from 1 to 65535, valid addresses in `from` and `to`.
 - The server uses a plain SMTP relay without login.
 - A mail contains the request id, the error code, the method, the path and the package name. It contains no token and no file path.
