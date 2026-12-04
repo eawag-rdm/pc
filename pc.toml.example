@@ -162,7 +162,7 @@ priority = "should"
   info     = "Administrative accounts detected"
 
 [[rule]]
-# Secret scan of file contents via the bundled betterleaks binary.
+# Secret scan of file contents with the betterleaks scanner (a separate program; the Docker images contain it).
 # Runs unless enabled = false, as set here; without this rule the scan is off.
 name     = "secret-scan"
 check    = "IsFreeOfSecrets"
