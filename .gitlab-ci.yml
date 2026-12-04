@@ -1,8 +1,7 @@
-# Release pipeline: a tag vX.Y.Z tests, cross-builds and publishes a GitLab release.
+# Release pipeline: a tag vX.Y.Z tests, cross-builds and publishes a GitLab release and the server image.
 # Docs: the default branch builds docs/ with Hugo and publishes it with GitLab Pages.
 # Branch and MR tests run on GitHub Actions (.github/workflows/go.yml).
 # Each job carries its own rules.
-# Docker image: could be added later as a build job with kaniko or docker:dind pushing $CI_REGISTRY_IMAGE:$CI_COMMIT_TAG.
 
 stages:
   - test
@@ -12,6 +11,11 @@ stages:
 
 variables:
   GO_IMAGE: golang:1.26.11
+  # The PDFium version of go-pdfium in go.mod (v1.19.6: 7961); keep in step with the Dockerfile ARG.
+  # Native library for the tests; WebAssembly package for the licence texts of the release binaries.
+  PDFIUM_VERSION: "7961"
+  PDFIUM_SHA256: 019665c8877d46fe65f625f80fd714ab07aac68554b0636acf2a2adf9288adb2
+  PDFIUM_WASM_SHA256: 10cf130e928929f0fcd65f37c207bdf74525c888f174bc57a73d6753cfa1fa4e
   PACKAGE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/pc/${CI_COMMIT_TAG}"
 
 # Only release tags vX.Y.Z start these jobs.
@@ -36,11 +40,22 @@ test:
     - curl -fsSL -o /tmp/betterleaks.tar.gz "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
     - echo "${BETTERLEAKS_SHA256}  /tmp/betterleaks.tar.gz" | sha256sum -c -
     - tar -xzf /tmp/betterleaks.tar.gz -C /usr/local/bin betterleaks
+    - curl -fsSL -o /tmp/pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-linux-x64.tgz"
+    - echo "${PDFIUM_SHA256}  /tmp/pdfium.tgz" | sha256sum -c -
+    - tar -xzof /tmp/pdfium.tgz -C /usr/local lib/libpdfium.so include && ldconfig
+    - |
+      mkdir -p /usr/local/lib/pkgconfig
+      printf 'Name: PDFium\nDescription: PDFium\nVersion: %s\nLibs: -L/usr/local/lib -lpdfium\nCflags: -I/usr/local/include\n' "$PDFIUM_VERSION" > /usr/local/lib/pkgconfig/pdfium.pc
     # Root ignores file permissions, so vet and the tests run as an ordinary user that owns the checkout.
     - useradd --create-home tester && chown -R tester "$CI_PROJECT_DIR"
   script:
     - runuser -u tester -- go vet ./...
     - runuser -u tester -- go test ./...
+    - runuser -u tester -- go vet -tags pdfium_native ./...
+    - runuser -u tester -- go test -tags pdfium_native ./...
+    # Licences of the compiled-in Go modules must be on the allow list in the script.
+    - runuser -u tester -- scripts/go-licenses.sh
+    - runuser -u tester -- env GOFLAGS=-tags=pdfium_native scripts/go-licenses.sh
 
 build:
   extends: .release-tag
@@ -51,6 +66,14 @@ build:
     LDFLAGS: "-s -w -X github.com/eawag-rdm/pc/config.version=${CI_COMMIT_TAG}"
   script:
     - mkdir -p dist
+    # Third-party licences of the binaries (all five compile the same Go modules), including the
+    # pdfium licences for the pdfium WebAssembly module they carry.
+    - |
+      scripts/go-licenses.sh third_party_licenses/go-modules
+      curl -fsSL -o /tmp/pdfium-wasm.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-wasm.tgz"
+      echo "${PDFIUM_WASM_SHA256}  /tmp/pdfium-wasm.tgz" | sha256sum -c -
+      mkdir third_party_licenses/pdfium && tar -xzof /tmp/pdfium-wasm.tgz -C third_party_licenses/pdfium LICENSE licenses
+      tar -czf "dist/pc_${CI_COMMIT_TAG}_third_party_licenses.tar.gz" third_party_licenses
     - |
       for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
         export GOOS="${target%/*}" GOARCH="${target#*/}"
@@ -66,6 +89,31 @@ build:
     paths:
       - dist/
     expire_in: 4 weeks
+
+# Server image with native pdfium for linux/amd64 and linux/arm64 (arm64 emulated), pushed to this
+# project's container registry as :<tag> and :latest. The runner must allow privileged containers
+# (docker:dind) and the project must have the container registry turned on.
+docker-image:
+  extends: .release-tag
+  stage: build
+  image: docker:29.10.1
+  services:
+    - docker:29.10.1-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  needs:
+    - test
+  script:
+    - docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3 --install arm64
+    - docker buildx create --use --driver-opt image=moby/buildkit:v0.35.1
+    # Tests the native PDF reader on the image's own system before anything is pushed: all tests
+    # on amd64, on emulated arm64 only one real PDF read (the timing tests are unreliable there).
+    - docker buildx build --platform linux/amd64 --target native-pdf-test .
+    - docker buildx build --platform linux/arm64 --target native-pdf-test --build-arg PDF_TESTS='^TestReadPDFExtractsPerPageText$' .
+    - echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - >-
+      docker buildx build --platform linux/amd64,linux/arm64 --build-arg PC_VERSION="$CI_COMMIT_TAG"
+      --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_TAG" --tag "$CI_REGISTRY_IMAGE:latest" --push .
 
 # Uploads dist/ to the Generic Package Registry; files already there are skipped, so a re-run passes.
 upload:
@@ -139,6 +187,9 @@ release:
         - name: pc-server windows/amd64
           url: ${PACKAGE_URL}/pc-server_${CI_COMMIT_TAG}_windows_amd64.exe
           link_type: package
+        - name: Third-party licences
+          url: ${PACKAGE_URL}/pc_${CI_COMMIT_TAG}_third_party_licenses.tar.gz
+          link_type: other
         - name: SHA256SUMS
           url: ${PACKAGE_URL}/SHA256SUMS
           link_type: other

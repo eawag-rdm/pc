@@ -5,7 +5,6 @@
 .github
 docs
 *.md
-LICENSE
 
 # Runtime config (mounted read-only at /etc/pc/pc.toml instead).
 pc.toml

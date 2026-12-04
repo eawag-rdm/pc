@@ -35,9 +35,21 @@ Files are discovered via **collectors**:
 
 *`pc -location DIR` on the demo package: the scan, the files with their findings, an archive unfolding its members, the checks and rules views and the summary.*
 
-## Two ways to run
+## Ways to run
 
-**CLI** - interactive scanning with TUI, JSON, plain or HTML output:
+| Way | What it is | Reads PDFs with | How |
+|---|---|---|---|
+| `pc`, released file | The command-line tool (terminal view, JSON, plain or HTML output). One file for Linux, macOS or Windows; nothing else to install. | pdfium as WebAssembly, inside the file | [Releases](https://github.com/eawag-rdm/pc/releases), or build it (below) |
+| `pc-server`, released file | The HTTP server a data portal calls (`POST /api/v1/analyze`, `/health`, `/ready`). One file; nothing else to install. | pdfium as WebAssembly, inside the file | [Server](docs/content/docs/server.md) |
+| Server image | `pc-server` in Docker, published for every release in the GitLab container registry and as `ghcr.io/eawag-rdm/pc`. | native pdfium: PDFs are read about twice as fast, with half the memory | [Ready-made images](docs/content/docs/deployment.md#ready-made-images) |
+| Command-line image | `pc` in Docker. You build it with one command: `docker build --target cli -t pc-cli .` | native pdfium, with the same gain | [Command-line image](docs/content/docs/getting-started.md#command-line-image) |
+
+All four run the same checks and give the same results; only the speed and memory use of PDF
+reading differ. The images also contain the secrets scanner betterleaks, which the released files
+need as a separate program. A build with native pdfium without Docker is described under
+[Native pdfium without Docker](docs/content/docs/deployment.md#native-pdfium-without-docker).
+
+To build from source (Go 1.26.11), the command-line tool:
 
 ```bash
 go build -ldflags="-s -w" -o pc .
@@ -45,8 +57,7 @@ cp pc.toml.example pc.toml       # then edit
 ./pc -location ./my-data         # or a CKAN package name, depending on the collector
 ```
 
-**HTTP server** - a REST API for a web frontend (`POST /api/v1/analyze`,
-plus `/health` and `/ready` probes):
+and the server:
 
 ```bash
 go build -o pc-server ./cmd/pc-server
@@ -85,8 +96,15 @@ in the documentation under [docs/content/docs/](docs/content/docs/): [CLI](docs/
 
 The server speaks plain HTTP and is designed to run behind nginx with HTTPS
 termination, packaged via the provided `Dockerfile` / `docker-compose.yml`
-(read-only FileStore mount, configurable UID/GID). See
+(read-only FileStore mount, configurable UID/GID). The image reads PDFs with
+native pdfium; every release tag also publishes it to the GitLab container
+registry and to `ghcr.io/eawag-rdm/pc`. See
 [docs/content/docs/deployment.md](docs/content/docs/deployment.md).
+
+## Licence
+
+pc is under the licence in `LICENSE`. The licences of the software it contains are shipped with
+every release and image; see [Licences](docs/content/docs/deployment.md#licences).
 
 ## Testing
 

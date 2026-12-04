@@ -50,20 +50,13 @@ services:
       - /nfsmount/ckan/default:/nfsmount/ckan/default:ro
       # 3) Server state - named volume. Holds the result cache (only used when
       #    [server] resultCacheDir is set; it must then point INSIDE this
-      #    target, e.g. resultCacheDir = "/var/lib/pc/cache") and the wasm
-      #    cache below, which IS meant to persist across container recreations.
-      #    The result cache is not: the server wipes its entries subdir at
+      #    target, e.g. resultCacheDir = "/var/lib/pc/cache"). The result cache
+      #    does not persist: the server wipes its entries subdir at
       #    every start (and refuses to start if it cannot). A named volume (not
       #    a bind mount) keeps the cached analyses - which can contain
       #    private-package findings - inside Docker-managed storage with the
       #    container user's ownership.
       - pc-cache:/var/lib/pc
-
-    # Wazero compilation cache for the PDF engine lands under XDG_CACHE_HOME;
-    # pointing it into the persistent volume avoids a ~3 s wasm recompile on
-    # every container recreation (the container home is ephemeral).
-    environment:
-      - XDG_CACHE_HOME=/var/lib/pc
 
     # RAM-backed /tmp: the IsFreeOfSecrets check writes archive members and the
     # extracted text of top-level pdf/xlsx/docx files here before scanning, so

@@ -1,5 +1,5 @@
 # Tests and cross-builds every push and pull request on main.
-# A tag vX.Y.Z also publishes a GitHub release; a push to main also publishes docs/ with GitHub Pages.
+# A tag vX.Y.Z also publishes a GitHub release and the server image; a push to main also publishes docs/ with GitHub Pages.
 # Keep the jobs in step with .gitlab-ci.yml (same images, tool versions, build targets and file names).
 name: Go Build and Test
 
@@ -15,6 +15,13 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # The PDFium version of go-pdfium in go.mod (v1.19.6: 7961); keep in step with the Dockerfile ARG.
+  # Native library for the tests; WebAssembly package for the licence texts of the release binaries.
+  PDFIUM_VERSION: "7961"
+  PDFIUM_SHA256: 019665c8877d46fe65f625f80fd714ab07aac68554b0636acf2a2adf9288adb2
+  PDFIUM_WASM_SHA256: 10cf130e928929f0fcd65f37c207bdf74525c888f174bc57a73d6753cfa1fa4e
 
 jobs:
   test:
@@ -40,6 +47,14 @@ jobs:
           echo "${BETTERLEAKS_SHA256}  /tmp/betterleaks.tar.gz" | sha256sum -c -
           tar -xzf /tmp/betterleaks.tar.gz -C /usr/local/bin betterleaks
 
+      - name: Install pdfium
+        run: |
+          curl -fsSL -o /tmp/pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-linux-x64.tgz"
+          echo "${PDFIUM_SHA256}  /tmp/pdfium.tgz" | sha256sum -c -
+          tar -xzof /tmp/pdfium.tgz -C /usr/local lib/libpdfium.so include && ldconfig
+          mkdir -p /usr/local/lib/pkgconfig
+          printf 'Name: PDFium\nDescription: PDFium\nVersion: %s\nLibs: -L/usr/local/lib -lpdfium\nCflags: -I/usr/local/include\n' "$PDFIUM_VERSION" > /usr/local/lib/pkgconfig/pdfium.pc
+
       # Root ignores file permissions, so vet and the tests run as an ordinary user that owns the checkout.
       - name: Create the test user
         run: useradd --create-home tester && chown -R tester "$GITHUB_WORKSPACE"
@@ -53,6 +68,18 @@ jobs:
       - name: Run race detector (server, sources, tui)
         run: runuser -u tester -- go test -race ./server/... ./sources/... ./output/tui/...
 
+      - name: Vet with native pdfium
+        run: runuser -u tester -- go vet -tags pdfium_native ./...
+
+      - name: Run tests with native pdfium
+        run: runuser -u tester -- go test -tags pdfium_native ./...
+
+      # Licences of the compiled-in Go modules must be on the allow list in the script.
+      - name: Check the licences of the Go modules
+        run: |
+          runuser -u tester -- scripts/go-licenses.sh
+          runuser -u tester -- env GOFLAGS=-tags=pdfium_native scripts/go-licenses.sh
+
   build:
     needs: test
     runs-on: ubuntu-latest
@@ -65,12 +92,19 @@ jobs:
         uses: actions/checkout@v7
 
       # The version is the tag on a release, the short commit otherwise.
-      - name: Cross-build pc and pc-server
+      - name: Cross-build pc and pc-server and collect their licences
         run: |
           version="$GITHUB_REF_NAME"
           if [ "$GITHUB_REF_TYPE" != tag ]; then version=$(echo "$GITHUB_SHA" | cut -c1-7); fi
           ldflags="-s -w -X github.com/eawag-rdm/pc/config.version=${version}"
           mkdir -p dist
+          # Third-party licences of the binaries (all five compile the same Go modules), including
+          # the pdfium licences for the pdfium WebAssembly module they carry.
+          GOFLAGS=-buildvcs=false scripts/go-licenses.sh third_party_licenses/go-modules
+          curl -fsSL -o /tmp/pdfium-wasm.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F${PDFIUM_VERSION}/pdfium-wasm.tgz"
+          echo "${PDFIUM_WASM_SHA256}  /tmp/pdfium-wasm.tgz" | sha256sum -c -
+          mkdir third_party_licenses/pdfium && tar -xzof /tmp/pdfium-wasm.tgz -C third_party_licenses/pdfium LICENSE licenses
+          tar -czf "dist/pc_${version}_third_party_licenses.tar.gz" third_party_licenses
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
             export GOOS="${target%/*}" GOARCH="${target#*/}"
             ext=""
@@ -120,6 +154,42 @@ jobs:
             printf 'pc %s: CLI (pc) and server (pc-server) binaries. Verify downloads with SHA256SUMS.\n' "$TAG" > release-notes.md
           fi
           gh release create "$TAG" dist/* --verify-tag --title "pc $TAG" --notes-file release-notes.md
+
+  # Server image with native pdfium for linux/amd64 and linux/arm64 (arm64 emulated), pushed to
+  # ghcr.io/<owner>/<repository> as :<tag> and :latest.
+  docker-image:
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up arm64 emulation and buildx
+        run: |
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3 --install arm64
+          docker buildx create --use --driver-opt image=moby/buildkit:v0.35.1
+
+      # Tests the native PDF reader on the image's own system before anything is pushed: all tests
+      # on amd64, on emulated arm64 only one real PDF read (the timing tests are unreliable there).
+      - name: Test the native PDF reader in the image build
+        run: |
+          docker buildx build --platform linux/amd64 --target native-pdf-test .
+          docker buildx build --platform linux/arm64 --target native-pdf-test --build-arg PDF_TESTS='^TestReadPDFExtractsPerPageText$' .
+
+      - name: Build and push the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg PC_VERSION="$TAG" \
+            --tag "$image:$TAG" --tag "$image:latest" --push .
 
   # Docs site: the demo files under docs/static/demo/ are committed, so this job needs
   # neither Go nor betterleaks (regenerate them with docs/scripts/make-demo-report.sh).

@@ -1,6 +1,6 @@
 // Package pdf extracts the text of PDF documents in worker processes that run
-// PDFium on wasm: the pool re-executes the running binary, so every main calls
-// RunWorker first.
+// PDFium (WebAssembly, or native with the pdfium_native build tag): the pool
+// re-executes the running binary, so every main calls RunWorker first.
 package pdf
 
 import (

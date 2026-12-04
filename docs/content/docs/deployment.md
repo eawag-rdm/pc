@@ -28,11 +28,18 @@ pc-server is a beta service for a single instance. Run **one** server. It handle
 
 ## Docker image
 
-The `Dockerfile` builds in three stages:
+The server in the image reads PDFs with native pdfium, about twice as fast and with half the memory of the released binaries, which carry pdfium as WebAssembly so that they are one self-contained file. The results are the same.
 
-1. **Build.** Compiles `pc-server` with Go 1.26.11 as a static binary.
-2. **betterleaks.** Downloads the secrets scanner in a fixed version and checks its SHA-256 sum. Version and sum are the build arguments `BETTERLEAKS_VERSION` and `BETTERLEAKS_SHA256`.
-3. **Runtime.** An Alpine image with the two programs, CA certificates and a user `pc` without root rights.
+The `Dockerfile` builds in these stages:
+
+1. **pdfium.** Downloads the pdfium library in a fixed version for the target system and checks its SHA-256 sum (build arguments `PDFIUM_VERSION`, `PDFIUM_SHA256_AMD64`, `PDFIUM_SHA256_ARM64`).
+2. **Build.** Go 1.26.11 with a C compiler, the pdfium headers, the Go modules and the source. `server-build` compiles `pc-server` from it with the build tag `pdfium_native`.
+3. **licenses.** Collects the licence texts of the Go modules compiled into each program (see [Licences](#licences)).
+4. **betterleaks.** Downloads the secrets scanner in a fixed version and checks its SHA-256 sum. Version and sums are the build arguments `BETTERLEAKS_VERSION`, `BETTERLEAKS_SHA256_AMD64` and `BETTERLEAKS_SHA256_ARM64`.
+5. **Runtime base.** An Alpine image with CA certificates, the pdfium library, betterleaks and their licences.
+6. **Runtime.** The runtime base with `pc-server`, its licences and a user `pc` without root rights.
+
+Three stages are not part of the server image: `native-pdf-test`, which the release pipelines build with `--target native-pdf-test` to test the PDF reader inside the image's system before they publish; and `cli-build` and `cli`, the [command-line image](../getting-started/#command-line-image).
 
 The container starts `pc-server -config /etc/pc/pc.toml`.
 
@@ -43,6 +50,28 @@ The container starts `pc-server -config /etc/pc/pc.toml`.
 | `PC_VERSION` | `dev` | The version `pc-server -version` prints, e.g. `docker compose build --build-arg PC_VERSION=v0.6.0`. |
 
 Set `PC_UID` and `PC_GID` to the owner of the CKAN file store, so that the container can read the mount. The ids and the version are fixed when the image is built. After a change, build again with `docker compose build`.
+
+### Ready-made images
+
+Every release tag `vX.Y.Z` publishes the image for `linux/amd64` and `linux/arm64`, with the tags `vX.Y.Z` and `latest`:
+
+- in the container registry of the GitLab project;
+- on GitHub as `ghcr.io/eawag-rdm/pc`.
+
+Docker Desktop on Windows and macOS runs these Linux images; a Mac with Apple silicon uses the `arm64` one. The ready-made images have the user `pc` with the default ids 503:502. If the file store belongs to other ids, build the image yourself.
+
+### Native pdfium without Docker
+
+`go build -tags pdfium_native` builds `pc` or `pc-server` with native pdfium. It needs cgo with a C compiler (with `CGO_ENABLED=0` the build fails), the pdfium library and headers, and a `pkg-config` file named `pdfium`. Prebuilt libraries are at [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries); the `Dockerfile` shows how to install one. The program then needs the library at run time and does not start without it: `libpdfium.so` on Linux, `libpdfium.dylib` on macOS, `pdfium.dll` on Windows. It finds the library in the system's library folders or in the folders named in `LD_LIBRARY_PATH` (`DYLD_LIBRARY_PATH` on macOS); on Windows next to the program or on the `PATH`.
+
+## Licences
+
+pc is under the licence in the file `LICENSE`. The programs also contain other software: Go and its standard library, Go modules, pdfium with the libraries it bundles, and in the images betterleaks. Their licence texts are collected when the programs are built, and nothing is shipped without them:
+
+- **In the images**, under `/usr/share/licenses/`: `pc-server` (server image) or `pc` (command-line image) with the licence texts of the Go modules in folders named after their import paths, Go's licence in `go/` and the modules with their versions in `modules.txt`; `pdfium` and `betterleaks`. List them with `docker run --rm --entrypoint ls <image> -R /usr/share/licenses`. The images' base system (Alpine Linux packages such as busybox, musl and ca-certificates) is not covered: Alpine names each package's licence in `/lib/apk/db/installed` and ships no licence texts.
+- **In every release**, the file `pc_<version>_third_party_licenses.tar.gz` next to the binaries, with the same layout under `go-modules/`, and the pdfium licences for the pdfium WebAssembly module inside the binaries under `pdfium/`.
+
+For a module under the MPL-2.0, the folder holds its whole source without tests, as that licence asks. To check or collect the licences yourself, run `scripts/go-licenses.sh` in the repository: without arguments it fails if a compiled-in module has a licence that is not on its allow list or none it can find; `scripts/go-licenses.sh <folder>` also writes the texts and `modules.txt` to that new folder. With `GOFLAGS=-tags=pdfium_native` it looks at the native build.
 
 ## docker-compose
 
@@ -76,7 +105,6 @@ curl http://127.0.0.1:8080/ready
 What else the compose file sets, and why:
 
 - **`restart: unless-stopped`** and a **health check** on `/health`. `/health` does not depend on CKAN, so the container is not restarted when CKAN is down for a moment.
-- **`XDG_CACHE_HOME=/var/lib/pc`.** The PDF reader compiles a WebAssembly module on first use, which takes about 3 seconds. With this setting the compiled module is kept in the volume and survives a new container. Each version of the WebAssembly runtime gets its own folder there (`wazero-v<version>-<arch>-<os>`, about 19 MB). Old folders are not removed; delete them after an update.
 - **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues, and the result has an error that says for how many files the secrets scan failed: `Secrets scan failed for 3 files: a temporary copy could not be written (retry later).`
 - **Logging** with the `json-file` driver, 10 MB per file, 5 files.
 - **The network `eric-webnet`.** An external Docker network with the name `eric_webnet`. Replace it with yours or remove it.

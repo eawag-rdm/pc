@@ -83,10 +83,10 @@ const (
 	// PDFPageText is the text read of each PDF page (bytes), the rest is cut; a dense page
 	// measured ~20 KiB. Each PDF reserves PDFTextCopies × maxPDFPages × this; may need tweaking.
 	PDFPageText = 128 << 10
-	// PDFWasmMemory caps the wasm sandbox of one PDF helper process (bytes).
+	// PDFWasmMemory caps the wasm sandbox of one PDF helper process (bytes; WebAssembly engine only).
 	PDFWasmMemory = 1 << 30
-	// PDFInputMax is the largest PDF a helper accepts (bytes): half the wasm
-	// memory, the other half is pdfium's working set.
+	// PDFInputMax is the largest PDF a helper accepts (bytes): with the WebAssembly
+	// engine half its memory, the other half is pdfium's working set.
 	PDFInputMax = PDFWasmMemory / 2
 	// PDFWorkerBase is the memory of one PDF helper process before its
 	// document (bytes); measured, may need tweaking.
@@ -98,12 +98,12 @@ const (
 	// measured 70-290 KiB, may need tweaking.
 	PDFWorkerPage = 290 << 10
 	// PDFWorkersMax caps the PDF helper processes (never more than the CPU
-	// budget); each costs a wasm runtime.
+	// budget); each costs a process and its pdfium.
 	PDFWorkersMax = 4
 	// PDFWorkerGrace is the slack the parent gives a helper on both ends of a job.
 	PDFWorkerGrace = time.Second
-	// PDFHelloTimeout bounds the wait for a new helper's greeting: generous,
-	// because the first helper on a machine compiles the wasm module.
+	// PDFHelloTimeout bounds the wait for a new helper's greeting: generous, because
+	// with the WebAssembly engine the first helper on a machine compiles the module.
 	PDFHelloTimeout = 30 * time.Second
 	// PDFIdleTimeout retires a helper unused for this long.
 	PDFIdleTimeout = 60 * time.Second
@@ -131,8 +131,8 @@ const (
 	PDFInitCooldown = 60 * time.Second
 	// PDFInitCooldownMax caps the doubled PDFInitCooldown.
 	PDFInitCooldownMax = time.Hour
-	// CacheTempAge is the age past which a half-written file of the wasm
-	// compilation cache is deleted; a younger one may belong to a compile in progress.
+	// CacheTempAge is the age past which a half-written file of the wasm compilation
+	// cache (WebAssembly engine only) is deleted; a younger one may be a compile in progress.
 	CacheTempAge = time.Hour
 	// PDFPipeRate is the transfer rate (bytes per second) the extraction timer
 	// allows for a document's trip through the pipe, on top of the timeout.

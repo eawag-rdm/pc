@@ -85,7 +85,7 @@ func defaultInit() (*pdfWorkerPool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pdf worker binary: %w", err)
 	}
-	// Small fixed pool: check workers wait on acquisition as backpressure, each worker costs a wasm runtime.
+	// Small fixed pool: check workers wait on acquisition as backpressure, each worker costs a process and its pdfium.
 	return newPDFWorkerPool(exe, min(config.PDFWorkersMax, runtime.GOMAXPROCS(0)), defaultPDFPoolTimings()), nil
 }
 
@@ -120,7 +120,7 @@ type pdfWorkerPool struct {
 	idle    chan *pdfWorker
 	spawn   chan struct{}
 	// warmed is the cold start: until one worker has greeted the parent only
-	// that one may start, because the first pays for compiling the wasm module
+	// that one may start, because with WebAssembly the first compiles the module
 	// and four processes doing it at once cost four times the wall-clock.
 	warmed atomic.Bool
 	// done is closed by Close, which is what releases callers already queued.
@@ -231,7 +231,7 @@ func (p *pdfWorkerPool) isClosed() bool {
 }
 
 // warm releases the permits held back for the cold start, once one worker has
-// proved it can start and left a warm compilation cache behind.
+// proved it can start (and, with WebAssembly, left a warm compilation cache behind).
 func (p *pdfWorkerPool) warm() {
 	if p.warmed.CompareAndSwap(false, true) {
 		for i := 0; i < p.size-1; i++ {
@@ -263,7 +263,7 @@ func (p *pdfWorkerPool) retire(w *pdfWorker) {
 }
 
 // discard retires a worker that FAILED and says so once, with its exit status
-// and the tail of its stderr: otherwise a wasm compile failure, an OOM kill or
+// and the tail of its stderr: otherwise a failed pdfium start, an OOM kill or
 // a race report inside the child would leave no trace anywhere.
 func (p *pdfWorkerPool) discard(w *pdfWorker, cause string, logger *model.Logger) {
 	w.kill()
@@ -439,7 +439,7 @@ func spawnPDFWorker(ctx context.Context, logger *model.Logger, exe string, hello
 	w.cmd.Stdout = resW
 	w.cmd.Stderr = &w.log
 	w.cmd.Env = append(os.Environ(), "GOMAXPROCS=1")
-	// A parent killed outright closes no pipes: a worker wedged in wasm would outlive it.
+	// A parent killed outright closes no pipes: a worker wedged in pdfium would outlive it.
 	setPDFWorkerDeathSignal(w.cmd)
 	if err := w.cmd.Start(); err != nil {
 		_ = jobR.Close()
@@ -542,7 +542,7 @@ func (w *pdfWorker) epitaph() string {
 }
 
 // pdfWorkerLog keeps the last config.PDFWorkerLogMax bytes a worker wrote to stderr: a
-// wasm compile failure or a runtime's dying words are worth reporting, an
+// failed pdfium start or a runtime's dying words are worth reporting, an
 // unbounded child's output is not worth holding.
 type pdfWorkerLog struct {
 	mu  sync.Mutex

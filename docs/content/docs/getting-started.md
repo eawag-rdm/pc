@@ -1,12 +1,23 @@
 ---
 title: "Getting started"
 weight: 10
-lede: "Build pc, create a configuration file and scan a first folder. This takes about five minutes."
+lede: "Choose how to run pc, create a configuration file and scan a first folder. This takes about five minutes."
 ---
+
+## Ways to run pc
+
+| Way | What it is | Reads PDFs with | How |
+|---|---|---|---|
+| `pc`, released file | The command-line tool, for a folder or a CKAN package. One file for Linux, macOS or Windows; nothing else to install. | pdfium as WebAssembly, inside the file | [Releases](https://github.com/eawag-rdm/pc/releases), or [build it](#build) |
+| `pc-server`, released file | The HTTP server that a data portal calls. One file; nothing else to install. | pdfium as WebAssembly, inside the file | [Server](../server/) |
+| Server image | `pc-server` in Docker, published for every release in the GitLab container registry and as `ghcr.io/eawag-rdm/pc`. | native pdfium: PDFs are read about twice as fast, with half the memory | [Ready-made images](../deployment/#ready-made-images) |
+| Command-line image | `pc` in Docker. You build it with one command: `docker build --target cli -t pc-cli .` | native pdfium, with the same gain | [Command-line image](#command-line-image) |
+
+All four run the same checks and give the same results; only the speed and memory use of PDF reading differ. The images also contain the secrets scanner betterleaks, which the released files need as a separate program. You can also build `pc` or `pc-server` with native pdfium yourself, without Docker: see [Native pdfium without Docker](../deployment/#native-pdfium-without-docker).
 
 ## What you need
 
-- **Go 1.26.11 or newer** to build the programs. pc has no other build dependency.
+- **Go 1.26.11 or newer**, only to build the programs from source. pc has no other build dependency.
 - **A terminal.** The default view of `pc` is interactive.
 - **betterleaks**, only if you want the secrets scan on the command line. It is a separate program that must be on your `PATH`. The Docker image of the server already contains it. See [IsFreeOfSecrets](../checks/#isfreeofsecrets).
 
@@ -21,6 +32,35 @@ go build -ldflags="-s -w" -o pc .
 ```
 
 This writes one file, `pc`, into the current folder. The flags `-s -w` only make the file smaller.
+
+The released programs and this build read PDFs with pdfium compiled to WebAssembly, so they need nothing else. A build with native pdfium is faster but needs a C compiler and the pdfium library; see [Native pdfium without Docker](../deployment/#native-pdfium-without-docker).
+
+## Command-line image
+
+The command-line image holds `pc` with native pdfium, which reads PDFs about twice as fast as the build above, and the secrets scanner `betterleaks`. You need nothing but Docker. Docker Desktop on Windows and macOS runs it too.
+
+Build it in the top folder of the repository:
+
+```bash
+docker build --target cli -t pc-cli .
+```
+
+Then go to the folder that holds your `pc.toml` (see [Create the configuration](#create-the-configuration)) and your data folder, here `my-data`. This opens the terminal view:
+
+```bash
+docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/data" pc-cli -location my-data
+```
+
+This writes an HTML report instead:
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" pc-cli -location my-data -no-tui -html report.html
+```
+
+- `-v "$PWD:/data"` makes the current folder the working folder of pc in the container. pc finds `./pc.toml` there, and the report is written there. pc sees only this folder, so the data must be inside it.
+- `--user "$(id -u):$(id -g)"` runs pc as you, so the report belongs to you.
+- `-it` gives the terminal view a terminal. `-plain` and `-json` print the result instead and need no `-it`. With `-html` or `-json-file`, add `-no-tui`.
+- In Windows PowerShell, write `${PWD}` instead of `$PWD` and leave out `--user`. Without `--user`, pc runs as root inside the container.
 
 The server is a second program in the same repository. You need it only if another program should call pc over HTTP:
 
