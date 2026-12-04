@@ -21,7 +21,7 @@ func main() {
 	// First, before flag parsing: a PDF worker is this binary re-executed.
 	pdf.RunWorker()
 
-	configPath := flag.String("config", "", "Path to PC config file (pc.toml); if omitted, standard locations are searched")
+	configPath := flag.String("config", "", "Path to PC config file (pc.toml); if omitted, ./pc.toml is read")
 	help := flag.Bool("help", false, "Show usage information")
 	showVersion := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
@@ -122,7 +122,7 @@ func printUsage() {
 	log.Println("  (none currently)")
 	log.Println("")
 	log.Println("Examples:")
-	log.Println("  pc-server                       # search standard locations for pc.toml")
+	log.Println("  pc-server                       # reads ./pc.toml")
 	log.Println("  pc-server -config /etc/pc/pc.toml")
 	log.Println("  pc-server -version              # print the version and exit")
 	log.Println("")
