@@ -113,13 +113,14 @@ On an error with status 1, pc prints a JSON object to stdout that names the caus
 | `formatting_error` | The JSON could not be produced. |
 | `tui_error` | The terminal view could not start, for example without a terminal. |
 
-Two cases print plain text on stderr and no JSON object: the usage errors with status 2, and `-json` together with `-plain`.
+Three cases print plain text on stderr and no JSON object: the usage errors with status 2, `-json` together with `-plain`, and a `-cpuprofile` or `-memprofile` file that cannot be written.
 
 What Ctrl-C (or `SIGTERM`) does depends on the moment:
 
 - **While pc collects the list of files**, before the scan starts: the process ends at once, as any program does on that signal. There is no JSON object, and the exit status is the shell's status for a killed process, not 1.
 - **During a scan without the terminal view:** pc stops the scan, removes its temporary files, prints a `scan_error` with the message `scan interrupted by a signal` and exits with status 1.
-- **In the terminal view:** Ctrl-C closes the view. pc removes its temporary files and exits with status 1. The `scan_error` message is `scan interrupted by a signal` or `scan did not finish before the viewer was closed`.
+- **In the terminal view, before the scan has finished:** Ctrl-C closes the view. pc removes its temporary files and exits with status 1. The `scan_error` message is `scan interrupted by a signal` or `scan did not finish before the viewer was closed`.
+- **In the terminal view, after the scan:** Ctrl-C quits like `Q`, with status 0.
 
 ## Scanning a CKAN package
 
