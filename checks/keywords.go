@@ -238,78 +238,48 @@ func fileReadNote(file model.File, err error) []model.Message {
 	return []model.Message{model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err), Err: err})}
 }
 
+// keywordsInArchive scans an archive's members in one walk. Its size is no gate here: the
+// package totals decided before the walk. Cancellation is observed per member: the member in
+// progress finishes, and what was found so far, with the walk's notes, stands as partial.
 func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
 	var messages []model.Message
 
-	// Its size is no gate here: the package totals decided before the walk.
 	if _, err := os.Stat(file.Path); err != nil {
 		return append(messages, model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonUnreadable, Level: model.CauseArchive, Transient: model.IsTransientRead(err), Err: err}))
 	}
 
-	// The run's secrets scan, when it shares this walk, stages every member the
-	// walk yields; nil otherwise.
 	staging := batch.run.stageArchive(batch, file)
-
-	// Whether the per-rule member gates still have to run is a property of what
-	// the walk was given (batch.admit), which Compile decided over the whole
-	// plan - never of how many rules this archive happened to match.
 	perRule := batch.perRule
-	// The entry's rules folded into one pass over deduplicated units: a member
-	// two rules of one check both admit is scanned once and reported once,
-	// naming both.
 	merged := batch.merged
 	var active uint64
 	if !perRule {
 		active = merged.active(rules)
 	}
-	// One body per archive, not per member: a scan reads it and never retains it.
-	// memberLower is kept between members only up to config.KeptLowerMax.
 	body, lowered := make([][]byte, 1), make([][]byte, 1)
-	var memberLower []byte
+	var lowerScratch []byte
 	var pathScratch, nameScratch config.Scratch // a Scratch belongs to one goroutine
-	// scanned: some member reached a rule of this check.
-	scanned := false
+	reachedRule := false
 
-	// Dispatch's hand-off, file.MemberNames: the walk notes the member names it
-	// passes so the name checks need no second decompression. Nil for every
-	// caller but the one dispatch routine that fuses the two walks.
 	causes := parsers.WalkArchive(ctx, batch.logger, file, parsers.WalkRequest{Limits: batch.limits, Admit: batch.admit, Names: file.MemberNames, Junk: batch.junk.walkTest(file), Pool: batch.pool}, func(m parsers.Member) bool {
-		// Cancellation is observed per MEMBER: the member in progress finishes,
-		// the walk stops, and the messages (plus the walk's notes
-		// below) stand as partial results.
 		if ctx.Err() != nil {
 			return false
 		}
 		staging.add(ctx, m) // before any rule's gate: the scan wants every member
 		fileName, fileContent := m.Name, m.Content
 
-		// The rules whose own gate admits THIS member: a unit runs when one of
-		// them contributed it, and its finding names exactly those of them that
-		// did.
 		if perRule {
-			pathScratch.Set(fileName)
-			nameScratch.Set(path.Base(fileName))
-			active = 0
-			for _, rule := range rules {
-				if rule.matchMember(&pathScratch, &nameScratch) {
-					active |= rule.bit
-				}
-			}
-			if active == 0 {
+			if active = memberRules(rules, fileName, &pathScratch, &nameScratch); active == 0 {
 				return true
 			}
 		}
 
-		scanned = true
-		// Lower once per member, into a scratch reused across members; every
-		// rule and every keyword set scans the shared copy.
-		memberLower = lowerInto(memberLower, fileContent)
-		body[0], lowered[0] = fileContent, memberLower
+		reachedRule = true
+		lowerScratch = lowerInto(lowerScratch, fileContent)
+		body[0], lowered[0] = fileContent, lowerScratch
 
-		// The member's File is built only when a unit actually reports.
 		var archivedFile model.File
 		var src model.Source // boxed once per member, shared by all findings
-		built := false
+		fileBuilt := false
 
 		for i := range merged.units {
 			u := &merged.units[i]
@@ -321,46 +291,69 @@ func keywordsInArchive(ctx context.Context, file model.File, batch *Batch, rules
 			if len(found) == 0 {
 				continue
 			}
-			if !built {
+			if !fileBuilt {
 				archivedFile = model.NewMember(file, fileName, int64(len(fileContent)))
 				src = archivedFile
-				built = true
+				fileBuilt = true
 			}
 			for j := range found {
 				found[j].Source = src
 			}
 			messages = append(messages, tag(u.attribution(hit), found)...)
 		}
-		// The member's reservation ends with this call: keep neither its bytes
-		// nor a lowercase copy over config.KeptLowerMax while the walk waits for the next.
-		body[0], lowered[0] = nil, nil
-		if cap(memberLower) > config.KeptLowerMax {
-			memberLower = nil
-		}
+		lowerScratch = dropMemberRefs(body, lowered, lowerScratch)
 		return true
 	})
 
-	// Thread out the causes the walk collected, a walk that
-	// found no scannable member included.
 	staging.end(ctx, causes)
 	if perRule && len(causes) > 0 {
-		// The walk admitted the union of the rules' filters: a member's cause
-		// stands, as its finding would, only where one rule's own filter
-		// admits the member. The secrets scan above keeps them all.
-		causes = slices.DeleteFunc(slices.Clone(causes), func(c model.Cause) bool {
-			if c.Level != model.CauseMember {
-				return false
-			}
-			pathScratch.Set(c.Member)
-			nameScratch.Set(path.Base(c.Member))
-			return !slices.ContainsFunc(rules, func(rule *BoundRule) bool { return rule.matchMember(&pathScratch, &nameScratch) })
-		})
+		causes = causesRulesAdmit(causes, rules, &pathScratch, &nameScratch)
 	}
-	if !scanned {
+	if !reachedRule {
 		causes = unscanned(causes)
 	}
 	messages = append(messages, model.CauseNotes(model.ContentScan, file, causes)...)
 	return messages
+}
+
+// memberRules is the mask of the rules whose own gate admits this member: a unit runs when one
+// of them contributed it, and its finding names exactly those that did. Only batch.perRule asks,
+// which Compile decided over the whole plan, never by how many rules this archive matched.
+func memberRules(rules []*BoundRule, name string, pathScratch, nameScratch *config.Scratch) uint64 {
+	pathScratch.Set(name)
+	nameScratch.Set(path.Base(name))
+	var active uint64
+	for _, rule := range rules {
+		if rule.matchMember(pathScratch, nameScratch) {
+			active |= rule.bit
+		}
+	}
+	return active
+}
+
+// dropMemberRefs empties the one body every member shares (a scan never retains it): the
+// member's pool reservation ends with the walk's callback, so neither its bytes nor a
+// lowercase copy over config.KeptLowerMax stay while the walk waits for the next.
+func dropMemberRefs(body, lowered [][]byte, lowerScratch []byte) []byte {
+	body[0], lowered[0] = nil, nil
+	if cap(lowerScratch) > config.KeptLowerMax {
+		return nil
+	}
+	return lowerScratch
+}
+
+// causesRulesAdmit keeps the walk's causes as its findings would stand: the walk admitted the
+// union of the rules' filters, so a member's cause stays only where one rule's own filter
+// admits the member. The secrets scan has kept them all already; causes itself is not changed.
+func causesRulesAdmit(causes []model.Cause, rules []*BoundRule, pathScratch, nameScratch *config.Scratch) []model.Cause {
+	return slices.DeleteFunc(slices.Clone(causes), func(c model.Cause) bool {
+		if c.Level != model.CauseMember {
+			return false
+		}
+		pathScratch.Set(c.Member)
+		nameScratch.Set(path.Base(c.Member))
+		return !slices.ContainsFunc(rules, func(rule *BoundRule) bool { return rule.matchMember(pathScratch, nameScratch) })
+	})
 }
 
 // unscanned marks the archive causes of a walk that gave the check nothing to
@@ -381,6 +374,9 @@ func unscanned(causes []model.Cause) []model.Cause {
 	return out
 }
 
+// keywordsInFile scans a regular file's content (a FIFO would block the read). A file over
+// maxFileSize gets a note; an archive is left to the archive pass, but under the cap file scope
+// still content-sniffs it. OOXML and PDF named so go through their text before the sniff.
 func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []*BoundRule) []model.Message {
 	var messages []model.Message
 
@@ -388,15 +384,10 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	if err != nil {
 		return append(messages, fileReadNote(file, err)...)
 	}
-	// Collectors list directories and special files too; only a regular file has
-	// content to scan, and a FIFO would block the read.
 	if !fileInfo.Mode().IsRegular() {
 		return messages
 	}
 
-	// A file over maxFileSize gets a note. An archive is silent here: the
-	// archive pass reads it under the package totals. Under the cap, file scope
-	// still content-sniffs an archive.
 	if fileInfo.Size() > batch.limits.MaxFileSize {
 		if file.IsArchive {
 			return messages
@@ -404,8 +395,6 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 		return append(messages, model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonSize, Limit: batch.limits.MaxFileSize}))
 	}
 
-	// Top-level OOXML and PDF containers are scanned through their extracted
-	// text: by name before the text sniff, a PDF by content after it.
 	text, held, causes, ok := parsers.ExtractText(ctx, batch.logger, file, batch.limits, batch.pool)
 	defer held.Release()
 	if ok {
@@ -418,34 +407,44 @@ func keywordsInFile(ctx context.Context, file model.File, batch *Batch, rules []
 	}
 
 	if isText {
-		// Whole or streamed, a text file holds at most config.TextFileReserve.
-		held, causes, ok := parsers.ReserveFile(ctx, batch.pool, config.TextFileReserve)
-		if !ok { // a pool under 5 MiB (tests only), or cancelled
-			return append(messages, model.CauseNotes(model.ContentScan, file, causes)...)
-		}
-		defer held.Release()
-		if fileInfo.Size() > config.StreamChunk {
-			return append(messages, streamKeywords(ctx, file, fileInfo.Size(), batch, rules)...)
-		}
-		content, err := os.ReadFile(file.Path)
-		if err != nil {
-			return append(messages, fileReadNote(file, err)...)
-		}
-		body := [][]byte{content}
-		lowered := lowerAll(body)
-		var src model.Source // the file boxed once, shared by every finding
-		messages = scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
+		messages = textKeywords(ctx, file, fileInfo.Size(), batch, rules)
 	} else if !file.IsArchive {
-		// A PDF by its content is extracted; any other binary file is not
-		// scanned, and an archive is left to the archive pass.
-		text, held, causes, ok := parsers.ExtractPDF(ctx, batch.logger, file, batch.limits, batch.pool, sample)
-		defer held.Release()
-		if ok {
-			return scanExtracted(ctx, file, batch, rules, text, causes)
-		}
-		messages = append(messages, model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonBinary}))
+		messages = binaryKeywords(ctx, file, sample, batch, rules)
 	}
 	return messages
+}
+
+// textKeywords scans a text file, whole or streamed; either way it holds at most
+// config.TextFileReserve.
+func textKeywords(ctx context.Context, file model.File, size int64, batch *Batch, rules []*BoundRule) []model.Message {
+	var messages []model.Message
+	held, causes, ok := parsers.ReserveFile(ctx, batch.pool, config.TextFileReserve)
+	if !ok { // a pool under 5 MiB (tests only), or cancelled
+		return append(messages, model.CauseNotes(model.ContentScan, file, causes)...)
+	}
+	defer held.Release()
+	if size > config.StreamChunk {
+		return append(messages, streamKeywords(ctx, file, size, batch, rules)...)
+	}
+	content, err := os.ReadFile(file.Path)
+	if err != nil {
+		return append(messages, fileReadNote(file, err)...)
+	}
+	body := [][]byte{content}
+	lowered := lowerAll(body)
+	var src model.Source // the file boxed once, shared by every finding
+	return scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)
+}
+
+// binaryKeywords extracts a PDF by its content, after the text sniff; any other binary
+// file is noted as not scanned.
+func binaryKeywords(ctx context.Context, file model.File, sample []byte, batch *Batch, rules []*BoundRule) []model.Message {
+	text, held, causes, ok := parsers.ExtractPDF(ctx, batch.logger, file, batch.limits, batch.pool, sample)
+	defer held.Release()
+	if ok {
+		return scanExtracted(ctx, file, batch, rules, text, causes)
+	}
+	return []model.Message{model.NewNote(file, model.ContentScan, model.Cause{Reason: model.ReasonBinary})}
 }
 
 // scanExtracted scans text extracted from a top-level xlsx, docx or PDF and offers it to the secrets scan.

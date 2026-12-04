@@ -84,19 +84,8 @@ type pdfExchange struct {
 // ReadTimed additionally reports how long extraction itself took, EXCLUDING
 // the pool wait.
 func ReadTimed(ctx context.Context, logger *model.Logger, data []byte, limits Limits) (pages [][]byte, cut Cut, extractTime time.Duration, err error) {
-	if limits.MaxPages <= 0 || limits.MaxPageText <= 0 || limits.MaxFileBytes <= 0 {
-		return nil, Cut{}, 0, fmt.Errorf("pdf limits must be positive")
-	}
-	// Before the pool: an oversized document must not be what first starts a
-	// worker, nor cross a pipe to be rejected on the far side. config.PDFInputMax
-	// is the sandbox backstop; the configured gate is normally far stricter.
-	if int64(len(data)) > min(limits.MaxFileBytes, config.PDFInputMax) {
-		return nil, Cut{}, 0, ErrTooLarge
-	}
-	// Checked before the pool: a caller that has already given up must not pay
-	// for runtime init or occupy a worker.
-	if cerr := ctx.Err(); cerr != nil {
-		return nil, Cut{}, 0, cerr
+	if err := preflight(ctx, data, limits); err != nil {
+		return nil, Cut{}, 0, err
 	}
 	pool, err := pdfPool()
 	if err != nil {
@@ -107,18 +96,32 @@ func ReadTimed(ctx context.Context, logger *model.Logger, data []byte, limits Li
 	if timeout <= 0 {
 		timeout = config.PDFTimeout
 	}
+	return readRetried(ctx, logger, pool, data, limits, timeout)
+}
 
+// preflight turns a document away before the pool: an oversized one must not be what first
+// starts a worker, nor cross a pipe to be rejected on the far side (config.PDFInputMax is the
+// sandbox backstop), and a caller that has given up must not pay for runtime init or a worker.
+func preflight(ctx context.Context, data []byte, limits Limits) error {
+	if limits.MaxPages <= 0 || limits.MaxPageText <= 0 || limits.MaxFileBytes <= 0 {
+		return fmt.Errorf("pdf limits must be positive")
+	}
+	if int64(len(data)) > min(limits.MaxFileBytes, config.PDFInputMax) {
+		return ErrTooLarge
+	}
+	return ctx.Err()
+}
+
+// readRetried reads on one worker and after a crash once more on another, within what is left
+// of the timeout: one dead worker proves less than two. A retry that found no worker in its time
+// leaves the crash as the verdict, unless the caller's context has ended: that outranks both.
+func readRetried(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, data []byte, limits Limits, timeout time.Duration) (pages [][]byte, cut Cut, extractTime time.Duration, err error) {
 	pages, cut, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, timeout, time.Time{})
-	// One dead worker proves less than two: the document gets one more on
-	// another worker, within what is left of its timeout after the first
-	// attempt.
 	if errors.Is(err, ErrCrashed) {
 		if remaining := timeout - extractTime; remaining > pool.timings.grace {
 			retryStart := time.Now()
 			retryPages, retryCut, _, retryErr := readPDFOnce(ctx, logger, pool, data, limits, remaining, retryStart)
 			extractTime += time.Since(retryStart)
-			// A retry that found no worker in its time leaves the crash as the
-			// verdict, unless the caller's context has ended: that outranks both.
 			switch {
 			case !errors.Is(retryErr, context.DeadlineExceeded):
 				pages, cut, err = retryPages, retryCut, retryErr
@@ -130,53 +133,91 @@ func ReadTimed(ctx context.Context, logger *model.Logger, data []byte, limits Li
 	return pages, cut, extractTime, err
 }
 
-// readPDFOnce is one attempt on one worker, with timeout the document's
-// timeout, or for a retry what is left of it.
+// readPDFOnce is one attempt on one worker; timeout is the document's, or for a retry what is left of it.
 func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, data []byte, limits Limits, timeout time.Duration, since time.Time) (pages [][]byte, cut Cut, extractTime time.Duration, err error) {
+	w, err := acquireWorker(ctx, logger, pool, timeout, since)
+	if err != nil {
+		return nil, Cut{}, 0, err
+	}
+	start := time.Now()
+	timeout = heldTimeout(timeout, since, start)
+
+	// The pre-flight gate is stale once a worker is held: a context that ended while we queued must not pay for a parse.
+	if cerr := ctx.Err(); cerr != nil {
+		pool.release(w) // untouched, so still fit for the next job
+		return nil, Cut{}, time.Since(start), cerr
+	}
+
+	done := exchange(w, pdfJob{
+		Data:         data,
+		MaxPages:     limits.MaxPages,
+		MaxPageText:  limits.MaxPageText,
+		TimeoutNanos: int64(timeout),
+	})
+	timer := time.NewTimer(answerWait(timeout, pool.timings.grace, len(data)))
+	defer timer.Stop()
+
+	select {
+	case ex := <-done:
+		pool.handBack(w, ex, len(data), logger)
+		// Answer and cancellation can both be ready: the cancellation outranks the answer, decided here, not by scheduling.
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, Cut{}, time.Since(start), cerr
+		}
+		if ex.err != nil {
+			return nil, Cut{}, time.Since(start), ex.err
+		}
+		return ex.res.Pages, ex.res.Cut, time.Duration(ex.res.ExtractNanos), pdfErrFromWire(ex.res.ErrCode, ex.res.Detail)
+	case <-ctx.Done():
+		cerr := ctxCause(ctx)
+		settleCancelled(pool, w, done, len(data), logger)
+		return nil, Cut{}, time.Since(start), cerr
+	case <-timer.C:
+		pool.discard(w, "killed: no answer within the job timeout", logger)
+		<-done
+		return nil, Cut{}, time.Since(start), ErrTimeout
+	}
+}
+
+// acquireWorker waits for a worker: a first attempt on the caller's context alone, a retry until
+// its deadline less the grace. A pool that failed for its own reasons around a cancellation is
+// named beside the cancellation, which would otherwise hide it.
+func acquireWorker(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, timeout time.Duration, since time.Time) (*pdfWorker, error) {
 	acquireCtx, cancel := ctx, func() {}
 	if !since.IsZero() {
 		acquireCtx, cancel = context.WithDeadline(ctx, since.Add(timeout-pool.timings.grace))
 	}
 	w, err := pool.acquire(acquireCtx, logger)
 	cancel()
-	if err != nil {
-		if cerr := ctx.Err(); cerr != nil {
-			if errors.Is(err, cerr) {
-				return nil, Cut{}, 0, cerr
-			}
-			// A pool that failed for its own reasons around a cancellation
-			// would otherwise be invisible.
-			return nil, Cut{}, 0, fmt.Errorf("%w (worker: %v)", cerr, err)
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, Cut{}, 0, err
-		}
-		return nil, Cut{}, 0, fmt.Errorf("%w: %v", ErrRuntime, err)
+	if err == nil {
+		return w, nil
 	}
-	// A first attempt's clock starts only once a worker is held, for the same
-	// reason its acquisition waits on the caller's context alone; a retry's wait
-	// is taken out of its timeout here.
-	start := time.Now()
+	if cerr := ctx.Err(); cerr != nil {
+		if errors.Is(err, cerr) {
+			return nil, cerr
+		}
+		return nil, fmt.Errorf("%w (worker: %v)", cerr, err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%w: %v", ErrRuntime, err)
+}
+
+// heldTimeout is the job's timeout once a worker is held at start. A first attempt's clock
+// starts only then, for the same reason its acquisition waits on the caller's context alone;
+// a retry's wait is taken out of its timeout.
+func heldTimeout(timeout time.Duration, since, start time.Time) time.Duration {
 	if !since.IsZero() {
 		timeout -= start.Sub(since)
 	}
+	return timeout
+}
 
-	// The pre-flight gate is stale by the time a worker is held: a context that
-	// ended while we queued must not pay for a document parse.
-	if cerr := ctx.Err(); cerr != nil {
-		pool.release(w) // untouched, so still fit for the next job
-		return nil, Cut{}, time.Since(start), cerr
-	}
-
-	job := pdfJob{
-		Data:         data,
-		MaxPages:     limits.MaxPages,
-		MaxPageText:  limits.MaxPageText,
-		TimeoutNanos: int64(timeout),
-	}
-	// The exchange runs on its own goroutine so a wedged worker cannot pin the
-	// caller: a job too big for the pipe buffer blocks until the worker reads
-	// it, and the answer blocks until it replies.
+// exchange runs the job's trip over the wire on its own goroutine, so a wedged worker cannot
+// pin the caller: a job too big for the pipe buffer blocks until the worker reads it, and the
+// answer blocks until it replies.
+func exchange(w *pdfWorker, job pdfJob) <-chan pdfExchange {
 	done := make(chan pdfExchange, 1)
 	go func() {
 		if werr := w.writeJob(job); werr != nil {
@@ -194,43 +235,25 @@ func readPDFOnce(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool,
 		}
 		done <- pdfExchange{res: res}
 	}()
-	// From the job write, not from acquisition: the worker greeted the parent
-	// before it was handed out, so nothing but the extraction and the
-	// document's own trip through the pipe is inside this.
-	timer := time.NewTimer(timeout + pool.timings.grace + time.Duration(len(data))*time.Second/config.PDFPipeRate)
-	defer timer.Stop()
+	return done
+}
 
+// answerWait is how long the answer may take from the job write, not from acquisition: the
+// worker greeted the parent before it was handed out, so only the extraction and the document's
+// trip through the pipe are inside. Past it the worker is stuck: nothing but the signal ends it.
+func answerWait(timeout, grace time.Duration, size int) time.Duration {
+	return timeout + grace + time.Duration(size)*time.Second/config.PDFPipeRate
+}
+
+// settleCancelled ends a cancelled job's worker. The content is discarded either way, but an
+// answer already on its way keeps the worker: a cancelled request is routine and must not cost
+// a process. Only a worker still silent after the grace is killed.
+func settleCancelled(pool *pdfWorkerPool, w *pdfWorker, done <-chan pdfExchange, size int, logger *model.Logger) {
 	select {
 	case ex := <-done:
-		pool.handBack(w, ex, len(data), logger)
-		// The answer and the cancellation can both be ready here, and the select
-		// above would report either: the cancellation outranks the extraction's
-		// own outcome, so it is decided here rather than by scheduling.
-		if cerr := ctx.Err(); cerr != nil {
-			return nil, Cut{}, time.Since(start), cerr
-		}
-		if ex.err != nil {
-			return nil, Cut{}, time.Since(start), ex.err
-		}
-		return ex.res.Pages, ex.res.Cut, time.Duration(ex.res.ExtractNanos), pdfErrFromWire(ex.res.ErrCode, ex.res.Detail)
-	case <-ctx.Done():
-		cerr := ctxCause(ctx)
-		// The content is discarded either way, but an answer already on its way
-		// keeps the worker: a cancelled request is routine, and must not cost a
-		// process. Only a worker still silent after the grace is killed.
-		select {
-		case ex := <-done:
-			pool.handBack(w, ex, len(data), logger)
-		case <-time.After(pool.timings.grace):
-			pool.retire(w)
-			<-done
-		}
-		return nil, Cut{}, time.Since(start), cerr
-	case <-timer.C:
-		// Past its own deadline plus the grace, the worker is not extracting
-		// any more, it is stuck: nothing but the signal ends it.
-		pool.discard(w, "killed: no answer within the job timeout", logger)
+		pool.handBack(w, ex, size, logger)
+	case <-time.After(pool.timings.grace):
+		pool.retire(w)
 		<-done
-		return nil, Cut{}, time.Since(start), ErrTimeout
 	}
 }

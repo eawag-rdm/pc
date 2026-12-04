@@ -350,64 +350,81 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 		return archiveFileListChecks(ctx, sess, lim, listEntries, archiveFile)
 	}
 
-	// The collector rides one walk, so it is used only when exactly one entry
-	// matched and a file-list check will read the names.
 	maxMembers := lim.MaxArchiveMemberCount
-	var collector *model.MemberList
-	handed := archiveFile
-	if len(matched) == 1 && len(listEntries) > 0 {
-		collector = model.NewMemberList(maxMembers)
-		handed.MemberNames = collector
-	}
-
+	handed, collector := withCollector(archiveFile, matched, listEntries, maxMembers)
 	var messages []model.Message
 	for _, entry := range matched {
 		ret, _ := safeRunCheck(ctx, entry, handed, ScopeArchiveMember)
 		messages = append(messages, ret...)
 	}
 	if collector != nil {
-		// The collector is dispatch's private hand-off: strip it from the Files
-		// the messages carry.
-		for i := range messages {
-			if src, ok := messages[i].Source.(model.File); ok && src.MemberNames != nil {
-				src.MemberNames = nil
-				messages[i].Source = src
-			}
-		}
-
-		// A walk that stopped early still saw the names before that point: they
-		// are checked, and one note says the rest were not.
+		stripCollector(messages)
 		members, complete := collector.Result()
 		if complete || (members != nil && ctx.Err() == nil) {
 			transient := model.AnyTransient(messages)
-			// The walk labels its members with the archive's Name, the
-			// file-list reader with its display name.
-			display := archiveFile.Label()
-			for i := range members {
-				members[i].ArchiveName = display
-			}
-			listed, checked := memberNameChecks(ctx, sess, listEntries, archiveFile, members)
+			listed, checked := collectedNameChecks(ctx, sess, listEntries, archiveFile, members)
 			messages = append(messages, listed...)
 			if complete && checked {
 				junkOf(listEntries).listedInFull(archiveFile)
 			}
-			switch {
-			case collector.Truncated():
-				messages = append(messages, model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonMemberCountStop, Limit: int64(maxMembers)}))
-			case collector.Failed():
-				messages = append(messages, model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListFailed, Transient: transient}))
-			case !complete:
-				messages = append(messages, model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListStopped, Transient: transient}))
+			if note, ok := memberListNote(archiveFile, collector, complete, transient, maxMembers); ok {
+				messages = append(messages, note)
 			}
 			return messages
 		}
 	}
-	// No member list came out of the content walk: it never opened the archive
-	// or stopped before its first member.
+	// No member list came out of the content walk: it never opened the archive or stopped before its first member.
 	if ctx.Err() != nil || len(listEntries) == 0 {
 		return messages
 	}
 	return append(messages, archiveFileListChecks(ctx, sess, lim, listEntries, archiveFile)...)
+}
+
+// withCollector hands the archive to the member checks with a member-name collector when
+// one is worth it: the collector rides one walk, so only when exactly one entry matched and
+// a file-list check will read the names. Otherwise the collector is nil.
+func withCollector(archiveFile model.File, matched, listEntries []PlanEntry, maxMembers int) (model.File, *model.MemberList) {
+	if len(matched) != 1 || len(listEntries) == 0 {
+		return archiveFile, nil
+	}
+	collector := model.NewMemberList(maxMembers)
+	archiveFile.MemberNames = collector
+	return archiveFile, collector
+}
+
+// stripCollector takes the collector, dispatch's private hand-off, off the Files the messages carry.
+func stripCollector(messages []model.Message) {
+	for i := range messages {
+		if src, ok := messages[i].Source.(model.File); ok && src.MemberNames != nil {
+			src.MemberNames = nil
+			messages[i].Source = src
+		}
+	}
+}
+
+// collectedNameChecks runs the file-list checks on the names the content walk collected. The
+// walk labels its members with the archive's Name, the file-list reader with its display name.
+func collectedNameChecks(ctx context.Context, sess *Session, listEntries []PlanEntry, archiveFile model.File, members []model.File) ([]model.Message, bool) {
+	display := archiveFile.Label()
+	for i := range members {
+		members[i].ArchiveName = display
+	}
+	return memberNameChecks(ctx, sess, listEntries, archiveFile, members)
+}
+
+// memberListNote says why the collected member list is not complete, if it is not. A walk
+// that stopped early still saw the names before that point: those are checked, and this one
+// note says the rest were not.
+func memberListNote(archiveFile model.File, collector *model.MemberList, complete, transient bool, maxMembers int) (model.Message, bool) {
+	switch {
+	case collector.Truncated():
+		return model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonMemberCountStop, Limit: int64(maxMembers)}), true
+	case collector.Failed():
+		return model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListFailed, Transient: transient}), true
+	case !complete:
+		return model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListStopped, Transient: transient}), true
+	}
+	return model.Message{}, false
 }
 
 // archiveWorkers sizes the archive-member pass: the CPU budget / ArchiveWorkerDivisor
@@ -438,16 +455,13 @@ func runRepositoryChecks(ctx context.Context, entries []PlanEntry, files []model
 // ProgressFunc reports scan progress. It is never called concurrently.
 type ProgressFunc func(model.Progress)
 
-// runAll runs every scope of the plan over the collected files and
-// returns the messages, the diagnostics and the run's PDF list. A cancelled ctx
-// stops the scan at the next cancellation point; the result is then partial.
+// runAll runs every scope of the plan over the collected files and returns the messages, the
+// diagnostics and the run's PDF list; a cancelled ctx stops it at the next cancellation point.
 func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, progress ProgressFunc) ([]model.Message, []string, []model.File) {
 	if plan == nil {
 		panic("checks: runAll requires a compiled *Plan")
 	}
 	var messages []model.Message
-	// The run's own state - its diagnostics, PDF list and the secrets scan's
-	// temp directory - lives in the session.
 	sess := plan.Begin(logger)
 	defer sess.End()
 	fileChecks := sess.scope(ScopeFile)
@@ -455,8 +469,6 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 	memberChecks := sess.scope(ScopeArchiveMember)
 	repositoryChecks := sess.scope(ScopeRepository)
 
-	// The archives over their type's package total, decided before any worker
-	// starts: the member pass and the secrets scan leave them out.
 	refusals, refused := archiveTotals(plan.limits, sess.stage, listChecks, memberChecks, files)
 	sess.refused = refused
 	remaining := files
@@ -464,11 +476,7 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 		remaining = slices.DeleteFunc(slices.Clone(files), func(f model.File) bool { return refused[f.Path] })
 	}
 
-	// Progress counters, counted only when someone listens.
 	archives, totalTests, testsRun := 0, 0, 0
-	// begin completes the total from the work list the file phase built, then
-	// hands back the tick. Without a callback it stays nil: no closures, and a
-	// nil tick down the file phase.
 	var begin func(int) func(int)
 	if progress != nil {
 		for _, file := range files {
@@ -480,18 +488,7 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 		begin = func(items int) func(int) {
 			totalTests += items
 			progress(model.Progress{Phase: model.PhaseFileChecks, Current: testsRun, Total: totalTests, Start: true})
-			return func(current int) {
-				// The tick runs caller code inside the runner's collect loop: a
-				// panic there would leave its workers blocked on the result
-				// channel.
-				defer func() {
-					if r := recover(); r != nil {
-						logPanic("Progress callback", r)
-					}
-				}()
-				testsRun = current
-				progress(model.Progress{Phase: model.PhaseFileChecks, Current: testsRun, Total: totalTests})
-			}
+			return progressTick(progress, &testsRun, &totalTests)
 		}
 	}
 	messages = append(messages, runFileChecks(ctx, sess, fileChecks, files, begin)...)
@@ -522,9 +519,23 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 		messages = append(messages, model.NewNote(model.Repository{}, model.AllChecks, model.Cause{Reason: model.ReasonNoFiles}))
 	}
 
-	// Drained HERE, once, after every phase has returned: each phase's runner
-	// joins every worker it started before it returns.
+	// Drained here, once, after every phase has returned: each phase's runner joins every worker it started.
 	return messages, logger.Drain(), sess.pdfFiles()
+}
+
+// progressTick reports the file phase's progress; runAll builds it only for a callback, so a
+// run without one has no closures and a nil tick. It recovers: the tick runs caller code in the
+// runner's collect loop, where a panic would leave the workers blocked on the result channel.
+func progressTick(progress ProgressFunc, testsRun, totalTests *int) func(int) {
+	return func(current int) {
+		defer func() {
+			if r := recover(); r != nil {
+				logPanic("Progress callback", r)
+			}
+		}()
+		*testsRun = current
+		progress(model.Progress{Phase: model.PhaseFileChecks, Current: *testsRun, Total: *totalTests})
+	}
 }
 
 // Result is one run's output: what the checks found, and what happened to the

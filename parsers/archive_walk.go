@@ -367,81 +367,90 @@ func (w *walker) tar(gz bool, names *model.MemberList) {
 	w.walkTar(tar.NewReader(stream))
 }
 
-// walkTar walks a tar stream, exactly once. Skipped members are discarded by
-// the next tar.Next call (a Seek on plain tar files, counted against
-// MaxUnpackedSize for tar.gz).
+// walkTar walks a tar stream, exactly once. Skipped members are discarded by the next tar.Next
+// call (a Seek on plain tar files, counted against MaxUnpackedSize for tar.gz).
 func (w *walker) walkTar(tarReader *tar.Reader) {
-	// headerSeen: a later failure is mid-walk damage rather than an
-	// unreadable archive.
 	headerSeen := false
 	for !w.stop {
 		header, err := tarReader.Next()
 		if err != nil {
-			switch {
-			case errors.Is(err, errUnpackLimit):
-				w.stopUnpacking()
-			case errors.Is(err, io.EOF):
-				// The end of the archive alone finishes a claimed fill; every
-				// other exit leaves a partial list, never finished, which
-				// dispatch checks with a note that the rest were not.
-				if w.names != nil {
-					w.names.Finish()
-				}
-			case !headerSeen || model.IsTransientRead(err):
-				w.recordUnreadableArchive(err)
-				if w.names != nil {
-					w.names.Fail()
-				}
-			default:
-				w.addArchiveCause(model.ReasonDamaged, 0).Err = err
-				if w.names != nil {
-					w.names.Fail()
-				}
-			}
+			w.endTar(err, headerSeen)
 			return
 		}
 		headerSeen = true
 
-		// Every header but the junk, before any admission gate: the name checks
-		// see the directories and the zero-size members too.
 		name := folderEntry(header.Name, header.Typeflag == tar.TypeDir)
 		junk, folder := w.junk.visit(name)
 		if w.names != nil {
-			container := model.File{Path: w.archive.Path, Name: w.archive.Name}
-			if folder != "" {
-				w.names.Note(model.NewMember(container, folder, 0))
-			}
-			if !junk {
-				w.names.Note(model.NewMember(container, name, header.Size))
-			}
-			if w.names.Truncated() {
-				w.junk, junk = nil, false // see WalkRequest.Junk
-			}
+			junk = w.noteTarNames(name, folder, junk, header.Size)
 		}
 
-		// tar.gz: stop before decompressing a member that would pass
-		// MaxUnpackedSize anyway - its name, read with its header, is noted
-		// above.
+		// tar.gz: stop before decompressing a member that would pass MaxUnpackedSize anyway; its name is noted above.
 		if w.counter != nil && w.room(header.Size) != nil {
 			w.stopUnpacking()
 			return
 		}
-
-		// Note precedence: junk, name filter (both silent) -> member count ->
-		// nameless -> size -> unpack limit. Members the check excludes by name
-		// get no notes at all.
-		if junk || header.Typeflag == tar.TypeDir || header.Size <= 0 || !w.admitMember(header.Name) {
-			continue
-		}
-		if !w.countCandidate() {
+		if !w.tarMember(tarReader, header, junk) {
 			return
 		}
-		// Truncated members yield their truncated content (tar errors are
-		// sticky, so the walk ends on the next Next call either way).
-		if w.gate(header.Name, uint64(header.Size)) {
-			w.read(header.Name, header.Size, w.memberReader(tarReader))
+	}
+}
+
+// endTar records why the tar walk ended. The end of the archive alone finishes a claimed fill;
+// any other exit leaves a partial list, which dispatch checks with a note that the rest were not.
+// A failure after the first header is mid-walk damage rather than an unreadable archive.
+func (w *walker) endTar(err error, headerSeen bool) {
+	switch {
+	case errors.Is(err, errUnpackLimit):
+		w.stopUnpacking()
+	case errors.Is(err, io.EOF):
+		if w.names != nil {
+			w.names.Finish()
+		}
+	case !headerSeen || model.IsTransientRead(err):
+		w.recordUnreadableArchive(err)
+		if w.names != nil {
+			w.names.Fail()
+		}
+	default:
+		w.addArchiveCause(model.ReasonDamaged, 0).Err = err
+		if w.names != nil {
+			w.names.Fail()
 		}
 	}
+}
+
+// noteTarNames notes every header but the junk, before any admission gate: the name checks
+// see the directories and the zero-size members too. It returns junk, which a truncated
+// list switches off (see WalkRequest.Junk).
+func (w *walker) noteTarNames(name, folder string, junk bool, size int64) bool {
+	container := model.File{Path: w.archive.Path, Name: w.archive.Name}
+	if folder != "" {
+		w.names.Note(model.NewMember(container, folder, 0))
+	}
+	if !junk {
+		w.names.Note(model.NewMember(container, name, size))
+	}
+	if w.names.Truncated() {
+		w.junk, junk = nil, false
+	}
+	return junk
+}
+
+// tarMember gates one member, then reads it; false ends the walk. Note precedence: junk, name
+// filter (both silent) -> member count -> nameless -> size -> unpack limit. A truncated member
+// yields its truncated content: tar errors are sticky, so the next Next call ends the walk.
+func (w *walker) tarMember(tarReader *tar.Reader, header *tar.Header, junk bool) bool {
+	if junk || header.Typeflag == tar.TypeDir || header.Size <= 0 || !w.admitMember(header.Name) {
+		return true
+	}
+	if !w.countCandidate() {
+		return false
+	}
+	if w.gate(header.Name, uint64(header.Size)) {
+		w.read(header.Name, header.Size, w.memberReader(tarReader))
+	}
+	return true
 }
 
 // indexedFile is a member of a format with an index (zip, 7z).
@@ -658,114 +667,129 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 	if w.lim.MaxPDFPages <= 0 || w.lim.MaxPDFFileSize <= 0 {
 		return // fail closed, silently: a walk without PDF limits
 	}
-	// Declared size is known from the header, so an over-limit PDF member is
-	// turned away before any of it is decompressed.
-	if declared > min(w.lim.MaxPDFFileSize, config.PDFInputMax) {
-		switch {
-		case !byName:
-			w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared)
-		case declared > w.lim.MaxPDFFileSize:
-			w.addMemberCause(model.Cause{Reason: model.ReasonPDFTooLarge, Limit: w.lim.MaxPDFFileSize}, name, declared)
-		default:
-			w.addMemberCause(model.Cause{Reason: model.ReasonPDFInputMax, Limit: config.PDFInputMax}, name, declared)
-		}
+	if w.pdfOverLimit(name, declared, byName) {
 		return
 	}
+	prefix, ok := w.pdfPrefix(r, name, declared, consumed)
+	if !ok {
+		return
+	}
+	if !pdf.HasMagic(prefix) {
+		w.readMisnamedPDF(r, name, declared, prefix)
+		return
+	}
+	// Only a genuine PDF spends the archive's PDF time, never the misnamed-text fallback.
+	w.extractMemberPDF(r, name, declared, prefix, byName)
+}
 
+// pdfOverLimit turns away a PDF member over the size limits by its declared size, known from
+// the header, before any of it is decompressed.
+func (w *walker) pdfOverLimit(name string, declared int64, byName bool) bool {
+	if declared <= min(w.lim.MaxPDFFileSize, config.PDFInputMax) {
+		return false
+	}
+	switch {
+	case !byName:
+		w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared)
+	case declared > w.lim.MaxPDFFileSize:
+		w.addMemberCause(model.Cause{Reason: model.ReasonPDFTooLarge, Limit: w.lim.MaxPDFFileSize}, name, declared)
+	default:
+		w.addMemberCause(model.Cause{Reason: model.ReasonPDFInputMax, Limit: config.PDFInputMax}, name, declared)
+	}
+	return true
+}
+
+// pdfPrefix reads the member's first TextSniff bytes, the consumed ones included. A short
+// delivery is still scanned (see readDeclaredMember); false means the read failed, its cause recorded.
+func (w *walker) pdfPrefix(r io.Reader, name string, declared int64, consumed []byte) ([]byte, bool) {
 	prefix := make([]byte, min(declared, config.TextSniff)) // consumed is at most TextSniff
 	copy(prefix, consumed)
 	if int64(len(consumed)) < int64(len(prefix)) {
 		pn, err := io.ReadFull(r, prefix[len(consumed):])
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			w.recordReadFailure(name, declared, err)
-			return
+			return nil, false
 		}
-		// Short delivery still gets scanned (see readDeclaredMember).
 		prefix = prefix[:len(consumed)+pn]
 	}
-	// nil means the read failed; the cause is already recorded.
-	readRest := func() []byte {
-		if err := w.room(declared - int64(len(prefix))); err != nil {
-			w.recordReadFailure(name, declared, err)
-			return nil
-		}
-		data, err := readDeclaredMember(r, declared, prefix)
-		if err != nil {
-			w.recordReadFailure(name, declared, err)
-			return nil
-		}
-		return data
-	}
+	return prefix, true
+}
 
-	if !pdf.HasMagic(prefix) {
-		// Misnamed member without the PDF magic: its first bytes decide by the
-		// text rule, as for any member whose name is no text one.
-		if !isTextSample(prefix) {
-			w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared) // without decompressing the rest
-			return
-		}
-		if !w.hold(name, declared, config.TextMemberFactor*declared) {
-			return
-		}
-		if data := readRest(); data != nil {
-			w.emit(name, data, false)
-		}
+// readRest reads the member after its prefix; nil means the read failed, its cause recorded.
+func (w *walker) readRest(r io.Reader, name string, declared int64, prefix []byte) []byte {
+	if err := w.room(declared - int64(len(prefix))); err != nil {
+		w.recordReadFailure(name, declared, err)
+		return nil
+	}
+	data, err := readDeclaredMember(r, declared, prefix)
+	if err != nil {
+		w.recordReadFailure(name, declared, err)
+		return nil
+	}
+	return data
+}
+
+// readMisnamedPDF reads a member named like a PDF without the PDF magic: its first bytes
+// decide by the text rule, as for any member whose name is no text one.
+func (w *walker) readMisnamedPDF(r io.Reader, name string, declared int64, prefix []byte) {
+	if !isTextSample(prefix) {
+		w.addMemberCause(model.Cause{Reason: model.ReasonBinary}, name, declared) // without decompressing the rest
 		return
 	}
+	if !w.hold(name, declared, config.TextMemberFactor*declared) {
+		return
+	}
+	if data := w.readRest(r, name, declared, prefix); data != nil {
+		w.emit(name, data, false)
+	}
+}
 
-	// Genuine PDF: the wall-clock budget only gates extraction, never the
-	// misnamed-text fallback above. One archive-level note, then silence.
+// extractMemberPDF extracts a genuine PDF member within the archive's PDF time, one note once it is
+// spent. A cancelled walk ends here, silently: a note would blame a readable document.
+func (w *walker) extractMemberPDF(r io.Reader, name string, declared int64, prefix []byte, byName bool) {
 	remainingBudget := config.ArchivePDFTime - w.pdfTime
 	if remainingBudget <= 0 {
 		w.pdfBudgetUsed()
 		return
 	}
-
-	// A caller that has given up must not pay for the rest of this member, nor
-	// for the PDF members behind it: the walk ends here, silently - a note
-	// would blame a readable document for the cancellation.
 	if w.ctx.Err() != nil {
 		w.stop = true
 		return
 	}
-
 	if !w.hold(name, declared, w.lim.PDFNeed(declared)) {
 		return
 	}
-	data := readRest()
+	data := w.readRest(r, name, declared, prefix)
 	if data == nil {
 		return
 	}
-	limits := pdf.Limits{
-		MaxFileBytes: w.lim.MaxPDFFileSize,
-		MaxPages:     w.lim.MaxPDFPages,
-		MaxPageText:  config.PDFPageText,
-		// Clamped to what is left, so config.ArchivePDFTime is a real ceiling
-		// rather than a floor the last member can overshoot by a full
-		// config.PDFTimeout.
-		Timeout: min(config.PDFTimeout, remainingBudget),
-	}
-	// Charge extraction only: pool queue time belongs to whoever held the
-	// worker, and charging it here would let a busy pool silently consume this
-	// archive's scan budget.
+	limits := w.pdfLimits(remainingBudget)
+	// Only extraction is charged: queue time is the worker holder's, and would let a busy pool eat this budget.
 	pageBlocks, cut, extractTime, err := pdf.ReadTimed(w.ctx, w.logger, data, limits)
 	w.pdfTime += extractTime
-
 	if err != nil {
 		w.pdfFailed(err, limits, name, declared, byName)
 		return
 	}
+	w.emitPDFText(name, declared, pageBlocks, cut, limits)
+}
 
-	// Drop empty placeholder pages before joining: an n-page image-only PDF
-	// would otherwise yield n-1 newline bytes and dodge the empty check.
-	nonEmpty := pageBlocks[:0]
-	for _, p := range pageBlocks {
-		if len(p) > 0 {
-			nonEmpty = append(nonEmpty, p)
-		}
+// pdfLimits are one PDF member's limits, its timeout clamped to the archive's remaining PDF
+// time: config.ArchivePDFTime is then a real ceiling rather than a floor the last member can
+// overshoot by a full config.PDFTimeout.
+func (w *walker) pdfLimits(remainingBudget time.Duration) pdf.Limits {
+	return pdf.Limits{
+		MaxFileBytes: w.lim.MaxPDFFileSize,
+		MaxPages:     w.lim.MaxPDFPages,
+		MaxPageText:  config.PDFPageText,
+		Timeout:      min(config.PDFTimeout, remainingBudget),
 	}
-	text := bytes.Join(nonEmpty, []byte("\n"))
-	// The bytes and the helper are done with: the text's copies and the index stay.
+}
+
+// emitPDFText yields the text of a PDF member's pages. The bytes and the helper are done
+// with by now: only the text's copies and the index stay held.
+func (w *walker) emitPDFText(name string, declared int64, pageBlocks [][]byte, cut pdf.Cut, limits pdf.Limits) {
+	text := joinPages(pageBlocks)
 	w.held.shrink(config.PDFTextCopies*int64(len(text)) + w.index)
 	if len(text) > 0 && !w.unpack(uint64(len(text))) {
 		return
@@ -777,6 +801,18 @@ func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []by
 		}
 	}
 	w.emit(name, text, true)
+}
+
+// joinPages joins the pages that hold text: an n-page image-only PDF would otherwise
+// yield n-1 newline bytes and dodge the empty check.
+func joinPages(pages [][]byte) []byte {
+	nonEmpty := pages[:0]
+	for _, p := range pages {
+		if len(p) > 0 {
+			nonEmpty = append(nonEmpty, p)
+		}
+	}
+	return bytes.Join(nonEmpty, []byte("\n"))
 }
 
 // pdfFailed records why a PDF member gave no text; a cancelled scan records nothing.

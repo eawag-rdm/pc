@@ -160,86 +160,41 @@ func (h *handler) ready(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// analyze handles POST /api/v1/analyze
+// analyze handles POST /api/v1/analyze. The token is optional: an empty one follows the public-package path.
 func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
-	// 1. Cap the request body: the body is a tiny JSON object, so an
-	// oversized body is rejected as invalid_request rather than read into memory.
-	r.Body = http.MaxBytesReader(w, r.Body, config.AnalyzeBodyMax)
-
-	var req analyzeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, r, codeInvalidRequest)
+	req, ok := readAnalyzeRequest(w, r)
+	if !ok {
 		return
 	}
-
-	// Record package_id for the access log. This writes through the holder the
-	// access-log middleware installed, so the emitted record carries it.
-	setPackageID(r, req.PackageID)
-
-	// 2. Validate request. Missing/empty -> missing_package; otherwise
-	// it must match CKAN's name grammar (which also matches lowercase UUIDs) or
-	// it is rejected as invalid_package_name before any CKAN call.
-	if req.PackageID == "" {
-		writeError(w, r, codeMissingPackage)
-		return
-	}
-	if !packageIDPattern.MatchString(req.PackageID) {
-		writeError(w, r, codeInvalidPackageName)
-		return
-	}
-
-	// 3. Get CKAN token from context (set by middleware). The token is OPTIONAL:
-	// an empty token follows the public-package path.
 	token := tokenFromContext(r)
-
-	// 4. Determine CKAN URL (server-side only, single source = collector config).
 	ckanURL := h.ckanSettings().URL
 	if ckanURL == "" {
 		writeError(w, r, codeInternalError)
 		return
 	}
 
-	// 5. Apply the hard request timeout via a context deadline so a
-	// runaway analysis returns a clean envelope before the server WriteTimeout
-	// fires. Client disconnects propagate through the same context.
+	// The hard timeout answers cleanly before the server WriteTimeout fires; a client disconnect ends it too.
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout(h.pcConfig))
 	defer cancel()
 
-	// 6-9. Answer from the cache, or run the CKAN package_show + analysis in
-	// the single analysis slot. The double fetch is collapsed:
-	// package_show is the only call that yields package data.
 	requestID := requestIDOf(r)
 	start := time.Now()
-	// analysis_start is logged once the request is served, by the cache or in
-	// the analysis slot: a request the slot turns away ran nothing.
-	logStart := func() {
-		h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_start",
-			slog.String("request_id", requestID),
-			slog.String("package_id", req.PackageID),
-		)
-	}
-
-	// A cached result that the freshness probe still vouches for answers the
-	// request without the document fetch or the checks phase, and without the
-	// analysis slot: a hit never waits behind a running analysis.
+	// A fresh cached result skips the fetch, the checks and the slot: a hit never waits behind an analysis.
 	jsonResult, cached := h.cachedIfFresh(ctx, req.PackageID, token)
 	var fileCount, withWarnings, withErrors int
 	var errCode, errMsg string
 	if cached {
-		logStart()
+		h.logStart(ctx, requestID, req.PackageID)
 	} else {
 		release, ok := h.enterAnalysisSlot(ctx, w, r)
 		if !ok {
 			return
 		}
 		defer release()
-		logStart()
+		h.logStart(ctx, requestID, req.PackageID)
 		jsonResult, fileCount, withWarnings, withErrors, cached, errCode, errMsg = h.runAnalysis(ctx, req.PackageID, token)
 	}
 
-	// A cancelled/expired context means the client went away or the hard
-	// timeout fired. Distinguish a deadline (the whole-analysis timeout) from a
-	// cancellation and emit the analysis_cancelled lifecycle event.
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		h.logger.LogAttrs(context.Background(), slog.LevelWarn, "analysis_cancelled",
 			slog.String("request_id", requestID),
@@ -247,44 +202,17 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.String("cause", ctxErr.Error()),
 		)
-		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			// Past the hard upper bound.
-			writeError(w, r, codeAnalysisTimeout)
-		} else {
-			// Client cancelled / server draining: busy.
-			writeError(w, r, codeServiceBusy)
-		}
+		writeError(w, r, cancelCode(ctxErr))
 		return
 	}
 
-	// A 403 on an anonymous request means the dataset needs a token, not that
-	// the token lacks rights: steer the user to provide one (401 token_required).
-	if errCode == codeAccessDenied && token == "" {
-		errCode = codeTokenRequired
-	}
-
 	if errCode != "" {
-		if errMsg != "" {
-			// A dynamic, user-facing message (malformed_resource): surface it.
-			writeErrorMessage(w, r, errCode, errMsg)
-		} else {
-			writeError(w, r, errCode)
-		}
+		writeAnalysisError(w, r, errCode, errMsg, token == "")
 		return
 	}
 
 	if cached {
-		// Served from the result cache: cheap for us, so it does not count
-		// against the rate limits, up to the cache-hit cap.
-		h.limiter.refundCacheHit(rateChargeFrom(r))
-		// The expensive checks phase never ran: analysis_cached replaces
-		// analysis_done so dashboards can tell the two apart; the counts
-		// are not recomputed on this path.
-		h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_cached",
-			slog.String("request_id", requestID),
-			slog.String("package_id", req.PackageID),
-			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
-		)
+		h.recordCacheHit(ctx, r, requestID, req.PackageID, start)
 	} else {
 		h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_done",
 			slog.String("request_id", requestID),
@@ -307,17 +235,89 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.cache != nil {
-		// Cache observability for clients/ops; only meaningful when caching is on.
-		if cached {
-			w.Header().Set("X-PC-Cache", "hit")
-		} else {
-			w.Header().Set("X-PC-Cache", "miss")
-		}
-	}
+	h.setCacheHeader(w, cached)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(body)
+}
+
+// readAnalyzeRequest reads the body, a tiny JSON object, capped so an oversized one is invalid_request
+// without being read into memory. Its package_id goes to the access log, then must be non-empty and
+// match CKAN's name grammar (lowercase UUIDs too) before any CKAN call.
+func readAnalyzeRequest(w http.ResponseWriter, r *http.Request) (analyzeRequest, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, config.AnalyzeBodyMax)
+
+	var req analyzeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, r, codeInvalidRequest)
+		return req, false
+	}
+	setPackageID(r, req.PackageID)
+	if req.PackageID == "" {
+		writeError(w, r, codeMissingPackage)
+		return req, false
+	}
+	if !packageIDPattern.MatchString(req.PackageID) {
+		writeError(w, r, codeInvalidPackageName)
+		return req, false
+	}
+	return req, true
+}
+
+// logStart logs analysis_start once the request is served, by the cache or in the analysis
+// slot: a request the slot turns away ran nothing.
+func (h *handler) logStart(ctx context.Context, requestID, packageID string) {
+	h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_start",
+		slog.String("request_id", requestID),
+		slog.String("package_id", packageID),
+	)
+}
+
+// cancelCode answers a request whose context ended: past the hard upper bound it timed out;
+// otherwise the client went away or the server is draining, and it is busy.
+func cancelCode(ctxErr error) string {
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		return codeAnalysisTimeout
+	}
+	return codeServiceBusy
+}
+
+// writeAnalysisError answers a failed analysis. A 403 on an anonymous request means the dataset
+// needs a token, not that the token lacks rights: token_required (401) steers the user to give one.
+// A dynamic, user-facing message (malformed_resource) is surfaced.
+func writeAnalysisError(w http.ResponseWriter, r *http.Request, code, message string, anonymous bool) {
+	if code == codeAccessDenied && anonymous {
+		code = codeTokenRequired
+	}
+	if message != "" {
+		writeErrorMessage(w, r, code, message)
+		return
+	}
+	writeError(w, r, code)
+}
+
+// recordCacheHit refunds the request's rate charge, as a hit is cheap for us (up to the cache-hit
+// cap), and logs analysis_cached in place of analysis_done: the checks phase never ran, so
+// dashboards tell the two apart, and the counts are not recomputed.
+func (h *handler) recordCacheHit(ctx context.Context, r *http.Request, requestID, packageID string, start time.Time) {
+	h.limiter.refundCacheHit(rateChargeFrom(r))
+	h.logger.LogAttrs(ctx, slog.LevelInfo, "analysis_cached",
+		slog.String("request_id", requestID),
+		slog.String("package_id", packageID),
+		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+	)
+}
+
+// setCacheHeader tells clients and ops whether the cache answered; only when caching is on.
+func (h *handler) setCacheHeader(w http.ResponseWriter, cached bool) {
+	if h.cache == nil {
+		return
+	}
+	if cached {
+		w.Header().Set("X-PC-Cache", "hit")
+	} else {
+		w.Header().Set("X-PC-Cache", "miss")
+	}
 }
 
 // requestTimeout derives the hard request upper bound from

@@ -89,21 +89,8 @@ func (p *Plan) RuleInfo() map[string]model.RuleInfo {
 // Disabled rules are validated too; only enabled ones enter the plan. All load
 // errors are joined.
 func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
-	// A nil config is a caller bug, not a plan: dereferencing it below would
-	// panic, and a fabricated empty config would scan nothing.
-	if cfg == nil {
-		return nil, errors.New("config must not be nil")
-	}
-	// A zero-value Registry{} is constructible anywhere and would compile to a
-	// plan with no entries: every package scans clean and the server caches
-	// that as authoritative. An empty registry is a load error, not a plan.
-	if reg.len() == 0 {
-		return nil, errors.New("check registry has no definitions (an empty plan would report every package clean)")
-	}
-	// [general] carries the scan bounds every acquisition reads, so a missing
-	// section is a load error, not a fabricated default.
-	if cfg.General == nil {
-		return nil, errors.New("config section [general] is required (it carries the scan and memory limits)")
+	if err := checkInputs(cfg, reg); err != nil {
+		return nil, err
 	}
 	general := cfg.General
 
@@ -121,73 +108,14 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 			continue
 		}
 		named[spec.Name] = struct{}{}
-		// Independent of the rest of the rule, so its fault joins theirs.
-		priority := model.DefaultPriority
-		if spec.Priority != "" {
-			var err error
-			if priority, err = model.ParsePriority(spec.Priority); err != nil {
-				errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
-			}
-		}
-		def, known := reg.lookup(spec.Check)
-		if !known {
-			// ruleSpecs filtered unknown checks already; hand-built spec lists
-			// get the same verdict.
-			errs = append(errs, fmt.Errorf("rule %q: unknown check %q", spec.Name, spec.Check))
-			continue
-		}
-		scopes, err := ruleScopes(spec, def)
+		priority, err := rulePriority(spec)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
-			continue
 		}
-		if err := contradictorySelector(spec); err != nil {
+		if err := plan.compileRule(spec, priority, reg, general); err != nil {
 			errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
-			continue
-		}
-		// Bind ONCE per rule: the parameters do not depend on the scope, and a
-		// per-scope bind would report every parameter fault once per scope.
-		bound, err := def.Bind(spec, general)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
-			continue
-		}
-		declared := !strings.HasPrefix(spec.Name, config.DefaultRulePrefix)
-		if !declared {
-			// A synthesized default rule names no configuration an operator
-			// wrote and its findings are rendered to end users, so they stay
-			// untagged. Decided ONCE here rather than per message in tag.
-			bound.Rules = nil
-		}
-		// Selectors likewise compile ONCE per rule; the result carries one
-		// placement per scope.
-		selectors, err := compileRuleSelectors(spec, scopes)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("rule %q: %w", spec.Name, err))
-			continue
-		}
-		if spec.Enabled && declared {
-			if plan.rules == nil {
-				plan.rules = make(map[string]model.RuleInfo)
-			}
-			plan.rules[spec.Name] = model.RuleInfo{Message: spec.Message, Priority: priority}
-		}
-		for i, scope := range scopes {
-			// Validated like any other rule, but a disabled rule stays out of
-			// the plan.
-			if !spec.Enabled {
-				continue
-			}
-			// One copy per scope, sharing the bound closures: each scope carries
-			// its own selectors, and nothing in a bound rule reads itself.
-			scoped := *bound
-			scoped.setSelectors(selectors[i])
-			plan.add(scope, def, &scoped)
 		}
 	}
-	// Merging is a post-pass over the finished plan, so its faults join the
-	// rules' own: a config author is told about a check that outgrew the merge
-	// mask beside whatever else the load found.
 	errs = append(errs, plan.buildMergeNodes()...)
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
@@ -196,6 +124,92 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 	plan.junkFiles = newJunkTest(plan.scopes[ScopeFile])
 	plan.junkMembers = newJunkTest(plan.scopes[ScopeArchiveFileList])
 	return plan, nil
+}
+
+// checkInputs refuses what would compile to a plan that lies. A nil config is a caller
+// bug (a made-up empty one would scan nothing); a zero Registry{} would report every
+// package clean and the server would cache that; [general] carries the scan bounds.
+func checkInputs(cfg *config.Config, reg Registry) error {
+	if cfg == nil {
+		return errors.New("config must not be nil")
+	}
+	if reg.len() == 0 {
+		return errors.New("check registry has no definitions (an empty plan would report every package clean)")
+	}
+	if cfg.General == nil {
+		return errors.New("config section [general] is required (it carries the scan and memory limits)")
+	}
+	return nil
+}
+
+// rulePriority parses the rule's priority, the default when it names none. It does not
+// depend on the rest of the rule, so Compile joins its fault with theirs.
+func rulePriority(spec config.RuleSpec) (model.Priority, error) {
+	if spec.Priority == "" {
+		return model.DefaultPriority, nil
+	}
+	return model.ParsePriority(spec.Priority)
+}
+
+// compileRule validates one rule and, when it is enabled, files it under each of its scopes.
+// An unknown check is refused here too: ruleSpecs filtered those, hand-built spec lists not.
+func (p *Plan) compileRule(spec config.RuleSpec, priority model.Priority, reg Registry, general *config.GeneralConfig) error {
+	def, known := reg.lookup(spec.Check)
+	if !known {
+		return fmt.Errorf("unknown check %q", spec.Check)
+	}
+	scopes, err := ruleScopes(spec, def)
+	if err != nil {
+		return err
+	}
+	if err := contradictorySelector(spec); err != nil {
+		return err
+	}
+	bound, selectors, err := bindWithSelectors(spec, def, scopes, general)
+	if err != nil {
+		return err
+	}
+	declared := !strings.HasPrefix(spec.Name, config.DefaultRulePrefix)
+	if !declared {
+		// A default rule names no config an operator wrote: untagged findings, decided here, not in tag.
+		bound.Rules = nil
+	}
+	if !spec.Enabled {
+		return nil
+	}
+	if declared {
+		if p.rules == nil {
+			p.rules = make(map[string]model.RuleInfo)
+		}
+		p.rules[spec.Name] = model.RuleInfo{Message: spec.Message, Priority: priority}
+	}
+	p.addPerScope(def, bound, scopes, selectors)
+	return nil
+}
+
+// bindWithSelectors binds the rule's parameters and compiles its selectors once per rule: neither
+// depends on the scope, and a bind per scope would report every parameter fault once per
+// scope. The selectors come back with one placement per scope.
+func bindWithSelectors(spec config.RuleSpec, def CheckType, scopes []Scope, general *config.GeneralConfig) (*BoundRule, []ruleSelectors, error) {
+	bound, err := def.Bind(spec, general)
+	if err != nil {
+		return nil, nil, err
+	}
+	selectors, err := compileRuleSelectors(spec, scopes)
+	if err != nil {
+		return nil, nil, err
+	}
+	return bound, selectors, nil
+}
+
+// addPerScope files one copy of the bound rule per scope, sharing its closures: each
+// scope carries its own selectors, and nothing in a bound rule reads itself.
+func (p *Plan) addPerScope(def CheckType, bound *BoundRule, scopes []Scope, selectors []ruleSelectors) {
+	for i, scope := range scopes {
+		scoped := *bound
+		scoped.setSelectors(selectors[i])
+		p.add(scope, def, &scoped)
+	}
 }
 
 // ruleScopes resolves the scopes a rule serves: the ones it names, or - through
@@ -260,7 +274,8 @@ func (p *Plan) buildMemberAdmission() {
 var mergedScopes = [...]Scope{ScopeFile, ScopeArchiveFileList, ScopeArchiveMember}
 
 // buildMergeNodes records, on every entry of the merged scopes, the entry's
-// rules folded into one pass over deduplicated units.
+// rules folded into one pass over deduplicated units. It runs after every rule
+// is compiled, so its faults join the rules' own in the same load.
 func (p *Plan) buildMergeNodes() []error {
 	var errs []error
 	for _, scope := range mergedScopes {

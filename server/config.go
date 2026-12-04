@@ -99,29 +99,40 @@ func parsePrefixList(key string, cidrs []string) ([]netip.Prefix, error) {
 		if err != nil {
 			return nil, fmt.Errorf("server %s entry %q is not a valid CIDR: %w", key, cidr, err)
 		}
-		// The matcher unmaps the address before comparing, so an IPv4-mapped
-		// prefix can never contain one: a list of only such entries would boot
-		// clean and match nobody.
-		if prefix.Addr().Is4In6() {
-			// From /96 down the prefix covers only the mapped IPv4 space, so the
-			// entry the operator meant can be named exactly; wider ones cannot. The
-			// suggestion is masked, or it would trip the host-bits check below.
-			if prefix.Bits() >= 96 {
-				plain := netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).Masked()
-				return nil, fmt.Errorf("server %s entry %q is an IPv4-mapped IPv6 prefix, which no address can match: write it as %q", key, cidr, plain)
-			}
-			return nil, fmt.Errorf("server %s entry %q is an IPv4-mapped IPv6 prefix, which no address can match: write it as plain IPv4", key, cidr)
+		if err := mappedPrefixError(key, cidr, prefix); err != nil {
+			return nil, err
 		}
-		// Host bits are refused rather than masked away: only the operator knows
-		// whether "192.0.2.7/24" meant that one host or its whole /24, and masking
-		// would silently widen the entry to 254 more of them.
-		if masked := prefix.Masked(); masked != prefix {
-			host := netip.PrefixFrom(prefix.Addr(), prefix.Addr().BitLen())
-			return nil, fmt.Errorf("server %s entry %q has host bits set: write %q for the network, or %q for the single host", key, cidr, masked, host)
+		if err := hostBitsError(key, cidr, prefix); err != nil {
+			return nil, err
 		}
 		prefixes = append(prefixes, prefix)
 	}
 	return prefixes, nil
+}
+
+// mappedPrefixError refuses an IPv4-mapped prefix: the matcher unmaps the address first, so none
+// can match, and a list of only such entries would boot clean and match nobody. From /96 down the
+// meant entry is named exactly (wider ones cannot), masked or it would trip hostBitsError.
+func mappedPrefixError(key, cidr string, prefix netip.Prefix) error {
+	if !prefix.Addr().Is4In6() {
+		return nil
+	}
+	if prefix.Bits() >= 96 {
+		plain := netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96).Masked()
+		return fmt.Errorf("server %s entry %q is an IPv4-mapped IPv6 prefix, which no address can match: write it as %q", key, cidr, plain)
+	}
+	return fmt.Errorf("server %s entry %q is an IPv4-mapped IPv6 prefix, which no address can match: write it as plain IPv4", key, cidr)
+}
+
+// hostBitsError refuses host bits rather than masking them away: only the operator knows
+// whether "192.0.2.7/24" meant that one host or its whole /24, and masking would silently
+// widen the entry to 254 more of them.
+func hostBitsError(key, cidr string, prefix netip.Prefix) error {
+	if masked := prefix.Masked(); masked != prefix {
+		host := netip.PrefixFrom(prefix.Addr(), prefix.Addr().BitLen())
+		return fmt.Errorf("server %s entry %q has host bits set: write %q for the network, or %q for the single host", key, cidr, masked, host)
+	}
+	return nil
 }
 
 // scrubConfigToken blanks the CkanCollector token in the server's loaded PC

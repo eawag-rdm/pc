@@ -45,24 +45,7 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 		rules, present := byCheck[def.Name]
 		switch {
 		case present:
-			// "What counts as the readme" must have exactly one definition; a
-			// second HasReadme rule would declare a second one, switched off
-			// today or not.
-			if def.Name == Readme && len(rules) > 1 {
-				errs = append(errs, fmt.Errorf("check %q allows exactly one rule (it defines what counts as the readme), got %d", def.Name, len(rules)))
-			}
-			// The refused rules are assembled anyway, so their other faults are
-			// reported in the same load.
-			errs = append(errs, duplicateRuleErrors(rules, def)...)
-			errs = append(errs, duplicateParamsSiblingErrors(rules, def)...)
-			// Within one rule the same question is whether a [[rule.params]]
-			// group is declared twice, which buys that rule the duplicate scan a
-			// sibling would have bought it.
-			for _, rule := range rules {
-				if first, again, ok := repeatsParams(rule); ok {
-					errs = append(errs, fmt.Errorf("check %q: rule %q declares [[rule.params]] group %d again as group %d; remove one", def.Name, rule.Name, first+1, again+1))
-				}
-			}
+			errs = append(errs, declaredRuleErrors(rules, def)...)
 			specs = append(specs, rules...)
 		case slices.Contains(anchoredChecks, def.Name):
 			errs = append(errs, fmt.Errorf("check %q is not configured: declare a [[rule]] for it", def.Name))
@@ -75,6 +58,31 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 	}
 	errs = append(errs, shareReadmeNames(specs, tocSynthesized)...)
 	return specs, errors.Join(errs...)
+}
+
+// declaredRuleErrors refuses what a check's declared rules get wrong. The refused rules
+// are assembled anyway, so their other faults are reported in the same load.
+func declaredRuleErrors(rules []config.RuleSpec, ct CheckType) []error {
+	var errs []error
+	// A second HasReadme rule, switched off or not, would be a second definition of what counts as the readme.
+	if ct.Name == Readme && len(rules) > 1 {
+		errs = append(errs, fmt.Errorf("check %q allows exactly one rule (it defines what counts as the readme), got %d", ct.Name, len(rules)))
+	}
+	errs = append(errs, duplicateRuleErrors(rules, ct)...)
+	errs = append(errs, duplicateParamsSiblingErrors(rules, ct)...)
+	return append(errs, repeatedParamsErrors(rules, ct)...)
+}
+
+// repeatedParamsErrors refuses a rule that declares one [[rule.params]] group twice: that
+// buys the rule the duplicate scan a sibling rule would have bought it.
+func repeatedParamsErrors(rules []config.RuleSpec, ct CheckType) []error {
+	var errs []error
+	for _, rule := range rules {
+		if first, again, ok := repeatsParams(rule); ok {
+			errs = append(errs, fmt.Errorf("check %q: rule %q declares [[rule.params]] group %d again as group %d; remove one", ct.Name, rule.Name, first+1, again+1))
+		}
+	}
+	return errs
 }
 
 // duplicateRuleErrors refuses a check's rules that differ only in their name.

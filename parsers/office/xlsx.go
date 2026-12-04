@@ -24,9 +24,8 @@ var bufferPool = sync.Pool{
 	},
 }
 
-// readXLSXZip extracts per-sheet text from a gated xlsx; the text stops at MaxText
-// (truncated, the prefix still returned), an unparseable row or sheet sets incomplete,
-// and a transient read error is returned as err.
+// readXLSXZip extracts per-sheet text from a gated xlsx: cut at MaxText (truncated, the prefix still
+// returned), incomplete for an unparseable row or sheet, a transient read error returned as err.
 func readXLSXZip(zr *zip.Reader, limits Limits) (content [][]byte, truncated bool, incomplete bool, err error) {
 	if err := checkSharedStringsCount(zr, limits.MaxDeclared); err != nil {
 		return nil, false, false, err
@@ -36,9 +35,6 @@ func readXLSXZip(zr *zip.Reader, limits Limits) (content [][]byte, truncated boo
 	if err != nil {
 		return nil, false, false, err
 	}
-	// NOTE: *XlsxFile has no Close; each ReadRows spawns a producer goroutine
-	// whose only exit is draining its channel to EOF.
-	textCap := limits.MaxText
 	var total int64
 	var opened int
 
@@ -52,65 +48,84 @@ func readXLSXZip(zr *zip.Reader, limits Limits) (content [][]byte, truncated boo
 			break // sheet not yet opened: no goroutine to drain
 		}
 		opened++
-		sheetBuffer := bufferPool.Get().(*bytes.Buffer)
-		sheetBuffer.Reset()
-
-		for row := range xl.ReadRows(sheet) {
-			if truncated {
-				continue // drain so the producer goroutine exits
-			}
-			if row.Error != nil && !errors.Is(row.Error, errXLSXReadBudget) {
-				if model.IsTransientRead(row.Error) {
-					err, truncated = row.Error, true // drain, open no further sheet
-					continue
-				}
-				incomplete = true // a budget stop is reported as truncated
-			}
-			rowBuffer := bufferPool.Get().(*bytes.Buffer)
-			rowBuffer.Reset()
-
-			for _, cell := range row.Cells {
-				if cell.Type == "string" && len(cell.Value) > 0 {
-					// +2: this cell's ' ' and the row's '\n'.
-					if room := textCap - total - int64(rowBuffer.Len()) - 2; int64(len(cell.Value)) > room {
-						if room > 0 {
-							rowBuffer.WriteString(cell.Value[:room])
-							rowBuffer.WriteByte(' ')
-						}
-						truncated = true
-						break
-					}
-					rowBuffer.WriteString(cell.Value)
-					rowBuffer.WriteByte(' ')
-				}
-			}
-
-			if rowBuffer.Len() > 0 {
-				rowBuffer.WriteByte('\n')
-				sheetBuffer.Write(rowBuffer.Bytes())
-				total += int64(rowBuffer.Len())
-			}
-
-			bufferPool.Put(rowBuffer)
+		text, cut, rowsBroken, sheetErr := readSheet(xl, sheet, limits.MaxText-total)
+		if sheetErr != nil {
+			err = sheetErr
 		}
+		truncated = cut
+		incomplete = incomplete || rowsBroken
 		if budget.exceeded() {
 			truncated = true // library swallowed the read error; sheet ended early
 		}
-
-		if sheetBuffer.Len() > 0 {
-			// Copy before returning the buffer to the pool (aliasing).
-			sheetContent := make([]byte, sheetBuffer.Len())
-			copy(sheetContent, sheetBuffer.Bytes())
-			content = append(content, sheetContent)
+		if len(text) > 0 {
+			content = append(content, text)
+			total += int64(len(text))
 		}
-
-		bufferPool.Put(sheetBuffer)
 	}
 	if err != nil {
 		return nil, false, false, err
 	}
 
 	return content, truncated, incomplete, nil
+}
+
+// readSheet reads one sheet's string cells as text, at most left bytes; the text is a copy, as the
+// buffer goes back to the pool to be reused. It drains every row even once the text is cut: the
+// producer goroutine of each ReadRows (*XlsxFile has no Close) exits only on a drained channel.
+func readSheet(xl *xlsxreader.XlsxFile, sheet string, left int64) (text []byte, cut, incomplete bool, err error) {
+	sheetBuffer := bufferPool.Get().(*bytes.Buffer)
+	sheetBuffer.Reset()
+
+	for row := range xl.ReadRows(sheet) {
+		if cut {
+			continue // drain so the producer goroutine exits
+		}
+		if row.Error != nil && !errors.Is(row.Error, errXLSXReadBudget) {
+			if model.IsTransientRead(row.Error) {
+				err, cut = row.Error, true // drain, open no further sheet
+				continue
+			}
+			incomplete = true // a budget stop is reported as truncated
+		}
+		rowBuffer := bufferPool.Get().(*bytes.Buffer)
+		rowBuffer.Reset()
+
+		cut = writeRowText(rowBuffer, row.Cells, left-int64(sheetBuffer.Len()))
+
+		if rowBuffer.Len() > 0 {
+			rowBuffer.WriteByte('\n')
+			sheetBuffer.Write(rowBuffer.Bytes())
+		}
+
+		bufferPool.Put(rowBuffer)
+	}
+
+	if sheetBuffer.Len() > 0 {
+		text = make([]byte, sheetBuffer.Len())
+		copy(text, sheetBuffer.Bytes())
+	}
+	bufferPool.Put(sheetBuffer)
+	return text, cut, incomplete, err
+}
+
+// writeRowText writes a row's string cells to buf, each with a ' ', while they fit in left
+// bytes; the first that does not is cut to fit and ends the row. Each cell keeps room for its
+// own ' ' and the row's '\n'. It reports whether the text was cut.
+func writeRowText(buf *bytes.Buffer, cells []xlsxreader.Cell, left int64) bool {
+	for _, cell := range cells {
+		if cell.Type == "string" && len(cell.Value) > 0 {
+			if room := left - int64(buf.Len()) - 2; int64(len(cell.Value)) > room {
+				if room > 0 {
+					buf.WriteString(cell.Value[:room])
+					buf.WriteByte(' ')
+				}
+				return true
+			}
+			buf.WriteString(cell.Value)
+			buf.WriteByte(' ')
+		}
+	}
+	return false
 }
 
 // checkSharedStringsCount rejects a sharedStrings count that would make xlsxreader pre-allocate

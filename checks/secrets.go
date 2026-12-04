@@ -147,47 +147,88 @@ func secretSizeLimit(attrs secretAttrs, general int64) (int64, model.Reason) {
 	return general, model.ReasonSize
 }
 
-// runSecretsScan is isFreeOfSecrets over the scanner input in, for the rule
-// in.rs.
+// runSecretsScan is isFreeOfSecrets over the scanner input in, for the rule in.rs.
 func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, limits config.Limits, memberFilter *config.Selector) []model.Message {
-	var messages []model.Message
 	rs := in.rs
 	// Its last batch runs here: no later flush scans for it.
 	defer func() { rs.done = true }()
 
-	// The files the scan reads: an oversized one gets its own note, an archive
-	// over its type's package total none (that step's note stands for it). The
-	// rule's selector already narrowed the file set.
-	sizeLimit, sizeReason := secretSizeLimit(*rs.attrs, limits.MaxFileSize)
 	in.files = repo.Files
-	read := make([]int, 0, len(repo.Files)) // positions in repo.Files
-	for i, f := range repo.Files {
-		// A directory entry has no content of its own; handed to the scanner,
-		// it would scan the folder recursively, past pc's gates.
+	messages, read := filesToRead(in, repo.Files, limits)
+	messages = append(messages, stageInputs(ctx, in, read, limits, memberFilter)...)
+
+	dir, ok := scanFolder(ctx, in)
+	if !ok {
+		return messages
+	}
+	if dir != "" {
+		defer os.RemoveAll(dir) // its links keep the copies' space taken
+	}
+	if ctx.Err() != nil {
+		return messages
+	}
+
+	var findings []secretFinding
+	if dir != "" {
+		var timedOut bool
+		var err error
+		findings, timedOut, err = rs.scan(ctx, dir)
+		if err != nil {
+			if ctx.Err() != nil || in.run.spool.removed() {
+				// The CALLER cancelled (not the scan's own timeout, noted below), or RemoveTempDirs took the folder.
+				return messages
+			}
+			findings = nil
+			if note, nothingScanned := scanFailed(in, err, timedOut); nothingScanned {
+				return append(append(messages, lostNotes(in)...), note)
+			}
+		}
+	}
+
+	messages = append(messages, lostNotes(in)...)
+	messages = append(messages, condenseSecretFindings(append(in.found, findings...), in)...)
+	return append(messages, in.unscannedMessages()...)
+}
+
+// filesToRead picks the files the scan reads, as positions in files; the rule's selector
+// already narrowed them. An oversized file gets a note, an archive over its package total none
+// (that step's note stands for it); a directory would be scanned recursively, past pc's gates.
+func filesToRead(in *scanInput, files []model.File, limits config.Limits) ([]model.Message, []int) {
+	var messages []model.Message
+	sizeLimit, sizeReason := secretSizeLimit(*in.rs.attrs, limits.MaxFileSize)
+	read := make([]int, 0, len(files))
+	for i, f := range files {
 		if f.IsDir || in.run.refused[f.Path] {
 			continue
 		}
-		// The size on disk: a CKAN File.Size is resource metadata. An archive
-		// has its type's package total instead.
-		if !f.IsArchive && model.FileSize(f.Path) > sizeLimit {
+		if secretsOversized(f, sizeLimit) {
 			messages = append(messages, model.NewNote(f, model.SecretsScan, model.Cause{Reason: sizeReason, Limit: sizeLimit}))
 			continue
 		}
 		read = append(read, i)
 	}
+	return messages, read
+}
 
-	// Each file in repository order: what the run's other checks staged of it
-	// already is reused; the rest is staged here.
+// secretsOversized goes by the size on disk: a CKAN File.Size is resource metadata. An
+// archive has its type's package total instead.
+func secretsOversized(f model.File, sizeLimit int64) bool {
+	return !f.IsArchive && model.FileSize(f.Path) > sizeLimit
+}
+
+// stageInputs stages the files read in repository order: what the run's other checks staged
+// of a file already is reused, the rest is staged here. A caller that has given up does not
+// pay for the rest of the staging: the messages collected so far stand.
+func stageInputs(ctx context.Context, in *scanInput, read []int, limits config.Limits, memberFilter *config.Selector) []model.Message {
+	var messages []model.Message
 	in.inputs = make([]stagedItem, 0, len(read)) // archives add their members on top
 	in.index = make(map[string]int, len(read))
 	stage := in.run.stage
 	for _, i := range read {
-		// A caller that has given up must not pay for the rest of the
-		// staging: the messages collected so far stand.
 		if ctx.Err() != nil {
 			return messages
 		}
-		f := repo.Files[i]
+		f := in.files[i]
 		index := stage.files
 		if f.IsArchive {
 			index = stage.archives
@@ -204,78 +245,53 @@ func runSecretsScan(ctx context.Context, in *scanInput, repo model.Repository, l
 			messages = append(messages, stageFile(ctx, in, i, limits)...)
 		}
 	}
+	return messages
+}
 
+// scanFolder builds the folder of the last batch: what the spool still keeps, and the files
+// scanned where they are. ok is false once RemoveTempDirs took the temp directory: the process
+// is on its way out and what was staged is gone, so neither the scan nor its refused writes count.
+func scanFolder(ctx context.Context, in *scanInput) (dir string, ok bool) {
 	if in.run.spool.removed() {
-		// RemoveTempDirs took the directory: the process is on its way
-		// out. What was staged is gone, so the scanner is not run, and the
-		// writes it refused are not reported.
-		return messages
+		return "", false
 	}
-	var dir string
-	if len(in.inputs) > 0 && ctx.Err() == nil {
-		in.takeEarlier()
-		dir = in.folder()
-		if in.run.spool.removed() {
-			// As above.
-			return messages
-		}
+	if len(in.inputs) == 0 || ctx.Err() != nil {
+		return "", true
 	}
-	if dir != "" {
-		defer os.RemoveAll(dir) // its links keep the copies' space taken
+	in.takeEarlier()
+	dir = in.folder()
+	if in.run.spool.removed() {
+		return "", false
 	}
-	// lost is the note on what the temp directory left unscanned, once the
-	// scans have said which files they failed: a file counts once.
-	lost := func() []model.Message {
-		if m, ok := in.lostMessage(); ok {
-			return []model.Message{m}
-		}
-		return nil
-	}
-	if ctx.Err() != nil {
-		return messages
-	}
+	return dir, true
+}
 
-	// The last batch: what the spool still keeps, and the files scanned where
-	// they are.
-	var findings []secretFinding
-	if dir != "" {
-		var timedOut bool
-		var err error
-		findings, timedOut, err = rs.scan(ctx, dir)
-		if err != nil {
-			if ctx.Err() != nil {
-				// The CALLER cancelled (not the scan's own timeout, which is
-				// still noted below).
-				return messages
-			}
-			if in.run.spool.removed() {
-				// RemoveTempDirs took the folder from under the scanner:
-				// the process is on its way out, as above.
-				return messages
-			}
-			// The error can carry the scanner's stderr, which names server
-			// paths: it goes into the note's detail, never into its text.
-			reason, why := model.ReasonScannerFailed, lossFailed
-			if timedOut {
-				reason, why = model.ReasonScanTimeout, lossTimedOut
-			}
-			rs.fail(why, err)
-			if !rs.flushed {
-				// The one batch: nothing was scanned. Transient for every
-				// failure - a timeout, a crash, a bad exit: a run that
-				// scanned nothing must not be cached as clean.
-				return append(append(messages, lost()...), model.NewNote(model.Repository{}, model.SecretsScan, model.Cause{Reason: reason, Limit: int64(rs.attrs.timeoutSeconds), Transient: true, Err: err}))
-			}
-			findings = nil
-			for _, pos := range in.links {
-				in.leftUnscanned(why, in.inputs[pos].file)
-			}
-		}
+// scanFailed records a failed last batch; the error can carry the scanner's stderr, which names
+// server paths, so it goes into a note's detail, never its text. With no batch scanned before, it
+// returns the one note, transient for any failure: a run that scanned nothing must not be cached.
+func scanFailed(in *scanInput, err error, timedOut bool) (note model.Message, nothingScanned bool) {
+	rs := in.rs
+	reason, why := model.ReasonScannerFailed, lossFailed
+	if timedOut {
+		reason, why = model.ReasonScanTimeout, lossTimedOut
 	}
+	rs.fail(why, err)
+	if !rs.flushed {
+		return model.NewNote(model.Repository{}, model.SecretsScan, model.Cause{Reason: reason, Limit: int64(rs.attrs.timeoutSeconds), Transient: true, Err: err}), true
+	}
+	for _, pos := range in.links {
+		in.leftUnscanned(why, in.inputs[pos].file)
+	}
+	return model.Message{}, false
+}
 
-	messages = append(messages, lost()...)
-	messages = append(messages, condenseSecretFindings(append(in.found, findings...), in)...)
-	return append(messages, in.unscannedMessages()...)
+// lostNotes is the note on what the temp directory left unscanned. Call it once the scans have
+// said which files they failed: a file counts once.
+func lostNotes(in *scanInput) []model.Message {
+	if m, ok := in.lostMessage(); ok {
+		return []model.Message{m}
+	}
+	return nil
 }
 
 // stageFile hands in.files[i] to the scanner: pdf/xlsx/docx as extracted text, any other regular file as it is.
