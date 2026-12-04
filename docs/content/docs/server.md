@@ -106,7 +106,7 @@ Because the token travels in a header, callers must reach the server through HTT
 Every error has this form:
 
 ```json {title="POST /api/v1/analyze with the body {}"}
-{"error":{"code":"missing_package","message":"Please provide a dataset name.","contact":"If you can't resolve this yourself, please contact rdm@eawag.ch.","request_id":"01M8EE68D2XVQ98JDGYGY8FME2"}}
+{"error":{"code":"missing_package","message":"Please provide a dataset name.","contact":"If you can't resolve this yourself, please contact the operators of this service.","request_id":"01M8EE68D2XVQ98JDGYGY8FME2"}}
 ```
 
 | Key | Meaning |
@@ -269,7 +269,7 @@ All keys of `[server]`. The keys for rate limits, the allow-list and the cache a
 | `analysisBusyWaitSeconds` | 2 | How long a request waits for a running analysis before `service_busy`. |
 | `requestTimeoutSeconds` | 300 | Time limit for a whole analysis. |
 | `ckanRequestTimeoutSeconds` | 10 | Time limit for the call to CKAN. Must not be larger than `requestTimeoutSeconds`. The CLI uses it too; there a timeout is a `collector_error`. |
-| `contactMessage` | `If you can't resolve this yourself, please contact rdm@eawag.ch.` | The `contact` text in errors. Set your own address. |
+| `contactMessage` | `If you can't resolve this yourself, please contact the operators of this service.` | The `contact` text in errors. |
 | `logClientIP` | `true` | Write the client address to the access log. It is personal data. |
 | `resultCacheDir` | empty | See [Result cache](#result-cache). |
 | `resultCacheMaxEntries` | 500 | See [Result cache](#result-cache). |

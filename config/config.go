@@ -131,7 +131,7 @@ const (
 	defaultServerGlobalRequestsPerHour     = 30
 	defaultServerAnalysisBusyWaitSeconds   = 2
 	defaultServerMaxTrackedRateKeys        = 10000
-	DefaultServerContactMessage            = "If you can't resolve this yourself, please contact rdm@eawag.ch."
+	DefaultServerContactMessage            = "If you can't resolve this yourself, please contact the operators of this service."
 	defaultServerLogClientIP               = true
 	defaultServerRequestTimeoutSeconds     = 300
 	defaultServerCKANRequestTimeoutSeconds = 10

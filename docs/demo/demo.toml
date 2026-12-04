@@ -84,7 +84,7 @@ analysisBusyWaitSeconds = 2
 # Clients counted separately per hour; clients beyond this share one counter
 maxTrackedRateKeys    = 10000
 # Contact suffix shown in error envelopes
-contactMessage        = "If you can't resolve this yourself, please contact rdm@eawag.ch."
+contactMessage        = "If you can't resolve this yourself, please contact the operators of this service."
 # Whether to log the client IP (personal data; documented purpose = abuse/security)
 logClientIP           = true
 # Hard upper bound for a WHOLE analysis request (CKAN call + all checks), in seconds
@@ -118,9 +118,9 @@ host = ""
 # SMTP relay port
 port = 25
 # From / envelope-sender address for alert mails
-from = "pc-server@eawag.ch"
+from = "pc-server@example.org"
 # Admin recipient addresses (at least one required when host is set)
-to = ["rdm@eawag.ch"]
+to = ["admin@example.org"]
 
 [operation.main]
 collector = "LocalCollector"
