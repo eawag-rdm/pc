@@ -159,7 +159,7 @@ HTTPS is required for every setup that is not purely local, because the CKAN tok
 
 ## Logs
 
-The server writes its log to stdout as JSON, one line per event. It writes no log files. Docker keeps and rotates the log; the compose file sets 5 files of 10 MB.
+The server writes its log to stdout as JSON, one line per event. Only the lines about its own start and stop, and an error that keeps it from starting, are plain text on stderr. It writes no log files. Docker keeps and rotates the log; the compose file sets 5 files of 10 MB.
 
 - The access log has one line per request, with `request_id`, method, path, `package_id`, status and `latency_ms`.
 - The token is never logged.
