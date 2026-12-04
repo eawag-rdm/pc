@@ -9,9 +9,7 @@ Checks are run by file / repository (data package):
 - HasOnlyASCII (for filenames)
 - HasNoWhiteSpace (for filenames inside archives only; CKAN replaces spaces in
   resource names on download)
-- IsFreeOfKeywords (file contents); non-binary files, `.xlsx` and `.docx` are supported
-- IsFreeOfSecrets (file contents); credentials, tokens and private keys, found by
-  the bundled [betterleaks](https://github.com/betterleaks/betterleaks) scanner
+- IsFreeOfKeywords (file contents); text files, PDF, `.xlsx` and `.docx` are supported
 - IsValidName (nonsense files, e.g. `.Rhistory`)
 - HasFileNameSpecialChars (``~!?@#$%^&*`;,'"()<>[]{}``)
 - IsFileNameTooLong (>maxLength bytes, default 64)
@@ -20,6 +18,10 @@ Checks are run by file / repository (data package):
 **By repository:**
 - HasReadme (README.md, README.txt or README.html exists at the top level of the repository)
 - ReadMeContainsTOC (readme mentions each file contained in the repository)
+- IsFreeOfSecrets (file contents); credentials, tokens and private keys, found by the
+  [betterleaks](https://github.com/betterleaks/betterleaks) scanner, a separate program
+  that the Docker images contain. One scan for the whole package; the findings are
+  listed per file. Off without a rule.
 
 Archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.7z`) are also supported: file-name checks
 run on the contained file list, and file contents are scanned (IsFreeOfKeywords,
@@ -77,8 +79,9 @@ Both binaries share one `pc.toml` (template: `pc.toml.example`):
   for `IsFreeOfSecrets` is optional and turns on the betterleaks secret scan
   (the CLI needs the scanner on PATH or a path given in `binary`; the Docker
   image ships it).
-- `[collector.*]` - collector settings; the CKAN URL, server-side token and
-  FileStore path live in `[collector.CkanCollector]` (both)
+- `[collector.*]` - collector settings; the CKAN URL, the token and the FileStore
+  path live in `[collector.CkanCollector]` (both; the server ignores the token and
+  uses the token of each request)
 - `[operation.main]` - which collector the CLI uses (CLI only)
 - `[server]` + `[server.smtp]` - listen address, rate limits, timeouts, CORS
   allow-list and optional admin email alerts (server only)
