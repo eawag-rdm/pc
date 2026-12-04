@@ -74,7 +74,7 @@ services:
       retries: 3
       start_period: 5s
 
-    # drain (requestTimeoutSeconds + 30s) + 10s slack; raise together. Best-effort - SIGKILL is the backstop.
+    # 10s on purpose: a running analysis is cut off at a stop (docs: Deployment). A full drain needs requestTimeoutSeconds + 30s.
     stop_grace_period: 10s
 
     # Logs are JSON on stdout; Docker handles rotation (spec §8).
