@@ -124,48 +124,24 @@ What Ctrl-C (or `SIGTERM`) does depends on the moment:
 
 ## Scanning a CKAN package
 
-The `CkanCollector` reads resource files from the CKAN file store on disk. So pc must run on the CKAN server, or on a machine that has the file store mounted, and as a user who may read the files.
-
-Install the program owned by root and run it as the owner of the resources through `sudo`:
+The `CkanCollector` reads resource files from the CKAN file store on disk. So pc must run where the file store is readable: on the CKAN server, or on a machine that has the file store mounted. Run it as a user who may read the files.
 
 ```bash
-# on the CKAN server
-sudo install -o root -g root -m 0755 pc /usr/local/bin/pc
-sudo install -d -o root -g ckan -m 0750 /etc/pc
-sudo install -o root -g ckan -m 0640 pc.toml /etc/pc/pc.toml
-
-sudo -u ckan /usr/local/bin/pc -config /etc/pc/pc.toml -location my-ckan-package
+pc -config /etc/pc/pc.toml -location my-ckan-package
 ```
 
-- **Pass `-config` explicitly.** Without it pc reads `./pc.toml` from the folder you are in, and `sudo` does not change that folder.
-- **Protect the configuration.** It holds the CKAN token. Mode `0640` with owner `root:ckan` lets `ckan` read it and nobody else.
-- **Do not make the program setuid.** Any local user could then use `-config`, `-html`, `-cpuprofile` or `-memprofile` to read or overwrite files as `ckan`. The `sudo` rule gives the same power to whoever holds it, so give it only to users you trust with the `ckan` account.
-
-To run pc from another machine over SSH, add a sudoers rule on the CKAN server with `sudo visudo -f /etc/sudoers.d/pc`. `NOPASSWD` is needed because SSH gives a remote command no terminal, so `sudo` cannot ask for a password:
-
-```text {title="/etc/sudoers.d/pc"}
-deploy ALL=(ckan) NOPASSWD: /usr/local/bin/pc
-```
-
-```bash
-ssh deploy@ckan.example.org sudo -n -u ckan /usr/local/bin/pc -config /etc/pc/pc.toml -location my-ckan-package -plain
-```
-
-Without a terminal the terminal view cannot start. Pass `-plain` or `-json` in such a call.
+- **Pass `-config` explicitly** when you run pc as another user, for example with `sudo -u`. Without it pc reads `./pc.toml` from the folder you are in.
+- **Protect the configuration.** It holds the CKAN token, so only the user who runs pc should be able to read it.
+- **Do not make the program setuid.** Any local user could then use `-config`, `-html`, `-cpuprofile` or `-memprofile` to read or overwrite files as the owner of the program.
+- **Without a terminal**, for example as a remote command over SSH, the terminal view cannot start. Pass `-plain` or `-json`.
 
 ## Terminal view over SSH
 
-Ask SSH for a terminal with `-t` and set a suitable `TERM`:
+Ask SSH for a terminal with `-t`:
 
 ```bash
-ssh -t deploy@ckan.example.org "export TERM=xterm-256color && sudo -u ckan /usr/local/bin/pc -config /etc/pc/pc.toml -location my-ckan-package"
+ssh -t user@ckan.example.org pc -config /etc/pc/pc.toml -location my-ckan-package
 ```
 
-- If the display is garbled, try `TERM=screen`, `TERM=xterm` or `TERM=vt100`.
-- For a session that survives a lost connection, run pc inside `tmux`.
-- The key `X` copies the summary to the clipboard through the OSC 52 escape sequence. kitty, alacritty and Windows Terminal support it by default. iTerm2 needs the setting "Applications in terminal may access clipboard". GNOME Terminal does not support it. In tmux, add this to `~/.tmux.conf`:
-
-```text {title="~/.tmux.conf"}
-set -g set-clipboard on
-set -g allow-passthrough on
-```
+- If the display is garbled, set `TERM`, for example to `xterm-256color`.
+- The key `X` copies the summary to the clipboard through the OSC 52 escape sequence. The terminal must support and allow it.
