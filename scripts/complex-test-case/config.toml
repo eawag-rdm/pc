@@ -1,0 +1,77 @@
+# Config for the test package that build.sh writes: the rules that manifest.json names.
+# Every folder depth is scanned and the secrets scan is on (needs betterleaks on PATH).
+#   ./pc -config scripts/complex-test-case/config.toml -location <directory>/mixed -no-tui -plain
+
+[general]
+# the package has one PDF just over each of these two limits
+maxPDFFileSize = 5242880
+maxPDFPages    = 40
+
+[operation.main]
+collector = "LocalCollector"
+
+[collector.LocalCollector]
+attrs = {includeFolders = true}
+
+[[rule]]
+name     = "ascii-names"
+check    = "HasOnlyASCII"
+priority = "should"
+
+[[rule]]
+name     = "no-whitespace"
+check    = "HasNoWhiteSpace"
+priority = "should"
+
+[[rule]]
+name     = "sensitive-content"
+check    = "IsFreeOfKeywords"
+priority = "should"
+  [[rule.params]]
+  keywords = ["/home/", "/Users/", "C:\\Users\\", "Q:"]
+  info     = "Hardcoded file paths detected"
+  [[rule.params]]
+  keywords = ["admin", "root", "superuser"]
+  info     = "Administrative accounts detected"
+
+[[rule]]
+name     = "secret-scan"
+check    = "IsFreeOfSecrets"
+priority = "must"
+
+[[rule]]
+name     = "publisher-pdfs"
+check    = "IsNotPublisherPDF"
+priority = "should"
+
+[[rule]]
+name     = "no-special-chars"
+check    = "HasFileNameSpecialChars"
+priority = "should"
+
+[[rule]]
+name     = "name-length"
+check    = "IsFileNameTooLong"
+priority = "recommended"
+  [rule.params]
+  maxLength = 64
+
+[[rule]]
+name     = "readme-present"
+check    = "HasReadme"
+priority = "must"
+message  = "A data package should have one main README file as an entry point for fellow scientists. Accepted are README.md, README.txt and README.html; .md and .html allow for better structure and are recommended."
+
+[[rule]]
+name     = "no-junk-files"
+check    = "IsValidName"
+priority = "recommended"
+  [rule.params]
+  disallowed_names = [
+      ".Rhistory", ".RData",
+      ".Rapp.history", ".Ruserdata",
+      ".Rbuildignore", "__pycache__", ".vscode",
+      ".ipynb_checkpoints", "venv", ".idea", ".egg-info",
+      ".pytest_cache", ".pyc", ".tox", ".python_version",
+      ".coverage", ".benchmark", ".doc", ".xls", ".DS_Store"
+  ]

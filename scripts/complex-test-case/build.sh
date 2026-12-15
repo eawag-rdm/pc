@@ -8,8 +8,8 @@ usage() {
 Builds a large, complex test package for pc.
 
 Usage:
-  scripts/build-complex-test-case.sh <directory>
-  scripts/build-complex-test-case.sh -help
+  scripts/complex-test-case/build.sh <directory>
+  scripts/complex-test-case/build.sh -help
 
 <directory> is created if it is missing. It must be empty, or hold an earlier
 build of this script (that build is replaced). About 110 MB are written:
@@ -24,13 +24,13 @@ build of this script (that build is replaced). About 110 MB are written:
                   package.tar.gz
   mixed/          the tree with the four archives next to it
   manifest.json   what was planted in which file, and which rule of
-                  pc.toml.example should report it
+                  config.toml (next to this script) should report it
 
 Two builds give the same bytes. Every password, key and token in the package
 is made up.
 
 Then scan a layout, for example:
-  ./pc -config pc.toml.example -location <directory>/mixed -no-tui -plain
+  ./pc -config scripts/complex-test-case/config.toml -location <directory>/mixed -no-tui -plain
 
 Needs: bash, python3, 7z, gzip, GNU tar and GNU find (as on Linux).
 EOF
@@ -72,11 +72,11 @@ def put(rel, data, mode=0o644):
         f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
     os.chmod(path, mode)
 
-def want(rel, rule, kind="finding", configs=("example",), contains=None, note="", member=None):
+def want(rel, rule, kind="finding", contains=None, note="", member=None):
     """kind: finding (must fire), none (must not fire), maybe (record only), skip (a warning).
     member: the kind when the file is an archive member, if it differs from the top level."""
     expect.append({"file": rel, "rule": rule, "kind": kind, "member": member or kind,
-                   "configs": list(configs), "contains": contains, "note": note})
+                   "contains": contains, "note": note})
 
 def text_lines(n, tag):
     return "".join(f"{tag} line {i:06d}: measurement value {i * 7 % 1000}\n" for i in range(n))
@@ -182,7 +182,7 @@ listed = ["results_2023", "station_metadata", "analysis", "load_data", "summary_
 put("README.md", "# Lake sampling 2023\n\nData of the lake sampling campaign.\n\n## Files\n\n"
     + "".join(f"- {n}\n" for n in listed) + "\nContact: data team.\n")
 want("README.md", "readme-present", "none", note="readme at the top level")
-want("unlisted_file.txt", "ReadMeContainsTOC", "maybe", note="not listed in README.md (rule synthesized: no explicit rule in the example)")
+want("unlisted_file.txt", "ReadMeContainsTOC", "maybe", note="not listed in README.md (the check runs without a rule in config.toml)")
 put("unlisted_file.txt", "A file the readme does not mention.\n")
 put("docs/readme.txt", "This readme sits in a subfolder and must not count as the package readme.\n")
 
@@ -190,7 +190,7 @@ put("docs/readme.txt", "This readme sits in a subfolder and must not count as th
 put("results_2023.csv", "date,station,temp_c\n" + "".join(f"2023-06-{d:02d},S{d % 4},{12 + d % 9}.{d % 10}\n" for d in range(1, 29)))
 put("station_metadata.json", json.dumps({"stations": [{"id": f"S{i}", "lat": 47.0 + i / 10, "lon": 8.0 + i / 10} for i in range(4)]}, indent=2) + "\n")
 for f in ("results_2023.csv", "station_metadata.json"):
-    want(f, "*", "none", configs=("example", "selectors"), note="clean control file")
+    want(f, "*", "none", note="clean control file")
 
 # ---- names ---------------------------------------------------------------------------
 put("Messdaten_Zürich.csv", "a,b\n1,2\n")
@@ -230,7 +230,7 @@ plants = [
 for rel, body, kw in plants:
     put(rel, body)
     if kw == "ADMIN":
-        want(rel, KW, "maybe", note="keyword in upper case; the example's keyword rule is case-insensitive per its comment")
+        want(rel, KW, "maybe", note="keyword in upper case; keywords match in any case")
     else:
         want(rel, KW, contains=kw)
 
