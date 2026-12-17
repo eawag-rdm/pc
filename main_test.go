@@ -542,13 +542,20 @@ func TestErrorEnvelope(t *testing.T) {
 		{"location missing", "LocalCollector", localTail, []string{"-location", missing}, "collector_error", missing},
 		{"CKAN without package name", "CkanCollector", ckanTail, nil, "collector_error", "Please provide a CKAN package name"},
 		{"depth for CKAN", "CkanCollector", ckanTail, []string{"-location", "demo-pkg", "-json", "-depth", "1"}, "collector_error", "-depth applies to a local folder only"},
-		{"CKAN timeout zero", "CkanCollector", "\n[server]\nckanRequestTimeoutSeconds = 0\n" + ckanTail, []string{"-location", "demo-pkg", "-json"}, "collector_error", "ckanRequestTimeoutSeconds"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			configPath := writeConfig(t, t.TempDir(), tt.collector, tt.tail)
 			wantErrorEnvelope(t, append([]string{"-config", configPath}, tt.args...), tt.wantType, tt.wantMsg)
 		})
 	}
+}
+
+func TestSecretsTimeoutOverServerRequestTimeoutScans(t *testing.T) {
+	tempDir := t.TempDir()
+	secrets := "\n[[rule]]\nname = \"IsFreeOfSecrets\"\ncheck = \"IsFreeOfSecrets\"\nenabled = false\n  [rule.params]\n  timeoutSeconds = 400\n"
+	configPath := writeConfig(t, tempDir, "LocalCollector", secrets+localTail)
+	var doc struct{}
+	scanJSON(t, &doc, "-config", configPath, "-location", writeTestFiles(t, tempDir))
 }
 
 func TestJunkFolderNotCounted(t *testing.T) {

@@ -50,7 +50,7 @@ func TestParseDefaults(t *testing.T) {
 			CKANRequestTimeoutSeconds: defaultServerCKANRequestTimeoutSeconds,
 			ResultCacheMaxEntries:     defaultServerResultCacheMaxEntries,
 			ResultCacheMaxAgeHours:    defaultServerResultCacheMaxAgeHours,
-			SMTP:                      &SMTPConfig{Port: DefaultServerSMTPPort},
+			SMTP:                      &SMTPConfig{Port: defaultServerSMTPPort},
 		}
 		tc.edit(&general, &server)
 		assert.Equal(t, general, *cfg.General, tc.doc)
@@ -378,6 +378,7 @@ func TestParseConfigRejectsBadValues(t *testing.T) {
 		{"server log type", "[server]\nlogClientIP = \"true\"\n", "[server] logClientIP must be a boolean, got string"},
 		{"server proxies type", "[server]\ntrustedProxies = \"10.0.0.0/8\"\n", "[server] trustedProxies must be an array of strings, got string"},
 		{"server proxies element", "[server]\ntrustedProxies = [1, 2]\n", "[server] trustedProxies must be an array of strings, got a int64 element"},
+		{"ckan timeout zero", "[server]\nckanRequestTimeoutSeconds = 0\n", "[server] ckanRequestTimeoutSeconds must be > 0, got 0"},
 		{"smtp port type", "[server.smtp]\nport = \"25\"\n", "[server.smtp] port must be an integer, got string"},
 		{"smtp host type", "[server.smtp]\nhost = 25\n", "[server.smtp] host must be a string, got int64"},
 		{"smtp to type", "[server.smtp]\nto = \"admin@example.org\"\n", "[server.smtp] to must be an array of strings, got string"},
@@ -476,37 +477,6 @@ func TestCKANConfigValidate(t *testing.T) {
 		tc.mutate(&cc)
 		if err := cc.Validate(); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 			t.Errorf("%s: err = %v, want it to name %q", tc.name, err, tc.wantSub)
-		}
-	}
-}
-
-func TestSecretsTimeoutWithinRequestBudget(t *testing.T) {
-	rule := func(name string, timeouts ...string) string {
-		doc := "[[rule]]\nname = \"" + name + "\"\ncheck = \"IsFreeOfSecrets\"\nenabled = false\n"
-		for _, n := range timeouts {
-			doc += "[[rule.params]]\ntimeoutSeconds = " + n + "\n"
-		}
-		return doc
-	}
-	for _, tc := range []struct {
-		name, budget, rules string
-		ok                  bool
-	}{
-		{"timeout over budget", "60", rule("s", "120"), false},
-		{"timeout equal to the budget", "120", rule("s", "120"), true},
-		{"no secrets rule", "60", "", true},
-		{"first of two rules over budget", "60", rule("a", "120") + rule("b", "30"), false},
-		{"first of two parameter sets over budget", "60", rule("s", "120", "30"), false},
-		{"no timeout runs the default, over budget", "60", rule("s"), false},
-		// A declared 0 is not the default; Bind refuses the value itself later.
-		{"zero timeout is declared", "60", rule("s", "0"), true},
-	} {
-		_, err := loadTOML(t, "[server]\nrequestTimeoutSeconds = "+tc.budget+"\n"+tc.rules)
-		if tc.ok && err != nil {
-			t.Errorf("%s: expected the config to load, got: %v", tc.name, err)
-		}
-		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "timeoutSeconds")) {
-			t.Errorf("%s: want a load error naming timeoutSeconds, got %v", tc.name, err)
 		}
 	}
 }

@@ -226,7 +226,7 @@ message = "Remove the credential from the file and revoke it with its issuer."
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `binary` | string | `betterleaks` | The scanner program: a name on the `PATH` or an absolute path. |
-| `timeoutSeconds` | positive integer | 120 | Time limit for the scanner, all its batches together. Must not be longer than `requestTimeoutSeconds` in `[server]`. |
+| `timeoutSeconds` | positive integer | 120 | Time limit for the scanner, all its batches together. The server does not start if it is longer than `requestTimeoutSeconds` in `[server]`. |
 | `maxProcs` | positive integer | 4 | CPU cores for the scanner. Never more than `maxCores` in `[general]`. |
 | `maxFileSize` | integer, 0 or more | 0 | A larger file is not scanned by this rule. `0`: only `maxFileSize` in `[general]` applies; otherwise the lower of the two. Archives fall under the [package totals](../configuration/#package-totals) instead; their members follow `maxFileSize` in `[general]`. |
 

@@ -22,7 +22,7 @@ func validServerConfig() *config.ServerConfig {
 		LogClientIP:               true,
 		RequestTimeoutSeconds:     300,
 		CKANRequestTimeoutSeconds: 10,
-		SMTP:                      &config.SMTPConfig{Port: config.DefaultServerSMTPPort},
+		SMTP:                      &config.SMTPConfig{Port: 25},
 	}
 }
 
@@ -44,7 +44,6 @@ func TestValidateServerSettings(t *testing.T) {
 		{name: "analysisBusyWait of 1 valid", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.AnalysisBusyWaitSeconds = 1 }, wantErr: false},
 		{name: "zero maxTrackedRateKeys", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.MaxTrackedRateKeys = 0 }, wantErr: true},
 		{name: "zero requestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.RequestTimeoutSeconds = 0 }, wantErr: true},
-		{name: "zero ckanRequestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CKANRequestTimeoutSeconds = 0 }, wantErr: true},
 		{name: "ckanRequestTimeout above requestTimeout", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CKANRequestTimeoutSeconds = s.RequestTimeoutSeconds + 1 }, wantErr: true},
 		{name: "ckanRequestTimeout equal to requestTimeout valid", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) { s.CKANRequestTimeoutSeconds = s.RequestTimeoutSeconds }, wantErr: false},
 		{name: "relative resultCacheDir", addr: "127.0.0.1:8080", mutate: func(s *config.ServerConfig) {
@@ -92,6 +91,41 @@ func TestValidateServerSettings(t *testing.T) {
 				t.Errorf("validateServerSettings() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestSecretsTimeoutWithinRequestBudget(t *testing.T) {
+	rule := func(name string, timeout int64) config.RuleSpec {
+		spec := config.RuleSpec{Name: name, Check: config.SecretsCheck, Enabled: true}
+		if timeout > 0 {
+			spec.Params = []map[string]interface{}{{"timeoutSeconds": timeout}}
+		}
+		return spec
+	}
+	disabled := rule("a", 120)
+	disabled.Enabled = false
+	for _, tc := range []struct {
+		name   string
+		budget int
+		rules  []config.RuleSpec
+		ok     bool
+	}{
+		{"timeout over budget", 60, []config.RuleSpec{rule("a", 120)}, false},
+		{"timeout equal to the budget", 120, []config.RuleSpec{rule("a", 120)}, true},
+		{"no secrets rule", 60, nil, true},
+		{"disabled rule over budget", 60, []config.RuleSpec{disabled}, false},
+		{"middle of three rules over budget", 60, []config.RuleSpec{rule("a", 30), rule("b", 120), rule("c", 30)}, false},
+		{"no timeout runs the default, over budget", 60, []config.RuleSpec{rule("a", 0)}, false},
+	} {
+		s := validServerConfig()
+		s.RequestTimeoutSeconds = tc.budget
+		err := validateServerSettings(&config.Config{Server: s, Rules: tc.rules})
+		if tc.ok && err != nil {
+			t.Errorf("%s: expected the server to start, got: %v", tc.name, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "IsFreeOfSecrets timeoutSeconds")) {
+			t.Errorf("%s: want a start error naming timeoutSeconds, got %v", tc.name, err)
+		}
 	}
 }
 

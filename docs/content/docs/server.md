@@ -268,7 +268,7 @@ All keys of `[server]`. The keys for rate limits, the allow-list and the cache a
 | `maxTrackedRateKeys` | 10000 | See [Rate limits](#rate-limits). |
 | `analysisBusyWaitSeconds` | 2 | How long a request waits for a running analysis before `service_busy`. |
 | `requestTimeoutSeconds` | 300 | Time limit for a whole analysis. |
-| `ckanRequestTimeoutSeconds` | 10 | Time limit for the call to CKAN. Must not be larger than `requestTimeoutSeconds`. The CLI uses it too; there a timeout is a `collector_error`. |
+| `ckanRequestTimeoutSeconds` | 10 | Time limit for the call to CKAN. Must be larger than 0 and not larger than `requestTimeoutSeconds`. The CLI uses it too; there a timeout is a `collector_error`, and a value of 0 or less stops the CLI at start. |
 | `contactMessage` | `If you can't resolve this yourself, please contact the operators of this service.` | The `contact` text in errors. |
 | `logClientIP` | `true` | Write the client address to the access log. It is personal data. |
 | `resultCacheDir` | empty | See [Result cache](#result-cache). |

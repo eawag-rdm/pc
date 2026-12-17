@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -77,6 +78,12 @@ func TestNew_RefusesBadConfig(t *testing.T) {
 		{"allowedClients entry that is no CIDR", with(`allowedClients = ["192.0.2.0/24", "10.0.0.1"]`, testChecksTOML), "10.0.0.1"},
 		{"trustedProxies entry with host bits", with(`trustedProxies = ["127.0.0.1/32", "192.0.2.7/24"]`, testChecksTOML),
 			`trustedProxies entry "192.0.2.7/24" has host bits set: write "192.0.2.0/24" for the network, or "192.0.2.7/32" for the single host`},
+		{"allowedOrigins entry that is no origin URL", with(`allowedOrigins = ["app.example.org"]`, testChecksTOML), `allowedOrigins entry "app.example.org"`},
+		{"secrets timeout longer than the request timeout", func(t *testing.T) (*config.Config, string) {
+			scanner := testkit.SilentSecretsRule(t).Params[0]["binary"]
+			secrets := fmt.Sprintf("[[rule]]\nname = \"IsFreeOfSecrets\"\ncheck = \"IsFreeOfSecrets\"\nparams = [{binary = %q, timeoutSeconds = 120}]\n", scanner)
+			return serverConfig(t, "requestTimeoutSeconds = 60", testChecksTOML+secrets, deadCKAN)
+		}, "IsFreeOfSecrets timeoutSeconds (120) must not exceed [server] requestTimeoutSeconds (60)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

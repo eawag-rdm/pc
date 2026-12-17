@@ -84,7 +84,8 @@ Both binaries share one `pc.toml` (template: `pc.toml.example`):
   uses the token of each request)
 - `[operation.main]` - which collector the CLI uses (CLI only)
 - `[server]` + `[server.smtp]` - listen address, rate limits, timeouts, CORS
-  allow-list and optional admin email alerts (server only)
+  allow-list and optional admin email alerts (server only; the CLI also uses
+  `ckanRequestTimeoutSeconds` for its call to CKAN)
 
 Both binaries validate their configuration at startup and refuse to start with
 a clear error when a required section or key is missing or wrong-typed.

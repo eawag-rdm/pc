@@ -214,11 +214,7 @@ func collect(opts options, cfg *config.Config, plan *checks.Plan) ([]model.File,
 		if err != nil {
 			fatal("collector_error", err.Error())
 		}
-		timeout := cfg.Server.CKANRequestTimeoutSeconds
-		if timeout <= 0 {
-			fatal("collector_error", fmt.Sprintf("[server] ckanRequestTimeoutSeconds must be > 0, got %d", timeout))
-		}
-		ckanCtx, ckanCancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+		ckanCtx, ckanCancel := context.WithTimeout(context.Background(), time.Duration(cfg.Server.CKANRequestTimeoutSeconds)*time.Second)
 		pkg, err := client.PackageShow(ckanCtx, opts.location, cfg.CKAN.Token)
 		ckanCancel()
 		if err != nil {

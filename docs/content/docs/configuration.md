@@ -23,7 +23,7 @@ cp pc.toml.example pc.toml
 | `[collector.LocalCollector]` | CLI | How pc walks a local folder. |
 | `[collector.CkanCollector]` | both | CKAN address, token, TLS verification and the path of the file store. |
 | `[operation.main]` | CLI | Which collector the CLI uses. |
-| `[server]`, `[server.smtp]` | server | Listen address, rate limits, timeouts, cache and alert mails. See [Server](../server/#server-settings). |
+| `[server]`, `[server.smtp]` | server | Listen address, rate limits, timeouts, cache and alert mails. See [Server](../server/#server-settings). The CLI uses only `ckanRequestTimeoutSeconds`, for its call to CKAN. |
 
 ## [general] {#general}
 
@@ -193,13 +193,13 @@ pc checks the configuration before it scans anything. It does not start if it fi
 - a negative size or count in `[general]`, or a negative `maxFolderDepth` or `maxFileCount` (`0` is allowed);
 - a collector `attrs` value of the wrong type, for example `maxFileCount = 1.5` or `verify = "false"`;
 - an `[operation.main]` `collector` other than `"LocalCollector"` or `"CkanCollector"`;
-- a `timeoutSeconds` of the secrets scan that is longer than `requestTimeoutSeconds` in `[server]`;
-- a value of the wrong type in `[server]` or `[server.smtp]`. This stops the CLI too, although the CLI does not use these sections;
-- for the server only: a `[server]` value that is out of range.
+- a value of the wrong type in `[server]` or `[server.smtp]`. This stops the CLI too, although the CLI uses only `ckanRequestTimeoutSeconds` of these sections;
+- a `ckanRequestTimeoutSeconds` of 0 or less in `[server]`. This stops the CLI too;
+- for the server only: any other `[server]` value that is out of range, and a `timeoutSeconds` of the secrets scan that is longer than `requestTimeoutSeconds` in `[server]`.
 
 pc reports all unknown keys at once. When there are none, it reports all wrong values at once.
 
-To test a configuration, run a scan with it. An error names the faulty rule:
+To test a configuration, run a scan with it; the server checks its own settings only when it starts. An error names the faulty rule:
 
 ```json {title="output for a misspelled key in a rule"}
 {

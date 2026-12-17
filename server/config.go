@@ -39,11 +39,11 @@ func validateServerSettings(pcConfig *config.Config) error {
 	if s.RequestTimeoutSeconds <= 0 {
 		return fmt.Errorf("server requestTimeoutSeconds must be > 0, got %d", s.RequestTimeoutSeconds)
 	}
-	if s.CKANRequestTimeoutSeconds <= 0 {
-		return fmt.Errorf("server ckanRequestTimeoutSeconds must be > 0, got %d", s.CKANRequestTimeoutSeconds)
-	}
 	if s.CKANRequestTimeoutSeconds > s.RequestTimeoutSeconds {
 		return fmt.Errorf("server ckanRequestTimeoutSeconds (%d) must not exceed requestTimeoutSeconds (%d): the CKAN call runs inside the whole-analysis deadline", s.CKANRequestTimeoutSeconds, s.RequestTimeoutSeconds)
+	}
+	if err := secretsTimeoutWithinRequestBudget(pcConfig); err != nil {
+		return err
 	}
 
 	if s.ResultCacheDir != "" {
@@ -84,6 +84,38 @@ func validateServerSettings(pcConfig *config.Config) error {
 		}
 	}
 
+	return nil
+}
+
+// secretsTimeoutWithinRequestBudget rejects a secrets timeout longer than the
+// request timeout. A rule declaring no timeout runs the default, which must fit too.
+func secretsTimeoutWithinRequestBudget(pcConfig *config.Config) error {
+	budget := int64(pcConfig.Server.RequestTimeoutSeconds)
+	exceeds := func(timeout int64) error {
+		if timeout > budget {
+			return fmt.Errorf("IsFreeOfSecrets timeoutSeconds (%d) must not exceed [server] requestTimeoutSeconds (%d)", timeout, budget)
+		}
+		return nil
+	}
+	for _, rule := range pcConfig.Rules {
+		if rule.Check != config.SecretsCheck {
+			continue
+		}
+		declared := false
+		for _, set := range rule.Params {
+			if n, ok := set["timeoutSeconds"].(int64); ok {
+				declared = true
+				if err := exceeds(n); err != nil {
+					return err
+				}
+			}
+		}
+		if !declared {
+			if err := exceeds(config.DefaultSecretsTimeoutSeconds); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

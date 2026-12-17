@@ -168,8 +168,10 @@ const (
 	SecretLinesShown = 5
 )
 
-// Secrets scan: what pc accepts back from betterleaks.
+// Secrets scan: its default time and what pc accepts back from betterleaks.
 const (
+	// DefaultSecretsTimeoutSeconds is the timeoutSeconds of an IsFreeOfSecrets rule that sets none.
+	DefaultSecretsTimeoutSeconds = 120
 	// SecretsReportMax caps the JSON report accepted from betterleaks (bytes);
 	// a larger one aborts the scan instead of exhausting memory.
 	SecretsReportMax = 64 << 20

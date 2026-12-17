@@ -73,7 +73,8 @@ summaryMaxIssuesBeforeTruncation = 5
 summaryMinGroupSizeForTruncation = 3
 
 [server]
-# Settings for the pc-server HTTP API. No setting is overridable by a flag
+# Settings for the pc-server HTTP API (the CLI uses only
+# ckanRequestTimeoutSeconds). No setting is overridable by a flag
 # (-config names this file, -help prints usage); everything, the listen address
 # included, lives here. The CKAN URL is NOT configured here - it is read from
 # [collector.CkanCollector.attrs] url.
@@ -101,8 +102,8 @@ logClientIP           = true
 requestTimeoutSeconds = 300
 # Upper bound for the single CKAN package_show call, in seconds. A CKAN that
 # cannot answer a metadata GET within this window is reported as unavailable
-# (ckan_unavailable) instead of eating the analysis time budget. Must be <=
-# requestTimeoutSeconds. The CLI bounds its own CKAN call with it too and
+# (ckan_unavailable) instead of eating the analysis time budget. Must be > 0
+# and <= requestTimeoutSeconds. The CLI bounds its own CKAN call with it too and
 # reports a timeout as collector_error.
 ckanRequestTimeoutSeconds = 10
 # Result cache dir (server-only, absolute path); empty disables. Its reserved "entries" subdir is wiped at every start (a failed wipe aborts the boot); one server per dir.
@@ -171,7 +172,7 @@ enabled  = false
   [rule.params]
   # scanner executable (name in PATH or absolute path)
   binary = "betterleaks"
-  # time limit in seconds for the scanner, all batches together, not extraction (must not exceed [server] requestTimeoutSeconds)
+  # time limit in seconds for the scanner, all batches together, not extraction (the server refuses a value over [server] requestTimeoutSeconds)
   timeoutSeconds = 120
   # CPU cores the scanner may use; capped by [general] maxCores (the lower wins)
   maxProcs = 4

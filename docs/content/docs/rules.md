@@ -242,7 +242,7 @@ pc compiles all rules before it scans a file. It stops with an error that names 
 - two rules of one check with the same parameters, scope, `subject` and `ignoreCase`;
 - a rule name that is used twice or starts with `default:`.
 
-To test a configuration, run a scan without the terminal view:
+To test a configuration, run a scan without the terminal view; the server checks its own settings only when it starts:
 
 ```bash
 ./pc -config ./pc.toml -location ./my-data -plain
