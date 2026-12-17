@@ -5,7 +5,7 @@ import (
 )
 
 func TestNoteKindAndType(t *testing.T) {
-	if got := NewNote(Repository{}, NameChecks, Cause{Reason: ReasonMemberCount}).Type(); got != "SkippedNameChecks" {
+	if got := NewNote(Repository{}, NameChecks, Cause{Reason: ReasonZipDirectory}).Type(); got != "SkippedNameChecks" {
 		t.Errorf("Type() = %q", got)
 	}
 	for _, c := range []Cause{{Reason: ReasonDamaged}, {Reason: ReasonUnpackLimit}} {

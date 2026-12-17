@@ -96,7 +96,7 @@ type WalkRequest struct {
 
 	// Junk reports whether a folder, named by its member path with the trailing
 	// separator, is junk: the members below it are not read and do not count
-	// for the member limit.
+	// for the member limit. Once Names is full, a junk folder not yet in it is read like any other.
 	Junk func(folder string) bool
 
 	// Pool is the run's RAM pool: a member's worst-case memory is reserved
@@ -452,18 +452,24 @@ func (w *walker) endTar(err error, headerSeen bool) {
 }
 
 // noteTarNames notes every header but the junk, before any admission gate: the name checks
-// see the directories and the zero-size members too. It returns junk, which a truncated
-// list switches off (see WalkRequest.Junk).
+// see the directories and the zero-size members too. Once the list is full, only the junk
+// folders it holds stay left out. It returns junk.
 func (w *walker) noteTarNames(name, folder string, junk bool, size int64) bool {
 	container := model.File{Path: w.archive.Path, Name: w.archive.Name}
+	full := w.names.Truncated()
 	if folder != "" {
 		w.names.Note(model.NewMember(container, folder, 0))
 	}
 	if !junk {
 		w.names.Note(model.NewMember(container, name, size))
 	}
-	if w.names.Truncated() {
-		w.junk, junk = nil, false
+	if !full && w.names.Truncated() {
+		unlisted := folder
+		if unlisted == "" {
+			unlisted = name
+		}
+		w.junk.stopListing(unlisted)
+		junk = false
 	}
 	return junk
 }

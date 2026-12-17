@@ -29,11 +29,10 @@ type Reason uint8
 const (
 	ReasonUnreadable Reason = iota + 1
 	ReasonCorrupt
-	ReasonDamaged     // a tar stream failed after a header was read
-	ReasonUnpackLimit // Limit: maxUnpackedSize
-	ReasonMemberCount // Limit: maxArchiveMemberCount; the name list, not checked
-	ReasonMemberCountStop
-	ReasonPDFTime // Limit: the per-archive PDF time, in seconds
+	ReasonDamaged         // a tar stream failed after a header was read
+	ReasonUnpackLimit     // Limit: maxUnpackedSize
+	ReasonMemberCountStop // Limit: maxArchiveMemberCount
+	ReasonPDFTime         // Limit: the per-archive PDF time, in seconds
 	ReasonPDFEngine
 	ReasonPDFEngineMembers
 	ReasonSize    // Limit: maxFileSize
@@ -55,8 +54,7 @@ const (
 	ReasonBinary
 	ReasonZipDirectory // Limit: the zip directory cap
 	ReasonPool         // Limit: the memory pool's capacity
-	ReasonListStopped  // the walk stopped at pc's own limit
-	ReasonListFailed   // the walk stopped on a read failure
+	ReasonListFailed   // the name list stopped on a read failure a retry may clear
 	ReasonArchiveTotal // Name: the archive type; Limit: its package total
 	ReasonNoFiles
 	ReasonScanTimeout // Limit: timeoutSeconds
@@ -103,9 +101,8 @@ var texts = [reasonEnd]struct {
 }{
 	ReasonUnreadable:         {Error, "the {level} could not be read", ""},
 	ReasonCorrupt:            {Error, "the archive is corrupt or not a valid archive", ""},
-	ReasonDamaged:            {Error, "the archive is damaged", "members after the damage were not scanned"},
+	ReasonDamaged:            {Error, "the archive is damaged", "{rest}"},
 	ReasonUnpackLimit:        {Warning, "unpacked data larger than maxUnpackedSize ({bytes})", "{rest}"},
-	ReasonMemberCount:        {Warning, "more members than maxArchiveMemberCount ({count})", ""},
 	ReasonMemberCountStop:    {Warning, "more members than maxArchiveMemberCount ({count})", "{rest}"},
 	ReasonPDFTime:            {Warning, "the PDF members took longer than {time} in total (fixed)", "the remaining PDF members were not scanned"},
 	ReasonPDFEngine:          {Error, "the PDF reader is not available (retry later)", ""},
@@ -129,7 +126,6 @@ var texts = [reasonEnd]struct {
 	ReasonBinary:             {Warning, "binary file", ""},
 	ReasonZipDirectory:       {Warning, "the zip's file list is larger than {bytes} (fixed)", ""},
 	ReasonPool:               {Warning, "needs more memory than maxMemory allows ({bytes})", ""},
-	ReasonListStopped:        {Warning, "unpacking stopped before the end of the archive", "{rest}"},
 	ReasonListFailed:         {Error, "unpacking stopped before the end of the archive", "{rest}"},
 	ReasonArchiveTotal:       {Warning, "the {type} archives of this package are larger than {key} ({bytes}) in total", ""},
 	ReasonNoFiles:            {Warning, "no files found in the package", ""},
@@ -237,8 +233,11 @@ func token(t string, what Subtype, c Cause) string {
 		}
 		return key
 	case "rest":
-		if what == NameChecks {
+		switch {
+		case what == NameChecks:
 			return "later names were not checked"
+		case c.Reason == ReasonDamaged:
+			return "members after the damage were not scanned"
 		}
 		return "the remaining members were not scanned"
 	}

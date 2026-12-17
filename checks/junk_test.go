@@ -234,33 +234,43 @@ func TestJunkFolders(t *testing.T) {
 	})
 }
 
-func TestJunkNotDroppedWhenListingRefused(t *testing.T) {
-	members := []testkit.Member{{"venv/", ""}, {"venv/secret.py", "password JUNK"}, {"data.txt", "password KEEP"}}
-	for i := range 4 {
+func TestJunkFolderReportedOnlyBeforeTheListStops(t *testing.T) {
+	members := []testkit.Member{{"early/venv/", ""}, {"early/venv/a.py", "password EARLY"}, {"data.txt", "password KEEP"}}
+	for i := range 3 {
 		members = append(members, testkit.Member{"empty" + strconv.Itoa(i), ""})
 	}
-	root := t.TempDir()
-	testkit.WriteFile(t, filepath.Join(root, "x.zip"), testkit.Zip(t, members...))
+	members = append(members, testkit.Member{"venv/", ""}, testkit.Member{"venv/secret.py", "password JUNK"}, testkit.Member{"early/venv/late.py", "password EARLY"}, testkit.Member{`early\venv\other.py`, "password EARLY"})
 	junk := config.RuleSpec{Name: "junk", Check: "IsValidName", Enabled: true, Params: []map[string]interface{}{{"disallowed_names": []string{"venv"}}}}
-
-	res, fake := runJunkUnder(t, config.GeneralConfig{MaxArchiveMemberCount: 5}, root, junk, junkKeywordRule)
-	seen := map[string]bool{}
-	refused := false
-	for _, m := range res.Messages {
-		f, _ := m.Source.(model.File)
-		seen[junkKey(f)] = true
-		if strings.HasPrefix(m.Content, "Folder has an invalid name") {
-			t.Errorf("%s: %q, but the listing was refused", junkKey(f), m.Content)
-		}
-		refused = refused || strings.Contains(m.Content, "Member-name checks skipped: more members than maxArchiveMemberCount (5).")
-	}
-	if !refused {
-		t.Fatal("the listing was not refused: the test measures nothing")
-	}
-	if !seen["x.zip:venv/secret.py"] {
-		t.Error("venv/secret.py was not scanned: its folder was dropped without being reported")
-	}
-	if !junkReadByScanner(fake) {
-		t.Error("the secrets scan did not read venv/secret.py")
+	for _, format := range []string{"zip", "tar", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			root := t.TempDir()
+			testkit.WriteFile(t, filepath.Join(root, "x."+format), testkit.Archive(t, format, members...))
+			res, fake := runJunkUnder(t, config.GeneralConfig{MaxArchiveMemberCount: 5}, root, junk, junkKeywordRule)
+			stopped := false
+			var reported, scanned []string
+			for _, m := range res.Messages {
+				f, _ := m.Source.(model.File)
+				switch {
+				case strings.HasPrefix(m.Content, "Folder has an invalid name"):
+					reported = append(reported, f.Name)
+				case m.Check == "IsFreeOfKeywords" && f.ArchiveName != "":
+					scanned = append(scanned, f.Name)
+				}
+				stopped = stopped || strings.HasPrefix(m.Content, "Member-name checks incomplete: more members than maxArchiveMemberCount (5)")
+			}
+			if !stopped {
+				t.Fatal("the list did not stop: the test measures nothing")
+			}
+			slices.Sort(scanned)
+			if want := []string{"early/venv/"}; !slices.Equal(reported, want) {
+				t.Errorf("junk folders reported: %q, want only the one before the stop %q", reported, want)
+			}
+			if want := []string{"data.txt", "venv/secret.py"}; !slices.Equal(scanned, want) {
+				t.Errorf("keyword scan read %q, want %q", scanned, want)
+			}
+			if !junkReadByScanner(fake) || slices.ContainsFunc(slices.Collect(maps.Values(fake.contents)), func(c string) bool { return strings.Contains(c, "EARLY") }) {
+				t.Errorf("the secrets scan must read venv/secret.py and nothing below early/venv/: %q", slices.Collect(maps.Values(fake.contents)))
+			}
+		})
 	}
 }

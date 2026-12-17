@@ -164,7 +164,7 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 			if err != nil || stop != 0 || len(list) != 3 {
 				t.Errorf("listing: %d members, stop %v, err %v; want 3 and no stop", len(list), stop, err)
 			}
-			if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, testPool()); stop != model.ReasonMemberCount {
+			if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, testPool()); stop != model.ReasonMemberCountStop {
 				t.Errorf("without a junk test: stop %v, want the member count", stop)
 			}
 			if causes := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: lim, Junk: junk, Pool: testPool()}, func(Member) bool { return true }); len(causes) != 0 {
@@ -185,7 +185,7 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 		if list, stop, err := ListArchive(t.Context(), archive, lim, junk, testPool()); err != nil || stop != 0 || len(list) != len(kept) {
 			t.Errorf("with the junk test: %d members, stop %v, err %v; want %d and no stop", len(list), stop, err, len(kept))
 		}
-		if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, testPool()); stop != model.ReasonMemberCount {
+		if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, testPool()); stop != model.ReasonMemberCountStop {
 			t.Errorf("without a junk test: stop %v, want the member count", stop)
 		}
 	})
@@ -194,14 +194,14 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 func TestJunkAfterTruncatedNames(t *testing.T) {
 	// Junk met after the tar.gz name list is full is no longer known, so its contents are read.
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a.tar.gz"), testkit.TarGz(t,
-		testkit.Member{"venv/early.py", "x"}, testkit.Member{"a.txt", "x"}, testkit.Member{"__pycache__/late.pyc", "x"}))
+		testkit.Member{"venv/early.py", "x"}, testkit.Member{"a.txt", "x"}, testkit.Member{"__pycache__/late.pyc", "x"}, testkit.Member{"__pycache__/more.pyc", "x"}))
 	names := model.NewMemberList(2) // venv/ and a.txt
 	var read []string
 	WalkArchive(context.Background(), nil, archiveAt(path, "a.tar.gz"), WalkRequest{Limits: testMemberLimits, Junk: junkNamed("venv", "__pycache__"), Names: names, Pool: testPool()}, func(m Member) bool {
 		read = append(read, m.Name)
 		return true
 	})
-	if want := []string{"a.txt", "__pycache__/late.pyc"}; !slices.Equal(read, want) {
+	if want := []string{"a.txt", "__pycache__/late.pyc", "__pycache__/more.pyc"}; !slices.Equal(read, want) {
 		t.Errorf("read %q, want %q", read, want)
 	}
 	if kept, _ := names.Result(); !names.Truncated() || !slices.Equal(listedNames(kept), []string{"venv/", "a.txt"}) {

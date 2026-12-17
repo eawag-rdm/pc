@@ -104,7 +104,7 @@ A file or folder is judged by its own name, the last part of its path. An entry 
 
 **Junk folders.** A folder that a rule reports, at the top level or inside an archive, is reported once, and nothing below it is checked: no name checks, no content scan, no secrets scan, and an archive in it is not opened. Its files do not count toward `maxArchiveMemberCount`; at the top level pc does not enter the folder, so its files count neither toward the collector's `maxFileCount` nor as files scanned. A `.tar.gz` still unpacks them on the way, so they count toward `maxUnpackedSize`. The folder has to be deleted anyway, and checking its contents would waste time. A junk folder inside a junk folder is not reported on its own. Suffix matching applies to folders too: the entry `venv` also catches `devenv/`, and `.xls` catches a folder `results.xls/`; such a folder is reported like any other, never left out silently.
 
-Contents are left out only where the folder is reported. When pc cannot list an archive's names (for example, it has more members than `maxArchiveMemberCount`), no folder in it is reported, and its contents are checked as usual.
+Contents are left out only where the folder is reported. When the list of an archive's names stops early (for example at `maxArchiveMemberCount`), the junk folders before the stop are reported and left out. A junk folder after the stop is not reported, and the content of its files is scanned as usual.
 
 Only an enabled rule whose selector matches the folder does this. A rule that is switched off, excludes the folder, or runs only at the other scope (`file` for the top level, `archive-file-list` for archives) reports nothing for the folder and leaves its contents to the other checks. An `include` pattern written for file names, such as `\.py$`, does not match a folder.
 
@@ -397,7 +397,8 @@ Content scan skipped: PDF has more pages than maxPDFPages (40).
 Content scan incomplete: more members than maxArchiveMemberCount (1000); the remaining members were not scanned.
 Secrets scan skipped for 3 files: the scanner took longer than timeoutSeconds (2 min).
 Table-of-contents check skipped: the ReadMe is larger than maxFileSize (20 MiB).
-Member-name checks skipped: more members than maxArchiveMemberCount (1000).
+Member-name checks incomplete: more members than maxArchiveMemberCount (1000); later names were not checked.
+Member-name checks incomplete: unpacked data larger than maxUnpackedSize (2 GiB); later names were not checked.
 Folder contents skipped: deeper than maxFolderDepth (5).
 All checks incomplete: more files than maxFileCount (10000); the remaining files were not checked.
 All checks skipped: no files found in the package.
@@ -413,6 +414,7 @@ Secrets scan failed for 3 files: a temporary copy could not be written (retry la
 Publisher check incomplete: the file could not be read; only its name was checked.
 Table-of-contents check failed: the ReadMe could not be read.
 Member-name checks failed: the archive is corrupt or not a valid archive.
+Member-name checks incomplete: the archive is damaged; later names were not checked.
 HasOnlyASCII failed: internal error in the check.
 Folder contents failed: the folder could not be read.
 All checks failed: the file could not be read.

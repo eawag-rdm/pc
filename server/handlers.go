@@ -83,7 +83,7 @@ type handler struct {
 	alerter *alerter
 }
 
-// newHandler builds the handler from a validated PC config. plan is required.
+// newHandler builds the handler from a validated PC config.
 func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) (*handler, error) {
 	s := pcConfig.Server
 	allowedClients, err := parsePrefixList("allowedClients", s.AllowedClients)

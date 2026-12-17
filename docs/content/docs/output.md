@@ -30,8 +30,8 @@ A warning or an error is about a file, an archive member, a folder or the packag
 | Type | Kind | Sentence |
 |---|---|---|
 | `Skipped…` | always a warning | `<What> skipped<scope>: <reason>.` Nothing of it was checked. |
-| `Failed…` | always an error | `<What> failed<scope>: <reason>.` Nothing of it was checked. |
-| `Incomplete…` | a warning or an error | `<What> incomplete<scope>: <reason>; <what was not done>.` It was checked in part. |
+| `Failed…` | always an error | `<What> failed<scope>: <reason>.` Something went wrong, and nothing of it was checked. |
+| `Incomplete…` | a warning or an error | `<What> incomplete<scope>: <reason>; <what was not done>.` A part was checked, the rest was not. |
 
 `<scope>` is mostly empty. A warning or error on the package that counts files has ` for 3 files` there, for example `Secrets scan skipped for 3 files: …`. A check that failed on the members of an archive has ` for the archive members`, for example `HasOnlyASCII failed for the archive members: internal error in the check.`
 
@@ -126,9 +126,9 @@ The type says what was not checked: the sentence starts with the same words, for
 | `SkippedSecretsScan` | `warnings` | `IsFreeOfSecrets` did not scan a file, a member or several files because of a limit, for example `maxFileSize` or `timeoutSeconds`. |
 | `FailedSecretsScan` | `errors` | `IsFreeOfSecrets` could not read a file or member, or the scanner or its temporary files failed. |
 | `IncompleteSecretsScan` | `warnings` or `errors` | `IsFreeOfSecrets` scanned a file or archive in part. |
-| `SkippedNameChecks` | `warnings` | The name checks on the members of an archive did not run: its list of members is over a limit. |
+| `SkippedNameChecks` | `warnings` | The name checks on the members of an archive did not run: its list of members is larger than a limit allows. |
 | `FailedNameChecks` | `errors` | The list of members of an archive could not be read. |
-| `IncompleteNameChecks` | `warnings` or `errors` | Only the names of the first members of an archive were checked. |
+| `IncompleteNameChecks` | `warnings` or `errors` | Only the names of the first members of an archive were checked: a limit stopped the list (warning) or the rest could not be read (error). |
 | `SkippedContentAndNameChecks` | `warnings` | A `.tar.gz` over the package total `maxSizeTarGz`: neither its content nor its member names were checked. |
 | `SkippedTOCCheck` | `warnings` | `ReadMeContainsTOC` did not read the ReadMe: larger than `maxFileSize`, or more than `maxMemory` allows. |
 | `FailedTOCCheck` | `errors` | `ReadMeContainsTOC` could not read the ReadMe. |

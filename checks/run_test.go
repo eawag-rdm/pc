@@ -59,25 +59,7 @@ func runList(t *testing.T, general config.GeneralConfig, files []model.File, rul
 	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil).Messages
 }
 
-func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
-	archive := model.File{Path: buildNamedZip(t, []string{"a.txt", "b.txt", "c.txt"}), Name: "members.zip", DisplayName: "members.zip", IsArchive: true}
-
-	const memberLimit = 2
-	msgs := runList(t, config.GeneralConfig{MaxArchiveMemberCount: memberLimit}, []model.File{archive})
-	// A zip walk has no byte budget, so the note names the member cap alone, not the content pass's message.
-	want := fmt.Sprintf("Member-name checks skipped: more members than maxArchiveMemberCount (%d).", memberLimit)
-	if len(msgs) != 1 || msgs[0].Kind == model.Finding || msgs[0].Content != want {
-		t.Fatalf("want only the note %q, got %v", want, msgs)
-	}
-	if src, ok := msgs[0].Source.(model.File); !ok || src.Name != archive.Name {
-		t.Errorf("walk-cap message must be attributed to the archive, got %+v", msgs[0].Source)
-	}
-
-	// Same archive, limit above the member count: the member names are checked.
-	if msgs = runList(t, config.GeneralConfig{MaxArchiveMemberCount: 10}, []model.File{archive}); countFindings(msgs, "names") != 3 {
-		t.Fatalf("expected one finding per member, got %v", msgs)
-	}
-
+func TestArchiveFileListChecks_ZipDirectoryCapSkipsArchive(t *testing.T) {
 	// Sparse file with the end record after config.ZipDirectoryMax bytes: the file list is over the fixed cap.
 	end := make([]byte, 22)
 	binary.LittleEndian.PutUint32(end, 0x06054b50)
@@ -92,23 +74,9 @@ func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
 	if cerr := f.Close(); err != nil || cerr != nil {
 		t.Fatal(err, cerr)
 	}
-	msgs = runList(t, config.GeneralConfig{}, []model.File{{Path: big, Name: "big.zip", DisplayName: "big.zip", IsArchive: true}})
+	msgs := runList(t, config.GeneralConfig{}, []model.File{{Path: big, Name: "big.zip", DisplayName: "big.zip", IsArchive: true}})
 	if want := "Member-name checks skipped: the zip's file list is larger than 64 MiB (fixed)."; len(msgs) != 1 || msgs[0].Content != want {
 		t.Errorf("want only %q, got %v", want, msgs)
-	}
-}
-
-func TestArchiveFileListChecks_UnpackLimitSkipsTarGz(t *testing.T) {
-	// A tar.gz listing that runs out of unpacked data is noted for the unpack limit alone.
-	path := filepath.Join(t.TempDir(), "members.tar.gz")
-	body := strings.Repeat("A", 4096)
-	testkit.WriteTarGz(t, path, testkit.Member{"a.txt", body}, testkit.Member{"b.txt", body}, testkit.Member{"c.txt", body})
-	archive := model.File{Path: path, Name: "members.tar.gz", DisplayName: "members.tar.gz", IsArchive: true}
-
-	msgs := runList(t, config.GeneralConfig{MaxUnpackedSize: 8192}, []model.File{archive}) // the third member passes it
-	want := "Member-name checks skipped: unpacked data larger than maxUnpackedSize (8 KiB)."
-	if len(msgs) != 1 || msgs[0].Content != want {
-		t.Fatalf("want the one unpack-limit note\n %q\ngot %v", want, msgs)
 	}
 }
 
@@ -711,170 +679,112 @@ func TestTarGzAtPackageTotalIsWalked(t *testing.T) {
 	}
 }
 
-// tarGzTree writes a .tar.gz holding dirs directory entries in front of
-// members regular members, each carrying the keyword.
-func tarGzTree(t *testing.T, dirs, members int) model.File {
+// stopArchive writes the archive the stop tests read: two folders, a PDF and five text files,
+// every name with a space, every file holding the keyword.
+func stopArchive(t *testing.T, format string) model.File {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "tree.tar.gz")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatalf("create tar.gz: %v", err)
+	body := strings.Repeat("a password inside ", 50)
+	members := []testkit.Member{{"d 1/", ""}, {"d 2/", ""}, {"a b.pdf", body}}
+	for i := range 5 {
+		members = append(members, testkit.Member{fmt.Sprintf("a b %d.txt", i), body})
 	}
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
-	for i := range dirs {
-		header := &tar.Header{Name: fmt.Sprintf("dir %d/", i), Mode: 0o700, Typeflag: tar.TypeDir}
-		if err := tw.WriteHeader(header); err != nil {
-			t.Fatalf("write directory header: %v", err)
-		}
-	}
-	body := []byte("a password inside")
-	for i := range members {
-		header := &tar.Header{Name: fmt.Sprintf("notes %d.txt", i), Mode: 0o600, Size: int64(len(body))}
-		if err := tw.WriteHeader(header); err != nil {
-			t.Fatalf("write member header: %v", err)
-		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatalf("write member: %v", err)
-		}
-	}
-	for _, closer := range []io.Closer{tw, gz, f} {
-		if err := closer.Close(); err != nil {
-			t.Fatalf("close tar.gz: %v", err)
-		}
-	}
-	return model.NewFile(path, "tree.tar.gz", -1, "")
+	name := "stop." + format
+	return model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), name), testkit.Archive(t, format, members...)), name, -1, "")
 }
 
-func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
-	const members = 20
-	archive := tarGzTree(t, 0, members)
+// cutOff keeps the first 60 % of archive's bytes: an honest damaged file.
+func cutOff(t *testing.T, archive model.File) model.File {
+	t.Helper()
+	data, err := os.ReadFile(archive.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), archive.Name), data[:len(data)*6/10])
+	return model.NewFile(path, archive.Name, -1, "")
+}
 
-	cfg := fusedWalkConfig()
-	// Each member costs ~1 KiB of tar stream: the 4 KiB limit stops the walk after a few.
-	cfg.General.MaxUnpackedSize = 4096
-	cfg.General.MaxFileSize = 1024
-
-	messages := runPipeline(t, cfg, []model.File{archive})
-
-	names := 0
-	var notes []string
-	for _, m := range messages {
-		src, ok := m.Source.(model.File)
-		if !ok {
-			continue
-		}
-		switch {
-		case m.Kind != model.Finding && src.Name == archive.Name:
-			notes = append(notes, m.Check+": "+m.Content)
-			if m.Subtype == model.NameChecks && m.Kind != model.Warning {
-				t.Errorf("a walk stopped at a limit gives a name-check warning, got kind %d", m.Kind)
+func TestNamesBeforeAStopAreChecked(t *testing.T) {
+	const (
+		count     = "warning IncompleteNameChecks: Member-name checks incomplete: more members than maxArchiveMemberCount (4); later names were not checked."
+		unpack    = "warning IncompleteNameChecks: Member-name checks incomplete: unpacked data larger than maxUnpackedSize (4 KiB); later names were not checked."
+		damaged   = "error IncompleteNameChecks: Member-name checks incomplete: the archive is damaged; later names were not checked."
+		corrupt   = "error FailedNameChecks: Member-name checks failed: the archive is corrupt or not a valid archive."
+		firstFour = "d 1/, d 2/, a b.pdf, a b 0.txt"
+	)
+	sevenZip := model.NewFile("../testdata/archives/ten_valid_files.7z", "ten.7z", -1, "")
+	tests := []struct {
+		name    string
+		archive model.File
+		general config.GeneralConfig
+		names   string // the members whose names were checked, in archive order
+		pdfs    string
+		note    string
+	}{
+		{"zip over the member count", stopArchive(t, "zip"), config.GeneralConfig{MaxArchiveMemberCount: 4}, firstFour, "a b.pdf", count},
+		{"tar over the member count", stopArchive(t, "tar"), config.GeneralConfig{MaxArchiveMemberCount: 4}, firstFour, "a b.pdf", count},
+		{"tar.gz over the member count", stopArchive(t, "tar.gz"), config.GeneralConfig{MaxArchiveMemberCount: 4}, firstFour, "a b.pdf", count},
+		{"7z over the member count", sevenZip, config.GeneralConfig{MaxArchiveMemberCount: 4}, "valid1, valid2, valid3, valid4", "", count},
+		{"tar.gz over the unpack limit", stopArchive(t, "tar.gz"), config.GeneralConfig{MaxUnpackedSize: 4096}, firstFour + ", a b 1.txt", "a b.pdf", unpack},
+		{"zip cut off", cutOff(t, stopArchive(t, "zip")), config.GeneralConfig{}, "", "", corrupt},
+		{"tar cut off", cutOff(t, stopArchive(t, "tar")), config.GeneralConfig{}, "d 1/, d 2/, a b.pdf, a b 0.txt, a b 1.txt, a b 2.txt", "a b.pdf", damaged},
+		{"tar.gz cut off", cutOff(t, stopArchive(t, "tar.gz")), config.GeneralConfig{}, "d 1/, d 2/, a b.pdf", "a b.pdf", damaged},
+		{"7z cut off", cutOff(t, sevenZip), config.GeneralConfig{}, "", "", corrupt},
+	}
+	keywords := config.RuleSpec{Name: "keywords", Check: "IsFreeOfKeywords", Enabled: true, Params: []map[string]interface{}{{"keywords": []string{"password"}, "info": "found"}}}
+	fileOnly := keywords
+	fileOnly.Scope = []string{"file"}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, rule := range []config.RuleSpec{keywords, fileOnly} {
+				cfg := withRequiredAnchors(config.Config{General: &tt.general, Rules: []config.RuleSpec{rule, {Name: "names", Check: "names", Enabled: true}}})
+				plan, err := Compile(&cfg, append(NewRegistry(), listNames))
+				if err != nil {
+					t.Fatal(err)
+				}
+				res := Run(t.Context(), &model.Logger{}, plan, []model.File{tt.archive}, nil, nil, nil)
+				var names, pdfs, notes []string
+				for _, m := range res.Messages {
+					switch {
+					case m.Check == "names":
+						names = append(names, m.Source.(model.File).Name)
+					case m.Subtype == model.NameChecks:
+						notes = append(notes, map[model.Kind]string{model.Warning: "warning ", model.Error: "error "}[m.Kind]+m.Type()+": "+m.Content)
+					}
+				}
+				for _, f := range res.PDFFiles {
+					pdfs = append(pdfs, f.Name)
+				}
+				if got := strings.Join(names, ", "); got != tt.names {
+					t.Errorf("keyword scope %v: names checked %q, want %q", rule.Scope, got, tt.names)
+				}
+				if got := strings.Join(pdfs, ", "); got != tt.pdfs {
+					t.Errorf("keyword scope %v: pdf_files %q, want %q", rule.Scope, got, tt.pdfs)
+				}
+				if !slices.Equal(notes, []string{tt.note}) {
+					t.Errorf("keyword scope %v: notes %q, want %q", rule.Scope, notes, tt.note)
+				}
 			}
-		case m.Check == "HasNoWhiteSpace":
-			names++
-		}
+		})
 	}
-	if names == 0 || names >= members {
-		t.Errorf("the names before the stop must be checked and none after it, got %d of %d", names, members)
-	}
-	want := []string{
-		"IsFreeOfKeywords: Content scan incomplete: unpacked data larger than maxUnpackedSize (4 KiB); the remaining members were not scanned.",
-		": Member-name checks incomplete: unpacking stopped before the end of the archive; later names were not checked.",
-	}
-	if !slices.Equal(notes, want) {
-		t.Errorf("notes\n %q\nwant %q", notes, want)
-	}
+}
 
-	// A transient problem in the walk makes the list note transient too: the server must not cache it.
+func TestTransientReadAfterSomeNamesIsNotCalledDamage(t *testing.T) {
+	// The walk's transient note stands for a read a retry may clear: the archive is not called damaged.
 	reg := NewRegistry()
 	keywords := registered(reg, "IsFreeOfKeywords")
 	run := keywords.RunFile
 	keywords.RunFile = func(ctx context.Context, f model.File, s Scope, b *Batch, r []*BoundRule) []model.Message {
-		return append(run(ctx, f, s, b, r), model.Message{Kind: model.Warning, Transient: true})
+		return append(run(ctx, f, s, b, r), model.Message{Kind: model.Error, Transient: true})
 	}
-	cfg = withRequiredAnchors(cfg)
+	cfg := withRequiredAnchors(fusedWalkConfig())
 	plan, err := Compile(&cfg, reg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages = Run(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil, nil, nil).Messages
-	stopped := slices.IndexFunc(messages, func(m model.Message) bool { return m.Content == want[1][2:] })
-	if stopped < 0 || !messages[stopped].Transient {
-		t.Errorf("want %q, Transient, after a transient walk; got %+v", want[1][2:], messages)
-	}
-}
-
-func TestFusedWalkStoppedByDamageChecksNamesSoFar(t *testing.T) {
-	const members = 20
-	archive := tarGzTree(t, 0, members)
-	info, err := os.Stat(archive.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Truncate(archive.Path, info.Size()/2); err != nil {
-		t.Fatal(err)
-	}
-
-	messages := runPipeline(t, fusedWalkConfig(), []model.File{archive})
-
-	names := 0
-	var notes []model.Message
-	for _, m := range messages {
-		switch {
-		case m.Check == "HasNoWhiteSpace":
-			names++
-		case m.Subtype == model.NameChecks:
-			notes = append(notes, m)
-		}
-	}
-	if names == 0 || names >= members {
-		t.Errorf("the names before the damage must be checked and none after it, got %d of %d", names, members)
-	}
+	messages := Run(context.Background(), &model.Logger{}, plan, []model.File{cutOff(t, stopArchive(t, "tar.gz"))}, nil, nil, nil).Messages
 	const want = "Member-name checks incomplete: unpacking stopped before the end of the archive; later names were not checked."
-	if len(notes) != 1 || notes[0].Kind != model.Error || notes[0].Content != want {
-		t.Errorf("want one name-check error %q, got %+v", want, notes)
-	}
-}
-
-func TestFusedWalkTruncatedMemberListChecksTheFirstNames(t *testing.T) {
-	const memberCap = 4
-	// Five headers over the cap, two unpack candidates under it.
-	archive := tarGzTree(t, 3, 2)
-
-	cfg := fusedWalkConfig()
-	cfg.General.MaxArchiveMemberCount = memberCap
-
-	messages := runPipeline(t, cfg, []model.File{archive})
-
-	content, names := 0, 0
-	var notes []model.Message
-	for _, m := range messages {
-		src, ok := m.Source.(model.File)
-		if !ok {
-			continue
-		}
-		switch {
-		case m.Kind != model.Finding && src.Name == archive.Name:
-			notes = append(notes, m)
-		case m.Check == "IsFreeOfKeywords" && src.ArchiveName != "":
-			content++
-		case m.Check == "HasNoWhiteSpace":
-			names++
-		}
-	}
-	if content != 2 {
-		t.Errorf("the content walk counts unpack candidates, so both members must still be scanned, got %d findings", content)
-	}
-	// The first four headers: three folders and one member, every name with a space in it.
-	if names != memberCap {
-		t.Errorf("the first %d names must be checked, got %d findings", memberCap, names)
-	}
-	if len(notes) != 1 {
-		t.Fatalf("a partial member list is noted exactly once, got %d: %v", len(notes), notes)
-	}
-	want := fmt.Sprintf("Member-name checks incomplete: more members than maxArchiveMemberCount (%d); later names were not checked.", memberCap)
-	if notes[0].Content != want {
-		t.Errorf("the note is\n %q\nwant %q", notes[0].Content, want)
+	if !slices.ContainsFunc(messages, func(m model.Message) bool { return m.Content == want && m.Kind == model.Error }) {
+		t.Errorf("want the error %q; got %+v", want, messages)
 	}
 }
 

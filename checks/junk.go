@@ -2,6 +2,7 @@ package checks
 
 import (
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/eawag-rdm/pc/model"
@@ -71,8 +72,10 @@ func (t *junkTest) member(folder string) bool {
 type junkRun struct {
 	test *junkTest
 
-	mu     sync.Mutex
-	listed map[string]struct{} // the paths of the archives listed in full
+	mu sync.Mutex
+	// listed holds, per archive path, what its name listing reported: nil for a list in full,
+	// else the junk folders of a list that stopped early.
+	listed map[string]map[string]bool
 }
 
 // listTest is the test a name listing asks; nil (drop nothing) for a nil run.
@@ -83,33 +86,51 @@ func (r *junkRun) listTest() func(folder string) bool {
 	return r.test.member
 }
 
-// listed records that archive's name listing completed under the test. The
-// file-list phase records before the content phase walks, the content phase
-// before the repository phase walks.
-func (r *junkRun) listedInFull(archive model.File) {
+// recordList records the name listing of archive: in full, or stopped early. After an early stop only
+// the junk folders among names (with "/" as separator) stay junk. The file-list phase records before
+// the content phase walks, the content phase before the repository phase walks.
+func (r *junkRun) recordList(archive model.File, names []model.File, complete bool) {
 	if r == nil {
 		return
+	}
+	var reported map[string]bool
+	if !complete {
+		for _, f := range names {
+			if folderName(f.Name) != f.Name && r.test.member(f.Name) {
+				if reported == nil {
+					reported = map[string]bool{}
+				}
+				reported[strings.ReplaceAll(f.Name, `\`, "/")] = true
+			}
+		}
+		if reported == nil {
+			return
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.listed == nil {
-		r.listed = make(map[string]struct{})
+		r.listed = make(map[string]map[string]bool)
 	}
-	r.listed[archive.Path] = struct{}{}
+	r.listed[archive.Path] = reported
 }
 
-// walkTest is the test a walk of archive asks: nil unless the archive was
-// listed in full, or the walk lists it (archive.MemberNames).
+// walkTest is the test a walk of archive asks: nil unless its names were listed, or the walk lists
+// them (archive.MemberNames); after a list that stopped early, true only for the junk folders it
+// reported.
 func (r *junkRun) walkTest(archive model.File) func(folder string) bool {
 	if r == nil {
 		return nil
 	}
 	if archive.MemberNames == nil {
 		r.mu.Lock()
-		_, done := r.listed[archive.Path]
+		reported, done := r.listed[archive.Path]
 		r.mu.Unlock()
-		if !done {
+		switch {
+		case !done:
 			return nil
+		case reported != nil:
+			return func(folder string) bool { return reported[strings.ReplaceAll(folder, `\`, "/")] }
 		}
 	}
 	return r.test.member

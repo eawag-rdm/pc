@@ -12,8 +12,9 @@ type junkFolders struct {
 	clean, last string
 
 	// listed holds the junk folders listed so far, with "/" for every
-	// separator.
-	listed map[string]struct{}
+	// separator; once listing has stopped, no other folder is junk.
+	listed  map[string]struct{}
+	stopped bool
 }
 
 // newJunkFolders returns the filter for junk, nil when junk is nil.
@@ -56,11 +57,15 @@ func (j *junkFolders) visit(name string) (drop bool, folder string) {
 		if !j.junk(f) {
 			continue
 		}
-		j.last = f
 		slashed := strings.ReplaceAll(f, `\`, "/")
 		if _, seen := j.listed[slashed]; seen {
+			j.last = f
 			return true, ""
 		}
+		if j.stopped {
+			continue
+		}
+		j.last = f
 		if j.listed == nil {
 			j.listed = make(map[string]struct{})
 		}
@@ -72,6 +77,16 @@ func (j *junkFolders) visit(name string) (drop bool, folder string) {
 	}
 	j.clean = dir
 	return false, ""
+}
+
+// stopListing ends the listing of junk folders when the name list is full: only the junk folders
+// already in the list stay junk. unlisted, the folder that no longer fit, is read like any other.
+func (j *junkFolders) stopListing(unlisted string) {
+	if j == nil {
+		return
+	}
+	delete(j.listed, strings.ReplaceAll(unlisted, `\`, "/"))
+	j.last, j.stopped = "", true
 }
 
 // folderEntry is the name a member is listed under.

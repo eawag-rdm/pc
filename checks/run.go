@@ -232,47 +232,52 @@ func archivePanicNotes(archiveFile model.File, entryLists ...[]PlanEntry) []mode
 }
 
 func archiveFileListChecks(ctx context.Context, sess *Session, lim config.Limits, entries []PlanEntry, archiveFile model.File) []model.Message {
-	var messages []model.Message
-
-	junk := junkOf(entries)
-	fileList, stop, err := parsers.ListArchive(ctx, archiveFile, lim, junk.listTest(), sess.pool)
+	fileList, stop, err := parsers.ListArchive(ctx, archiveFile, lim, junkOf(entries).listTest(), sess.pool)
 	if err != nil && ctx.Err() != nil {
 		return nil // cancelled while waiting for the pool
 	}
-	if err != nil {
-		c := model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive, Err: err}
+	var c model.Cause
+	switch {
+	case err == nil:
+		c = stopCause(sess, lim, stop)
+	case len(fileList) == 0:
+		c = model.Cause{Reason: model.ReasonCorrupt, Level: model.CauseArchive, Err: err}
 		if model.IsTransientRead(err) {
 			c.Reason, c.Transient = model.ReasonUnreadable, true
 		}
-		return append(messages, model.NewNote(archiveFile, model.NameChecks, c))
+	case model.IsTransientRead(err):
+		c = model.Cause{Reason: model.ReasonListFailed, Transient: true, Err: err}
+	default:
+		c = model.Cause{Reason: model.ReasonDamaged, Err: err}
 	}
-	if stop != 0 {
-		// The list is partial by construction: run no checks on it.
-		c := model.Cause{Reason: stop, Limit: int64(lim.MaxArchiveMemberCount), Unscanned: true}
-		switch stop {
-		case model.ReasonUnpackLimit:
-			c.Limit = lim.MaxUnpackedSize
-		case model.ReasonZipDirectory:
-			c.Limit = config.ZipDirectoryMax
-		case model.ReasonPool:
-			c.Limit = sess.pool.Capacity()
-		}
-		return append(messages, model.NewNote(archiveFile, model.NameChecks, c))
-	}
-	messages, checked := memberNameChecks(ctx, sess, entries, archiveFile, fileList)
-	if checked {
-		junk.listedInFull(archiveFile)
-	}
-	return messages
+	return nameListChecks(ctx, sess, entries, archiveFile, fileList, c)
 }
 
-// memberNameChecks runs the file-list scope over one archive's member list, whichever walk made it.
-func memberNameChecks(ctx context.Context, sess *Session, entries []PlanEntry, archiveFile model.File, fileList []model.File) (messages []model.Message, checked bool) {
-	// A check that panics on one member likely panics on all: one note per check on the archive,
-	// and its findings on the other members are dropped.
+// stopCause is why a name list stopped at a limit, with the limit its sentence names; the zero
+// Cause for no stop.
+func stopCause(sess *Session, lim config.Limits, stop model.Reason) model.Cause {
+	c := model.Cause{Reason: stop}
+	switch stop {
+	case model.ReasonMemberCountStop:
+		c.Limit = int64(lim.MaxArchiveMemberCount)
+	case model.ReasonUnpackLimit:
+		c.Limit = lim.MaxUnpackedSize
+	case model.ReasonZipDirectory:
+		c.Limit = config.ZipDirectoryMax
+	case model.ReasonPool:
+		c.Limit = sess.pool.Capacity()
+	}
+	return c
+}
+
+// nameListChecks runs the name checks on the names an archive walk read, whichever walk it was. A
+// walk that stopped early (stop.Reason set) read only the names before that point: those are checked
+// and one note says why the rest were not. A check that panics gets one note on the archive instead.
+func nameListChecks(ctx context.Context, sess *Session, entries []PlanEntry, archiveFile model.File, names []model.File, stop model.Cause) []model.Message {
+	var messages []model.Message
 	var panicked []PlanEntry
 	scratch := newMatchScratch(entries)
-	for _, archivedFile := range fileList {
+	for _, archivedFile := range names {
 		if ctx.Err() != nil {
 			break
 		}
@@ -295,7 +300,13 @@ func memberNameChecks(ctx context.Context, sess *Session, entries []PlanEntry, a
 		})
 		messages = append(messages, archivePanicNotes(archiveFile, panicked)...)
 	}
-	return messages, panicked == nil && ctx.Err() == nil
+	if panicked == nil && ctx.Err() == nil {
+		junkOf(entries).recordList(archiveFile, names, stop.Reason == 0)
+	}
+	if stop.Reason == 0 {
+		return messages
+	}
+	return append(messages, model.NewNote(archiveFile, model.NameChecks, stop))
 }
 
 // runMemberChecks is the archive-member phase.
@@ -338,8 +349,8 @@ func streamListRun(sess *Session, lim config.Limits, listEntries, memberEntries 
 	}
 }
 
-// streamListChecks runs both archive scopes over one stream-list
-// archive, off a single decompression where one member-scope entry admits it.
+// streamListChecks runs both archive scopes over one stream-list archive, off a single decompression
+// where one member-scope entry admits it; the names it collects get the archive's display name.
 func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, listEntries, memberEntries []PlanEntry, archiveFile model.File) []model.Message {
 	scratch := newMatchScratch(memberEntries)
 	matched := scratch.match(memberEntries, archiveFile)
@@ -350,8 +361,7 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 		return archiveFileListChecks(ctx, sess, lim, listEntries, archiveFile)
 	}
 
-	maxMembers := lim.MaxArchiveMemberCount
-	handed, collector := withCollector(archiveFile, listEntries, maxMembers)
+	handed, collector := withCollector(archiveFile, listEntries, lim.MaxArchiveMemberCount)
 	var messages []model.Message
 	for _, entry := range matched {
 		ret, _ := safeRunCheck(ctx, entry, handed, ScopeArchiveMember)
@@ -361,16 +371,12 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 		stripCollector(messages)
 		members, complete := collector.Result()
 		if complete || (members != nil && ctx.Err() == nil) {
-			transient := model.AnyTransient(messages)
-			listed, checked := collectedNameChecks(ctx, sess, listEntries, archiveFile, members)
-			messages = append(messages, listed...)
-			if complete && checked {
-				junkOf(listEntries).listedInFull(archiveFile)
+			display := archiveFile.Label()
+			for i := range members {
+				members[i].ArchiveName = display
 			}
-			if note, ok := memberListNote(archiveFile, collector, complete, transient, maxMembers); ok {
-				messages = append(messages, note)
-			}
-			return messages
+			stop := collectedStop(sess, lim, collector, complete, model.AnyTransient(messages))
+			return append(messages, nameListChecks(ctx, sess, listEntries, archiveFile, members, stop)...)
 		}
 	}
 	// No member list came out of the content walk: it never opened the archive or stopped before its first member.
@@ -380,8 +386,8 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 	return append(messages, archiveFileListChecks(ctx, sess, lim, listEntries, archiveFile)...)
 }
 
-// withCollector adds a member-name collector when a file-list check reads the names, else nil. It
-// rides the one walk because exactly one check serves the archive-member scope.
+// withCollector adds a member-name collector when a file-list check reads the names, else nil. Every
+// matched member check gets it; today only the keyword check has the archive-member scope.
 func withCollector(archiveFile model.File, listEntries []PlanEntry, maxMembers int) (model.File, *model.MemberList) {
 	if len(listEntries) == 0 {
 		return archiveFile, nil
@@ -401,29 +407,21 @@ func stripCollector(messages []model.Message) {
 	}
 }
 
-// collectedNameChecks runs the file-list checks on the names the content walk collected. The
-// walk labels its members with the archive's Name, the file-list reader with its display name.
-func collectedNameChecks(ctx context.Context, sess *Session, listEntries []PlanEntry, archiveFile model.File, members []model.File) ([]model.Message, bool) {
-	display := archiveFile.Label()
-	for i := range members {
-		members[i].ArchiveName = display
-	}
-	return memberNameChecks(ctx, sess, listEntries, archiveFile, members)
-}
-
-// memberListNote says why the collected member list is not complete, if it is not. A walk
-// that stopped early still saw the names before that point: those are checked, and this one
-// note says the rest were not.
-func memberListNote(archiveFile model.File, collector *model.MemberList, complete, transient bool, maxMembers int) (model.Message, bool) {
+// collectedStop is why the collected member list ended early, as archiveFileListChecks words it;
+// the zero Cause for a complete list. A walk that failed on a read a retry may clear left a
+// transient note, with the error, among the content scan's.
+func collectedStop(sess *Session, lim config.Limits, collector *model.MemberList, complete, transient bool) model.Cause {
 	switch {
 	case collector.Truncated():
-		return model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonMemberCountStop, Limit: int64(maxMembers)}), true
+		return stopCause(sess, lim, model.ReasonMemberCountStop)
+	case collector.Failed() && transient:
+		return model.Cause{Reason: model.ReasonListFailed, Transient: true}
 	case collector.Failed():
-		return model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListFailed, Transient: transient}), true
+		return model.Cause{Reason: model.ReasonDamaged}
 	case !complete:
-		return model.NewNote(archiveFile, model.NameChecks, model.Cause{Reason: model.ReasonListStopped, Transient: transient}), true
+		return stopCause(sess, lim, model.ReasonUnpackLimit)
 	}
-	return model.Message{}, false
+	return model.Cause{}
 }
 
 // archiveWorkers sizes the archive-member pass: the CPU budget / ArchiveWorkerDivisor

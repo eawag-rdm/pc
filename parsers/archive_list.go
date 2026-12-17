@@ -33,9 +33,6 @@ func listZip(ctx context.Context, filePath string, archiveDisplayName string, ma
 		if dirBytes > config.ZipDirectoryMax {
 			return nil, model.ReasonZipDirectory, nil
 		}
-		if junk == nil && n > uint64(maxMembers) {
-			return nil, model.ReasonMemberCount, nil
-		}
 		if n > uint64(pool.Capacity()/config.ZipIndexEntry) {
 			return nil, model.ReasonPool, nil
 		}
@@ -50,21 +47,15 @@ func listZip(ctx context.Context, filePath string, archiveDisplayName string, ma
 		return nil, 0, err
 	}
 
-	// The end record's count is a lower bound: it may hold only the low 16 bits.
-	if junk == nil && len(reader.File) > maxMembers {
-		return nil, model.ReasonMemberCount, nil
-	}
-
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	fileList := make([]model.File, 0, listCap(len(reader.File), maxMembers))
 	for _, file := range reader.File {
 		info := file.FileInfo()
 		if fileList = listMember(fileList, junk, container, file.Name, info.Size(), info.IsDir()); len(fileList) > maxMembers {
-			return nil, model.ReasonMemberCount, nil
+			return fileList[:maxMembers], model.ReasonMemberCountStop, nil
 		}
 	}
 	return fileList, 0, nil
-
 }
 
 // zipDeclaredEntries reads a zip's total entry count from its end of central
@@ -148,16 +139,17 @@ func listTar(filePath string, archiveDisplayName string, maxMembers int, junk *j
 			break
 		}
 		if err != nil {
-			return nil, 0, err
+			return fileList, 0, err
 		}
 		if fileList = listMember(fileList, junk, container, header.Name, header.Size, header.Typeflag == tar.TypeDir); len(fileList) > maxMembers {
-			return nil, model.ReasonMemberCount, nil
+			return fileList[:maxMembers], model.ReasonMemberCountStop, nil
 		}
 	}
 	return fileList, 0, nil
 }
 
-// listTarGz reads the file list, bounded by maxMembers and, like the content walk, by maxUnpacked.
+// listTarGz reads the file list, bounded by maxMembers and, like the content walk, by maxUnpacked:
+// a member whose header is read is listed, also when its body would pass maxUnpacked.
 func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUnpacked int64, junk *junkFolders) ([]model.File, model.Reason, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -181,17 +173,17 @@ func listTarGz(filePath string, archiveDisplayName string, maxMembers int, maxUn
 			break
 		}
 		if errors.Is(err, errUnpackLimit) {
-			return nil, model.ReasonUnpackLimit, nil
+			return fileList, model.ReasonUnpackLimit, nil
 		}
 		if err != nil {
-			return nil, 0, err
+			return fileList, 0, err
+		}
+		if fileList = listMember(fileList, junk, container, header.Name, header.Size, header.Typeflag == tar.TypeDir); len(fileList) > maxMembers {
+			return fileList[:maxMembers], model.ReasonMemberCountStop, nil
 		}
 		// Stop before a member body would pass the limit; headers count only past HeaderSlack.
 		if !unpacked.fits(uint64(max(header.Size, 0))) {
-			return nil, model.ReasonUnpackLimit, nil
-		}
-		if fileList = listMember(fileList, junk, container, header.Name, header.Size, header.Typeflag == tar.TypeDir); len(fileList) > maxMembers {
-			return nil, model.ReasonMemberCount, nil
+			return fileList, model.ReasonUnpackLimit, nil
 		}
 	}
 	return fileList, 0, nil
@@ -204,18 +196,12 @@ func list7Zip(filePath string, archiveDisplayName string, maxMembers int, junk *
 	}
 	defer r.Close()
 
-	// Header is already parsed: the count is one field read. Known only now, the
-	// count reserves nothing in the pool.
-	if junk == nil && len(r.File) > maxMembers {
-		return nil, model.ReasonMemberCount, nil
-	}
-
 	container := model.File{Path: filePath, DisplayName: archiveDisplayName}
 	fileList := make([]model.File, 0, listCap(len(r.File), maxMembers))
 	for _, f := range r.File {
 		info := f.FileInfo()
 		if fileList = listMember(fileList, junk, container, f.Name, info.Size(), info.IsDir()); len(fileList) > maxMembers {
-			return nil, model.ReasonMemberCount, nil
+			return fileList[:maxMembers], model.ReasonMemberCountStop, nil
 		}
 	}
 
@@ -223,8 +209,7 @@ func list7Zip(filePath string, archiveDisplayName string, maxMembers int, junk *
 }
 
 // listCap is the capacity of a list of entries members that stops past
-// maxMembers: with a junk test the entries are counted only as they are
-// listed.
+// maxMembers: the entries are counted as they are listed.
 func listCap(entries, maxMembers int) int {
 	if maxMembers < entries {
 		return maxMembers + 1
@@ -256,8 +241,9 @@ func HasSuffixFold(s, suffix string) bool {
 	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
-// ListArchive lists an archive's members for the name checks, under lim. A zip's
-// file list is held in pool while it is read; err is ctx.Err() when ctx ends first.
+// ListArchive lists an archive's members for the name checks, under lim. A zip's file list is held
+// in pool while it is read; err is ctx.Err() when ctx ends first. A list that stops early (stop or
+// err) holds the names read before that point: none after ReasonZipDirectory or ReasonPool.
 func ListArchive(ctx context.Context, file model.File, lim config.Limits, junk func(folder string) bool, pool *MemoryPool) ([]model.File, model.Reason, error) {
 	maxMembers := lim.MaxArchiveMemberCount
 	archiveDisplayName := file.Label()
