@@ -16,7 +16,6 @@ func FromCKAN(p *sources.Package) *Package {
 	pkg.Field("reviewed_by", one(p.ReviewedBy.Text()), Required())
 	pkg.Field("usage_contact", one(p.UsageContact.Text()), Required())
 
-	// embargo: when set the date must have passed; the key "embargo" is assumed, unconfirmed against a real package.
 	pkg.Field("embargo", one(p.Embargo.Text()), dateExpired())
 
 	for _, r := range p.Resources {
