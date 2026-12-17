@@ -114,4 +114,13 @@ every release and image; see [Licences](docs/content/docs/deployment.md#licences
 
 ```bash
 go test ./...
+scripts/gate/fast.sh    # formatting, code rules, static checks, short tests (under half a minute)
+scripts/gate/full.sh    # the fast gate, then all tests, the race detector and the Windows build
+scripts/gate/full.sh --without-fast    # the same without the fast gate, right after it passed
+git config core.hooksPath scripts/hooks    # once per clone: fast gate at a commit, full gate at a merge
 ```
+
+A fast-forward merge runs neither hook: run `scripts/gate/full.sh` by hand before it.
+
+The gates need `staticcheck` and `deadcode` (`go install honnef.co/go/tools/cmd/staticcheck@latest`,
+`go install golang.org/x/tools/cmd/deadcode@latest`).

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Merge hook: git calls it for a merge that makes a merge commit. The commit hook decides the rest.
+
+exec "$(dirname "$0")/pre-commit" merge

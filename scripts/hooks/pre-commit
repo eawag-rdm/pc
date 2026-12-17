@@ -1,0 +1,15 @@
+#!/bin/bash
+# Commit hook: the fast gate; the full gate when the commit is a merge or a squash merge.
+# Switch the hooks on once per clone: git config core.hooksPath scripts/hooks
+
+if ! git diff --cached --name-only | grep -qE '\.go$|^go\.(mod|sum)$|(^|/)testdata/'; then
+    echo "hook: no Go file, go.mod or test data staged; gate skipped."
+    exit 0
+fi
+
+top=$(git rev-parse --show-toplevel)
+state=$(git rev-parse --git-dir)
+if [ "${1:-}" = merge ] || [ -e "$state/MERGE_HEAD" ] || [ -e "$state/SQUASH_MSG" ]; then
+    exec "$top/scripts/gate/full.sh"
+fi
+exec "$top/scripts/gate/fast.sh"
