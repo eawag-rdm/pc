@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime/pprof"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -243,6 +244,7 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 		app.Stop()
 	}()
 
+	var res checks.Result
 	scanComplete := make(chan *report.Report)
 	scanErrors := make(chan error)
 	outcome := make(chan error, 1)
@@ -255,7 +257,7 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 				}
 			}()
 
-			res := checks.Run(ctx, scanLog, plan, files, notes, md, app.UpdateScanProgress)
+			res = checks.Run(ctx, scanLog, plan, files, notes, md, app.UpdateScanProgress)
 			if ctx.Err() != nil {
 				// Partial: never shown or written as a result.
 				scanErrors <- errScanInterrupted
@@ -299,6 +301,7 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 		abandonScan(stop)
 		fatal("scan_error", err.Error())
 	}
+	writeOperatorLines(os.Stderr, res.Diagnostics, res.Messages, files)
 	for _, o := range outputs {
 		fmt.Fprintf(os.Stderr, "%s report generated: %s\n", o.name, o.path)
 	}
@@ -344,7 +347,11 @@ func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *
 func writeOperatorLines(w io.Writer, diags []string, msgs []model.Message, files []model.File) {
 	archives := report.ArchivePaths(files)
 	for _, d := range diags {
-		fmt.Fprintf(w, "Warning: %s\n", report.TermSafe(d))
+		prefix := "Warning: "
+		for line := range strings.Lines(d) {
+			fmt.Fprintf(w, "%s%s\n", prefix, report.TermSafe(strings.ReplaceAll(strings.TrimSuffix(line, "\n"), "\t", "    ")))
+			prefix = ""
+		}
 	}
 	for _, m := range msgs {
 		if m.Detail == "" {

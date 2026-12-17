@@ -23,7 +23,7 @@ The examples on this page are the real output for the [demo package](../getting-
 
 A **warning** says that pc left something unchecked, or checked it only in part: a limit was reached, or pc cannot read this kind of content, for example a binary file. The sentence names the limit, for example `maxFileSize`, or the content.
 
-An **error** says that something failed while pc read or checked the data. The sentence says what failed. The system's error text behind it is not in the result: pc writes it to stderr when the terminal view is not used, and the server writes it to its log. A run with the terminal view writes it nowhere.
+An **error** says that something failed while pc read or checked the data. The sentence says what failed. The system's error text behind it is not in the result: pc writes it to stderr, and the server writes it to its log. A run with the terminal view writes it after you close the view.
 
 A warning or an error is about a file, an archive member, a folder or the package. Each has a type, the check it belongs to (if any) and one sentence:
 
@@ -301,7 +301,7 @@ The view fits itself to the terminal:
 
 The summary that `X` opens is a text for the depositor. It has one section per priority, most urgent first, and in each the findings by check. Then `## Warnings (N)` and `## Errors (N)` list each warning and error with its file, its check and its sentence. The last line counts the findings and the files with warnings and with errors. Three keys in `[general]` shape it: `summaryIntroText`, `summaryMaxIssuesBeforeTruncation` and `summaryMinGroupSizeForTruncation`. The last two shorten the lists of findings, warnings and errors alike. See [Configuration](../configuration/#general).
 
-A run with the terminal view writes the system error texts nowhere: not in the view and not on stderr (see [What goes to stderr](../cli/#what-goes-to-stderr)).
+The system error texts are not in the view: pc writes them to stderr after you close it (see [What goes to stderr](../cli/#what-goes-to-stderr)).
 
 If you quit before the scan has finished, pc exits with status 1.
 

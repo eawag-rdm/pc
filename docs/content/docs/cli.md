@@ -74,11 +74,11 @@ Rules for combining them:
 stdout holds only the result. When pc stops with status 1, stdout holds instead a JSON object that names the error (see [exit codes](#exit-codes)). Lines for the person who runs pc go to stderr:
 
 - For each file output, one line such as `HTML report generated: report.html`.
-- When the terminal view did not run: the lines about the run as a whole, each starting with `Warning: `, and one line for each warning or error that has a system error text behind it. That line names the file as the result does, then the sentence, then the system's error text in brackets: `<file>: <sentence> (<system error>)`. A warning or error on the package is named `Repository`. These system error texts are in no output, only here.
+- After the scan: the lines about the run as a whole, each starting with `Warning: `. When a check crashed, its line is followed by the lines of the Go stack. Then one line for each warning or error that has a system error text behind it. That line names the file as the result does, then the sentence, then the system's error text in brackets: `<file>: <sentence> (<system error>)`. A warning or error on the package is named `Repository`. These system error texts are in no output, only here.
 - Wrong usage (status 2): the error and the list of flags. `-help` prints the list of flags too.
 - `-json` together with `-plain`: one error line, status 1, no JSON object.
 
-A run with the terminal view writes none of the lines of the second point, also not to stderr: the system error texts are then nowhere.
+A run with the terminal view writes the lines of the second point after you close the view, never while it is on screen. It writes none of them if you quit before the scan has finished, or if a file output could not be written.
 
 ## Exit codes
 

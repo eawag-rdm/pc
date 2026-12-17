@@ -340,6 +340,16 @@ func TestOperatorLinesOnStderr(t *testing.T) {
 	}
 }
 
+func TestCrashLineKeepsItsLines(t *testing.T) {
+	crash := "Check names on file 'a\x1b.txt' panicked: boom\ngoroutine 7 [running]:\nruntime/debug.Stack()\n\t/usr/lib/go/src/runtime/debug/stack.go:26 +0x5e\n"
+	var stderr bytes.Buffer
+	writeOperatorLines(&stderr, []string{"one line", crash}, nil, nil)
+	want := "Warning: one line\nWarning: Check names on file 'a\\x1b.txt' panicked: boom\ngoroutine 7 [running]:\nruntime/debug.Stack()\n    /usr/lib/go/src/runtime/debug/stack.go:26 +0x5e\n"
+	if stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
 func TestDepthFlag(t *testing.T) {
 	tempDir := t.TempDir()
 	tree := filepath.Join(tempDir, "tree")
