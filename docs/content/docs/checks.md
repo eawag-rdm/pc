@@ -157,7 +157,7 @@ A keyword matches anywhere in the text, also inside a longer word: `root` is fou
 
 | File | How |
 |---|---|
-| Text files | Read as they are. Text saved as UTF-16 with a byte order mark, for example Excel's "Unicode Text", is read like other text, also when the file name has no text ending. UTF-16 without a byte order mark and UTF-32 are not recognised: with a text ending such a file is scanned and nothing in it matches, without one it counts as a binary file. |
+| Text files | Read as they are. Text saved as UTF-16 with a byte order mark, for example Excel's "Unicode Text", is read like other text, also when the file name has no text ending. So a file that starts with the bytes FF FE or FE FF is always read as UTF-16 text, also a binary file that happens to start so. UTF-16 without a byte order mark and UTF-32 are not recognised: with a text ending such a file is scanned and nothing in it matches, without one it counts as a binary file. |
 | `.xlsx` | The text of the cells. |
 | `.docx` | Body text, tables, headers, footers, footnotes, endnotes, comments, text boxes, tracked deletions, field instructions and the targets of external links. A finding can therefore point at text that Word does not show. |
 | PDF files | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). A PDF is also found by its content when its name does not end in `.pdf`. |
@@ -415,6 +415,7 @@ Publisher check incomplete: the file could not be read; only its name was checke
 Table-of-contents check failed: the ReadMe could not be read.
 Member-name checks failed: the archive is corrupt or not a valid archive.
 Member-name checks incomplete: the archive is damaged; later names were not checked.
+Member-name checks incomplete: unpacking stopped before the end of the archive; later names were not checked.
 HasOnlyASCII failed: internal error in the check.
 Folder contents failed: the folder could not be read.
 All checks failed: the file could not be read.

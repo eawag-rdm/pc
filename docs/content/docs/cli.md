@@ -104,7 +104,7 @@ On an error with status 1, pc prints a JSON object to stdout that names the caus
 
 | `type` | Cause |
 |---|---|
-| `config_error` | The configuration file cannot be read, or a rule is faulty. |
+| `config_error` | The configuration file cannot be read, a setting is wrong (for example `ckanRequestTimeoutSeconds` of 0 or less), or a rule is faulty. |
 | `collector_error` | No or an unknown collector, a location that cannot be read, a CKAN error, or `-depth` for a CKAN package. |
 | `scan_error` | The scan failed or was interrupted. With the terminal view also: you closed the view before the scan had finished, or a file output could not be written (message `HTML generation error: …`, `JSON generation error: …` or `plain text generation error: …`). |
 | `html_error` | The HTML report could not be written, in a run without the terminal view. |

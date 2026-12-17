@@ -105,7 +105,7 @@ curl http://127.0.0.1:8080/ready
 What else the compose file sets, and why:
 
 - **`restart: unless-stopped`** and a **health check** on `/health`. `/health` does not depend on CKAN, so the container is not restarted when CKAN is down for a moment.
-- **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members and of extracted text to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues, and the result has an error that says for how many files the secrets scan failed: `Secrets scan failed for 3 files: a temporary copy could not be written (retry later).`
+- **`tmpfs` for `/tmp`, 2 GB.** The secrets scan writes copies of archive members, of extracted text and of text saved as UTF-16 (as UTF-8) to `/tmp`. On a tmpfs these copies stay in memory and never reach the disk. If the tmpfs is full, the analysis continues, and the result has an error that says for how many files the secrets scan failed: `Secrets scan failed for 3 files: a temporary copy could not be written (retry later).`
 - **Logging** with the `json-file` driver, 10 MB per file, 5 files.
 - **The network `proxy-network`.** Its name `your_proxy_network` is a placeholder. Put in the name of an existing Docker network, or remove the block.
 
@@ -182,7 +182,7 @@ docker run --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 ..
 | `analysis_cached` | The response came from the result cache. Fields: `request_id`, `package_id`, `duration_ms`. |
 | `analysis_cancelled` | The analysis stopped before it ended: the caller went away, the server is stopping, or the time limit of the analysis passed. Level `WARN`. Fields: `request_id`, `package_id`, `duration_ms`, `cause`. |
 | `response_body_failed` | The result could not be turned into the response; the caller gets `500 internal_error`. Level `ERROR`. Fields: `request_id`, `package_id`, `error`. |
-| `scan_diagnostic` | A line for the operator from one analysis, at level `WARN`. Always with `request_id` and `package_id`. A line about the run as a whole has `message`. A line about one warning or error of the result has `type`, `check`, `message` (the sentence of the result) and `detail` (the system's error text); for a file also `subject` (its name), `path` and, for an archive member, `archive` (the path of the archive). Only warnings and errors with a system error text get a line. |
+| `scan_diagnostic` | A line for the operator from one analysis, at level `WARN`. Always with `request_id` and `package_id`. A line about the run as a whole has `message`; when a check crashed, `message` says where, for example `Check HasOnlyASCII on file 'data.csv' panicked: …`, followed by the Go stack trace. A line about one warning or error of the result has `type`, `check`, `message` (the sentence of the result) and `detail` (the system's error text); for a file also `subject` (its name), `path` and, for an archive member, `archive` (the path of the archive). Only warnings and errors with a system error text get a line. |
 
 ### Records about CKAN and the cache
 

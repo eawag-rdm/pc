@@ -58,8 +58,9 @@ services:
       #    container user's ownership.
       - pc-cache:/var/lib/pc
 
-    # RAM-backed /tmp: the IsFreeOfSecrets check writes archive members and the
-    # extracted text of top-level pdf/xlsx/docx files here before scanning, so
+    # RAM-backed /tmp: the IsFreeOfSecrets check writes archive members, the
+    # extracted text of top-level pdf/xlsx/docx files and UTF-8 copies of
+    # top-level UTF-16 text files here before scanning, so
     # plaintext copies never touch disk. The scan keeps at most a quarter of
     # [general] maxMemory of copies there at once (scanned batches are deleted).
     tmpfs:

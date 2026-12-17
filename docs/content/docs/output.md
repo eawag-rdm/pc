@@ -194,7 +194,7 @@ The priority does not change the order of any list.
 
 ### pdf_files
 
-One entry per PDF file in the package, with `name`, `path` and, for a PDF inside an archive, `archive`.
+One entry per PDF file in the package, with `name`, `path` and, for a PDF inside an archive, `archive`. When pc stopped reading the names of an archive early, the list has only the PDFs before the stop.
 
 ### Order
 
