@@ -26,7 +26,7 @@ import (
 // Member is one scannable archive member as WalkArchive hands it over.
 type Member struct {
 	Name    string
-	Content []byte // the member's own bytes, or the text pc extracted from it
+	Content []byte // the member's own bytes (UTF-16 decoded to UTF-8), or the text pc extracted from it
 	// Extracted reports whether Content is text pc extracted from an OOXML or
 	// PDF member - a PDF found by its content included - rather than the
 	// member's own bytes.
@@ -359,9 +359,12 @@ func (w *walker) memberReader(r io.Reader) *countingReader {
 	return &w.member
 }
 
-// emit hands a member's content to yield. The caller has counted extracted text
-// toward MaxUnpackedSize before its notes: a stop there leaves no note on unscanned text.
+// emit hands a member's content to yield, its own bytes as UTF-8 (UTF8Text). The caller has counted
+// extracted text toward MaxUnpackedSize before its notes: a stop there leaves no note on unscanned text.
 func (w *walker) emit(name string, content []byte, extracted bool) {
+	if !extracted {
+		content = UTF8Text(content)
+	}
 	switch {
 	case w.stop:
 	case len(w.queue) > 0 && !w.settling:
@@ -1001,7 +1004,7 @@ func (w *walker) sniffThenRead(rc io.Reader, name string, declared int64) (isTex
 	if err := w.room(declared - int64(n)); err != nil {
 		return true, nil, false, err
 	}
-	// Held whole: the bytes plus the consumer's lowercase copy, up to 3x.
+	// Held whole: the bytes plus the consumer's lowercase copy, up to 3x (TextMemberFactor).
 	if !w.hold(name, declared, config.TextMemberFactor*declared) {
 		return true, nil, false, errNotHeld
 	}

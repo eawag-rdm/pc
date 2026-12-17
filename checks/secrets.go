@@ -295,7 +295,8 @@ func lostNotes(in *scanInput) []model.Message {
 	return nil
 }
 
-// stageFile hands in.files[i] to the scanner: pdf/xlsx/docx as extracted text, any other regular file as it is.
+// stageFile hands in.files[i] to the scanner: pdf/xlsx/docx as extracted text, UTF-16 text decoded,
+// any other regular file as it is.
 func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) []model.Message {
 	f := in.files[i]
 	fi, err := os.Stat(f.Path)
@@ -322,13 +323,40 @@ func stageFile(ctx context.Context, in *scanInput, i int, limits config.Limits) 
 	}
 	defer held.Release()
 	if !ok {
-		if err := in.addFile(i); err != nil {
+		utf16, err := in.addFile(i)
+		if err != nil {
 			return unreadableForSecrets(f, err)
 		}
+		if !utf16 {
+			return nil
+		}
+		return stageUTF16(ctx, in, i)
+	}
+	return stageCopy(ctx, in, i, text, causes, true)
+}
+
+// stageUTF16 hands the scanner the UTF-8 decoding of the UTF-16 text file in.files[i], as a copy.
+func stageUTF16(ctx context.Context, in *scanInput, i int) []model.Message {
+	f := in.files[i]
+	if in.run.spool.failed() {
+		in.markLost(i)
 		return nil
 	}
+	text, held, causes, err := parsers.ReadText(ctx, in.run.sess.pool, f.Path)
+	defer held.Release()
+	switch {
+	case err != nil:
+		return unreadableForSecrets(f, err)
+	case text == nil:
+		return model.CauseNotes(model.SecretsScan, f, causes)
+	}
+	return stageCopy(ctx, in, i, [][]byte{text}, nil, false)
+}
+
+// stageCopy hands the scanner text read from in.files[i], with what reading it missed, as a copy.
+func stageCopy(ctx context.Context, in *scanInput, i int, text [][]byte, causes []model.Cause, extracted bool) []model.Message {
 	rec := stagedFile{wants: in.rs.own}
-	in.run.writeText(ctx, &rec, f, text, causes)
+	in.run.writeText(ctx, &rec, in.files[i], text, causes, extracted)
 	msgs, _ := in.addStaged(i, &rec) // its copy is new: never in the input yet
 	return msgs
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/eawag-rdm/pc/parsers"
 )
 
-// streamChunks hands each chunk of a file too large to hold, with its lowercase copy, to scan.
+// streamChunks hands each chunk of a file too large to hold, as UTF-8, with its lowercase copy, to scan.
 func streamChunks(ctx context.Context, filePath string, size int64, scan func(chunk, lowered []byte)) error {
 	f, err := os.Open(filePath)
 	if err != nil {
@@ -32,11 +32,24 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 	combined := make([]byte, 0, config.StreamChunk+len(overlapBuf))
 	lowerScratch := make([]byte, 0, config.StreamChunk+len(overlapBuf))
 
-	for {
+	var utf16Decoded io.Reader
+	for first := true; ; first = false {
 		if ctx.Err() != nil {
 			return nil // partial scan: the messages collected so far stand
 		}
-		n, err := file.Read(buffer)
+		var n int
+		if utf16Decoded == nil {
+			n, err = file.Read(buffer)
+		} else if n, err = io.ReadFull(utf16Decoded, buffer); err == io.ErrUnexpectedEOF {
+			err = io.EOF
+		}
+		if first && parsers.StartsUTF16(buffer[:n]) {
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			utf16Decoded = parsers.UTF16Decoder(io.LimitReader(f, size))
+			continue
+		}
 		if n == 0 {
 			if err != nil && err != io.EOF {
 				return err
@@ -411,11 +424,12 @@ func textKeywords(ctx context.Context, file model.File, size int64, batch *Batch
 	if size > config.StreamChunk {
 		return append(messages, streamKeywords(ctx, file, size, batch, rules)...)
 	}
+	// Not parsers.ReadText: it would reserve again what TextFileReserve already holds.
 	content, err := os.ReadFile(file.Path)
 	if err != nil {
 		return append(messages, fileReadNote(file, err)...)
 	}
-	body := [][]byte{content}
+	body := [][]byte{parsers.UTF8Text(content)}
 	lowered := lowerAll(body)
 	var src model.Source // the file boxed once, shared by every finding
 	return scanUnits(ctx, messages, file, batch, rules, body, lowered, &src)

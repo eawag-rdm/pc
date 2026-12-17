@@ -9,6 +9,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"maps"
@@ -21,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/stretchr/testify/assert"
@@ -85,6 +87,15 @@ func Archive(t testing.TB, format string, members ...Member) []byte {
 	}
 	t.Fatalf("testkit: no archive format %q", format)
 	return nil
+}
+
+// UTF16 is s as UTF-16 in the given byte order, byte order mark first.
+func UTF16(order binary.AppendByteOrder, s string) []byte {
+	var out []byte
+	for _, unit := range utf16.Encode([]rune("\uFEFF" + s)) {
+		out = order.AppendUint16(out, unit)
+	}
+	return out
 }
 
 func writeTar(t testing.TB, out io.Writer, members []Member) {

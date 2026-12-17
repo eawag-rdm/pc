@@ -138,23 +138,18 @@ func readMeContainsTOC(ctx context.Context, repository model.Repository, names [
 		return nil
 	}
 
-	var size int64
 	if info, err := os.Stat(readmeFile.Path); err == nil {
 		if maxFileSize := batch.limits.MaxFileSize; info.Size() > maxFileSize {
 			return []model.Message{model.NewNote(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeSize, Limit: maxFileSize})}
 		}
-		size = info.Size()
 	}
-	held, causes, ok := parsers.ReserveFile(ctx, batch.pool, size)
-	if !ok {
-		return model.CauseNotes(model.TOCCheck, readmeFile, causes)
-	}
+	content, held, causes, err := parsers.ReadText(ctx, batch.pool, readmeFile.Path)
 	defer held.Release()
-
-	content, err := os.ReadFile(readmeFile.Path)
-
 	if err != nil {
 		return []model.Message{model.NewNote(readmeFile, model.TOCCheck, model.Cause{Reason: model.ReasonReadmeUnreadable, Transient: model.IsTransientRead(err), Err: err})}
+	}
+	if content == nil {
+		return model.CauseNotes(model.TOCCheck, readmeFile, causes)
 	}
 
 	missing_files := []string{}

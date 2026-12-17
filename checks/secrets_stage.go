@@ -66,7 +66,7 @@ type stagedItem struct {
 	path    string // what the scanner reads
 	file    int32  // the file's position in the scanner input's files; 0 in the stage
 	member  string // the member path; "" for the file itself
-	size    int64  // the member's declared size
+	size    int64  // the bytes of the member the scanner reads
 	inPlace bool   // the file itself, scanned where it is: no copy in the spool
 }
 
@@ -169,20 +169,20 @@ func (r *secretRun) stageText(ctx context.Context, batch *Batch, f model.File, t
 		return
 	}
 	rec.wants = wants
-	r.writeText(ctx, rec, f, text, causes)
+	r.writeText(ctx, rec, f, text, causes, true)
 	rec.done = ctx.Err() == nil
 }
 
-// writeText stages the text extracted from the top-level file f in rec, for the
-// secrets rules rec.wants names.
-func (r *secretRun) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, causes []model.Cause) {
+// writeText stages text read from the top-level file f in rec, for the secrets
+// rules rec.wants names; extracted names the copy as scanFileName does.
+func (r *secretRun) writeText(ctx context.Context, rec *stagedFile, f model.File, text [][]byte, causes []model.Cause, extracted bool) {
 	switch {
 	case r.spool.failed():
 		rec.lost = true
 	case len(text) == 0:
 		rec.causes = causes
 	default:
-		p, err := r.spool.write(ctx, scanFileName(f.Name, true), text, rec.wants)
+		p, err := r.spool.write(ctx, scanFileName(f.Name, extracted), text, rec.wants)
 		if err != nil {
 			rec.lost = true
 			return
@@ -372,28 +372,32 @@ func (in *scanInput) addStaged(i int, rec *stagedFile) (msgs []model.Message, ok
 	return model.CauseNotes(model.SecretsScan, in.files[i], causes), true
 }
 
-// addFile hands in.files[i] to the scanner by its absolute, symlink-resolved
-// path, for linkPath. It opens it first: the scanner skips an unreadable file silently.
-func (in *scanInput) addFile(i int) error {
+// addFile hands in.files[i] to the scanner by its absolute real path, for linkPath,
+// once a read of it works; UTF-16 text (utf16 true) is left for a decoded copy.
+func (in *scanInput) addFile(i int) (utf16 bool, err error) {
 	f := in.files[i]
 	p, err := filepath.Abs(f.Path)
 	if err != nil {
 		// A PathError, so the transient classifier can judge it.
-		return &fs.PathError{Op: "abs", Path: f.Path, Err: err}
+		return false, &fs.PathError{Op: "abs", Path: f.Path, Err: err}
 	}
 	if p, err = filepath.EvalSymlinks(p); err != nil {
-		return err
+		return false, err
 	}
 	if _, seen := in.index[p]; seen {
-		return nil // two inputs, one target: the first source wins
+		return false, nil // two inputs, one target: the first source wins
 	}
 	file, err := os.Open(p)
 	if err != nil {
-		return err
+		return false, err
 	}
+	utf16, err = parsers.FileStartsUTF16(file)
 	file.Close()
+	if utf16 || err != nil {
+		return utf16, err
+	}
 	in.add(stagedItem{path: p, file: int32(i), inPlace: true})
-	return nil
+	return false, nil
 }
 
 func (in *scanInput) add(item stagedItem) {

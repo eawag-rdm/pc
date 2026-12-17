@@ -3,12 +3,14 @@ package parsers
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"strings"
 	"testing"
+
+	"github.com/eawag-rdm/pc/testkit"
 )
 
 func TestMembersAndFilesAreTextAlike(t *testing.T) {
-	utf16 := append([]byte{0xff, 0xfe}, []byte("h\x00i\x00\n\x00")...)
 	tests := []struct {
 		name string
 		data []byte
@@ -16,7 +18,7 @@ func TestMembersAndFilesAreTextAlike(t *testing.T) {
 	}{
 		{"plot.eps", []byte("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\nnewpath 0 0 moveto\n"), true},
 		{"notes", []byte("plain notes\n"), true},
-		{"utf16.dat", utf16, false},
+		{"utf16.dat", testkit.UTF16(binary.LittleEndian, "hi\n"), true},
 		{"data.csv", []byte("a,b\x00,c\n"), true}, // the name decides
 		{"blob.bin", bytes.Repeat([]byte{0x01, 0x02, 0x03, 0x10}, 64), false},
 		{"empty", nil, true},

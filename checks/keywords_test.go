@@ -3,6 +3,7 @@ package checks
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1269,6 +1270,43 @@ func TestKeywordInArchivedContainers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestKeywordInUTF16Text(t *testing.T) {
+	little := testkit.UTF16(binary.LittleEndian, "first line\nthe office in Zürich\n")
+	big := testkit.UTF16(binary.BigEndian, "first line\nthe office in Zürich\n")
+	for _, tc := range []struct {
+		name  string
+		scope Scope
+		file  func(t *testing.T) model.File
+	}{
+		{"with a text ending", ScopeFile, func(t *testing.T) model.File { return namedFile(t, "notes.txt", little) }},
+		{"without a text ending", ScopeFile, func(t *testing.T) model.File { return namedFile(t, "notes", big) }},
+		{"zip member", ScopeArchiveMember, func(t *testing.T) model.File {
+			return packageArchive(t, "zip", testkit.Member{"a/notes.txt", string(big)})
+		}},
+		{"tar.gz member without a text ending", ScopeArchiveMember, func(t *testing.T) model.File {
+			return packageArchive(t, "tar.gz", testkit.Member{"a/notes", string(little)})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"zürich"}), tc.scope, tc.file(t))
+			if len(msgs) != 1 || msgs[0].Kind != model.Finding || msgs[0].Content != "Sensitive data found: 'Zürich'" {
+				t.Errorf("want the one finding on Zürich, got %+v", msgs)
+			}
+		})
+	}
+}
+
+func TestStreamedUTF16KeywordAcrossChunkBorder(t *testing.T) {
+	filler := strings.Repeat("2026-08-11 sensor=alpha depth_m=12.5 status=ok\n", config.StreamChunk/40)
+	bytesBeforeBorder := len("grö") - 1
+	text := filler[:config.StreamChunk-bytesBeforeBorder] + "größe\n" + filler[:1000]
+	file := namedFile(t, "series.txt", testkit.UTF16(binary.BigEndian, text))
+	msgs := runRule(t, "IsFreeOfKeywords", keywordConfig([]string{"größe"}), ScopeFile, file)
+	if len(msgs) != 1 || msgs[0].Content != "Sensitive data found: 'größe'" {
+		t.Errorf("want the one finding on größe, got %+v", msgs)
 	}
 }
 

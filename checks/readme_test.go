@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,7 @@ func TestReadMeContainsTOC(t *testing.T) {
 		{"Test incomplete missing TOC", "# Table of Contents\n\n- file1.txt\n", []string{missing + "'file2.txt'."}},
 		{"Test with no readme file", "", nil},
 		{"Test TOC with files without suffix", "# Table of Contents\n\n- file1\n", []string{missing + "'file2.txt'."}},
+		{"Test UTF-16 readme with complete TOC", string(testkit.UTF16(binary.BigEndian, "# Table of Contents\n\n- file1.txt\n- file2.txt\n")), nil},
 	}
 
 	for _, tt := range tests {

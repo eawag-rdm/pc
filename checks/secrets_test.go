@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -775,6 +776,40 @@ func TestIsFreeOfSecretsRealBinary(t *testing.T) {
 			}
 			if !found {
 				t.Errorf("the planted token was not reported on %s: %v", tc.want, msgs)
+			}
+		})
+	}
+}
+
+func TestIsFreeOfSecretsReadsUTF16(t *testing.T) {
+	testkit.Tool(t, "betterleaks")
+	tail := "8vK2mQ7xLpZ4wT9nB6cJ3hF5dS1gY0aE7uWq"
+	text := "# settings\n\ngithub_token = \"gh" + "p_" + tail + "\"\n"
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		file model.File
+		want string // the Name of the File the finding is reported on; "" for none
+	}{
+		{"little endian with a text ending", namedFile(t, "config.txt", testkit.UTF16(binary.LittleEndian, text)), "config.txt"},
+		{"big endian without a text ending", namedFile(t, "config", testkit.UTF16(binary.BigEndian, text)), "config"},
+		{"archive member", model.NewFile(testkit.WriteZip(t, filepath.Join(dir, "data.zip"),
+			testkit.Member{"conf/settings.txt", string(testkit.UTF16(binary.LittleEndian, text))}), "", -1, ""), "conf/settings.txt"},
+		{"name the scanner leaves out", namedFile(t, "token.bin", testkit.UTF16(binary.LittleEndian, text)), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := runRepoRule(t, "IsFreeOfSecrets", secretsTestConfig(nil), model.Repository{Files: []model.File{tc.file}})
+			if tc.want == "" {
+				if len(msgs) != 0 {
+					t.Errorf("want no finding, got %+v", msgs)
+				}
+				return
+			}
+			if len(msgs) != 1 || msgs[0].Content != "Possible secret detected: github-pat (line 3)" {
+				t.Fatalf("want the token on line 3, got %+v", msgs)
+			}
+			if src, ok := msgs[0].Source.(model.File); !ok || src.Name != tc.want {
+				t.Errorf("finding on %+v, want on %s", msgs[0].Source, tc.want)
 			}
 		})
 	}

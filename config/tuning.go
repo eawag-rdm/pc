@@ -18,13 +18,15 @@ const (
 	// lowercase), a member also its own size; it is skipped when that does not fit in the pool.
 	OOXMLCopies = 3
 	// TextMemberFactor is the reservation of a text member held whole, in
-	// multiples of its size: the bytes plus a lowercase copy of up to 3x.
+	// multiples of its size: the bytes plus a lowercase copy of up to 3x; for
+	// UTF-16 the bytes, their UTF-8 decoding and its lowercase copy, up to 1.5x each.
 	TextMemberFactor = 4
 	// PDFTextCopies is how many copies of a PDF's text cap one PDF reserves
 	// beside its bytes: pages, joined text and lowercase text.
 	PDFTextCopies = 3
 	// TextFileReserve is what one top-level text file reserves (bytes): a file
-	// read whole or the streamed buffers, each with a lowercase copy up to 3x.
+	// read whole or the streamed buffers, each with a lowercase copy up to 3x (a
+	// UTF-16 file read whole: its UTF-8 decoding and the lowercase copy, up to 1.5x each).
 	TextFileReserve = 5 << 20
 	// KeptLowerMax caps the lowercase buffer kept between archive members
 	// (bytes); a larger member's copy is dropped with its reservation.

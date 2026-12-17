@@ -157,7 +157,7 @@ A keyword matches anywhere in the text, also inside a longer word: `root` is fou
 
 | File | How |
 |---|---|
-| Text files | Read as they are. |
+| Text files | Read as they are. Text saved as UTF-16 with a byte order mark, for example Excel's "Unicode Text", is read like other text, also when the file name has no text ending. UTF-16 without a byte order mark and UTF-32 are not recognised: with a text ending such a file is scanned and nothing in it matches, without one it counts as a binary file. |
 | `.xlsx` | The text of the cells. |
 | `.docx` | Body text, tables, headers, footers, footnotes, endnotes, comments, text boxes, tracked deletions, field instructions and the targets of external links. A finding can therefore point at text that Word does not show. |
 | PDF files | The text of each page, if the PDF is within the [PDF limits](../configuration/#pdf-limits). A PDF is also found by its content when its name does not end in `.pdf`. |
@@ -238,17 +238,17 @@ On the command line, `betterleaks` must be installed. The Docker image of the se
 
 ### How it works
 
-pc writes what the scanner should read into a temporary folder: the text members of archives, and the text of PDF, `.xlsx` and `.docx` files (a PDF also without the `.pdf` ending). All other files outside archives are given to the scanner as they are, binary files included. A binary member of an archive never reaches the scanner. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
+pc writes what the scanner should read into a temporary folder: the text members of archives, the text of PDF, `.xlsx` and `.docx` files (a PDF also without the `.pdf` ending), and a UTF-8 copy of each text file saved as UTF-16. All other files outside archives are given to the scanner as they are, binary files included. A binary member of an archive never reaches the scanner. The copies may take a quarter of `maxMemory` in `[general]`. When that is full, the scanner runs over the copies so far, and pc deletes them. The rest is scanned at the end. The temporary folder is `pc-secrets-*` in the system's temp folder. pc removes it at the end of every scan, also after an error or Ctrl-C. Only a hard kill of the process (`kill -9`, out of memory) can leave it behind.
 
 The scanner itself leaves out some of the files it gets, and pc gives no warning for this:
 
-- Files named like images or programs, for example `.png`, `.jpg`, `.gif`, `.svg`, `.exe`, `.dll` and `.bin`, and files named `.doc`, `.xls` or `.pdf`. This holds even when the file is plain text. The extracted text of a real PDF, `.docx` or `.xlsx` file gets a `.txt` name, so it is scanned.
-- Files outside archives that are in folders such as `node_modules/` or `env/lib/`.
+- Files named like images or programs, for example `.png`, `.jpg`, `.gif`, `.svg`, `.exe`, `.dll` and `.bin`, and files named `.doc`, `.xls` or `.pdf`. This holds even when the file is plain text. The extracted text of a real PDF, `.docx` or `.xlsx` file gets a `.txt` name, so it is scanned. The copy of a text file saved as UTF-16 keeps the file's name, so these names count for it too.
+- Files outside archives that are in folders such as `node_modules/` or `env/lib/`, except text files saved as UTF-16: like archive members, their copies have no folder.
 - Files whose first bytes show a known data format, such as an SQLite database.
 
 Other binary files, for example data with NUL bytes, are scanned like text.
 
-When `IsFreeOfKeywords` is on too, each file is read once for both checks. If a file cannot be read completely, each of the two checks gives its own warning or error.
+When `IsFreeOfKeywords` is on too, each file is read once for both checks, except a text file saved as UTF-16 outside archives: each check reads it on its own. If a file cannot be read completely, each of the two checks gives its own warning or error.
 
 When `timeoutSeconds` is spent, the files not yet scanned get a warning on the package. If the scan ran in one batch, the whole scan is reported as skipped. Preparing the files falls under the `[general]` limits.
 
