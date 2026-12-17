@@ -34,7 +34,7 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			plan := compileFakes(t, config.Config{}, fakeRegistry()...)
 			var notices []model.Message
-			for _, m := range Run(context.Background(), &model.Logger{}, plan, nil, nil, progress).Messages {
+			for _, m := range Run(context.Background(), &model.Logger{}, plan, nil, nil, nil, progress).Messages {
 				switch {
 				case m.Subtype == model.AllChecks:
 					notices = append(notices, m)
@@ -56,7 +56,7 @@ func TestRunAll_NoFilesNotice(t *testing.T) {
 func runList(t *testing.T, general config.GeneralConfig, files []model.File, rules ...config.RuleSpec) []model.Message {
 	t.Helper()
 	plan := compileFakes(t, config.Config{General: &general, Rules: rules}, listNames)
-	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil).Messages
 }
 
 func TestArchiveFileListChecks_WalkCapSkipsArchive(t *testing.T) {
@@ -155,7 +155,7 @@ func TestRun_MetadataMessagesFirst(t *testing.T) {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}
 	plan := compileFakes(t, config.Config{}, fakeRegistry()...)
-	messages := Run(context.Background(), &model.Logger{}, plan, []model.File{{Name: "a.txt"}}, md, nil).Messages
+	messages := Run(context.Background(), &model.Logger{}, plan, []model.File{{Name: "a.txt"}}, nil, md, nil).Messages
 
 	if len(messages) <= len(want) {
 		t.Fatalf("got %d messages, want more than the %d metadata ones", len(messages), len(want))
@@ -176,7 +176,7 @@ func TestRun_ProgressReachesEngine(t *testing.T) {
 	// The callback only runs on the calling goroutine, so an unguarded slice is safe here.
 	var calls []model.Progress
 	plan := compileFakes(t, config.Config{}, fakeRegistry()...)
-	Run(context.Background(), &model.Logger{}, plan, []model.File{{Name: "a.txt"}}, nil, func(p model.Progress) {
+	Run(context.Background(), &model.Logger{}, plan, []model.File{{Name: "a.txt"}}, nil, nil, func(p model.Progress) {
 		calls = append(calls, p)
 	})
 	if len(calls) == 0 {
@@ -193,7 +193,7 @@ func TestRun_DrainsDiagnosticsAndNotesCarryTheError(t *testing.T) {
 	logger.Warn("planted before the run")
 	broken := model.NewFile(testkit.WriteFile(t, filepath.Join(t.TempDir(), "broken.zip"), []byte("not a zip at all")), "", -1, "")
 
-	res := Run(context.Background(), &logger, compileFakes(t, config.Config{}, listNames), []model.File{broken}, nil, nil)
+	res := Run(context.Background(), &logger, compileFakes(t, config.Config{}, listNames), []model.File{broken}, nil, nil, nil)
 
 	if len(res.Diagnostics) != 1 || res.Diagnostics[0] != "planted before the run" {
 		t.Errorf("diagnostics %v, want only the planted one", res.Diagnostics)
@@ -217,7 +217,7 @@ func TestRun_PDFFilesPerRun(t *testing.T) {
 			{Name: name, Path: "/nowhere/" + name, Suffix: ".pdf"},
 			{Name: "notes.txt", Path: "/nowhere/notes.txt", Suffix: ".txt"},
 		}
-		res := Run(context.Background(), &model.Logger{}, plan, files, nil, nil)
+		res := Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil)
 		if len(res.PDFFiles) != 1 || res.PDFFiles[0].Name != name {
 			t.Errorf("run over %s: PDFFiles = %+v, want [%q]", name, res.PDFFiles, name)
 		}
@@ -230,7 +230,7 @@ func TestRun_Transient(t *testing.T) {
 			return []model.Message{{Content: "skipped", Source: repo, Kind: model.Warning, Transient: transient}}
 		}))
 		files := []model.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
-		res := Run(context.Background(), &model.Logger{}, plan, files, buildMetadata(), nil)
+		res := Run(context.Background(), &model.Logger{}, plan, files, nil, buildMetadata(), nil)
 		if res.Transient != transient {
 			t.Errorf("a run whose note has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}
@@ -259,7 +259,7 @@ func TestRunFileChecks_CancelledMidScan_ReturnsPromptly(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		Run(ctx, &model.Logger{}, plan, files, nil, nil)
+		Run(ctx, &model.Logger{}, plan, files, nil, nil, nil)
 		close(done)
 	}()
 
@@ -308,11 +308,11 @@ type progressCall struct {
 // Message order is no contract (files finish out of order), so the comparison is over multisets.
 func assertEngineParity(t *testing.T, plan *Plan, files []model.File) {
 	t.Helper()
-	plain := Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+	plain := Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil).Messages
 
 	// Ticks come from the collect loop, this goroutine; ticking from a worker breaks the unguarded slice.
 	var calls []progressCall
-	withProgress := Run(context.Background(), &model.Logger{}, plan, files, nil, func(p model.Progress) {
+	withProgress := Run(context.Background(), &model.Logger{}, plan, files, nil, nil, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	}).Messages
 	if countFindings(plain, "names") == 0 {
@@ -386,7 +386,7 @@ func TestRunAll_ProgressTotalCountsDispatchedItems(t *testing.T) {
 	}
 	// Ticks come from the collect loop, this goroutine - see assertEngineParity.
 	var calls []progressCall
-	res := Run(context.Background(), &model.Logger{}, plan, []model.File{{Name: "excluded.csv"}, {Name: "a.txt"}}, nil, func(p model.Progress) {
+	res := Run(context.Background(), &model.Logger{}, plan, []model.File{{Name: "excluded.csv"}, {Name: "a.txt"}}, nil, nil, func(p model.Progress) {
 		calls = append(calls, progressCall{current: p.Current, total: p.Total})
 	})
 	if countFindings(res.Messages, "names") != 1 {
@@ -412,7 +412,7 @@ func TestRunAll_ReportsPhasesAndFileCounts(t *testing.T) {
 
 	// Reports arrive on the collect loop's goroutine, this one, so an unguarded slice is safe.
 	var reports []model.Progress
-	Run(context.Background(), &model.Logger{}, plan, files, nil, func(p model.Progress) {
+	Run(context.Background(), &model.Logger{}, plan, files, nil, nil, func(p model.Progress) {
 		reports = append(reports, p)
 	})
 
@@ -486,7 +486,7 @@ func TestArchiveGuardPanicNotesEveryCheckOfThePass(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			messages := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, tt.checks...), []model.File{tt.archive}, nil, nil).Messages
+			messages := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, tt.checks...), []model.File{tt.archive}, nil, nil, nil).Messages
 
 			if len(messages) != len(tt.want) {
 				t.Fatalf("expected one note per distinct check %v, got %v", tt.want, messages)
@@ -522,7 +522,7 @@ func TestOversizedFileNotedOnce(t *testing.T) {
 	g.MaxFileSize, g.MaxSizeZip, g.MaxSize7z, g.MaxSizeTar, g.MaxSizeTarGz = 1, 1, 1, 1, 1
 	plan := compilePlan(t, cfg)
 
-	messages := Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+	messages := Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil).Messages
 
 	// Only the notes count here.
 	const corruptListNote = "Member-name checks failed: the archive is corrupt or not a valid archive."
@@ -597,7 +597,7 @@ func TestArchiveTotals(t *testing.T) {
 	members := fakeCheck("members", ScopesOf(ScopeArchiveMember), findingOnEach)
 	refused := func(files []model.File, checks ...CheckType) []string {
 		var notes, scanned []string
-		for _, m := range Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{General: &general}, checks...), files, nil, nil).Messages {
+		for _, m := range Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{General: &general}, checks...), files, nil, nil, nil).Messages {
 			src := m.Source.(model.File)
 			switch {
 			case strings.HasPrefix(m.Content, "Content scan"):
@@ -653,7 +653,7 @@ func fusedWalkConfig() config.Config {
 // runPipeline runs the whole pipeline over files and returns its messages.
 func runPipeline(t *testing.T, cfg config.Config, files []model.File) []model.Message {
 	t.Helper()
-	return Run(context.Background(), &model.Logger{}, compilePlan(t, cfg), files, nil, nil).Messages
+	return Run(context.Background(), &model.Logger{}, compilePlan(t, cfg), files, nil, nil, nil).Messages
 }
 
 func TestTarGzNamesRideTheMemberWalk(t *testing.T) {
@@ -669,7 +669,7 @@ func TestTarGzNamesRideTheMemberWalk(t *testing.T) {
 	names := fakeCheck("names", ScopesOf(ScopeArchiveFileList), func(f model.File) []model.Message {
 		return []model.Message{model.NewFinding(f, "checked")}
 	})
-	messages := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, walker, names), []model.File{archive}, nil, nil).Messages
+	messages := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, walker, names), []model.File{archive}, nil, nil, nil).Messages
 	if len(messages) != 1 || messages[0].Check != "names" || messages[0].Source.(model.File).Name != "notes.txt" {
 		t.Errorf("want only the name check's finding on the walked member, got %+v", messages)
 	}
@@ -797,7 +797,7 @@ func TestFusedWalkStoppedByUnpackLimitChecksNamesSoFar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages = Run(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil, nil).Messages
+	messages = Run(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil, nil, nil).Messages
 	stopped := slices.IndexFunc(messages, func(m model.Message) bool { return m.Content == want[1][2:] })
 	if stopped < 0 || !messages[stopped].Transient {
 		t.Errorf("want %q, Transient, after a transient walk; got %+v", want[1][2:], messages)
@@ -914,7 +914,7 @@ func TestUnreadableArchiveNotedOncePerPass(t *testing.T) {
 
 			cfg := fusedWalkConfig()
 			plan := compilePlan(t, cfg)
-			messages := Run(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil, nil).Messages
+			messages := Run(context.Background(), &model.Logger{}, plan, []model.File{archive}, nil, nil, nil).Messages
 
 			reason := "the archive could not be read."
 			if tt.corrupt {
@@ -973,7 +973,7 @@ func TestCheapListArchiveFeedsPDFFilesOnlyForFileListEntries(t *testing.T) {
 		{"one list entry", listNames, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tracked := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, tc.check), []model.File{archive}, nil, nil).PDFFiles
+			tracked := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, tc.check), []model.File{archive}, nil, nil, nil).PDFFiles
 			got := slices.ContainsFunc(tracked, func(f model.File) bool {
 				return f.ArchiveName == archive.Name && f.Name == member
 			})
@@ -1199,7 +1199,7 @@ func TestPoolBoundsPeakHeap(t *testing.T) {
 		}
 		runtime.GC()
 		sampler := startHeapSampler(time.Millisecond)
-		res := Run(t.Context(), &model.Logger{}, plan, archives, nil, nil)
+		res := Run(t.Context(), &model.Logger{}, plan, archives, nil, nil, nil)
 		heap, _ := sampler.stop()
 		if got := countFindings(res.Messages, "IsFreeOfKeywords"); got != files {
 			t.Fatalf("%s: %d keyword findings, want %d", ext, got, files)

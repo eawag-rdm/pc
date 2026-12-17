@@ -201,7 +201,7 @@ func TestSecretsScanReadsTheKeywordChecksText(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, m := range Run(t.Context(), &model.Logger{}, plan, []model.File{model.NewFile(docx, "", -1, "")}, nil, nil).Messages {
+	for _, m := range Run(t.Context(), &model.Logger{}, plan, []model.File{model.NewFile(docx, "", -1, "")}, nil, nil, nil).Messages {
 		if m.Check == "IsFreeOfSecrets" {
 			got = append(got, render(m))
 		}

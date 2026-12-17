@@ -300,7 +300,7 @@ func TestNameChecksSeeFolderNames(t *testing.T) {
 		{Name: "length", Check: "IsFileNameTooLong", Enabled: true},
 		{Name: "names", Check: "IsValidName", Enabled: true, Params: []map[string]interface{}{{"disallowed_names": []string{"~"}}}},
 	}))
-	res := Run(context.Background(), &model.Logger{}, plan, archives, nil, nil)
+	res := Run(context.Background(), &model.Logger{}, plan, archives, nil, nil, nil)
 	got := map[string][]string{} // archive -> "check member: message"
 	for _, m := range res.Messages {
 		f, ok := m.Source.(model.File)

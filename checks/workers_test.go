@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -44,4 +45,15 @@ func TestRunItems_CancelStopsTakingItems(t *testing.T) {
 			t.Errorf("got %d messages, want the %d of the items that finished", len(messages), workers)
 		}
 	})
+}
+
+func TestSafeRunCheck_CrashArrivesInDiagnostics(t *testing.T) {
+	crash := fakeCheck("crash", ScopesOf(ScopeFile), func(model.File) []model.Message { panic("boom") })
+
+	res := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, crash), []model.File{{Name: "a.txt"}}, nil, nil, nil)
+
+	want := "Check crash on file 'a.txt' panicked: boom\ngoroutine "
+	if len(res.Diagnostics) != 1 || !strings.HasPrefix(res.Diagnostics[0], want) {
+		t.Errorf("diagnostics %q, want one line starting %q", res.Diagnostics, want)
+	}
 }

@@ -2,7 +2,6 @@ package checks
 
 import (
 	"context"
-	"log"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
@@ -102,16 +101,16 @@ func runItem(ctx context.Context, item workItem) []model.Message {
 	return allMessages
 }
 
-func logPanic(what string, recovered interface{}) {
-	log.Printf("%s panicked: %v\n%s", what, recovered, debug.Stack())
+func logPanic(logger *model.Logger, what string, recovered interface{}) {
+	logger.Warn("%s panicked: %v\n%s", what, recovered, debug.Stack())
 }
 
 // safeRun is the canonical panic guard around check execution: it runs fn and
 // converts a panic into a logged failure instead of letting it propagate.
-func safeRun(what string, fn func() []model.Message) (messages []model.Message, panicked bool) {
+func safeRun(logger *model.Logger, what string, fn func() []model.Message) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic(what, r)
+			logPanic(logger, what, r)
 			messages, panicked = nil, true
 		}
 	}()
@@ -145,7 +144,7 @@ func stampCheck(messages []model.Message, name string) []model.Message {
 func safeRunCheck(ctx context.Context, entry PlanEntry, file model.File, scope Scope) (messages []model.Message, panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			logPanic("Check "+entry.Def.Name+" on file '"+file.Name+"'", r)
+			logPanic(entry.Batch.logger, "Check "+entry.Def.Name+" on file '"+file.Name+"'", r)
 			messages = []model.Message{panicNote(file, entry.Def.Name, scope == ScopeArchiveMember)}
 			panicked = true
 		}

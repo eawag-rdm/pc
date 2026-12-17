@@ -354,12 +354,11 @@ func (h *handler) runAnalysis(ctx context.Context, packageID, token string) (bod
 		return nil, 0, 0, 0, false, code, msg
 	}
 
-	res := checks.Run(ctx, scanLog, h.plan, files, metadata.FromCKAN(pkg), nil)
-	messages := append(res.Messages, notes...)
+	res := checks.Run(ctx, scanLog, h.plan, files, notes, metadata.FromCKAN(pkg), nil)
 	// Responses carry no internal paths or raw diagnostics: those go to the log only.
-	h.logDiagnostics(ctx, packageID, res.Diagnostics, messages, files)
+	h.logDiagnostics(ctx, packageID, res.Diagnostics, res.Messages, files)
 
-	rep := report.Build(messages, files, res.PDFFiles, h.rules, time.Now())
+	rep := report.Build(res.Messages, files, res.PDFFiles, h.rules, time.Now())
 	jsonResult, err := jsonformatter.RenderCompact(rep)
 	if err != nil {
 		return nil, 0, 0, 0, false, codeInternalError, ""

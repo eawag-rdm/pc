@@ -338,7 +338,7 @@ func TestReadmeTOCRuleSelectorAndNames(t *testing.T) {
 		}, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			res := Run(context.Background(), &model.Logger{}, compilePlan(t, planConfig(tt.rules)), files, nil, nil)
+			res := Run(context.Background(), &model.Logger{}, compilePlan(t, planConfig(tt.rules)), files, nil, nil, nil)
 			if got := countFindings(res.Messages, "ReadMeContainsTOC"); got != tt.want {
 				t.Errorf("%d TOC findings, want %d: %v", got, tt.want, res.Messages)
 			}

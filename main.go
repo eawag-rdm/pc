@@ -259,13 +259,12 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 				}
 			}()
 
-			res := checks.Run(ctx, scanLog, plan, files, md, app.UpdateScanProgress)
+			res := checks.Run(ctx, scanLog, plan, files, notes, md, app.UpdateScanProgress)
 			if ctx.Err() != nil {
 				// Partial: never shown or written as a result.
 				scanErrors <- errScanInterrupted
 				return
 			}
-			res.Messages = append(res.Messages, notes...)
 
 			rep := report.Build(res.Messages, files, res.PDFFiles, plan.RuleInfo(), time.Now())
 			var doc []byte
@@ -311,7 +310,7 @@ func runTUI(ctx context.Context, stop context.CancelFunc, opts options, g *confi
 
 func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *checks.Plan, files []model.File, notes []model.Message, md *metadata.Package, scanLog *model.Logger) {
 	outputs := fileOutputs(opts.html, opts.jsonFile, opts.plainFile, opts.location)
-	res := checks.Run(ctx, scanLog, plan, files, md, nil)
+	res := checks.Run(ctx, scanLog, plan, files, notes, md, nil)
 	interrupted := ctx.Err() != nil
 	// The scan is over: a signal from here on gets the default handling
 	// instead of cancelling a context nothing reads.
@@ -320,7 +319,6 @@ func runPlain(ctx context.Context, stop context.CancelFunc, opts options, plan *
 		// Partial: never printed or written as a result.
 		fatal("scan_error", errScanInterrupted.Error())
 	}
-	res.Messages = append(res.Messages, notes...)
 	writeOperatorLines(os.Stderr, res.Diagnostics, res.Messages, files)
 
 	rep := report.Build(res.Messages, files, res.PDFFiles, plan.RuleInfo(), time.Now())

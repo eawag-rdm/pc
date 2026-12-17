@@ -5,12 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
 	"sync"
 	"time"
 
@@ -418,7 +416,7 @@ func (r *secretRun) flushBatch(ctx context.Context, copies []spoolCopy) {
 	next := 0 // the scans before it are through
 	defer func() {
 		if v := recover(); v != nil {
-			log.Printf("IsFreeOfSecrets scan of a batch panicked: %v\n%s", v, debug.Stack())
+			logPanic(r.sess.logger, "IsFreeOfSecrets scan of a batch", v)
 			for _, rs := range r.scans[next:] {
 				for _, p := range rs.batchPaths(copies) {
 					rs.flushed = true

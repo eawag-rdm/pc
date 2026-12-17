@@ -330,7 +330,7 @@ func runFakeRules(t *testing.T, files []model.File, rules ...config.RuleSpec) []
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
-	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil).Messages
+	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil).Messages
 }
 
 // compileFakes compiles cfg (no [general]: the defaults) against a registry of checks.

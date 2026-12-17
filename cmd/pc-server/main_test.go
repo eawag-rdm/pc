@@ -49,7 +49,7 @@ func TestForceExitRemovesScanTempDirs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks.Run(context.Background(), &model.Logger{}, plan, nil, nil, nil)
+	checks.Run(context.Background(), &model.Logger{}, plan, nil, nil, nil, nil)
 	if code != 1 {
 		t.Errorf("exit code %d, want 1", code)
 	}

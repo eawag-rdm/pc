@@ -31,7 +31,7 @@ func TestRunListsPDFFiles(t *testing.T) {
 		wantMembers = append(wantMembers, name+">docs/report.PDF")
 	}
 
-	got := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, listNames), files, nil, nil).PDFFiles
+	got := Run(context.Background(), &model.Logger{}, compileFakes(t, config.Config{}, listNames), files, nil, nil, nil).PDFFiles
 
 	var top, members []string
 	for _, f := range got {

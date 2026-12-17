@@ -199,7 +199,7 @@ func runListChecks(ctx context.Context, sess *Session, lim config.Limits, entrie
 	var workItems []workItem
 	// One guard around the whole listing, which runs archive parsing on a worker goroutine.
 	run := func(ctx context.Context, archiveFile model.File) []model.Message {
-		messages, panicked := safeRun("Processing archive '"+archiveFile.Name+"'", func() []model.Message {
+		messages, panicked := safeRun(sess.logger, "Processing archive '"+archiveFile.Name+"'", func() []model.Message {
 			return archiveFileListChecks(ctx, sess, lim, entries, archiveFile)
 		})
 		if panicked {
@@ -328,7 +328,7 @@ func runMemberChecks(ctx context.Context, sess *Session, lim config.Limits, list
 func streamListRun(sess *Session, lim config.Limits, listEntries, memberEntries []PlanEntry) func(context.Context, model.File) []model.Message {
 	return func(ctx context.Context, archiveFile model.File) []model.Message {
 		// One guard for both scopes: a panic discards this archive's findings as a unit.
-		messages, panicked := safeRun("Processing archive '"+archiveFile.Name+"'", func() []model.Message {
+		messages, panicked := safeRun(sess.logger, "Processing archive '"+archiveFile.Name+"'", func() []model.Message {
 			return streamListChecks(ctx, sess, lim, listEntries, memberEntries, archiveFile)
 		})
 		if panicked {
@@ -440,7 +440,7 @@ func runRepositoryChecks(ctx context.Context, entries []PlanEntry, files []model
 			return messages
 		}
 		name := entry.Def.Name
-		ret, panicked := safeRun("Check "+name, func() []model.Message {
+		ret, panicked := safeRun(entry.Batch.logger, "Check "+name, func() []model.Message {
 			return stampCheck(entry.Def.RunRepository(ctx, repo, entry.Batch, entry.Rules), name)
 		})
 		if panicked {
@@ -484,7 +484,7 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 		begin = func(items int) func(int) {
 			totalTests += items
 			progress(model.Progress{Phase: model.PhaseFileChecks, Current: testsRun, Total: totalTests, Start: true})
-			return progressTick(progress, &testsRun, &totalTests)
+			return progressTick(logger, progress, &testsRun, &totalTests)
 		}
 	}
 	messages = append(messages, runFileChecks(ctx, sess, fileChecks, files, begin)...)
@@ -522,11 +522,11 @@ func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model
 // progressTick reports the file phase's progress; runAll builds it only for a callback, so a
 // run without one has no closures and a nil tick. It recovers: the tick runs caller code in the
 // runner's collect loop, where a panic would leave the workers blocked on the result channel.
-func progressTick(progress ProgressFunc, testsRun, totalTests *int) func(int) {
+func progressTick(logger *model.Logger, progress ProgressFunc, testsRun, totalTests *int) func(int) {
 	return func(current int) {
 		defer func() {
 			if r := recover(); r != nil {
-				logPanic("Progress callback", r)
+				logPanic(logger, "Progress callback", r)
 			}
 		}()
 		*testsRun = current
@@ -537,7 +537,8 @@ func progressTick(progress ProgressFunc, testsRun, totalTests *int) func(int) {
 // Result is one run's output: what the checks found, and what happened to the
 // scan while finding it.
 type Result struct {
-	// Messages are the findings, metadata checks first (see Run).
+	// Messages are the findings, metadata checks first, and the collector's
+	// notes (see Run).
 	Messages []model.Message
 	// Diagnostics are the run's run-wide lines for the operator, in the order
 	// they were emitted; no report shows them.
@@ -547,17 +548,17 @@ type Result struct {
 	PDFFiles []model.File
 	// Transient reports whether any of Messages records something the scan
 	// could not read this time, which makes the result unfit for a cache.
-	// A message a caller appends afterwards is not counted.
 	Transient bool
 }
 
 // Run is the single entry point for the checks, shared by the CLI and the server.
-// files hold nothing below a junk folder (Plan.JunkFolder); md and progress may be nil.
+// files hold nothing below a junk folder (Plan.JunkFolder); notes are the collector's; notes, md and progress may be nil.
 // A cancelled ctx gives a partial result without a marker: the caller reads ctx.Err().
-func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, md *metadata.Package, progress ProgressFunc) Result {
+func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, notes []model.Message, md *metadata.Package, progress ProgressFunc) Result {
 	messages := metadata.Check(md)
 	fileMessages, diagnostics, pdfs := runAll(ctx, logger, plan, files, progress)
 	messages = append(messages, fileMessages...)
+	messages = append(messages, notes...)
 	return Result{
 		Messages:    messages,
 		Diagnostics: diagnostics,

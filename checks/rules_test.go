@@ -356,7 +356,7 @@ func TestRuleRequiredAndOff(t *testing.T) {
 	mustFail(t, err, `check "required" is not configured: declare a [[rule]] for it`)
 
 	plan := compileFakes(t, config.Config{Rules: []config.RuleSpec{{Name: "r", Check: "required", Enabled: true}}}, required, off)
-	messages := Run(t.Context(), &model.Logger{}, plan, []model.File{{Name: "a.txt"}}, nil, nil).Messages
+	messages := Run(t.Context(), &model.Logger{}, plan, []model.File{{Name: "a.txt"}}, nil, nil, nil).Messages
 	if countFindings(messages, "required") != 1 || countFindings(messages, "off") != 0 {
 		t.Errorf("want the declared rule to run and the default-off check silent, got %v", messages)
 	}

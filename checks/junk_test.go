@@ -102,7 +102,7 @@ func runJunkUnder(t *testing.T, general config.GeneralConfig, root string, rules
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil), fake
+	return Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil), fake
 }
 
 // junkSecretsRule is the secrets rule of the junk runs; its scanner is the

@@ -265,7 +265,7 @@ func benchRun(b *testing.B, plan *Plan, files []model.File) Result {
 	b.Helper()
 	b.ReportAllocs()
 	for b.Loop() {
-		benchLimitsResult = Run(context.Background(), &model.Logger{}, plan, files, nil, nil)
+		benchLimitsResult = Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil)
 	}
 	return benchLimitsResult
 }

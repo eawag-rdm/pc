@@ -488,7 +488,7 @@ func TestScanContextSignals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks.Run(ctx, &model.Logger{}, plan, nil, nil, nil)
+	checks.Run(ctx, &model.Logger{}, plan, nil, nil, nil, nil)
 	if code != 1 {
 		t.Errorf("exit code %d, want 1", code)
 	}

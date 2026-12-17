@@ -508,7 +508,7 @@ func newLifetimeRun(t *testing.T, secretsRules int, onScan func(ctx context.Cont
 }
 
 func (r lifetimeRun) run(ctx context.Context, progress ProgressFunc) []model.Message {
-	return Run(ctx, &model.Logger{}, r.plan, r.files, nil, progress).Messages
+	return Run(ctx, &model.Logger{}, r.plan, r.files, nil, nil, progress).Messages
 }
 
 // spoolDirs returns the pc-secrets-* directories under tmp.
