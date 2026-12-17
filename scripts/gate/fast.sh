@@ -3,7 +3,7 @@
 # The commit hook runs it; by hand: scripts/gate/fast.sh, from anywhere in the repository.
 
 set -u -o pipefail
-cd "$(git rev-parse --show-toplevel)" || exit 1
+top=$(git rev-parse --show-toplevel) && cd "$top" || { echo "fast gate: not in a git checkout." >&2; exit 1; }
 PATH="$PATH:$(go env GOPATH)/bin"
 
 fail() { echo "fast gate: $1" >&2; exit 1; }

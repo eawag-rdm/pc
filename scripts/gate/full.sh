@@ -5,7 +5,7 @@
 # --without-fast leaves out the fast gate, for a run right after it passed.
 
 set -u
-cd "$(git rev-parse --show-toplevel)" || exit 1
+top=$(git rev-parse --show-toplevel) && cd "$top" || { echo "full gate: not in a git checkout." >&2; exit 1; }
 PATH="$PATH:$(go env GOPATH)/bin"
 
 fail() { echo "full gate: $1" >&2; exit 1; }

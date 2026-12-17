@@ -122,5 +122,10 @@ git config core.hooksPath scripts/hooks    # once per clone: fast gate at a comm
 
 A fast-forward merge runs neither hook: run `scripts/gate/full.sh` by hand before it.
 
-The gates need `staticcheck` and `deadcode` (`go install honnef.co/go/tools/cmd/staticcheck@latest`,
-`go install golang.org/x/tools/cmd/deadcode@latest`).
+Both pipelines run `scripts/gate/full.sh` in their test job, so a release tag with any gate
+finding builds no release. The gates run only inside a git checkout; elsewhere they stop with
+`not in a git checkout`.
+
+The gates need `staticcheck` and `deadcode`, in the versions the pipelines use
+(`go install honnef.co/go/tools/cmd/staticcheck@v0.8.2`,
+`go install golang.org/x/tools/cmd/deadcode@v0.53.0`).

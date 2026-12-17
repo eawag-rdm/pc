@@ -35,6 +35,9 @@ test:
     # keep in step with the Dockerfile ARG
     BETTERLEAKS_VERSION: "1.10.1"
     BETTERLEAKS_SHA256: c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
+    # The tools of scripts/gate; keep in step with the versions in ReadMe.md.
+    STATICCHECK_VERSION: "v0.8.2"
+    DEADCODE_VERSION: "v0.53.0"
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends "nodejs=${NODEJS_VERSION}"
     - curl -fsSL -o /tmp/betterleaks.tar.gz "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
@@ -46,11 +49,13 @@ test:
     - |
       mkdir -p /usr/local/lib/pkgconfig
       printf 'Name: PDFium\nDescription: PDFium\nVersion: %s\nLibs: -L/usr/local/lib -lpdfium\nCflags: -I/usr/local/include\n' "$PDFIUM_VERSION" > /usr/local/lib/pkgconfig/pdfium.pc
-    # Root ignores file permissions, so vet and the tests run as an ordinary user that owns the checkout.
+    # Root ignores file permissions, so the checks run as an ordinary user that owns the checkout.
+    # The tools are installed as that user too, so the module cache stays writable for it.
     - useradd --create-home tester && chown -R tester "$CI_PROJECT_DIR"
+    - runuser -u tester -- go install "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}"
+    - runuser -u tester -- go install "golang.org/x/tools/cmd/deadcode@${DEADCODE_VERSION}"
   script:
-    - runuser -u tester -- go vet ./...
-    - runuser -u tester -- go test ./...
+    - runuser -u tester -- scripts/gate/full.sh
     - runuser -u tester -- go vet -tags pdfium_native ./...
     - runuser -u tester -- go test -tags pdfium_native ./...
     # Licences of the compiled-in Go modules must be on the allow list in the script.
