@@ -37,6 +37,7 @@ func ruleSpecs(cfg *config.Config, reg Registry) ([]config.RuleSpec, error) {
 			specs = append(specs, rules...)
 		case def.required:
 			errs = append(errs, fmt.Errorf("check %q is not configured: declare a [[rule]] for it", def.Name))
+		case def.noDefault:
 		default:
 			specs = append(specs, defaultRuleSpec(def))
 		}

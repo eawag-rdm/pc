@@ -9,8 +9,8 @@ import (
 
 func TestCheckScopes(t *testing.T) {
 	want := map[string]struct {
-		scopes        []Scope
-		required, off bool
+		scopes                   []Scope
+		required, off, noDefault bool
 	}{
 		"HasOnlyASCII":            {scopes: []Scope{ScopeFile, ScopeArchiveFileList}},
 		"HasNoWhiteSpace":         {scopes: []Scope{ScopeArchiveFileList}},
@@ -22,6 +22,7 @@ func TestCheckScopes(t *testing.T) {
 		"ReadMeContainsTOC":       {scopes: []Scope{ScopeRepository}},
 		"IsFreeOfSecrets":         {scopes: []Scope{ScopeRepository}, off: true},
 		"IsNotPublisherPDF":       {scopes: []Scope{ScopeFile, ScopeArchiveFileList}, off: true},
+		"MetadataField":           {noDefault: true},
 	}
 	registry := NewRegistry()
 	if len(registry) != len(want) {
@@ -32,8 +33,9 @@ func TestCheckScopes(t *testing.T) {
 		if !known {
 			t.Fatalf("check %q is not registered", name)
 		}
-		if def.Scopes != ScopesOf(w.scopes...) || def.required != w.required || def.off != w.off {
-			t.Errorf("%s: scopes %b, required %v, off %v; want %b, %v, %v", name, def.Scopes, def.required, def.off, ScopesOf(w.scopes...), w.required, w.off)
+		if def.Scopes != ScopesOf(w.scopes...) || def.required != w.required || def.off != w.off || def.noDefault != w.noDefault {
+			t.Errorf("%s: scopes %b, required %v, off %v, noDefault %v; want %b, %v, %v, %v", name, def.Scopes, def.required, def.off, def.noDefault,
+				ScopesOf(w.scopes...), w.required, w.off, w.noDefault)
 		}
 	}
 }

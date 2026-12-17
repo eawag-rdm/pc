@@ -6,7 +6,7 @@ lede: "A rule is one named use of a check. It sets which check runs, on which fi
 
 ## What a rule is
 
-pc has ten [checks](../checks/). Rules decide how they are used. Each rule has a name, and each finding names the rule that produced it.
+pc has eleven [checks](../checks/). Rules decide how they are used. Each rule has a name, and each finding names the rule that produced it.
 
 A check that takes parameters can have several rules. For example, one keyword rule can look for hard-coded paths in every file while a second one looks for other words in one folder.
 
@@ -14,6 +14,7 @@ A check without a rule still runs. pc adds a rule named `default:<CheckName>` wi
 
 - `IsFreeOfKeywords`, `IsValidName` and `HasReadme` need a rule. Without one, pc does not start.
 - `IsFreeOfSecrets` and `IsNotPublisherPDF` are off unless you declare a rule for them. A declared rule runs unless it sets `enabled = false`.
+- `MetadataField` has no built-in rule. Without a rule for it, pc checks no metadata.
 
 ## A first rule
 
@@ -45,7 +46,7 @@ This rule runs the keyword check on every file and every archive member. It has 
 | `subject` | string | depends on scope | `"name"` or `"path"`: the string the patterns are matched against. |
 | `include` | list of regex | all files | Only matching files are checked. |
 | `exclude` | list of regex | none | Matching files are left out. Exclude wins over include. |
-| `ignoreCase` | bool | `false` | Match the patterns without regard to case. |
+| `ignoreCase` | bool | `false` | Match the patterns without regard to case; for `MetadataField` also `equals` and `one_of`. |
 | `enabled` | bool | `true` | `false` stops the rule from running. It is still validated. |
 | `message` | string | none | Text for the depositor, shown with the rule's findings in every output. |
 | `priority` | string | `"should"` | How urgent the rule's findings are: `"must"`, `"should"` or `"recommended"`. See [The priority](#the-priority). |
@@ -239,6 +240,7 @@ pc compiles all rules before it scans a file. It stops with an error that names 
 - an unknown check, an unknown scope, or a scope the check does not serve;
 - a pattern that does not compile;
 - a parameter the check does not know;
+- a `MetadataField` rule with an unknown `level`, `field = ""`, `one_of = []`, `required` or `date_passed` set to anything but `true`, without a condition or with two, with `include`, `exclude`, `scope` or `subject`, or with `ignoreCase` on `required` or `date_passed`;
 - two rules of one check with the same parameters, scope, `subject` and `ignoreCase`;
 - a rule name that is used twice or starts with `default:`.
 

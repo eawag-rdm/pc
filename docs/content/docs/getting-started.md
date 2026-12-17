@@ -76,10 +76,11 @@ pc reads all its settings from one TOML file. Start from the template:
 cp pc.toml.example pc.toml
 ```
 
-The template works as it is for a local folder. Two settings in it are worth knowing before the first run:
+The template works as it is for a local folder. Three settings in it are worth knowing before the first run:
 
 - `maxFolderDepth = 0` under `[collector.LocalCollector]` means that pc looks only at the files at the top level of the folder. Each subfolder gets a warning that its contents were skipped. Set it to the number of levels pc should go down.
 - The rule `secret-scan` has `enabled = false`. The secrets scan is off until you remove that line or set it to `true`.
+- The `MetadataField` rules are examples for one portal's fields. Adapt them to your portal, or delete them, before you scan a CKAN package. See [Metadata rules](../configuration/#metadata-rules).
 
 [Configuration](../configuration/) explains every section of the file.
 

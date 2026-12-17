@@ -100,7 +100,7 @@ A **finding** has these keys:
 | Key | Meaning |
 |---|---|
 | `check` | The check, for example `HasOnlyASCII`. |
-| `rules` | *Optional.* The names of the rules that produced the finding. Left out when the finding comes from a built-in `default:` rule. Metadata findings have no `rules`. |
+| `rules` | *Optional.* The names of the rules that produced the finding. Left out when the finding comes from a built-in `default:` rule. |
 | `priority` | How urgent the finding is: `must`, `should` or `recommended`. See [priority](#priority). |
 | `message` | The text of the finding, as the check wrote it. |
 
@@ -159,7 +159,7 @@ Only for CKAN packages. Each entry has `kind` (`"package"` or `"resource"`), `na
 
 ### checks and rules
 
-`checks` counts the findings per check, over files, archive members and the package. Metadata findings are not counted in it. `rules` counts the findings per rule.
+`checks` counts the findings per check, over files, archive members, the package and the metadata. `rules` counts the findings per rule.
 
 {{< demo file="result.json" start="  \"rules\": [" until="    }," lang="json" title="pc -json: start of rules" >}}
 
@@ -173,7 +173,7 @@ Only for CKAN packages. Each entry has `kind` (`"package"` or `"resource"`), `na
 
 - Only checks and rules with at least one finding are listed.
 - The built-in `default:` rules are never listed.
-- A finding that names two rules counts for both. So the numbers in `rules` can add up to more than the total. The numbers in `checks` add up to `file_findings` plus `repository_findings`. For a CKAN package that is less than all findings, because `metadata_findings` comes on top.
+- A finding that names two rules counts for both. So the numbers in `rules` can add up to more than the total. The numbers in `checks` add up to all findings.
 
 ### priority
 
@@ -187,7 +187,6 @@ Each finding has one of three priorities, most urgent first:
 
 - A finding has the `priority` of its rule. A finding that names several rules has the most urgent of their priorities.
 - A finding of a built-in `default:` rule, and of a rule without `priority`, is `should`.
-- Metadata findings are always `must`.
 - Warnings and errors have no priority.
 
 The priority does not change the order of any list.
@@ -271,7 +270,7 @@ The view is laid out like the [HTML report](#html-report):
 - **The tab bar** names the views, each with its number of entries: Files, Checks, Rules, Metadata, PDFs, Warnings and Errors.
 - **Files** is the overview and the first view. It lists every file with a finding, a warning or an error, then the repository. The number at the right is the file's number of findings, in the colour of the most urgent one. A file without findings shows `warning` or, when it has an error, `error`. A file with findings and a warning has `!` after the number, with an error `!!`. A list of 40 columns or more writes `2 findings`. The details show the file's findings with their priority, then its warnings and errors.
 - **Archives** in the Files list are one row, marked `▸`. The number counts the findings of the archive and of its members. Press `Space` on the archive: its members with a finding, a warning or an error unfold under it (`▾`), each with its own number. `Space` again, on the archive or on one of its members, folds it. Several archives can be unfolded at once. The view starts with all archives folded. The details of the archive list its own findings, warnings and errors, then the members. Two CKAN resources of the same name that are both archives can share one row, with the members of both.
-- **Checks** lists the checks; the details show a check's findings over all files.
+- **Checks** lists the checks; the details show a check's findings over all files, the repository and the metadata. **Rules** counts the metadata findings too.
 - **Warnings** and **Errors** list every warning or error with its file, its check and its sentence.
 - **The other views** have no list. Their text takes the full width.
 

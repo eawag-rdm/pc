@@ -62,11 +62,8 @@ func (a *App) row() int {
 // repositoryLabel names the repository wherever a subject's label stands.
 const repositoryLabel = "Repository"
 
-// subjectLabel is the label of a file, of the repository for nil.
+// subjectLabel is the label of a file.
 func subjectLabel(f *report.Subject) string {
-	if f == nil {
-		return repositoryLabel
-	}
 	return report.Label(f.Archive, f.Path)
 }
 
@@ -132,8 +129,25 @@ func (a *App) ruleMessage(name string) string {
 	return a.data.Rules[i].Message
 }
 
+// writeRuleMessages writes under a finding the message of each of its rules
+// that is not in shown yet, so a message stands under the first finding that
+// names its rule.
+func (a *App) writeRuleMessages(p *page, f report.Finding, shown map[string]bool) {
+	for _, rule := range f.Rules {
+		if msg := a.ruleMessage(rule); msg != "" && !shown[rule] {
+			shown[rule] = true
+			p.WriteString("   [::d]" + safeText(rule+": "+msg) + "[::-]\n")
+		}
+	}
+}
+
+// entityLabel names a metadata entity wherever a subject's label stands.
+func entityLabel(e *report.Entity) string {
+	return e.Kind + ": " + e.Name
+}
+
 // writeCheck writes the selected check's findings over the files, the
-// members and the repository, in the report's order.
+// members, the repository and the metadata, in the report's order.
 func (a *App) writeCheck(p *page) {
 	row := a.row()
 	if row < 0 {
@@ -157,6 +171,9 @@ func (a *App) writeCheck(p *page) {
 		}
 	}
 	write(repositoryLabel, a.data.Repository.Findings)
+	for i := range a.data.Metadata {
+		write(entityLabel(&a.data.Metadata[i]), a.data.Metadata[i].Findings)
+	}
 }
 
 // writeRules writes each rule with its own data and the subjects it flagged.
@@ -166,17 +183,17 @@ func (a *App) writeRules(p *page) {
 		return
 	}
 
-	// hit is a subject a rule flagged (nil: the repository) and how many findings name the rule.
+	// hit is a subject a rule flagged and how many findings name the rule.
 	type hit struct {
-		subject *report.Subject
-		n       int
+		label string
+		n     int
 	}
 	// A finding of two rules counts once for each, and once in the total.
 	hits := make(map[string][]hit, len(a.data.Rules))
 	more := make(map[string]int)
 	counts := make(map[string]int)
 	total := 0
-	add := func(subject *report.Subject, findings []report.Finding) {
+	add := func(label string, findings []report.Finding) {
 		clear(counts)
 		for _, f := range findings {
 			if len(f.Rules) > 0 {
@@ -188,7 +205,7 @@ func (a *App) writeRules(p *page) {
 		}
 		for rule, n := range counts {
 			if len(hits[rule]) < p.max {
-				hits[rule] = append(hits[rule], hit{subject, n})
+				hits[rule] = append(hits[rule], hit{label, n})
 			} else {
 				more[rule]++
 			}
@@ -196,10 +213,13 @@ func (a *App) writeRules(p *page) {
 	}
 	for i := range a.data.Files {
 		if f := &a.data.Files[i]; len(f.Findings) > 0 {
-			add(f, f.Findings)
+			add(subjectLabel(f), f.Findings)
 		}
 	}
-	add(nil, a.data.Repository.Findings)
+	add(repositoryLabel, a.data.Repository.Findings)
+	for i := range a.data.Metadata {
+		add(entityLabel(&a.data.Metadata[i]), a.data.Metadata[i].Findings)
+	}
 
 	writeHeading(p, fmt.Sprintf("Rule findings (%d)", total))
 	for _, rule := range a.data.Rules {
@@ -210,7 +230,7 @@ func (a *App) writeRules(p *page) {
 		p.WriteString("[::d]Check: " + safeText(rule.Check) + "[::-]\n")
 		for i, h := range hits[rule.Rule] {
 			if p.next() {
-				fmt.Fprintf(p, "[aqua]%d.[-] %s [::d](%d)[::-]\n", i+1, safeText(subjectLabel(h.subject)), h.n)
+				fmt.Fprintf(p, "[aqua]%d.[-] %s [::d](%d)[::-]\n", i+1, safeText(h.label), h.n)
 			}
 		}
 		p.n += more[rule.Rule]
@@ -224,11 +244,14 @@ func (a *App) writeMetadata(p *page) {
 		return
 	}
 	writeHeading(p, fmt.Sprintf("Metadata findings (%d)", a.data.Summary.MetadataFindings))
-	for _, entity := range a.data.Metadata {
-		p.WriteString("\n[green]" + safeText(entity.Kind+": "+entity.Name) + "[-]\n")
-		for i, finding := range entity.Findings {
+	shown := make(map[string]bool)
+	for i := range a.data.Metadata {
+		entity := &a.data.Metadata[i]
+		p.WriteString("\n[green]" + safeText(entityLabel(entity)) + "[-]\n")
+		for j, finding := range entity.Findings {
 			if p.next() {
-				writeFinding(p, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
+				writeFinding(p, j+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
+				a.writeRuleMessages(p, finding, shown)
 			}
 		}
 	}

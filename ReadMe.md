@@ -23,6 +23,10 @@ Checks are run by file / repository (data package):
   that the Docker images contain. One scan for the whole package; the findings are
   listed per file. Off without a rule.
 
+**By CKAN metadata:**
+- MetadataField (one field of the CKAN package or of every resource against one
+  condition; no metadata is checked without a rule)
+
 Archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.7z`) are also supported: file-name checks
 run on the contained file list, and file contents are scanned (IsFreeOfKeywords,
 IsFreeOfSecrets) within configurable size/memory limits.

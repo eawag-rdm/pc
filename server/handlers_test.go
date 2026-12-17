@@ -475,38 +475,6 @@ func TestHandler_Analyze_TokenForwarding(t *testing.T) {
 	}
 }
 
-func TestHandler_Analyze_MetadataInResponse(t *testing.T) {
-	var calls int
-	var mu sync.Mutex
-	ckan := statusCKAN(t, http.StatusOK, `{"success":true,"result":{"name":"meta-pkg","title":"No prefix here",`+
-		`"private":false,"status":"complete","resources":[]}}`, &calls, &mu)
-	defer ckan.Close()
-
-	rr := analyzeWithToken(testHandler(ckanPCConfig(ckan.URL), discardLogger()), "meta-pkg", "tok")
-	var obj struct {
-		Metadata []struct {
-			Kind, Name string
-			Findings   []struct{ Check string }
-		}
-	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &obj); err != nil || rr.Code != http.StatusOK || len(obj.Metadata) == 0 {
-		t.Fatalf("status %d, metadata %+v (err %v); body %s", rr.Code, obj.Metadata, err, rr.Body.String())
-	}
-	ent := obj.Metadata[0]
-	found := map[string]bool{}
-	for _, f := range ent.Findings {
-		found[f.Check] = true
-	}
-	if ent.Kind != "package" || ent.Name != "meta-pkg" || !found["TitleFormat"] || !found["Required"] {
-		t.Errorf("metadata entry %+v, want package meta-pkg with TitleFormat and Required findings", ent)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if calls != 1 {
-		t.Errorf("package_show called %d times, want 1", calls)
-	}
-}
-
 // analyzeWithToken drives the real analyze handler with the given package id and
 // token through a request that carries a populated request context.
 func analyzeWithToken(handler *handler, packageID, token string) *httptest.ResponseRecorder {

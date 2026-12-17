@@ -32,6 +32,9 @@ type Plan struct {
 
 	rules map[string]model.RuleInfo
 
+	// metadata is the enabled MetadataField rules, in config order.
+	metadata []*BoundRule
+
 	// junkFiles and junkMembers are the junk tests (junkTest) of the file and
 	// the archive-file-list scope; nil finds no junk.
 	junkFiles, junkMembers *junkTest
@@ -145,6 +148,9 @@ func (p *Plan) compileRule(spec config.RuleSpec, priority model.Priority, reg Re
 			p.rules = make(map[string]model.RuleInfo)
 		}
 		p.rules[spec.Name] = model.RuleInfo{Message: spec.Message, Priority: priority}
+	}
+	if bound.field != nil {
+		p.metadata = append(p.metadata, bound)
 	}
 	p.addPerScope(def, bound, scopes, selectors)
 	return nil

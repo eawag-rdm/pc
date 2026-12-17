@@ -179,7 +179,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <header>
   <span class="logo">pc<small>Package Checker</small></span>
   <div class="hd">
-    <div class="stamp">Generated on 2026-12-03 19:20:35</div>
+    <div class="stamp">Generated on 2026-12-17 12:45:01</div>
     <button type="button" class="sbtn" id="theme">Theme: auto</button>
   </div>
 </header>
@@ -229,7 +229,7 @@ footer{border-top:2px solid var(--ink);padding:24px 0 48px;color:var(--dim);font
 <script>
 
 const scanData = {
-  "timestamp": "2026-12-03T19:20:35Z",
+  "timestamp": "2026-12-17T11:45:01Z",
   "summary": {
     "files": 9,
     "files_with_findings": 5,
@@ -937,6 +937,18 @@ function allFindings() {
 }
 
 
+let withMetadataList = null;
+function findingsWithMetadata() {
+  if (!withMetadataList) {
+    withMetadataList = allFindings().slice();
+    list(scanData.metadata).forEach(entity => {
+      list(entity.findings).forEach(finding => withMetadataList.push({ label: entity.kind + ': ' + entity.name, finding: finding }));
+    });
+  }
+  return withMetadataList;
+}
+
+
 
 function runClean() {
   return !allFindings().length && !summary.metadata_findings && !allNotes('warnings').length && !allNotes('errors').length;
@@ -962,10 +974,10 @@ function rowLink(p) {
 
 function lazyItems(kind, n) {
   if (kind === 'check' && checks[n]) {
-    return allFindings().filter(item => item.finding.check === checks[n].check);
+    return findingsWithMetadata().filter(item => item.finding.check === checks[n].check);
   }
   if (kind === 'rule' && rules[n]) {
-    return allFindings().filter(item => list(item.finding.rules).includes(rules[n].rule));
+    return findingsWithMetadata().filter(item => list(item.finding.rules).includes(rules[n].rule));
   }
   if (kind === 'warnings' || kind === 'errors') return allNotes(kind);
   return [];
@@ -984,7 +996,7 @@ function lazyHtml(kind, n, all) {
     html += item.note
       ? noteHtml(item.note, rowLink(item.p) + (item.note.check ? '<span class="rl">' + escapeHtml(item.note.check) + '</span>' : ''),
         kind === 'errors' ? 'error' : 'warning')
-      : findingHtml(item.finding, rowLink(item.p) + (kind === 'rule' ? '<span class="rl">' + escapeHtml(item.finding.check) + '</span>' : ''));
+      : findingHtml(item.finding, (item.label ? '<b>' + escapeHtml(item.label) + '</b>' : rowLink(item.p)) + (kind === 'rule' ? '<span class="rl">' + escapeHtml(item.finding.check) + '</span>' : ''));
   }
   html += '</ul>';
   if (upTo < items.length) {
@@ -1015,7 +1027,7 @@ function sectionHtml(name) {
   switch (name) {
     case 'checks':
       checks.forEach((check, n) => {
-        html += lazyGroup('check', n, '<b>' + escapeHtml(check.check) + '</b>' + countTag(check.findings, allFindings().reduce((top, item) =>
+        html += lazyGroup('check', n, '<b>' + escapeHtml(check.check) + '</b>' + countTag(check.findings, findingsWithMetadata().reduce((top, item) =>
           item.finding.check === check.check ? Math.min(top, rankOf(item.finding.priority)) : top, priorities.length), true));
       });
       return html || '<p class="none">No checks reported a finding.</p>';

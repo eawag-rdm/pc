@@ -79,6 +79,16 @@ func TestSelectorEmptyPatternRejected(t *testing.T) {
 	}
 }
 
+func TestCompilePatternLiteralIgnoresCase(t *testing.T) {
+	match, err := CompilePattern("read", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !match("README.md") || match("notes.txt") {
+		t.Errorf(`"read" with ignoreCase: README.md %v, notes.txt %v; want true, false`, match("README.md"), match("notes.txt"))
+	}
+}
+
 func TestSelectorSubjects(t *testing.T) {
 	for _, tc := range []struct {
 		in   string

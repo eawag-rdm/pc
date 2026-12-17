@@ -698,6 +698,18 @@ function allFindings() {
   return findingsList;
 }
 
+// allFindings, then the metadata findings, each with its package or resource as label
+let withMetadataList = null;
+function findingsWithMetadata() {
+  if (!withMetadataList) {
+    withMetadataList = allFindings().slice();
+    list(scanData.metadata).forEach(entity => {
+      list(entity.findings).forEach(finding => withMetadataList.push({ label: entity.kind + ': ' + entity.name, finding: finding }));
+    });
+  }
+  return withMetadataList;
+}
+
 // Whether the run has no finding, no warning and no error anywhere: only then
 // is a row with nothing of its own called clean
 function runClean() {
@@ -724,10 +736,10 @@ function rowLink(p) {
 // or every warning or error
 function lazyItems(kind, n) {
   if (kind === 'check' && checks[n]) {
-    return allFindings().filter(item => item.finding.check === checks[n].check);
+    return findingsWithMetadata().filter(item => item.finding.check === checks[n].check);
   }
   if (kind === 'rule' && rules[n]) {
-    return allFindings().filter(item => list(item.finding.rules).includes(rules[n].rule));
+    return findingsWithMetadata().filter(item => list(item.finding.rules).includes(rules[n].rule));
   }
   if (kind === 'warnings' || kind === 'errors') return allNotes(kind);
   return [];
@@ -746,7 +758,7 @@ function lazyHtml(kind, n, all) {
     html += item.note
       ? noteHtml(item.note, rowLink(item.p) + (item.note.check ? '<span class="rl">' + escapeHtml(item.note.check) + '</span>' : ''),
         kind === 'errors' ? 'error' : 'warning')
-      : findingHtml(item.finding, rowLink(item.p) + (kind === 'rule' ? '<span class="rl">' + escapeHtml(item.finding.check) + '</span>' : ''));
+      : findingHtml(item.finding, (item.label ? '<b>' + escapeHtml(item.label) + '</b>' : rowLink(item.p)) + (kind === 'rule' ? '<span class="rl">' + escapeHtml(item.finding.check) + '</span>' : ''));
   }
   html += '</ul>';
   if (upTo < items.length) {
@@ -777,7 +789,7 @@ function sectionHtml(name) {
   switch (name) {
     case 'checks':
       checks.forEach((check, n) => {
-        html += lazyGroup('check', n, '<b>' + escapeHtml(check.check) + '</b>' + countTag(check.findings, allFindings().reduce((top, item) =>
+        html += lazyGroup('check', n, '<b>' + escapeHtml(check.check) + '</b>' + countTag(check.findings, findingsWithMetadata().reduce((top, item) =>
           item.finding.check === check.check ? Math.min(top, rankOf(item.finding.priority)) : top, priorities.length), true));
       });
       return html || '<p class="none">No checks reported a finding.</p>';

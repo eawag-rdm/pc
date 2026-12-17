@@ -67,8 +67,8 @@ type Entity struct {
 	Findings []Finding `json:"findings"`
 }
 
-// Count is the number of findings of one check over files, members and the
-// repository.
+// Count is the number of findings of one check over files, members, the
+// repository and the metadata.
 type Count struct {
 	Check    string `json:"check"`
 	Findings int    `json:"findings"`
@@ -220,9 +220,7 @@ func Build(msgs []model.Message, files []model.File, pdfs []model.File, rules ma
 				entities[ent] = idx
 				r.Metadata = append(r.Metadata, Entity{Kind: ent.Kind, Name: ent.Name})
 			}
-			f := b.finding(m)
-			f.Priority = model.MetadataPriority
-			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, f)
+			r.Metadata[idx].Findings = append(r.Metadata[idx].Findings, b.finding(m))
 			r.Summary.MetadataFindings++
 		}
 	}
@@ -278,9 +276,7 @@ func Build(msgs []model.Message, files []model.File, pdfs []model.File, rules ma
 	r.Summary.RepositoryFindings = len(r.Repository.Findings)
 
 	for _, e := range r.Metadata {
-		for _, f := range e.Findings {
-			byPriority[f.Priority]++
-		}
+		count(e.Findings)
 	}
 	for _, p := range model.Priorities() {
 		r.Summary.ByPriority = append(r.Summary.ByPriority, PriorityCount{Priority: p, Findings: byPriority[p]})

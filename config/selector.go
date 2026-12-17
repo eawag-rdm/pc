@@ -157,6 +157,20 @@ func compileList(field string, patterns []string, ignoreCase bool, faults []stri
 	return compiled, faults
 }
 
+// CompilePattern compiles one pattern as include and exclude do. The matcher it
+// returns is safe for concurrent use; the error is the pattern's own.
+func CompilePattern(src string, ignoreCase bool) (func(string) bool, error) {
+	p, err := compilePattern(src, ignoreCase)
+	if err != nil {
+		return nil, err
+	}
+	return func(subject string) bool {
+		var sc Scratch
+		sc.Set(subject)
+		return p.match(&sc)
+	}, nil
+}
+
 func compilePattern(src string, ignoreCase bool) (pattern, error) {
 	if src == "" {
 		return pattern{}, errEmptyPattern

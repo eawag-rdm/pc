@@ -1,11 +1,11 @@
 == progress ==
 [green]Scan complete:[-] 12 files
 == counts ==
-[black:red] Must fix 5 [-:-]  [black:yellow] Should fix 6 [-:-]  [black:aqua] Recommended to fix 4 [-:-]  [::d]2024-01-14T10:30:00Z[::-]
+[black:red] Must fix 4 [-:-]  [black:yellow] Should fix 7 [-:-]  [black:aqua] Recommended to fix 4 [-:-]  [::d]2024-01-14T10:30:00Z[::-]
 Files [::b]12[::-]  Files with findings [::b]8[::-]  File findings [::b]12[::-]  Repository findings [::b]1[::-]
 Metadata findings [::b]2[::-]  Files with warnings [::b]3[::-]  Files with errors [::b]3[::-]
 == tabs ==
-[::r]Files 15[::-]  [::-]Checks 4[::-]  [::-]Rules 5[::-]  [::-]Metadata 2[::-]  [::-]PDFs 2[::-]  [::-]Warnings 5[::-]  [::-]Errors 4[::-]
+[::r]Files 15[::-]  [::-]Checks 5[::-]  [::-]Rules 7[::-]  [::-]Metadata 2[::-]  [::-]PDFs 2[::-]  [::-]Warnings 5[::-]  [::-]Errors 4[::-]
 == keys ==
 [yellow]Tab[-] pane  [yellow]Enter[-] details  [yellow]Space[-] unfold  [yellow]←→[-] view  [yellow]↑↓[-] move  [yellow]X[-] summary  [yellow]Q[-] quit
 == list Files ==
@@ -223,6 +223,7 @@ HasReadme: 1
 IsFreeOfKeywords: 7
 IsFreeOfSecrets: 1
 IsValidName: 4
+MetadataField: 2
 == Checks 0: HasReadme: 1 ==
 [yellow::b]HasReadme[-::-]
 
@@ -278,8 +279,23 @@ IsValidName: 4
 
 [aqua]4.[-] [black:aqua] Recommended to fix [-:-] [aqua]repository[-]
    File name 'repository' has no extension
+== Checks 4: MetadataField: 2 ==
+[yellow::b]MetadataField[-::-]
+
+[green]Findings (2)[-]
+
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]package: pkg-one[-]
+   package "pkg-one", field "author": required, but not set
+
+[aqua]2.[-] [black:yellow] Should fix [-:-] [aqua]resource: results.csv[-]
+   resource "results.csv", field "restricted_level": must be "public", got: private
 == tab Rules ==
-[yellow::b]Rule findings (13)[-::-]
+[yellow::b]Rule findings (15)[-::-]
+
+[green]author-set (1)[-] [black:red] Must fix [-:-]
+Name every author, the first one with an e-mail address.
+[::d]Check: MetadataField[::-]
+[aqua]1.[-] package: pkg-one [::d](1)[::-]
 
 [green]keywords (7)[-] [black:yellow] Should fix [-:-]
 Sensitive words were found. Remove or anonymise them before you publish.
@@ -310,6 +326,11 @@ Every package needs a readme at the top level that explains its files.
 [::d]Check: HasReadme[::-]
 [aqua]1.[-] Repository [::d](1)[::-]
 
+[green]resources-public (1)[-] [black:yellow] Should fix [-:-]
+Make every resource public before you publish.
+[::d]Check: MetadataField[::-]
+[aqua]1.[-] resource: results.csv [::d](1)[::-]
+
 [green]secrets (1)[-] [black:red] Must fix [-:-]
 [::d]Check: IsFreeOfSecrets[::-]
 [aqua]1.[-] b/data.zip > config/.env [::d](1)[::-]
@@ -318,13 +339,15 @@ Every package needs a readme at the top level that explains its files.
 
 [green]package: pkg-one[-]
 
-[aqua]1.[-] [black:red] Must fix [-:-] [aqua]Required[-]
+[aqua]1.[-] [black:red] Must fix [-:-] [aqua]MetadataField[-]
    package "pkg-one", field "author": required, but not set
+   [::d]author-set: Name every author, the first one with an e-mail address.[::-]
 
 [green]resource: results.csv[-]
 
-[aqua]1.[-] [black:red] Must fix [-:-] [aqua]Equals[-]
+[aqua]1.[-] [black:yellow] Should fix [-:-] [aqua]MetadataField[-]
    resource "results.csv", field "restricted_level": must be "public", got: private
+   [::d]resources-public: Make every resource public before you publish.[::-]
 == tab PDFs ==
 [yellow::b]PDFs (2)[-::-]
 

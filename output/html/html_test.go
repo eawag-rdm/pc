@@ -245,7 +245,7 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"list", `<li class="row repo">`, ""},
 		{"a", `<b>IsFreeOfKeywords</b><em class="pr p1">Should fix</em><span>`, ""},
 		{"b", `<b>IsFreeOfKeywords</b><em class="pr p0">Must fix</em><span>`, ""},
-		{"metadata", `<b>Required</b><em class="pr p0">Must fix</em>`, ""},
+		{"metadata", `<b>MetadataField</b><em class="pr p0">Must fix</em>`, ""},
 		{"rules", `<code>IsValidName</code><em class="pr p2">Recommended to fix</em></span>`, ""},
 		{"tabCounts", "5/4", ""}, // the notes listed, the package's warning among them
 		{"checks", `data-kind="check" data-n="0"`, ""},
@@ -255,6 +255,9 @@ func TestHTMLScriptRuns(t *testing.T) {
 		{"byCheck", "No ReadMe file found in the package.", ""},
 		{"rules", "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.", ""},
 		{"byRule", "b/data.zip &gt; readme.txt</button>", ""},
+		{"checks", `<b>MetadataField</b><span class="tg f p0" title="Most urgent: Must fix">2 findings</span>`, ""},
+		{"byCheck", `<b>resource: results.csv</b><em class="pr p1">Should fix</em>`, ""},
+		{"byRule", `<b>package: pkg-one</b><span class="rl">MetadataField</span>`, ""},
 		{"warnings", ">Repository</button>", ""},
 		{"errors", `<li class="e"><i>error</i><div><button type="button" class="lnk" data-p="3">`, "warning</i>"},
 		{"warnings", "A warning means", ""},
@@ -283,7 +286,7 @@ func TestHTMLScriptRuns(t *testing.T) {
 			t.Errorf("the panel at load lacks %q:\n%s", want, got.Overview)
 		}
 	}
-	if want := `<li class="p0"><b>5</b><span>Must fix</span></li><li class="p1"><b>6</b><span>Should fix</span></li><li class="p2"><b>4</b><span>Recommended to fix</span></li>`; got.HTML["priorities"] != want {
+	if want := `<li class="p0"><b>4</b><span>Must fix</span></li><li class="p1"><b>7</b><span>Should fix</span></li><li class="p2"><b>4</b><span>Recommended to fix</span></li>`; got.HTML["priorities"] != want {
 		t.Errorf("the numbers above the list are\n%s\nwant\n%s", got.HTML["priorities"], want)
 	}
 	if want := `rows <b>15</b> · <span class="cf">findings <b>13</b></span> · <span class="cw">warnings <b>5</b></span> · <span class="ce">errors <b>4</b></span>`; got.HTML["counts"] != want {

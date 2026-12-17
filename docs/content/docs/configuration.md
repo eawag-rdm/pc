@@ -19,7 +19,7 @@ cp pc.toml.example pc.toml
 | Section | Used by | Purpose |
 |---|---|---|
 | `[general]` | both | Limits for reading file contents, CPU cores, and the text of the summary. |
-| `[[rule]]` | both | The check rules. One table per rule. See [Rules](../rules/). |
+| `[[rule]]` | both | The check rules, the [metadata rules](#metadata-rules) included. One table per rule. See [Rules](../rules/). |
 | `[collector.LocalCollector]` | CLI | How pc walks a local folder. |
 | `[collector.CkanCollector]` | both | CKAN address, token, TLS verification and the path of the file store. |
 | `[operation.main]` | CLI | Which collector the CLI uses. |
@@ -177,6 +177,24 @@ collector = "LocalCollector"
 ```
 
 Sets the collector for the CLI: `LocalCollector` or `CkanCollector`. The server ignores this section and always uses the `CkanCollector`.
+
+## Metadata rules {#metadata-rules}
+
+For a CKAN package, rules of the check `MetadataField` test the package's metadata. Each rule tests one field of the package, or of every resource, with one condition. pc has no built-in metadata rules. `pc.toml.example` has examples for one portal's fields: adapt them to the fields of your portal, or delete them.
+
+```toml {title="pc.toml"}
+[[rule]]
+name     = "license-cc-by"
+check    = "MetadataField"
+priority = "must"
+message  = "Choose the licence CC BY."
+  [rule.params]
+  level  = "package"
+  field  = "license_id"
+  equals = "cc-by"
+```
+
+The conditions are `required`, `equals`, `one_of`, `matches`, `first_matches` and `date_passed`. [MetadataField](../checks/#metadata) explains each of them.
 
 ## What pc checks at start
 

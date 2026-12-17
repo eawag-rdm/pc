@@ -23,6 +23,7 @@ const (
 	Readme          = "HasReadme"
 	ReadmeTOC       = "ReadMeContainsTOC"
 	NotPublisherPDF = "IsNotPublisherPDF"
+	MetadataField   = "MetadataField"
 )
 
 // Registry is the list of checks pc knows, in the order their default rules
@@ -52,6 +53,7 @@ func NewRegistry() Registry {
 		{Name: ReadmeTOC, Scopes: ScopesOf(ScopeRepository), Bind: bindReadMeContainsTOC, RunRepository: runRepositoryRules},
 		// Appended last, so its finding comes last per file.
 		{Name: NotPublisherPDF, Scopes: ScopesOf(ScopeFile, ScopeArchiveFileList), Bind: bindPublisherPDF, RunFile: runPublisherPDF, off: true},
+		{Name: MetadataField, Bind: bindMetadataField, noDefault: true},
 	}
 }
 

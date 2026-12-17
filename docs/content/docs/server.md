@@ -171,6 +171,8 @@ All counters start again at zero at the full hour. A request over a limit gets `
 - The limits used to get 50 % extra (`burstFactor = 0.5`). Now `perIPRequestsPerHour` and `globalRequestsPerHour` mean exactly the number you set. To keep the old limits, multiply your values by 1.5 (4 becomes 6, 20 becomes 30), or delete both keys to get the new defaults.
 - `X-Real-IP` is now trusted from the proxies in `trustedProxies` alone. If you had `trustProxyHeaders = false` and a non-empty `trustedProxies`, the header used to be ignored; now it is used. Empty `trustedProxies` to keep ignoring it.
 - `/health` and `/ready` no longer have a `version` field. Adapt monitoring that reads it. Only `pc-server -version` shows the version.
+- Metadata checks are now rules of the check `MetadataField`. Without such a rule pc checks no metadata: copy the rules from `pc.toml.example` into the server's `pc.toml` and adapt them. See [Metadata rules](../configuration/#metadata-rules).
+- In the JSON, the `check` of a metadata finding is now `MetadataField`; it was `Required`, `Equals`, `TitleFormat`, `AuthorFormat` or `DateExpired`. Its `priority` is the rule's, and `rules` names the rule. Adapt a portal that reads them.
 
 The limits are low on purpose: an analysis reads whole packages and can take minutes. Raise them if your users need more.
 

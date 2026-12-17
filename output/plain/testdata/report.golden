@@ -44,17 +44,19 @@ Files scanned: 12
 
 🏷  Metadata findings:
   • [Must fix] package "pkg-one", field "author": required, but not set
-  • [Must fix] resource "results.csv", field "restricted_level": must be "public", got: private
+  • [Should fix] resource "results.csv", field "restricted_level": must be "public", got: private
 
 What the rules mean:
+  • author-set: Name every author, the first one with an e-mail address.
   • keywords: Sensitive words were found. Remove or anonymise them before you publish.
   • keywords-strict: These words must never appear in a published file.
   • names: Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv.
   • readme: Every package needs a readme at the top level that explains its files.
+  • resources-public: Make every resource public before you publish.
 
 === Summary ===
 Total findings: 15
-By priority: Must fix 5, Should fix 6, Recommended to fix 4
+By priority: Must fix 4, Should fix 7, Recommended to fix 4
 Files with findings: 8/12
 File findings: 12
 Repository findings: 1
@@ -67,12 +69,15 @@ Findings by check:
   • IsFreeOfKeywords: 7
   • IsFreeOfSecrets: 1
   • IsValidName: 4
+  • MetadataField: 2
 
 Rules:
+  • author-set (Must fix): 1
   • keywords (Should fix): 7
   • keywords-strict (Must fix): 1
   • names (Recommended to fix): 4
   • readme (Must fix): 1
+  • resources-public (Should fix): 1
   • secrets (Must fix): 1
 
 ⚠️  Warnings:

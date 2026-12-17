@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/parsers"
@@ -80,8 +81,9 @@ type CheckType struct {
 	RunRepository func(ctx context.Context, repository model.Repository, batch *Batch, rules []*BoundRule) []model.Message
 
 	// required says a config must declare a rule for the check: its parameters
-	// matter too much for a default. off says the check's default rule is disabled.
-	required, off bool
+	// matter too much for a default. off says the check's default rule is
+	// disabled; noDefault that it has none, so it runs only for declared rules.
+	required, off, noDefault bool
 
 	// prepare, when set, runs once per load over every assembled spec, before
 	// any is bound: it may refuse them or fill them in.
@@ -246,6 +248,9 @@ type BoundRule struct {
 	// secrets is the secrets scan's knobs, nil for every other check: its run
 	// state gates the run's shared extraction by them.
 	secrets *secretAttrs
+
+	// field is the metadata rule a MetadataField rule binds, nil for every other check.
+	field *metadata.Rule
 }
 
 // setSelectors gives a rule the selectors compileRuleSelectors compiled for one

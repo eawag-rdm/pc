@@ -4,7 +4,6 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
 )
@@ -74,10 +73,12 @@ func checkNote(src model.Source, check string, what model.Subtype, c model.Cause
 
 // Build returns the fixture.
 func Build() Fixture {
-	md := &metadata.Package{}
-	md.Entity("package", "pkg-one").Field("author", nil, metadata.Required())
-	md.Entity("resource", "results.csv").Field("restricted_level", []string{"private"}, metadata.Required(), metadata.Equals("public"))
-	msgs := metadata.Check(md)
+	pkg := &model.Entity{Kind: "package", Name: "pkg-one"}
+	res := &model.Entity{Kind: "resource", Name: "results.csv"}
+	msgs := []model.Message{
+		finding(pkg, "MetadataField", `package "pkg-one", field "author": required, but not set`, "author-set"),
+		finding(res, "MetadataField", `resource "results.csv", field "restricted_level": must be "public", got: private`, "resources-public"),
+	}
 
 	repo := model.Repository{}
 	readmeA := model.NewMember(zipA, "readme.txt", 10)
@@ -120,11 +121,13 @@ func Build() Fixture {
 		},
 		PDFs: []model.File{manualPDF, guideA},
 		Rules: map[string]model.RuleInfo{
-			"keywords":        {Priority: model.PriorityShould, Message: "Sensitive words were found. Remove or anonymise them before you publish."},
-			"keywords-strict": {Priority: model.PriorityMust, Message: "These words must never appear in a published file."},
-			"names":           {Priority: model.PriorityRecommended, Message: "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv."},
-			"readme":          {Priority: model.PriorityMust, Message: "Every package needs a readme at the top level that explains its files."},
-			"secrets":         {Priority: model.PriorityMust},
+			"author-set":       {Priority: model.PriorityMust, Message: "Name every author, the first one with an e-mail address."},
+			"resources-public": {Priority: model.PriorityShould, Message: "Make every resource public before you publish."},
+			"keywords":         {Priority: model.PriorityShould, Message: "Sensitive words were found. Remove or anonymise them before you publish."},
+			"keywords-strict":  {Priority: model.PriorityMust, Message: "These words must never appear in a published file."},
+			"names":            {Priority: model.PriorityRecommended, Message: "Use descriptive file names, e.g. 2024_lake_temperature.csv instead of data.csv."},
+			"readme":           {Priority: model.PriorityMust, Message: "Every package needs a readme at the top level that explains its files."},
+			"secrets":          {Priority: model.PriorityMust},
 		},
 	}
 }

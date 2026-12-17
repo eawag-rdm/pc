@@ -222,7 +222,7 @@ func TestUntrustedTextShownLiterally(t *testing.T) {
 
 	for name, want := range map[string]int{ // occurrences of taggedName on screen
 		"Files":    6, // label, path, archive, message, warning
-		"Checks":   3, // label, message
+		"Checks":   6, // label, message; the metadata finding's kind, name, message
 		"Rules":    3, // rule, label
 		"Metadata": 3, // kind, name, message
 		"Warnings": 3, // label, reason
@@ -316,10 +316,10 @@ func TestLayoutSizes(t *testing.T) {
 
 	t.Run("19 rows: counts without a border, no key hints", func(t *testing.T) {
 		lines := draw(t, a, 80, 19)
-		if !strings.HasPrefix(lines[0], " Must fix 5 ") || !strings.HasPrefix(lines[1], "Files 12  Files with findings 8") {
+		if !strings.HasPrefix(lines[0], " Must fix 4 ") || !strings.HasPrefix(lines[1], "Files 12  Files with findings 8") {
 			t.Errorf("first rows are not the plain counts:\n%s\n%s", lines[0], lines[1])
 		}
-		if !strings.HasPrefix(lines[2], "Files 15  Checks 4") {
+		if !strings.HasPrefix(lines[2], "Files 15  Checks 5") {
 			t.Errorf("the counts take more than two rows: %q", lines[2])
 		}
 		if !strings.HasPrefix(lines[18], "Scan complete") || lineWith(lines, "Q quit") != "" {
@@ -329,7 +329,7 @@ func TestLayoutSizes(t *testing.T) {
 
 	t.Run("11 rows: tab bar, panes and progress line", func(t *testing.T) {
 		lines := draw(t, a, 80, 11)
-		if !strings.HasPrefix(lines[0], "Files 15  Checks 4") || !strings.HasPrefix(lines[1], "╔ Files ") ||
+		if !strings.HasPrefix(lines[0], "Files 15  Checks 5") || !strings.HasPrefix(lines[1], "╔ Files ") ||
 			!strings.HasPrefix(lines[10], "Scan complete") {
 			t.Errorf("want tab bar, panes, progress line:\n%s", strings.Join(lines, "\n"))
 		}

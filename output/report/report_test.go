@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eawag-rdm/pc/checks/metadata"
 	"github.com/eawag-rdm/pc/model"
 	"github.com/eawag-rdm/pc/testkit"
 )
@@ -185,17 +184,16 @@ func TestBuildNoAbsoluteNames(t *testing.T) {
 
 func TestBuildPriority(t *testing.T) {
 	file := model.File{Path: "/scan/a.txt", Name: "a.txt", RelPath: "a.txt", DisplayName: "a.txt"}
-	md := &metadata.Package{}
-	md.Entity("package", "p").Field("author", nil, metadata.Required())
-	msgs := append(metadata.Check(md),
-		model.Message{Content: "strict first", Source: file, Check: "A", Rules: []string{"strict", "loose"}},
-		model.Message{Content: "loose first", Source: file, Check: "B", Rules: []string{"loose", "strict"}},
-		model.Message{Content: "loose and nice", Source: file, Check: "C", Rules: []string{"loose", "nice"}},
-		model.Message{Content: "no rule", Source: file, Check: "D"},
-		model.Message{Content: "unknown rule", Source: model.Repository{}, Check: "E", Rules: []string{"gone"}},
-		model.Message{Kind: model.Warning, Content: "skipped", Source: file},
-		model.Message{Kind: model.Warning, Content: "skipped", Source: model.Repository{}},
-	)
+	msgs := []model.Message{
+		{Content: "metadata", Source: &model.Entity{Kind: "package", Name: "p"}, Check: "MetadataField", Rules: []string{"nice"}},
+		{Content: "strict first", Source: file, Check: "A", Rules: []string{"strict", "loose"}},
+		{Content: "loose first", Source: file, Check: "B", Rules: []string{"loose", "strict"}},
+		{Content: "loose and nice", Source: file, Check: "C", Rules: []string{"loose", "nice"}},
+		{Content: "no rule", Source: file, Check: "D"},
+		{Content: "unknown rule", Source: model.Repository{}, Check: "E", Rules: []string{"gone"}},
+		{Kind: model.Warning, Content: "skipped", Source: file},
+		{Kind: model.Warning, Content: "skipped", Source: model.Repository{}},
+	}
 	rules := map[string]model.RuleInfo{
 		"strict": {Priority: model.PriorityMust},
 		"loose":  {Priority: model.PriorityShould},
@@ -213,19 +211,19 @@ func TestBuildPriority(t *testing.T) {
 		"loose and nice": model.PriorityShould,
 		"no rule":        model.DefaultPriority,
 		"unknown rule":   model.DefaultPriority,
-		`package "p", field "author": required, but not set`: model.MetadataPriority,
+		"metadata":       model.PriorityRecommended,
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("finding priorities = %v, want %v", got, want)
 	}
-	wantByPriority := []PriorityCount{{model.PriorityMust, 3}, {model.PriorityShould, 3}, {model.PriorityRecommended, 0}}
+	wantByPriority := []PriorityCount{{model.PriorityMust, 2}, {model.PriorityShould, 3}, {model.PriorityRecommended, 1}}
 	if !slices.Equal(r.Summary.ByPriority, wantByPriority) {
 		t.Errorf("by priority = %+v, want %+v", r.Summary.ByPriority, wantByPriority)
 	}
 	wantRules := []RuleCount{
 		{"gone", "E", model.DefaultPriority, 1, ""},
 		{"loose", "A", model.PriorityShould, 3, ""},
-		{"nice", "C", model.PriorityRecommended, 1, ""},
+		{"nice", "C", model.PriorityRecommended, 2, ""},
 		{"strict", "A", model.PriorityMust, 2, ""},
 	}
 	if !slices.Equal(r.Rules, wantRules) {

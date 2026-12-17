@@ -6,17 +6,17 @@
     "files_with_findings": 8,
     "file_findings": 12,
     "repository_findings": 1,
-    "metadata_findings": 8,
+    "metadata_findings": 2,
     "files_with_warnings": 3,
     "files_with_errors": 3,
     "by_priority": [
       {
         "priority": "must",
-        "findings": 8
+        "findings": 1
       },
       {
         "priority": "should",
-        "findings": 13
+        "findings": 14
       },
       {
         "priority": "recommended",
@@ -310,39 +310,12 @@
       "name": "golden-pkg",
       "findings": [
         {
-          "check": "Required",
+          "check": "MetadataField",
+          "rules": [
+            "title-set"
+          ],
           "priority": "must",
           "message": "package \"golden-pkg\", field \"title\": required, but not set"
-        },
-        {
-          "check": "Required",
-          "priority": "must",
-          "message": "package \"golden-pkg\", field \"author\": required, but not set"
-        },
-        {
-          "check": "Required",
-          "priority": "must",
-          "message": "package \"golden-pkg\", field \"private\": required, but not set"
-        },
-        {
-          "check": "Required",
-          "priority": "must",
-          "message": "package \"golden-pkg\", field \"status\": required, but not set"
-        },
-        {
-          "check": "Required",
-          "priority": "must",
-          "message": "package \"golden-pkg\", field \"review_level\": required, but not set"
-        },
-        {
-          "check": "Required",
-          "priority": "must",
-          "message": "package \"golden-pkg\", field \"reviewed_by\": required, but not set"
-        },
-        {
-          "check": "Required",
-          "priority": "must",
-          "message": "package \"golden-pkg\", field \"usage_contact\": required, but not set"
         }
       ]
     },
@@ -351,8 +324,11 @@
       "name": "report.pdf",
       "findings": [
         {
-          "check": "Required",
-          "priority": "must",
+          "check": "MetadataField",
+          "rules": [
+            "restriction-set"
+          ],
+          "priority": "should",
           "message": "resource \"report.pdf\", field \"restricted_level\": required, but not set"
         }
       ]
@@ -374,6 +350,10 @@
     {
       "check": "IsValidName",
       "findings": 4
+    },
+    {
+      "check": "MetadataField",
+      "findings": 2
     }
   ],
   "rules": [
@@ -402,9 +382,22 @@
       "findings": 1
     },
     {
+      "rule": "restriction-set",
+      "check": "MetadataField",
+      "priority": "should",
+      "findings": 1,
+      "message": "Say who may see each resource."
+    },
+    {
       "rule": "secrets",
       "check": "IsFreeOfSecrets",
       "priority": "should",
+      "findings": 1
+    },
+    {
+      "rule": "title-set",
+      "check": "MetadataField",
+      "priority": "must",
       "findings": 1
     }
   ],

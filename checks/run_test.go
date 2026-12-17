@@ -107,22 +107,15 @@ func TestArchiveFileListSelectionReadsSubjects(t *testing.T) {
 	}
 }
 
-// buildMetadata returns metadata whose checks all fail, so RunChecks yields a
-// known, non-empty message set.
-func buildMetadata() *metadata.Package {
-	md := &metadata.Package{}
-	md.Entity("package", "pkg-one").Field("author", nil, metadata.Required())
-	md.Entity("resource", "res-one").Field("description", nil, metadata.Required())
-	return md
-}
-
 func TestRun_MetadataMessagesFirst(t *testing.T) {
-	md := buildMetadata()
-	want := metadata.Check(md)
+	md := &metadata.Package{Entities: []*model.Entity{{Kind: "package", Name: "pkg-one"}, {Kind: "resource", Name: "res-one"}}}
+	cfg := config.Config{Rules: []config.RuleSpec{{Name: "author", Check: MetadataField, Enabled: true,
+		Params: []map[string]interface{}{{"level": "package", "field": "author", "required": true}}}}}
+	plan := compileFakes(t, cfg, append(fakeRegistry(), *registered(NewRegistry(), MetadataField))...)
+	want := plan.checkMetadata(md)
 	if len(want) == 0 {
 		t.Fatal("fixture metadata produced no messages - it no longer pins the order")
 	}
-	plan := compileFakes(t, config.Config{}, fakeRegistry()...)
 	messages := Run(context.Background(), &model.Logger{}, plan, []model.File{{Name: "a.txt"}}, nil, md, nil).Messages
 
 	if len(messages) <= len(want) {
@@ -198,7 +191,7 @@ func TestRun_Transient(t *testing.T) {
 			return []model.Message{{Content: "skipped", Source: repo, Kind: model.Warning, Transient: transient}}
 		}))
 		files := []model.File{{Name: "a.txt", Path: "/nowhere/a.txt"}}
-		res := Run(context.Background(), &model.Logger{}, plan, files, nil, buildMetadata(), nil)
+		res := Run(context.Background(), &model.Logger{}, plan, files, nil, nil, nil)
 		if res.Transient != transient {
 			t.Errorf("a run whose note has Transient=%v: Result.Transient = %v", transient, res.Transient)
 		}

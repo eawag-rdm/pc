@@ -1,34 +1,38 @@
 package metadata
 
-import "github.com/eawag-rdm/pc/sources"
+import (
+	"strings"
 
-// FromCKAN maps a CKAN package_show result to one "package" entity plus one "resource" entity per resource,
-// with the Eawag publication checks registered against them.
+	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/sources"
+)
+
+// FromCKAN reads a CKAN package_show result into one "package" entity plus one
+// "resource" entity per resource, each with every top-level field.
 func FromCKAN(p *sources.Package) *Package {
-	m := &Package{}
-
-	pkg := m.Entity("package", p.Name.Text())
-	pkg.Field("title", one(p.Title.Text()), Required(), titleFormat())
-	pkg.Field("author", p.Author, Required(), authorFormat())
-	pkg.Field("private", one(p.Private.Text()), Required(), Equals("false"))
-	pkg.Field("status", one(p.Status.Text()), Required(), Equals("complete"))
-	pkg.Field("review_level", one(p.ReviewLevel.Text()), Required())
-	pkg.Field("reviewed_by", one(p.ReviewedBy.Text()), Required())
-	pkg.Field("usage_contact", one(p.UsageContact.Text()), Required())
-
-	pkg.Field("embargo", one(p.Embargo.Text()), dateExpired())
-
+	m := &Package{Entities: []*model.Entity{entity("package", p.Name.Text(), p.Fields)}}
 	for _, r := range p.Resources {
-		if r == nil {
-			continue
+		if r != nil {
+			m.Entities = append(m.Entities, entity("resource", r.Name.Text(), r.Fields))
 		}
-		res := m.Entity("resource", r.Name.Text())
-		res.Field("restricted_level", one(r.RestrictedLevel.Text()),
-			Required(), Equals("public"))
 	}
 	return m
 }
 
-// one wraps a single value as a slice for Entity.Field, which drops a blank
-// value and leaves the field unset.
-func one(v string) []string { return []string{v} }
+// entity keeps each field's values trimmed; blank values are dropped, and a
+// field left without one is not set.
+func entity(kind, name string, fields sources.Fields) *model.Entity {
+	e := &model.Entity{Kind: kind, Name: name, Fields: make(map[string][]string, len(fields))}
+	for key, value := range fields {
+		var kept []string
+		for _, text := range value.Texts() {
+			if text = strings.TrimSpace(text); text != "" {
+				kept = append(kept, text)
+			}
+		}
+		if len(kept) > 0 {
+			e.Fields[key] = kept
+		}
+	}
+	return e
+}

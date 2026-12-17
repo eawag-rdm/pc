@@ -4,13 +4,10 @@ Intro.
 Location: /scan
 Timestamp: 2024-01-14T10:30:00Z
 
-## Must fix (5 findings)
+## Must fix (4 findings)
 
 ### package: pkg-one (1 finding)
   - package "pkg-one", field "author": required, but not set
-
-### resource: results.csv (1 finding)
-  - resource "results.csv", field "restricted_level": must be "public", got: private
 
 ### HasReadme (1 finding)
   - Repository: No ReadMe file found in the package.
@@ -21,7 +18,10 @@ Timestamp: 2024-01-14T10:30:00Z
 ### IsFreeOfSecrets (1 finding)
   - b/data.zip > config/.env: Possible secret detected: generic-api-key (line 1)
 
-## Should fix (6 findings)
+## Should fix (7 findings)
+
+### resource: results.csv (1 finding)
+  - resource "results.csv", field "restricted_level": must be "public", got: private
 
 ### IsFreeOfKeywords (6 findings)
   - a/data.zip > readme.txt: Found keyword 'password' in line 1

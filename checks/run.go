@@ -553,7 +553,7 @@ type Result struct {
 // files hold nothing below a junk folder (Plan.JunkFolder); notes are the collector's; notes, md and progress may be nil.
 // A cancelled ctx gives a partial result without a marker: the caller reads ctx.Err().
 func Run(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, notes []model.Message, md *metadata.Package, progress ProgressFunc) Result {
-	messages := metadata.Check(md)
+	messages := plan.checkMetadata(md)
 	fileMessages, diagnostics, pdfs := runAll(ctx, logger, plan, files, progress)
 	messages = append(messages, fileMessages...)
 	messages = append(messages, notes...)

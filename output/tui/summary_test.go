@@ -125,7 +125,7 @@ func summaryFixture(s string) string {
 
 func TestSummaryUntrustedValues(t *testing.T) {
 	const clean = "Intro.\n\n=== Package Checker Scan Summary ===\nLocation: locx\nTimestamp: 2024-01-14T10:30:00Z\n\n" +
-		"## Must fix (1 finding)\n\n### resourcex: resx (1 finding)\n  - metax\n\n## Should fix (3 findings)\n\n" +
+		"## Should fix (4 findings)\n\n### resourcex: resx (1 finding)\n  - metax\n\n" +
 		"### Checkx (2 findings)\n  - dirx/a.txt: msgx\n  ... and 1 more in \"dirx\" with \"msgx\"\n\n" +
 		"### Other (1 finding)\n  - archx.zip > innerx.txt: foundx\n\n## Errors (1)\n\n  - dirx/c.bin [Checkx]: whyx\n\n---\n" +
 		"Total: 3 findings in 3 of 4 files, 0 repository findings, 1 metadata finding, 0 files with warnings, 1 file with errors\n"

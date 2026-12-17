@@ -16,6 +16,7 @@
 #              HasReadme                repository
 #              ReadMeContainsTOC        repository
 #              IsNotPublisherPDF        file, archive-file-list
+#              MetadataField            none: it reads the CKAN metadata, not files
 #   scope      dispatch phases, default = the check's own
 #              (file, archive-file-list, archive-member, repository)
 #   subject    what patterns match: "name" | "path"; per scope:
@@ -37,7 +38,8 @@
 # strings, never regexes. A repeated [[rule.params]] block declares several
 # parameter sets on one rule. Most checks without a rule run with defaults (not
 # IsFreeOfSecrets and IsNotPublisherPDF: their synthesized rules are disabled);
-# IsFreeOfKeywords, IsValidName and HasReadme must be declared. One rule per
+# IsFreeOfKeywords, IsValidName and HasReadme must be declared; MetadataField
+# runs only for declared rules. One rule per
 # parameter set: two rules of one check binding the same parameters where they
 # gate the same strings, under the same ignoreCase, are refused.
 #####################################################################################
@@ -222,6 +224,170 @@ priority = "recommended"
       ".pytest_cache", ".pyc", ".tox", ".python_version",
       ".coverage", ".benchmark", ".doc", ".xls", ".DS_Store"
   ]
+
+#####################################################################################
+# CKAN metadata rules (check = "MetadataField")
+# ---------------------------------------------
+# EXAMPLES: one portal's fields and values. Adapt them to the fields of your own
+# portal, or delete them. Without a MetadataField rule pc checks no metadata. A
+# local folder has no metadata: there these rules do nothing.
+#
+# One rule tests one field of the package, or of every resource, with one condition:
+#   level          "package" | "resource" (a resource rule is checked for every resource)
+#   field          name of a top-level field as CKAN returns it; a text, a number,
+#                  true/false or a list of texts. Values are trimmed, empty ones dropped.
+#   and exactly one condition:
+#   required       true = the field must have a value (ignoreCase not allowed)
+#   equals         every value must be exactly this text (ignoreCase: any case)
+#   one_of         every value must be one of these texts (ignoreCase: any case)
+#   matches        every value must match this regex (RE2, unanchored; ignoreCase: any case)
+#   first_matches  the first value must match this regex (ignoreCase: any case)
+#   date_passed    true = every value must be a date that is not in the future (ignoreCase not allowed)
+# A field without a value passes every condition except required. include,
+# exclude, scope and subject are not allowed on these rules.
+#####################################################################################
+
+[[rule]]
+name     = "title-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "title"
+  required = true
+
+[[rule]]
+name     = "title-format"
+check    = "MetadataField"
+priority = "must"
+message  = "The title must read \"Data for: <title of the paper>\"."
+  [rule.params]
+  level   = "package"
+  field   = "title"
+  matches = '^Data for: \S'
+
+[[rule]]
+name     = "author-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "author"
+  required = true
+
+[[rule]]
+# Each author is "Lastname, Firstname", with or without " <email@domain>", or an
+# institution "Abbrev: Full Name".
+name     = "author-format"
+check    = "MetadataField"
+priority = "must"
+message  = "Write each author as \"Lastname, Firstname <email@domain>\" or \"Lastname, Firstname\", or an institution as \"Abbrev: Full Name\"."
+  [rule.params]
+  level   = "package"
+  field   = "author"
+  matches = '^([A-Z][a-zA-Z]+: .+|[^,:]+,\s*[^<:]+\s*<[^@:]+@[^>:]+>|[^,:<@]+,\s*[^:<@\n]+)$'
+
+[[rule]]
+# The first author needs an e-mail address, unless it is an institution.
+name     = "first-author-email"
+check    = "MetadataField"
+priority = "must"
+message  = "The first author must be \"Lastname, Firstname <email@domain>\" or an institution, \"Abbrev: Full Name\"."
+  [rule.params]
+  level         = "package"
+  field         = "author"
+  first_matches = '^([A-Z][a-zA-Z]+: .+|[^,:]+,\s*[^<:]+\s*<[^@:]+@[^>:]+>)$'
+
+[[rule]]
+name     = "private-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "private"
+  required = true
+
+[[rule]]
+name     = "not-private"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level  = "package"
+  field  = "private"
+  equals = "false"
+
+[[rule]]
+name     = "status-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "status"
+  required = true
+
+[[rule]]
+name     = "status-complete"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level  = "package"
+  field  = "status"
+  equals = "complete"
+
+[[rule]]
+name     = "review-level-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "review_level"
+  required = true
+
+[[rule]]
+name     = "reviewed-by-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "reviewed_by"
+  required = true
+
+[[rule]]
+name     = "usage-contact-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "usage_contact"
+  required = true
+
+[[rule]]
+name     = "embargo-over"
+check    = "MetadataField"
+priority = "must"
+message  = "The embargo date must have passed before the package is published."
+  [rule.params]
+  level       = "package"
+  field       = "embargo"
+  date_passed = true
+
+[[rule]]
+name     = "resource-restriction-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "resource"
+  field    = "restricted_level"
+  required = true
+
+[[rule]]
+name     = "resources-public"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level  = "resource"
+  field  = "restricted_level"
+  equals = "public"
 
 [collector.CkanCollector]
 attrs = {url = "https://example.com", token = "", verify = true, ckan_storage_path = "/path/to/your/ckan/storage"}

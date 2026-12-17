@@ -399,23 +399,11 @@ func (a *App) writeFile(p *page) {
 	}
 	fmt.Fprintf(p, "\n[green]Findings (%d)[-]\n", len(r.findings))
 
-	// A rule's message is shown under the first finding that names the rule.
-	var shown map[string]bool
+	shown := make(map[string]bool)
 	for i, finding := range r.findings {
-		if !p.next() {
-			continue
-		}
-		writeFinding(p, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
-		for _, rule := range finding.Rules {
-			msg := a.ruleMessage(rule)
-			if msg == "" || shown[rule] {
-				continue
-			}
-			if shown == nil {
-				shown = make(map[string]bool)
-			}
-			shown[rule] = true
-			p.WriteString("   [::d]" + safeText(rule+": "+msg) + "[::-]\n")
+		if p.next() {
+			writeFinding(p, i+1, "[aqua]"+safeText(finding.Check)+"[-]", finding)
+			a.writeRuleMessages(p, finding, shown)
 		}
 	}
 

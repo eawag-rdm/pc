@@ -1,7 +1,7 @@
 ---
 title: "Checks"
 weight: 50
-lede: "pc has ten checks. Seven look at one file or archive member at a time. Three look at the package as a whole. For a CKAN package, pc also checks the package metadata."
+lede: "pc has eleven checks. Seven look at one file or archive member at a time. Three look at the package as a whole. One checks the metadata of a CKAN package."
 ---
 
 ## Overview
@@ -18,6 +18,7 @@ lede: "pc has ten checks. Seven look at one file or archive member at a time. Th
 | [`IsNotPublisherPDF`](#isnotpublisherpdf) | contents, names | `file`, `archive-file-list` | none | off without one |
 | [`HasReadme`](#hasreadme) | the package | `repository` | `readme_names` | yes |
 | [`ReadMeContainsTOC`](#readmecontainstoc) | the package | `repository` | none | no |
+| [`MetadataField`](#metadata) | CKAN metadata | none | `level`, `field`, one condition | does nothing without one |
 
 "Needs a rule: no" means that the check runs with its built-in settings when `pc.toml` has no rule for it. [Rules](../rules/) explains scopes and rules.
 
@@ -423,8 +424,62 @@ All checks failed: the file could not be read.
 
 [Output format](../output/#types) lists every type, with the list it is in.
 
-## Metadata checks for CKAN packages {#metadata}
+## MetadataField: CKAN metadata {#metadata}
 
-When pc scans a CKAN package, it also checks the package's metadata against built-in rules: the format of title and author, the status, the review fields, the embargo and the restriction of resources. These rules are fixed and are not configured in `pc.toml`.
+Checks one field of the CKAN package, or of every resource of the package, against one condition. Each rule checks one thing, so each can have its own priority and its own `message`. pc has no built-in metadata rules: without a `MetadataField` rule it checks no metadata. A local folder has no metadata, so these rules do nothing there.
 
-Their findings are in the `metadata` block of the JSON. The package and each resource get an entry there only when they have a finding. A local folder has no metadata, so the block is empty there. Their priority is always `must`.
+```toml {title="pc.toml"}
+[[rule]]
+name     = "title-set"
+check    = "MetadataField"
+priority = "must"
+  [rule.params]
+  level    = "package"
+  field    = "title"
+  required = true
+
+[[rule]]
+name     = "resource-formats"
+check    = "MetadataField"
+priority = "should"
+message  = "Save each resource in an open format."
+  [rule.params]
+  level  = "resource"
+  field  = "format"
+  one_of = ["CSV", "TXT"]
+```
+
+| Parameter | Meaning |
+|---|---|
+| `level` | `"package"` for the package, `"resource"` for every resource. |
+| `field` | The name of a top-level field as CKAN returns it, for example `title` or `private`. |
+
+The field can hold a text, a number, `true`/`false` or a list of texts. Each text of a list is one value; a number or `true`/`false` is read as it is written, for example `3` or `false`. Spaces at the start and end are removed, and empty values are left out. A field has no value when it is missing, `null`, empty, an object or a list without texts, such as CKAN's `tags` (a list of objects). A rule on a field name that CKAN does not return, for example a typo, therefore passes every condition except `required`: check the field names against your portal's API.
+
+A rule has exactly one condition:
+
+| Condition | The rule finds | With `ignoreCase = true` |
+|---|---|---|
+| `required = true` | a field without a value | not allowed |
+| `equals = "x"` | a value that is not exactly `x` | case does not count |
+| `one_of = ["a", "b"]` | a value that is not in the list | case does not count |
+| `matches = 'regex'` | a value the pattern does not match | case does not count |
+| `first_matches = 'regex'` | a first value the pattern does not match | case does not count |
+| `date_passed = true` | a value that is not a date, or a date in the future | not allowed |
+
+A field without a value passes every condition except `required`. So "set, and public" takes two rules. The patterns are regular expressions like those of `include`: they match anywhere in the value unless you anchor them with `^` and `$`. `date_passed` reads dates like `2026-05-01` or `2026-05-01T10:00:00`. `include`, `exclude`, `scope` and `subject` are not allowed: the rule reads no files.
+
+The finding names the package or the resource and the field. The rule's `message` is shown with it:
+
+```text {title="findings"}
+package "my-data", field "title": required, but not set
+resource "results.xlsx", field "format": must be one of "CSV", "TXT", got: XLSX
+package "my-data", field "author": invalid format: Smith
+package "my-data", field "author": invalid format of the first value: Smith, John
+package "my-data", field "release_date": date not yet passed: 2999-01-01
+package "my-data", field "release_date": not a recognized date: next spring
+```
+
+Plain CKAN has no date field for `date_passed`: `release_date` stands for a date field of your portal.
+
+The findings are in the `metadata` block of the JSON. The package and each resource get an entry there only when they have a finding. `pc.toml.example` has example rules for one portal's fields; adapt them to your own.

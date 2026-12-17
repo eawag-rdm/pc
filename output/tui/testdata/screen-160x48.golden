@@ -1,8 +1,8 @@
 ┌ pc: /scan ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Must fix 5    Should fix 6    Recommended to fix 4   2024-01-14T10:30:00Z                                                                                    │
+│ Must fix 4    Should fix 7    Recommended to fix 4   2024-01-14T10:30:00Z                                                                                    │
 │Files 12  Files with findings 8  File findings 12  Repository findings 1  Metadata findings 2  Files with warnings 3  Files with errors 3                     │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-Files 15  Checks 4  Rules 5  Metadata 2  PDFs 2  Warnings 5  Errors 4
+Files 15  Checks 5  Rules 7  Metadata 2  PDFs 2  Warnings 5  Errors 4
 ╔ Files ═══════════════════════════════════════════════════╗┌ Details ─────────────────────────────────────────────────────────────────────────────────────────┐
 ║▾ a/data.zip                                2 findings !! ║│a/data.zip                                                                                        │
 ║  └ docs/guide.pdf                             warning    ║│Name: data.zip                                                                                    │

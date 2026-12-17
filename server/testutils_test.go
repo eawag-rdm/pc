@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -274,7 +275,8 @@ func contractCKAN(t *testing.T) (*httptest.Server, string) {
 }
 
 // fixturePlan hands the fixture's file and repository messages to the engine, one repository
-// entry per check name, since the engine stamps each message with its entry's name.
+// entry per check name, since the engine stamps each message with its entry's name. Two
+// MetadataField rules check the CKAN package's own metadata.
 func fixturePlan(f testkit.Fixture) *checks.Plan {
 	var order []string
 	byCheck := map[string][]model.Message{}
@@ -294,7 +296,20 @@ func fixturePlan(f testkit.Fixture) *checks.Plan {
 			return append([]model.Message(nil), msgs...)
 		}))
 	}
-	return repositoryPlan(registry...)
+	all := checks.NewRegistry()
+	registry = append(registry, all[slices.IndexFunc(all, func(c checks.CheckType) bool { return c.Name == checks.MetadataField })])
+	field := func(name, priority, message, level, field string) config.RuleSpec {
+		return config.RuleSpec{Name: name, Check: checks.MetadataField, Priority: priority, Message: message, Enabled: true,
+			Params: []map[string]interface{}{{"level": level, "field": field, "required": true}}}
+	}
+	plan, err := checks.Compile(&config.Config{General: &config.GeneralConfig{}, Rules: []config.RuleSpec{
+		field("title-set", "must", "", "package", "title"),
+		field("restriction-set", "should", "Say who may see each resource.", "resource", "restricted_level"),
+	}}, registry)
+	if err != nil {
+		panic("server test plan: " + err.Error())
+	}
+	return plan
 }
 
 // repositoryCheck is a check of the whole repository that reports what run returns.
