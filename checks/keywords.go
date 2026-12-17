@@ -80,8 +80,9 @@ func streamChunks(ctx context.Context, filePath string, size int64, scan func(ch
 }
 
 // lowerInto lowercases src into dst's backing array, byte-identical to bytes.ToLower.
+// dst is sized for src once: it regrows only where the lowercase text is longer than src.
 func lowerInto(dst, src []byte) []byte {
-	dst = dst[:0]
+	dst = slices.Grow(dst[:0], len(src))
 	for i := 0; i < len(src); {
 		if src[i] < utf8.RuneSelf {
 			j := i + 1

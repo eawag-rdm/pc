@@ -882,9 +882,10 @@ func TestLowerIntoMatchesBytesToLower(t *testing.T) {
 		{"kelvin sign U+212A", "273.15K and K"},
 		{"invalid single byte", "abc\xffdef"},
 		{"truncated multi-byte at end", "grüße\xc3"},
+		{"lowercase longer than the letter U+023A", strings.Repeat("Ⱥ", 100)},
 	}
 
-	scratch := make([]byte, 0, 8) // deliberately small: forces growth via append
+	var scratch []byte
 	for _, tc := range cases {
 		src := []byte(tc.src)
 		want := bytes.ToLower(src)
