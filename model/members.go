@@ -6,10 +6,8 @@ package model
 type MemberList struct {
 	names     []File
 	max       int
-	claimed   bool
 	finished  bool
 	truncated bool
-	refused   bool
 	failed    bool
 }
 
@@ -17,16 +15,6 @@ type MemberList struct {
 // names; see Note for what max counts.
 func NewMemberList(max int) *MemberList {
 	return &MemberList{max: max}
-}
-
-// BeginFill claims the single fill.
-func (c *MemberList) BeginFill() bool {
-	if c.claimed {
-		c.refused = true
-		return false
-	}
-	c.claimed = true
-	return true
 }
 
 // Note records one member header; directories and zero-size members count too.
@@ -66,8 +54,7 @@ func (c *MemberList) Truncated() bool {
 }
 
 // Result returns the collected members and whether they are the archive's
-// complete member list. ok only when a fill finished and was neither truncated
-// nor refused.
+// complete member list. ok only when a fill finished and was not truncated.
 func (c *MemberList) Result() ([]File, bool) {
-	return c.names, c.finished && !c.truncated && !c.refused
+	return c.names, c.finished && !c.truncated
 }

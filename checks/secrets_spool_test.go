@@ -171,7 +171,7 @@ func TestSecretBatchFailureLosesOnlyItsFiles(t *testing.T) {
 func TestOneBatchFailureNote(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	archive := zipOf(t, 6, 50)
-	msgs := runAlone(t, context.Background(), []model.File{archive}, 0, 60, &goScanner{hook: failRun(0)})
+	msgs := runAlone(t, context.Background(), []model.File{archive}, 1<<20, 60, &goScanner{hook: failRun(0)})
 	if len(msgs) != 1 || msgs[0].Content != "Secrets scan failed: the scanner stopped with an error." || !msgs[0].Transient {
 		t.Errorf("one batch: want only %q, got %v", "Secrets scan failed: the scanner stopped with an error.", msgs)
 	}

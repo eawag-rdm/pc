@@ -226,10 +226,6 @@ func clientIP(r *http.Request) string {
 // rateLimit enforces the per-client and global hourly limits.
 func (h *handler) rateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.limiter == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
 		key := h.limiter.clientIPKey(r)
 		charge, scope, count, limit, retryAfter := h.limiter.take(key)
 		if charge == nil {
@@ -266,9 +262,6 @@ func (h *handler) clientAllowed(r *http.Request) bool {
 
 // enterAnalysisSlot takes the single analysis slot: one analysis at a time.
 func (h *handler) enterAnalysisSlot(ctx context.Context, w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
-	if h.sem == nil {
-		return func() {}, true
-	}
 	release = func() { <-h.sem }
 	select {
 	case h.sem <- struct{}{}:

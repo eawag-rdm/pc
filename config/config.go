@@ -171,7 +171,7 @@ type ServerConfig struct {
 	ResultCacheDir            string      // Directory for the per-package result cache; empty disables caching
 	ResultCacheMaxEntries     int         // Max cached packages before oldest-entry eviction (default 500)
 	ResultCacheMaxAgeHours    int         // TTL for cache entries in hours; 0 (the default) disables the TTL
-	SMTP                      *SMTPConfig // Optional [server.smtp] admin-alert relay (nil-safe; disabled unless Host+To set)
+	SMTP                      *SMTPConfig // Optional [server.smtp] admin-alert relay (disabled unless Host+To set)
 }
 
 type Config struct {
@@ -760,7 +760,7 @@ const DefaultSecretsTimeoutSeconds = 120
 // secretsTimeoutWithinRequestBudget rejects a secrets timeout longer than the
 // server's request timeout.
 func secretsTimeoutWithinRequestBudget(c *Config) error {
-	if c.Server == nil || c.Server.RequestTimeoutSeconds <= 0 {
+	if c.Server.RequestTimeoutSeconds <= 0 {
 		return nil
 	}
 	budget := int64(c.Server.RequestTimeoutSeconds)

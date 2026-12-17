@@ -29,7 +29,7 @@ var packageIDPattern = regexp.MustCompile(`^[a-z0-9_-]{2,100}$`)
 // handler processes HTTP requests for the PC server
 type handler struct {
 	pcConfig *config.Config
-	// ckan is the client for the configured CKAN; nil in handler tests without one.
+	// ckan is the client for the configured CKAN.
 	ckan *sources.CKANClient
 
 	// logger is the slog JSON handler used for request/access and lifecycle
@@ -47,7 +47,7 @@ type handler struct {
 	rules map[string]model.RuleInfo
 
 	// limiter is the proxy-aware fixed-window rate limiter applied to /analyze
-	// only. Only a test sets it to nil, to bypass the rate-limit middleware.
+	// only.
 	limiter *rateLimiter
 	sem     chan struct{}
 	// analysisBusyWait is how long enterAnalysisSlot waits for the gate
@@ -85,9 +85,6 @@ type handler struct {
 
 // newHandler builds the handler from a validated PC config. plan is required.
 func newHandler(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan, ckan *sources.CKANClient) (*handler, error) {
-	if plan == nil {
-		panic("server: newHandler requires a compiled *checks.Plan")
-	}
 	s := pcConfig.Server
 	allowedClients, err := parsePrefixList("allowedClients", s.AllowedClients)
 	if err != nil {
@@ -150,7 +147,7 @@ func (h *handler) health(w http.ResponseWriter, r *http.Request) {
 // ready handles GET /ready. It is a readiness probe: it verifies the CKAN API
 // is reachable (cached ~5s) AND the storage mount is readable.
 func (h *handler) ready(w http.ResponseWriter, r *http.Request) {
-	if h.readiness == nil || !h.readiness.isReady() {
+	if !h.readiness.isReady() {
 		writeError(w, r, codeServiceNotReady)
 		return
 	}
@@ -167,11 +164,6 @@ func (h *handler) analyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := tokenFromContext(r)
-	ckanURL := h.ckanSettings().URL
-	if ckanURL == "" {
-		writeError(w, r, codeInternalError)
-		return
-	}
 
 	// The hard timeout answers cleanly before the server WriteTimeout fires; a client disconnect ends it too.
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout(h.pcConfig))

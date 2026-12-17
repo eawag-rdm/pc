@@ -124,7 +124,8 @@ type Batch struct {
 	// a Session serves carries it. It is nil in the Plan, which discards.
 	logger *model.Logger
 
-	// pool is the run's RAM pool; nil (grants everything) outside a Session.
+	// pool is the run's RAM pool: every batch copy a Session serves carries it.
+	// It is nil in the Plan.
 	pool *parsers.MemoryPool
 }
 

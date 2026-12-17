@@ -49,13 +49,13 @@ func TestListArchive(t *testing.T) {
 			if name == "test.tar.gz" {
 				lim.MaxUnpackedSize = 100 * 1024 * 1024
 			}
-			list, stop, err := ListArchive(t.Context(), f, lim, nil, nil)
+			list, stop, err := ListArchive(t.Context(), f, lim, nil, testPool())
 			assert.NoError(t, err)
 			assert.Zero(t, stop)
 			assert.ElementsMatch(t, testArchiveList(f.Path, name), list)
 		})
 	}
-	list, stop, err := ListArchive(t.Context(), model.File{Path: "../testdata/file.unsupported-suffix", Name: "config.toml.test"}, testMemberLimits, nil, nil)
+	list, stop, err := ListArchive(t.Context(), model.File{Path: "../testdata/file.unsupported-suffix", Name: "config.toml.test"}, testMemberLimits, nil, testPool())
 	assert.True(t, len(list) == 0 && stop == 0 && err == nil, "not an archive: %v %v %v", list, stop, err)
 }
 
@@ -69,12 +69,12 @@ func TestListArchiveMemberCap(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 2, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
+			list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 2, MaxUnpackedSize: 100 * 1024 * 1024}, nil, testPool())
 			assert.NoError(t, err)
 			assert.Equal(t, model.ReasonMemberCount, stop, "3 members must bust a limit of 2")
 			assert.Nil(t, list, "a truncated walk must not hand back a partial list")
 
-			list, stop, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 3, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
+			list, stop, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 3, MaxUnpackedSize: 100 * 1024 * 1024}, nil, testPool())
 			assert.NoError(t, err)
 			assert.Zero(t, stop)
 			assert.Len(t, list, 3)
@@ -123,11 +123,11 @@ func TestListArchiveStopsAtMemberCap(t *testing.T) {
 	for name, data := range map[string][]byte{"capped.tar": raw, "capped.tar.gz": gz.Bytes()} {
 		t.Run(name, func(t *testing.T) {
 			f := model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), name), data), Name: name, DisplayName: name}
-			list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 10, MaxUnpackedSize: 100 << 20}, nil, nil)
+			list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 10, MaxUnpackedSize: 100 << 20}, nil, testPool())
 			assert.NoError(t, err)
 			assert.Equal(t, model.ReasonMemberCount, stop)
 			assert.Nil(t, list)
-			_, _, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 << 20}, nil, nil)
+			_, _, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 1000, MaxUnpackedSize: 100 << 20}, nil, testPool())
 			assert.ErrorIs(t, err, tar.ErrHeader, "without the cap the list reaches the 0xff tail")
 		})
 	}
@@ -160,11 +160,11 @@ func TestListZipChecksTheCountFirst(t *testing.T) {
 	// 70000 members take a zip64 end record whose 16-bit count reads 0xffff.
 	path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "capped.zip"), poisonedZip(t, 70000))
 	f := model.File{Path: path, Name: "capped.zip", DisplayName: "capped.zip"}
-	list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 66000, MaxUnpackedSize: 100 << 20}, nil, nil)
+	list, stop, err := ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 66000, MaxUnpackedSize: 100 << 20}, nil, testPool())
 	assert.NoError(t, err)
 	assert.Equal(t, model.ReasonMemberCount, stop)
 	assert.Nil(t, list)
-	_, _, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 70000, MaxUnpackedSize: 100 << 20}, nil, nil)
+	_, _, err = ListArchive(t.Context(), f, config.Limits{MaxArchiveMemberCount: 70000, MaxUnpackedSize: 100 << 20}, nil, testPool())
 	assert.Error(t, err, "under the cap the list reads the 0xff directory and fails")
 }
 

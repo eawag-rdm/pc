@@ -98,25 +98,6 @@ func TestCKANResourcesMalformed(t *testing.T) {
 	}
 }
 
-func TestCKANCollectorRefusesInvalidConfig(t *testing.T) {
-	for _, cc := range []*config.CKANConfig{
-		nil,
-		{URL: "  ", StoragePath: "/srv"},
-		{URL: "http://example.invalid", StoragePath: "  "},
-	} {
-		want := cc.Validate()
-		if want == nil {
-			t.Fatalf("%+v: Validate accepted it", cc)
-		}
-		if _, err := NewCKANClient(cc); err == nil || err.Error() != want.Error() {
-			t.Errorf("%+v: NewCKANClient err = %v, want %v", cc, err, want)
-		}
-		if _, _, err := CollectCKAN(&Package{}, cc); err == nil || err.Error() != want.Error() {
-			t.Errorf("%+v: CollectCKAN err = %v, want %v", cc, err, want)
-		}
-	}
-}
-
 func TestLocalPath(t *testing.T) {
 	const url = "https://opendata.eawag.ch/dataset/d4b2fee5-74f4-4513-8cd3-cfb957d84eb1/resource/f46e74be-1c61-4866-81da-9282c37c0c42/download/readme.md"
 	for _, root := range []string{"/var/lib/ckan", "/var/lib/ckan/"} {

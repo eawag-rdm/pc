@@ -3,7 +3,6 @@ package parsers
 import (
 	"context"
 	"errors"
-	"math"
 	"slices"
 	"sync"
 
@@ -39,13 +38,7 @@ func NewMemoryPool(capacity int64) *MemoryPool {
 	return &MemoryPool{capacity: capacity, lane: make(chan struct{}, 1)}
 }
 
-// Capacity is the pool's size in bytes; a nil pool has no bound.
-func (p *MemoryPool) Capacity() int64 {
-	if p == nil {
-		return math.MaxInt64
-	}
-	return p.capacity
-}
+func (p *MemoryPool) Capacity() int64 { return p.capacity }
 
 // Used is the bytes reserved now; tests assert 0 at the end of a run.
 func (p *MemoryPool) Used() int64 {
@@ -55,9 +48,9 @@ func (p *MemoryPool) Used() int64 {
 }
 
 // Reserve waits until n bytes are free: errExceedsPool at once when n >
-// capacity, ctx.Err() when ctx ends first. A nil pool grants everything.
+// capacity, ctx.Err() when ctx ends first.
 func (p *MemoryPool) Reserve(ctx context.Context, n int64) (Reservation, error) {
-	if p == nil || n <= 0 {
+	if n <= 0 {
 		return Reservation{}, nil
 	}
 	if n > p.capacity {
@@ -79,7 +72,7 @@ func (p *MemoryPool) Reserve(ctx context.Context, n int64) (Reservation, error) 
 
 // tryReserve takes n bytes only when they are free now and nobody waits.
 func (p *MemoryPool) tryReserve(n int64) (Reservation, bool) {
-	if p == nil || n <= 0 {
+	if n <= 0 {
 		return Reservation{}, true
 	}
 	p.mu.Lock()
@@ -115,9 +108,6 @@ func (p *MemoryPool) wait(ctx context.Context, w *poolWaiter) error {
 // enterLane takes the pool's one lane token, for a reservation that grows once
 // it knows its size; nothing else waits for memory while holding pool memory.
 func (p *MemoryPool) enterLane(ctx context.Context) error {
-	if p == nil {
-		return nil
-	}
 	select {
 	case p.lane <- struct{}{}:
 		return nil
@@ -128,9 +118,7 @@ func (p *MemoryPool) enterLane(ctx context.Context) error {
 
 // leaveLane gives the lane token back.
 func (p *MemoryPool) leaveLane() {
-	if p != nil {
-		<-p.lane
-	}
+	<-p.lane
 }
 
 // Release gives the bytes back. The zero Reservation is a no-op.

@@ -351,7 +351,7 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 	}
 
 	maxMembers := lim.MaxArchiveMemberCount
-	handed, collector := withCollector(archiveFile, matched, listEntries, maxMembers)
+	handed, collector := withCollector(archiveFile, listEntries, maxMembers)
 	var messages []model.Message
 	for _, entry := range matched {
 		ret, _ := safeRunCheck(ctx, entry, handed, ScopeArchiveMember)
@@ -380,11 +380,10 @@ func streamListChecks(ctx context.Context, sess *Session, lim config.Limits, lis
 	return append(messages, archiveFileListChecks(ctx, sess, lim, listEntries, archiveFile)...)
 }
 
-// withCollector hands the archive to the member checks with a member-name collector when
-// one is worth it: the collector rides one walk, so only when exactly one entry matched and
-// a file-list check will read the names. Otherwise the collector is nil.
-func withCollector(archiveFile model.File, matched, listEntries []PlanEntry, maxMembers int) (model.File, *model.MemberList) {
-	if len(matched) != 1 || len(listEntries) == 0 {
+// withCollector adds a member-name collector when a file-list check reads the names, else nil. It
+// rides the one walk because exactly one check serves the archive-member scope.
+func withCollector(archiveFile model.File, listEntries []PlanEntry, maxMembers int) (model.File, *model.MemberList) {
+	if len(listEntries) == 0 {
 		return archiveFile, nil
 	}
 	collector := model.NewMemberList(maxMembers)
@@ -458,9 +457,6 @@ type ProgressFunc func(model.Progress)
 // runAll runs every scope of the plan over the collected files and returns the messages, the
 // diagnostics and the run's PDF list; a cancelled ctx stops it at the next cancellation point.
 func runAll(ctx context.Context, logger *model.Logger, plan *Plan, files []model.File, progress ProgressFunc) ([]model.Message, []string, []model.File) {
-	if plan == nil {
-		panic("checks: runAll requires a compiled *Plan")
-	}
 	var messages []model.Message
 	sess := plan.begin(logger)
 	defer sess.end()

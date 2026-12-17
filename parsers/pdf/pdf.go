@@ -15,13 +15,11 @@ import (
 	"github.com/eawag-rdm/pc/model"
 )
 
-// Limits bounds PDF text extraction. Like config.Limits it fails closed:
-// non-positive limits mean nothing is extracted.
+// Limits bounds PDF text extraction.
 type Limits struct {
-	MaxFileBytes int64
-	MaxPages     int
-	MaxPageText  int64 // text read of each page; the rest of the page is cut
-	Timeout      time.Duration
+	MaxPages    int
+	MaxPageText int64 // text read of each page; the rest of the page is cut
+	Timeout     time.Duration
 }
 
 // magic / MagicWindow: PDFium accepts the "%PDF" magic at any offset up
@@ -39,8 +37,6 @@ var (
 	// partial content is returned - partial-on-timeout would make findings
 	// depend on machine speed.
 	ErrTimeout = errors.New("pdf extraction timed out")
-	// ErrTooLarge marks documents rejected by the size gate before any extraction work.
-	ErrTooLarge = errors.New("pdf too large")
 	// ErrTooManyPages marks documents past the page ceiling. Nothing is
 	// extracted: a page cap that truncated would report a long document as
 	// scanned when most of it never was.
@@ -84,41 +80,24 @@ type pdfExchange struct {
 // ReadTimed additionally reports how long extraction itself took, EXCLUDING
 // the pool wait.
 func ReadTimed(ctx context.Context, logger *model.Logger, data []byte, limits Limits) (pages [][]byte, cut Cut, extractTime time.Duration, err error) {
-	if err := preflight(ctx, data, limits); err != nil {
+	// A caller that has given up must not pay for runtime init or a worker.
+	if err := ctx.Err(); err != nil {
 		return nil, Cut{}, 0, err
 	}
 	pool, err := pdfPool()
 	if err != nil {
 		return nil, Cut{}, 0, fmt.Errorf("%w: %v", ErrRuntime, err)
 	}
-
-	timeout := limits.Timeout
-	if timeout <= 0 {
-		timeout = config.PDFTimeout
-	}
-	return readRetried(ctx, logger, pool, data, limits, timeout)
-}
-
-// preflight turns a document away before the pool: an oversized one must not be what first
-// starts a worker, nor cross a pipe to be rejected on the far side (config.PDFInputMax is the
-// sandbox backstop), and a caller that has given up must not pay for runtime init or a worker.
-func preflight(ctx context.Context, data []byte, limits Limits) error {
-	if limits.MaxPages <= 0 || limits.MaxPageText <= 0 || limits.MaxFileBytes <= 0 {
-		return fmt.Errorf("pdf limits must be positive")
-	}
-	if int64(len(data)) > min(limits.MaxFileBytes, config.PDFInputMax) {
-		return ErrTooLarge
-	}
-	return ctx.Err()
+	return readRetried(ctx, logger, pool, data, limits)
 }
 
 // readRetried reads on one worker and after a crash once more on another, within what is left
 // of the timeout: one dead worker proves less than two. A retry that found no worker in its time
 // leaves the crash as the verdict, unless the caller's context has ended: that outranks both.
-func readRetried(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, data []byte, limits Limits, timeout time.Duration) (pages [][]byte, cut Cut, extractTime time.Duration, err error) {
-	pages, cut, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, timeout, time.Time{})
+func readRetried(ctx context.Context, logger *model.Logger, pool *pdfWorkerPool, data []byte, limits Limits) (pages [][]byte, cut Cut, extractTime time.Duration, err error) {
+	pages, cut, extractTime, err = readPDFOnce(ctx, logger, pool, data, limits, limits.Timeout, time.Time{})
 	if errors.Is(err, ErrCrashed) {
-		if remaining := timeout - extractTime; remaining > pool.timings.grace {
+		if remaining := limits.Timeout - extractTime; remaining > pool.timings.grace {
 			retryStart := time.Now()
 			retryPages, retryCut, _, retryErr := readPDFOnce(ctx, logger, pool, data, limits, remaining, retryStart)
 			extractTime += time.Since(retryStart)

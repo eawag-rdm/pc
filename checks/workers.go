@@ -150,9 +150,5 @@ func safeRunCheck(ctx context.Context, entry PlanEntry, file model.File, scope S
 			panicked = true
 		}
 	}()
-	if !entry.Def.Scopes.has(scope) {
-		// Wrong-phase dispatch would swap the acquisition silently; safeRun's recover logs it as an error.
-		panic("check " + entry.Def.Name + " does not serve scope " + scope.String())
-	}
 	return stampCheck(entry.Def.RunFile(ctx, file, scope, entry.Batch, entry.Rules), entry.Def.Name), false
 }

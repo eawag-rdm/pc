@@ -183,10 +183,9 @@ func totalTextLen(pages [][]byte) int {
 // ok = false: no PDF magic (PDFium accepts "%PDF" up to offset 1024), or unparsable when found by content.
 func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, al config.Limits, pool *MemoryPool, head []byte) (text [][]byte, held Reservation, causes []model.Cause, ok bool) {
 	limits := pdf.Limits{
-		MaxFileBytes: al.MaxPDFFileSize,
-		MaxPages:     al.MaxPDFPages,
-		MaxPageText:  config.PDFPageText,
-		Timeout:      config.PDFTimeout,
+		MaxPages:    al.MaxPDFPages,
+		MaxPageText: config.PDFPageText,
+		Timeout:     config.PDFTimeout,
 	}
 	readCause := func(err error) []model.Cause {
 		return []model.Cause{{Reason: model.ReasonUnreadable, Transient: model.IsTransientRead(err), Err: err}}
@@ -221,8 +220,8 @@ func extractPDFFile(ctx context.Context, logger *model.Logger, file model.File, 
 	if serr != nil {
 		return nil, Reservation{}, readCause(serr), true
 	}
-	if st.Size() > limits.MaxFileBytes {
-		return nil, Reservation{}, []model.Cause{{Reason: model.ReasonPDFTooLarge, Limit: limits.MaxFileBytes}}, true
+	if st.Size() > al.MaxPDFFileSize {
+		return nil, Reservation{}, []model.Cause{{Reason: model.ReasonPDFTooLarge, Limit: al.MaxPDFFileSize}}, true
 	}
 	if st.Size() > config.PDFInputMax {
 		return nil, Reservation{}, []model.Cause{{Reason: model.ReasonPDFInputMax, Limit: config.PDFInputMax}}, true

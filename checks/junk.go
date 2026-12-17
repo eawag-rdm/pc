@@ -116,9 +116,9 @@ func (r *junkRun) walkTest(archive model.File) func(folder string) bool {
 }
 
 // junkOf is the run's junkRun as the entries' batches carry it; nil for none,
-// and for entries without a batch or outside a Session.
+// and outside a Session.
 func junkOf(entries []PlanEntry) *junkRun {
-	if len(entries) == 0 || entries[0].Batch == nil {
+	if len(entries) == 0 {
 		return nil
 	}
 	return entries[0].Batch.junk

@@ -33,7 +33,7 @@ func listZip(ctx context.Context, filePath string, archiveDisplayName string, ma
 		if dirBytes > config.ZipDirectoryMax {
 			return nil, model.ReasonZipDirectory, nil
 		}
-		if junk == nil && (maxMembers < 0 || n > uint64(maxMembers)) {
+		if junk == nil && n > uint64(maxMembers) {
 			return nil, model.ReasonMemberCount, nil
 		}
 		if n > uint64(pool.Capacity()/config.ZipIndexEntry) {
@@ -226,7 +226,7 @@ func list7Zip(filePath string, archiveDisplayName string, maxMembers int, junk *
 // maxMembers: with a junk test the entries are counted only as they are
 // listed.
 func listCap(entries, maxMembers int) int {
-	if maxMembers >= 0 && maxMembers < entries {
+	if maxMembers < entries {
 		return maxMembers + 1
 	}
 	return entries
@@ -256,9 +256,8 @@ func HasSuffixFold(s, suffix string) bool {
 	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
-// ListArchive lists an archive's members for the name checks, under
-// lim; non-positive limits fail closed, never "unlimited". A zip's file list
-// is held in pool while it is read; err is ctx.Err() when ctx ends first.
+// ListArchive lists an archive's members for the name checks, under lim. A zip's
+// file list is held in pool while it is read; err is ctx.Err() when ctx ends first.
 func ListArchive(ctx context.Context, file model.File, lim config.Limits, junk func(folder string) bool, pool *MemoryPool) ([]model.File, model.Reason, error) {
 	maxMembers := lim.MaxArchiveMemberCount
 	archiveDisplayName := file.Label()

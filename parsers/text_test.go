@@ -26,7 +26,7 @@ func TestMembersAndFilesAreTextAlike(t *testing.T) {
 		{"attachment", []byte("%PDF-1.4\n" + strings.Repeat("1 0 obj << /Type /Page >> endobj\n", 10)), false}, // a PDF
 		{"readme-pdf", []byte("This file explains the %PDF-1.4 header.\n"), true},
 	}
-	w := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), WalkRequest{Limits: testLimits(1 << 20)})
+	w := newWalker(context.Background(), nil, archiveAt("x", "x.zip"), WalkRequest{Limits: testLimits(1 << 20), Pool: testPool()})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			file, err := IsText(tt.name, func() ([]byte, error) { return tt.data, nil })

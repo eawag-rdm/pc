@@ -65,52 +65,6 @@ type SelectorSpec struct {
 	Exclude    []string
 }
 
-// SelectorFault is one rejected field of a SelectorSpec. It is itself an error, so errors.As
-// pulls it out of a SelectorError and errors.Is reaches the sentinel below it.
-type SelectorFault struct {
-	Field string // "include", "exclude" or "subject"
-	Index int    // position in the list, -1 for "subject"
-	Value string
-	Err   error
-}
-
-func (f SelectorFault) Error() string {
-	if f.Index < 0 {
-		return fmt.Sprintf("%s %q: %v", f.Field, f.Value, f.Err)
-	}
-	return fmt.Sprintf("%s[%d] %q: %v", f.Field, f.Index, f.Value, f.Err)
-}
-
-func (f SelectorFault) Unwrap() error { return f.Err }
-
-// SelectorError reports every fault of one rule at once, so a config author sees
-// all bad patterns from one run instead of one per run.
-type SelectorError struct {
-	Rule   string
-	Faults []SelectorFault
-}
-
-func (e *SelectorError) Error() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "selector for rule %q: ", e.Rule)
-	for i, f := range e.Faults {
-		if i > 0 {
-			b.WriteString("; ")
-		}
-		b.WriteString(f.Error())
-	}
-	return b.String()
-}
-
-// Unwrap exposes the individual faults to errors.Is and errors.As.
-func (e *SelectorError) Unwrap() []error {
-	errs := make([]error, len(e.Faults))
-	for i, f := range e.Faults {
-		errs[i] = f
-	}
-	return errs
-}
-
 // match strategies. The regex is always compiled and always correct; the
 // literal modes are the fast path over it.
 const (
@@ -151,20 +105,21 @@ type Selector struct {
 
 // CompileSelector validates and compiles a SelectorSpec once, at load. On error
 // it returns the zero value, which admits everything: the error must stop the load.
+// The error names every fault of the rule, so a config author sees them all in one run.
 func CompileSelector(spec SelectorSpec) (Selector, error) {
 	var sel Selector
-	var faults []SelectorFault
+	var faults []string
 
 	subject, err := ParseSubject(spec.Subject)
 	if err != nil {
-		faults = append(faults, SelectorFault{Field: "subject", Index: -1, Value: spec.Subject, Err: err})
+		faults = append(faults, fmt.Sprintf("subject %q: %v", spec.Subject, err))
 	}
 	sel.subject = subject
 	sel.ignoreCase = spec.IgnoreCase
 	sel.include, faults = compileList("include", spec.Include, spec.IgnoreCase, faults)
 	sel.exclude, faults = compileList("exclude", spec.Exclude, spec.IgnoreCase, faults)
 	if len(faults) > 0 {
-		return Selector{}, &SelectorError{Rule: spec.Rule, Faults: faults}
+		return Selector{}, fmt.Errorf("selector for rule %q: %s", spec.Rule, strings.Join(faults, "; "))
 	}
 	sel.buildUnion()
 	return sel, nil
@@ -186,7 +141,7 @@ func (s *Selector) buildUnion() {
 	s.unionLits, s.unionOK = lits, true
 }
 
-func compileList(field string, patterns []string, ignoreCase bool, faults []SelectorFault) ([]pattern, []SelectorFault) {
+func compileList(field string, patterns []string, ignoreCase bool, faults []string) ([]pattern, []string) {
 	if len(patterns) == 0 {
 		return nil, faults
 	}
@@ -194,7 +149,7 @@ func compileList(field string, patterns []string, ignoreCase bool, faults []Sele
 	for i, src := range patterns {
 		p, err := compilePattern(src, ignoreCase)
 		if err != nil {
-			faults = append(faults, SelectorFault{Field: field, Index: i, Value: src, Err: err})
+			faults = append(faults, fmt.Sprintf("%s[%d] %q: %v", field, i, src, err))
 			continue
 		}
 		compiled = append(compiled, p)

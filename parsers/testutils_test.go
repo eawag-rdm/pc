@@ -103,3 +103,5 @@ var poolLimits = func() config.Limits {
 	l.MaxPDFPages = 10
 	return l
 }()
+
+func testPool() *MemoryPool { return NewMemoryPool(testMemberLimits.MaxMemory) }

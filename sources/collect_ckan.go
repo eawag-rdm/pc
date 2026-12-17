@@ -129,15 +129,7 @@ func localPath(resourceURL string, ckanStoragePath string) (string, error) {
 
 	localResourcePath := fmt.Sprintf("%s/%s/%s", rsc1, rsc2, rsc3)
 
-	// Second layer after CKANConfig.Validate: a relative or filesystem root would
-	// let resource paths resolve outside the mounted share.
 	root := filepath.Clean(ckanStoragePath)
-	if !filepath.IsAbs(root) || filepath.Dir(root) == root {
-		return "", fmt.Errorf(
-			"storage root %q is not an absolute path below the filesystem root: %w",
-			ckanStoragePath, ErrResourceUnreadable,
-		)
-	}
 	if !strings.HasSuffix(root, "resources") {
 		root = filepath.Join(root, "resources")
 	}
@@ -201,12 +193,8 @@ func resolveLocalResource(resourceURL, displayLabel, resourceID, ckanStoragePath
 
 // CollectCKAN maps an already-fetched package to its upload files, resolved to
 // their local FileStore paths, and notes the resources that are no upload. It
-// performs no network IO.
+// performs no network IO. cc has passed CKANConfig.Validate.
 func CollectCKAN(pkg *Package, cc *config.CKANConfig) ([]model.File, []model.Message, error) {
-	if err := cc.Validate(); err != nil {
-		return nil, nil, err
-	}
-
 	files, ids, notes, err := ckanResources(pkg)
 	if err != nil {
 		return nil, nil, err

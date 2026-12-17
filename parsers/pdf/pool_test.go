@@ -74,10 +74,7 @@ func outsizedPDF() []byte {
 func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 	// A worker keeps its high-water memory for life: after a big document it is replaced.
 	pool := singleWorkerPool(t)
-	limits := testPDFLimits
-	limits.MaxFileBytes = 8 << 20 // the recycle gate, not the admission gate, is the subject
-
-	pages, _, err := Read(context.Background(), nil, testkit.PDF("recycle page"), limits)
+	pages, _, err := Read(context.Background(), nil, testkit.PDF("recycle page"), testPDFLimits)
 	require.NoError(t, err)
 	require.Len(t, pages, 1)
 	w := <-pool.idle
@@ -85,7 +82,7 @@ func TestPDFWorkerRetiredAfterOutsizedDocument(t *testing.T) {
 
 	big := outsizedPDF()
 	require.Greater(t, len(big), config.PDFRecycleInput, "the fixture must cross the recycle gate")
-	pages, _, err = Read(context.Background(), nil, big, limits)
+	pages, _, err = Read(context.Background(), nil, big, testPDFLimits)
 	require.NoError(t, err, "an outsized document is still extracted in full; only the worker is replaced")
 	require.Len(t, pages, 1)
 	require.Contains(t, string(pages[0]), "outsized page")

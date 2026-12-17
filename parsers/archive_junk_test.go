@@ -82,7 +82,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 			path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format), testkit.Archive(t, format, junkArchive...))
 			archive := archiveAt(path, "a."+format)
 
-			list, stop, err := ListArchive(t.Context(), archive, testMemberLimits, junk, nil)
+			list, stop, err := ListArchive(t.Context(), archive, testMemberLimits, junk, testPool())
 			if err != nil || stop != 0 {
 				t.Fatalf("listing: stop %v, err %v", stop, err)
 			}
@@ -92,7 +92,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 
 			names := model.NewMemberList(1000)
 			var read []string
-			causes := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: testMemberLimits, Junk: junk, Names: names}, func(m Member) bool {
+			causes := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: testMemberLimits, Junk: junk, Names: names, Pool: testPool()}, func(m Member) bool {
 				read = append(read, m.Name)
 				return true
 			})
@@ -110,7 +110,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 			}
 
 			// No junk test: everything is listed and read, as before.
-			list, _, _ = ListArchive(t.Context(), archive, testMemberLimits, nil, nil)
+			list, _, _ = ListArchive(t.Context(), archive, testMemberLimits, nil, testPool())
 			if len(list) != len(junkArchive) {
 				t.Errorf("without a junk test %d members listed, want %d", len(list), len(junkArchive))
 			}
@@ -119,7 +119,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 
 	t.Run("7z", func(t *testing.T) {
 		archive := archiveAt("../testdata/archives/complex_archive.7z", "complex_archive.7z")
-		list, stop, err := ListArchive(t.Context(), archive, testMemberLimits, junkNamed("nested", "__MACOSX"), nil)
+		list, stop, err := ListArchive(t.Context(), archive, testMemberLimits, junkNamed("nested", "__MACOSX"), testPool())
 		if err != nil || stop != 0 {
 			t.Fatalf("listing: stop %v, err %v", stop, err)
 		}
@@ -135,7 +135,7 @@ func TestJunkFoldersInArchives(t *testing.T) {
 			}
 		}
 		var read []string
-		WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: testMemberLimits, Junk: junkNamed("nested", "__MACOSX")}, func(m Member) bool {
+		WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: testMemberLimits, Junk: junkNamed("nested", "__MACOSX"), Pool: testPool()}, func(m Member) bool {
 			read = append(read, m.Name)
 			return true
 		})
@@ -160,14 +160,14 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 			path := testkit.WriteFile(t, filepath.Join(t.TempDir(), "a."+format), testkit.Archive(t, format, members...))
 			archive := archiveAt(path, "a."+format)
 			junk := junkNamed("venv")
-			list, stop, err := ListArchive(t.Context(), archive, lim, junk, nil)
+			list, stop, err := ListArchive(t.Context(), archive, lim, junk, testPool())
 			if err != nil || stop != 0 || len(list) != 3 {
 				t.Errorf("listing: %d members, stop %v, err %v; want 3 and no stop", len(list), stop, err)
 			}
-			if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, nil); stop != model.ReasonMemberCount {
+			if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, testPool()); stop != model.ReasonMemberCount {
 				t.Errorf("without a junk test: stop %v, want the member count", stop)
 			}
-			if causes := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: lim, Junk: junk}, func(Member) bool { return true }); len(causes) != 0 {
+			if causes := WalkArchive(context.Background(), nil, archive, WalkRequest{Limits: lim, Junk: junk, Pool: testPool()}, func(Member) bool { return true }); len(causes) != 0 {
 				t.Errorf("walk causes %v, want none", causes)
 			}
 		})
@@ -176,16 +176,16 @@ func TestJunkMembersDoNotCount(t *testing.T) {
 	t.Run("7z", func(t *testing.T) {
 		archive := archiveAt("../testdata/archives/complex_archive.7z", "complex_archive.7z")
 		junk := junkNamed("nested", "__MACOSX")
-		kept, _, err := ListArchive(t.Context(), archive, testMemberLimits, junk, nil)
+		kept, _, err := ListArchive(t.Context(), archive, testMemberLimits, junk, testPool())
 		if err != nil {
 			t.Fatal(err)
 		}
 		lim := testMemberLimits
 		lim.MaxArchiveMemberCount = len(kept)
-		if list, stop, err := ListArchive(t.Context(), archive, lim, junk, nil); err != nil || stop != 0 || len(list) != len(kept) {
+		if list, stop, err := ListArchive(t.Context(), archive, lim, junk, testPool()); err != nil || stop != 0 || len(list) != len(kept) {
 			t.Errorf("with the junk test: %d members, stop %v, err %v; want %d and no stop", len(list), stop, err, len(kept))
 		}
-		if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, nil); stop != model.ReasonMemberCount {
+		if _, stop, _ := ListArchive(t.Context(), archive, lim, nil, testPool()); stop != model.ReasonMemberCount {
 			t.Errorf("without a junk test: stop %v, want the member count", stop)
 		}
 	})
@@ -197,7 +197,7 @@ func TestJunkAfterTruncatedNames(t *testing.T) {
 		testkit.Member{"venv/early.py", "x"}, testkit.Member{"a.txt", "x"}, testkit.Member{"__pycache__/late.pyc", "x"}))
 	names := model.NewMemberList(2) // venv/ and a.txt
 	var read []string
-	WalkArchive(context.Background(), nil, archiveAt(path, "a.tar.gz"), WalkRequest{Limits: testMemberLimits, Junk: junkNamed("venv", "__pycache__"), Names: names}, func(m Member) bool {
+	WalkArchive(context.Background(), nil, archiveAt(path, "a.tar.gz"), WalkRequest{Limits: testMemberLimits, Junk: junkNamed("venv", "__pycache__"), Names: names, Pool: testPool()}, func(m Member) bool {
 		read = append(read, m.Name)
 		return true
 	})

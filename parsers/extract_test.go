@@ -21,7 +21,7 @@ import (
 func TestReadPDFTextCapPerPage(t *testing.T) {
 	long := "word " + strings.Repeat("filler ", 50)
 	data := testkit.PDF("intro", long, "secret on page three", long)
-	limits := pdf.Limits{MaxFileBytes: 5 * 1024 * 1024, MaxPages: 500, MaxPageText: 24, Timeout: 30 * time.Second}
+	limits := pdf.Limits{MaxPages: 500, MaxPageText: 24, Timeout: 30 * time.Second}
 	pages, cut, err := pdf.Read(context.Background(), nil, data, limits)
 	require.NoError(t, err)
 	assert.Equal(t, pdf.Cut{First: 2, Pages: 2}, cut)
@@ -71,7 +71,7 @@ func TestExtractTextPDFOverReaderInput(t *testing.T) {
 	require.NoError(t, os.Truncate(path, config.PDFInputMax+1<<20)) // sparse: nothing is read
 	limits := smallLimits
 	limits.MaxPDFFileSize = 1 << 30
-	_, held, causes, ok := ExtractText(t.Context(), nil, model.File{Path: path, Name: "huge.pdf"}, limits, nil)
+	_, held, causes, ok := ExtractText(t.Context(), nil, model.File{Path: path, Name: "huge.pdf"}, limits, testPool())
 	held.Release()
 	require.True(t, ok)
 	assert.Equal(t, []model.Cause{{Reason: model.ReasonPDFInputMax, Limit: 512 << 20}}, causes)
@@ -94,7 +94,7 @@ func TestExtractTextCauses(t *testing.T) {
 		"PDF text past its cap is cut":             {model.File{Path: testkit.WriteFile(t, filepath.Join(t.TempDir(), "long.pdf"), densePDF(t)), Name: "long.pdf"}, onePage, model.ReasonPDFTruncated},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, held, causes, ok := ExtractText(t.Context(), nil, tt.file, tt.limits, nil)
+			_, held, causes, ok := ExtractText(t.Context(), nil, tt.file, tt.limits, testPool())
 			held.Release()
 			require.True(t, ok)
 			require.Len(t, causes, 1, "%+v", causes)

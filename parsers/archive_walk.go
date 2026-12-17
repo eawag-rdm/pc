@@ -39,8 +39,7 @@ type Member struct {
 var errUnpackLimit = errors.New("archive unpack limit exceeded")
 
 // unpackCount is the data unpacked from one archive, counted against
-// config.Limits.MaxUnpackedSize: the bomb protection of one archive. A
-// non-positive limit admits nothing.
+// config.Limits.MaxUnpackedSize: the bomb protection of one archive.
 type unpackCount struct {
 	used, limit int64
 }
@@ -101,7 +100,7 @@ type WalkRequest struct {
 	Junk func(folder string) bool
 
 	// Pool is the run's RAM pool: a member's worst-case memory is reserved
-	// before it is read and released once yield returns. nil grants everything.
+	// before it is read and released once yield returns.
 	Pool *MemoryPool
 }
 
@@ -132,7 +131,7 @@ type walker struct {
 
 	junk *junkFolders // nil for no junk test
 
-	pool *MemoryPool // the run's RAM pool; nil grants everything
+	pool *MemoryPool // the run's RAM pool
 	held Reservation // the member being read; released at the end of read
 	// index is the memory of a zip/7z's parsed file list, part of every member's reservation.
 	// Between members it is not reserved: holding it while the walk waits could deadlock.
@@ -156,7 +155,7 @@ type walker struct {
 
 	counter *countingReader   // tar.gz: counts the gzip stream into unpacked; nil otherwise
 	member  countingReader    // the member being read, reused: one per walk, not per member
-	names   *model.MemberList // a claimed fill, open until the end of the archive; nil otherwise
+	names   *model.MemberList // tar.gz: the collector, open until the end of the archive; nil otherwise
 	causes  []model.Cause
 
 	// sniff is per-member scratch for content-type detection; sniffLen is how
@@ -345,7 +344,7 @@ func (w *walker) gate(name string, size uint64) bool {
 	switch {
 	case name == "":
 		w.addMemberCause(model.Cause{Reason: model.ReasonNameless}, "", declared)
-	case w.lim.MaxFileSize <= 0 || size > uint64(w.lim.MaxFileSize):
+	case size > uint64(w.lim.MaxFileSize):
 		w.addMemberCause(model.Cause{Reason: model.ReasonSize, Limit: w.lim.MaxFileSize}, name, declared)
 	default:
 		return true
@@ -391,9 +390,7 @@ func (w *walker) tar(gz bool, names *model.MemberList) {
 		defer gzipReader.Close()
 		w.counter = &countingReader{r: gzipReader, count: &w.unpacked, slack: config.HeaderSlack}
 		stream = w.counter
-		if names != nil && names.BeginFill() {
-			w.names = names
-		}
+		w.names = names
 	}
 	w.walkTar(tar.NewReader(stream))
 }
@@ -427,7 +424,7 @@ func (w *walker) walkTar(tarReader *tar.Reader) {
 	}
 }
 
-// endTar records why the tar walk ended. The end of the archive alone finishes a claimed fill;
+// endTar records why the tar walk ended. The end of the archive alone finishes the member list;
 // any other exit leaves a partial list, which dispatch checks with a note that the rest were not.
 // A failure after the first header is mid-walk damage rather than an unreadable archive.
 func (w *walker) endTar(err error, headerSeen bool) {
@@ -698,9 +695,6 @@ func (w *walker) readOOXML(name string, declared int64, r io.Reader, kind string
 // readPDF extracts the text of a PDF archive member and yields it as one
 // concatenated block, as a top-level PDF is scanned: no page is cited.
 func (w *walker) readPDF(name string, declared int64, r io.Reader, consumed []byte, byName bool) {
-	if w.lim.MaxPDFPages <= 0 || w.lim.MaxPDFFileSize <= 0 {
-		return // fail closed, silently: a walk without PDF limits
-	}
 	if w.pdfOverLimit(name, declared, byName) {
 		return
 	}
@@ -926,10 +920,9 @@ func (w *walker) makeRoom(n uint64) {
 // overshoot by a full config.PDFTimeout.
 func (w *walker) pdfLimits(remainingBudget time.Duration) pdf.Limits {
 	return pdf.Limits{
-		MaxFileBytes: w.lim.MaxPDFFileSize,
-		MaxPages:     w.lim.MaxPDFPages,
-		MaxPageText:  config.PDFPageText,
-		Timeout:      min(config.PDFTimeout, remainingBudget),
+		MaxPages:    w.lim.MaxPDFPages,
+		MaxPageText: config.PDFPageText,
+		Timeout:     min(config.PDFTimeout, remainingBudget),
 	}
 }
 

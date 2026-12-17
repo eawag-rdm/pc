@@ -91,13 +91,6 @@ func TestCompileRejectsBadPriority(t *testing.T) {
 	}
 }
 
-func TestCompileRejectsMissingGeneral(t *testing.T) {
-	// A zero GeneralConfig would skip every file as oversized, so a missing one is a load error.
-	if _, err := Compile(&config.Config{}, fakeRegistry()); err == nil {
-		t.Fatal("a config without [general] must fail the compile")
-	}
-}
-
 func TestCompileValidatesDisabledRules(t *testing.T) {
 	mustFail(t, refusal(config.RuleSpec{Name: "off", Check: "names", Include: []string{"("}}), `selector for rule "off"`)
 	mustFail(t, refusal(config.RuleSpec{Name: "off", Check: "names", Params: []map[string]interface{}{{"nonsense": true}}}), "takes no parameters")

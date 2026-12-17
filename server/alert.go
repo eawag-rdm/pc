@@ -122,20 +122,16 @@ type alerter struct {
 }
 
 // newAlerter builds an alerter from the [server.smtp] config, or returns nil
-// when admin alerts are disabled (no SMTP config, no host, or no recipients).
+// when admin alerts are disabled (no host).
 // On success it starts the worker goroutine.
 func newAlerter(cfg *config.SMTPConfig, logger *slog.Logger) *alerter {
-	if cfg == nil || strings.TrimSpace(cfg.Host) == "" || len(cfg.To) == 0 {
+	if strings.TrimSpace(cfg.Host) == "" {
 		return nil
-	}
-	port := cfg.Port
-	if port == 0 {
-		port = config.DefaultServerSMTPPort
 	}
 	a := &alerter{
 		from:   cfg.From,
 		to:     append([]string(nil), cfg.To...),
-		addr:   net.JoinHostPort(cfg.Host, strconv.Itoa(port)),
+		addr:   net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
 		logger: logger,
 		queue:  make(chan alertPayload, config.AlertQueue),
 		stop:   make(chan struct{}),

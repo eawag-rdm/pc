@@ -53,7 +53,7 @@ func BenchmarkArchiveContentWalkTarGz1000(b *testing.B) {
 	for b.Loop() {
 		scanned := 0
 		WalkArchive(context.Background(), nil, archiveAt(path, "walk1000.tar.gz"),
-			WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10000}},
+			WalkRequest{Limits: config.Limits{MaxFileSize: 1024, MaxUnpackedSize: 100 * 1024 * 1024, MaxArchiveMemberCount: 10000}, Pool: testPool()},
 			func(Member) bool { scanned++; return true })
 		if scanned != len(names) {
 			b.Fatalf("scanned %d of %d members - the benchmark measures the wrong thing", scanned, len(names))

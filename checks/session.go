@@ -50,10 +50,7 @@ func (p *Plan) begin(logger *model.Logger) *Session {
 		}
 		copied := slices.Clone(entries)
 		for i := range copied {
-			var batch Batch
-			if copied[i].Batch != nil {
-				batch = *copied[i].Batch
-			}
+			batch := *copied[i].Batch
 			batch.logger = logger
 			batch.pool = s.pool
 			batch.junk = junk

@@ -22,6 +22,7 @@ func validServerConfig() *config.ServerConfig {
 		LogClientIP:               true,
 		RequestTimeoutSeconds:     300,
 		CKANRequestTimeoutSeconds: 10,
+		SMTP:                      &config.SMTPConfig{Port: config.DefaultServerSMTPPort},
 	}
 }
 

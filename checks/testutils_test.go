@@ -14,6 +14,7 @@ import (
 
 	"github.com/eawag-rdm/pc/config"
 	"github.com/eawag-rdm/pc/model"
+	"github.com/eawag-rdm/pc/parsers"
 	"github.com/eawag-rdm/pc/parsers/pdf"
 	"github.com/eawag-rdm/pc/testkit"
 )
@@ -39,7 +40,9 @@ func bindTestRuleIn(t testing.TB, registry Registry, name string, cfg config.Con
 	}
 	for _, entry := range plan.scopes[scope] {
 		if entry.Def.Name == name {
-			return *entry.Def, entry.Rules, entry.Batch
+			batch := *entry.Batch
+			batch.pool = runPool(plan.limits)
+			return *entry.Def, entry.Rules, &batch
 		}
 	}
 
@@ -220,9 +223,14 @@ func planConfig(rules []config.RuleSpec) config.Config {
 	}
 }
 
-// newBatch is the batch Compile gives every entry under general.
+// newBatch is the batch a run gives every entry under general.
 func newBatch(general *config.GeneralConfig) *Batch {
-	return &Batch{limits: newPlan(general).limits}
+	limits := newPlan(general).limits
+	return &Batch{limits: limits, pool: runPool(limits)}
+}
+
+func runPool(limits config.Limits) *parsers.MemoryPool {
+	return parsers.NewMemoryPool(limits.PoolCapacity(false))
 }
 
 // withRequiredAnchors is cfg with a bare rule for every anchored check it
@@ -624,7 +632,7 @@ func fakeSecretsRegistry(factory scannerFactory) Registry {
 // the registry: its spool is sp and its stage empty. The test's cleanup ends it.
 func testRun(t *testing.T, sp *spool) *secretRun {
 	t.Helper()
-	r := &secretRun{sess: &Session{}, spool: sp, stage: testStage()}
+	r := &secretRun{sess: &Session{pool: runPool(newPlan(&config.GeneralConfig{}).limits)}, spool: sp, stage: testStage()}
 	t.Cleanup(r.end)
 	return r
 }

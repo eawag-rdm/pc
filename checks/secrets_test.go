@@ -454,7 +454,7 @@ func TestIsFreeOfSecretsCancelledStaging(t *testing.T) {
 
 	// Cancelled once a member is staged: the walk stops there.
 	t.Run("mid-walk", func(t *testing.T) {
-		in := testInput(t, newSpool(0, nil), archive)
+		in := testInput(t, newSpool(general.Limits().SpoolBudget(), nil), archive)
 		copied := func() bool {
 			in.run.spool.mu.Lock()
 			defer in.run.spool.mu.Unlock()
@@ -1123,7 +1123,7 @@ func TestSecretsScanHasNoBinaryNote(t *testing.T) {
 
 func TestSecretsExtractionUsesPool(t *testing.T) {
 	pdf := namedFile(t, "a.pdf", testkit.PDF("text"))
-	in := testInput(t, newSpool(0, nil), pdf)
+	in := testInput(t, newSpool(smallLimits.SpoolBudget(), nil), pdf)
 	in.run.sess.pool = parsers.NewMemoryPool(100)
 	msgs := stageFile(context.Background(), &in, 0, smallLimits)
 	want := "Secrets scan skipped: needs more memory than maxMemory allows (100 bytes)."

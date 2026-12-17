@@ -22,8 +22,7 @@ func Kind(path string) string {
 	return ""
 }
 
-// Limits bounds xlsx/docx extraction. Like pdf.Limits it fails closed:
-// non-positive limits mean nothing is extracted.
+// Limits bounds xlsx/docx extraction.
 type Limits struct {
 	MaxDeclared int64 // declared size of the parts (xlsx: every entry, docx: the parts read); in a scan what the memory pool allows
 	MaxText     int64 // extracted text; that declared size in a scan
@@ -54,7 +53,7 @@ func Open(r io.ReaderAt, size int64, kind string, limits Limits) (*zip.Reader, i
 		}
 		declared := f.UncompressedSize64
 		sum += declared
-		if declared > 0 && (sum < declared || limits.MaxDeclared <= 0 || sum > uint64(limits.MaxDeclared)) {
+		if declared > 0 && (sum < declared || sum > uint64(limits.MaxDeclared)) {
 			return nil, 0, fmt.Errorf("%w: declared total exceeds %d bytes", ErrDeclaredSize, limits.MaxDeclared)
 		}
 	}

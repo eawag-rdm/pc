@@ -40,7 +40,7 @@ func newReadinessChecker(h *handler) *readinessChecker {
 		now: time.Now,
 	}
 	rc.probe = func(ctx context.Context) bool {
-		return probeCKAN(ctx, h.ckan) && probeStorage(h.ckanSettings().StoragePath)
+		return probeCKAN(ctx, h.ckan) && probeStorage(h.pcConfig.CKAN.StoragePath)
 	}
 	return rc
 }
@@ -72,11 +72,8 @@ func (rc *readinessChecker) isReady() bool {
 }
 
 // probeCKAN reports whether the CKAN Action API is reachable (sources.Ping),
-// bounded by config.ReadinessProbeTimeout. No client (no CKAN URL) is not reachable.
+// bounded by config.ReadinessProbeTimeout.
 func probeCKAN(ctx context.Context, c *sources.CKANClient) bool {
-	if c == nil {
-		return false
-	}
 	ctx, cancel := context.WithTimeout(ctx, config.ReadinessProbeTimeout)
 	defer cancel()
 	return c.Ping(ctx)
@@ -84,9 +81,6 @@ func probeCKAN(ctx context.Context, c *sources.CKANClient) bool {
 
 // probeStorage reports whether the CKAN storage mount is a readable directory.
 func probeStorage(storagePath string) bool {
-	if storagePath == "" {
-		return false
-	}
 	info, err := os.Stat(storagePath)
 	if err != nil || !info.IsDir() {
 		return false
@@ -101,13 +95,4 @@ func probeStorage(storagePath string) bool {
 		return false
 	}
 	return true
-}
-
-// ckanSettings returns the [collector.CkanCollector] settings, or the zero
-// value (no URL, no storage path: not ready) when there are none.
-func (h *handler) ckanSettings() config.CKANConfig {
-	if h.pcConfig == nil || h.pcConfig.CKAN == nil {
-		return config.CKANConfig{}
-	}
-	return *h.pcConfig.CKAN
 }

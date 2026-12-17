@@ -126,12 +126,9 @@ func (rl *rateLimiter) take(key string) (c *rateCharge, scope rateScope, count, 
 }
 
 // refund undoes c, for a request that got no analysis. It does nothing for a
-// nil limiter or charge, a charge already refunded, or a charge from an
-// earlier window (those counters are gone).
+// nil charge, a charge already refunded, or a charge from an earlier window
+// (those counters are gone).
 func (rl *rateLimiter) refund(c *rateCharge) {
-	if rl == nil {
-		return
-	}
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	rl.refundLocked(c)
@@ -141,9 +138,6 @@ func (rl *rateLimiter) refund(c *rateCharge) {
 // counter already had config.CacheHitRefundFactor × perIPMax hits refunded in this
 // window. With no per-IP limit every hit is refunded.
 func (rl *rateLimiter) refundCacheHit(c *rateCharge) {
-	if rl == nil {
-		return
-	}
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	if c == nil || c.bucket == "" || !c.window.Equal(rl.window) {

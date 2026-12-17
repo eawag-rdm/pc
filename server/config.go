@@ -14,9 +14,6 @@ import (
 
 // validateServerSettings fails at boot if a [server] value is invalid.
 func validateServerSettings(pcConfig *config.Config) error {
-	if pcConfig.Server == nil {
-		return fmt.Errorf("server configuration is missing")
-	}
 	s := pcConfig.Server
 	addr := s.ListenAddress
 
@@ -70,7 +67,7 @@ func validateServerSettings(pcConfig *config.Config) error {
 	}
 
 	// Validated only when enabled (host set).
-	if s.SMTP != nil && strings.TrimSpace(s.SMTP.Host) != "" {
+	if strings.TrimSpace(s.SMTP.Host) != "" {
 		if s.SMTP.Port < 1 || s.SMTP.Port > 65535 {
 			return fmt.Errorf("server smtp port must be between 1 and 65535, got %d", s.SMTP.Port)
 		}
@@ -138,7 +135,5 @@ func hostBitsError(key, cidr string, prefix netip.Prefix) error {
 // scrubConfigToken blanks the CkanCollector token in the server's loaded PC
 // config.
 func scrubConfigToken(pcConfig *config.Config) {
-	if pcConfig.CKAN != nil {
-		pcConfig.CKAN.Token = ""
-	}
+	pcConfig.CKAN.Token = ""
 }

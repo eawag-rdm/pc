@@ -660,7 +660,7 @@ func TestTarGzNamesRideTheMemberWalk(t *testing.T) {
 	// The archive does not exist: a second open to list its names would note that.
 	archive := model.File{Path: filepath.Join(t.TempDir(), "gone.tar.gz"), Name: "gone.tar.gz", IsArchive: true}
 	walker := fakeCheck("walker", ScopesOf(ScopeArchiveMember), func(f model.File) []model.Message {
-		if f.MemberNames != nil && f.MemberNames.BeginFill() {
+		if f.MemberNames != nil {
 			f.MemberNames.Note(model.NewMember(f, "notes.txt", 1))
 			f.MemberNames.Finish()
 		}

@@ -57,7 +57,7 @@ type spool struct {
 	err error  // why the directory could not be created. Fixed after newSpool
 
 	// The batch, under mu. budget and flush are fixed after newSpool.
-	budget   int64                                         // most bytes of copies kept at once; 0: no bound
+	budget   int64                                         // most bytes of copies kept at once
 	flush    func(ctx context.Context, copies []spoolCopy) // scans a full batch; set with budget
 	used     int64                                         // bytes of the copies kept and of the writes in flight
 	inflight int                                           // writes counted in used and not yet ended
@@ -92,7 +92,7 @@ var liveSpools struct {
 
 // newSpool creates the directory, pc-secrets-* under $TMPDIR, and registers it.
 // budget bounds the bytes of the copies kept at once, and flush scans a batch
-// that reached it (see spool); a budget of 0 sets no bound.
+// that reached it (see spool).
 func newSpool(budget int64, flush func(context.Context, []spoolCopy)) *spool {
 	s := &spool{budget: budget, flush: flush}
 	s.idle.L = &s.mu
@@ -161,9 +161,6 @@ func (s *spool) write(ctx context.Context, name string, parts [][]byte, wants []
 		if err := s.refusal(); err != nil {
 			s.mu.Unlock()
 			return "", err
-		}
-		if s.budget <= 0 {
-			break
 		}
 		if s.flushing {
 			s.idle.Wait()

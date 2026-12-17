@@ -75,9 +75,6 @@ func (p *Plan) RuleInfo() map[string]model.RuleInfo {
 // Disabled rules are validated too; only enabled ones enter the plan. All load
 // errors are joined.
 func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
-	if err := checkInputs(cfg, reg); err != nil {
-		return nil, err
-	}
 	general := cfg.General
 
 	var errs []error
@@ -112,22 +109,6 @@ func Compile(cfg *config.Config, reg Registry) (*Plan, error) {
 	return plan, nil
 }
 
-// checkInputs refuses what would compile to a plan that lies. A nil config is a caller
-// bug (a made-up empty one would scan nothing); an empty Registry would report every
-// package clean and the server would cache that; [general] carries the scan bounds.
-func checkInputs(cfg *config.Config, reg Registry) error {
-	if cfg == nil {
-		return errors.New("config must not be nil")
-	}
-	if len(reg) == 0 {
-		return errors.New("check registry has no definitions (an empty plan would report every package clean)")
-	}
-	if cfg.General == nil {
-		return errors.New("config section [general] is required (it carries the scan and memory limits)")
-	}
-	return nil
-}
-
 // rulePriority parses the rule's priority, the default when it names none. It does not
 // depend on the rest of the rule, so Compile joins its fault with theirs.
 func rulePriority(spec config.RuleSpec) (model.Priority, error) {
@@ -138,12 +119,8 @@ func rulePriority(spec config.RuleSpec) (model.Priority, error) {
 }
 
 // compileRule validates one rule and, when it is enabled, files it under each of its scopes.
-// An unknown check is refused here too: ruleSpecs filtered those, hand-built spec lists not.
 func (p *Plan) compileRule(spec config.RuleSpec, priority model.Priority, reg Registry, general *config.GeneralConfig) error {
-	def, known := reg.lookup(spec.Check)
-	if !known {
-		return fmt.Errorf("unknown check %q", spec.Check)
-	}
+	def, _ := reg.lookup(spec.Check)
 	scopes, err := ruleScopes(spec, def)
 	if err != nil {
 		return err

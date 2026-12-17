@@ -63,7 +63,7 @@ func BenchmarkArchiveNameWalk1000(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		list, stop, err := ListArchive(b.Context(), archive, config.Limits{MaxArchiveMemberCount: 10000, MaxUnpackedSize: 100 * 1024 * 1024}, nil, nil)
+		list, stop, err := ListArchive(b.Context(), archive, config.Limits{MaxArchiveMemberCount: 10000, MaxUnpackedSize: 100 * 1024 * 1024}, nil, testPool())
 		if err != nil || stop != 0 || len(list) != len(names) {
 			b.Fatalf("walk returned %d members (stop %v): %v", len(list), stop, err)
 		}

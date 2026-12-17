@@ -7,7 +7,6 @@ import (
 
 func TestMemberListAtCapKeepsNames(t *testing.T) {
 	c := NewMemberList(3)
-	c.BeginFill()
 	noted := []File{{Name: "test/"}, {Name: "test/file2"}, {Name: "test/file1.txt", Size: 6}}
 	for _, f := range noted {
 		c.Note(f)
@@ -25,7 +24,6 @@ func TestMemberListAtCapKeepsNames(t *testing.T) {
 
 func TestMemberListCapKeepsFirstNames(t *testing.T) {
 	c := NewMemberList(2)
-	c.BeginFill()
 	c.Note(File{Name: "test/"})
 	c.Note(File{Name: "test/file2"})
 	c.Note(File{Name: "test/file1.txt"})

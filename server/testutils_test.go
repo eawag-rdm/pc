@@ -108,7 +108,7 @@ func testHandler(pcConfig *config.Config, logger *slog.Logger) *handler {
 
 // testHandlerWithPlan builds the handler for pcConfig and plan, with the CKAN client server.New
 // builds for a CKAN config. Missing [server] settings get unlimited rate budgets and client IP
-// logging, and zero timeouts get the parser's defaults.
+// logging, zero timeouts get the parser's defaults and a missing [server.smtp] is empty.
 func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *checks.Plan) *handler {
 	if pcConfig.Server == nil {
 		pcConfig.Server = &config.ServerConfig{LogClientIP: true, MaxTrackedRateKeys: 10000}
@@ -122,6 +122,9 @@ func testHandlerWithPlan(pcConfig *config.Config, logger *slog.Logger, plan *che
 	}
 	if s.CKANRequestTimeoutSeconds == 0 {
 		s.CKANRequestTimeoutSeconds = 10
+	}
+	if s.SMTP == nil {
+		s.SMTP = &config.SMTPConfig{}
 	}
 	var ckan *sources.CKANClient
 	if pcConfig.CKAN != nil && pcConfig.CKAN.URL != "" {

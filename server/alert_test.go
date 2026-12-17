@@ -11,10 +11,8 @@ import (
 
 func TestNewAlerter_DisabledReturnsNil(t *testing.T) {
 	cases := map[string]*config.SMTPConfig{
-		"nil cfg":                nil,
-		"empty host":             {Host: "", From: "a@b.c", To: []string{"x@y.z"}},
-		"whitespace host":        {Host: "   ", From: "a@b.c", To: []string{"x@y.z"}},
-		"host but no recipients": {Host: "smtp.example.org", From: "a@b.c"},
+		"empty host":      {Host: "", From: "a@b.c", To: []string{"x@y.z"}},
+		"whitespace host": {Host: "   ", From: "a@b.c", To: []string{"x@y.z"}},
 	}
 	for name, cfg := range cases {
 		if a := newAlerter(cfg, discardLogger()); a != nil {

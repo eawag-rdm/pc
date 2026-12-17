@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-var testPDFLimits = Limits{MaxFileBytes: 5 * 1024 * 1024, MaxPages: 500, MaxPageText: 1 << 20, Timeout: 30 * time.Second}
+var testPDFLimits = Limits{MaxPages: 500, MaxPageText: 1 << 20, Timeout: 30 * time.Second}
 
 // savePDFRuntime hijacks the package-level runtime the real-PDF tests share,
 // so its callers must never run parallel.
